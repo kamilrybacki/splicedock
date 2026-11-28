@@ -94,8 +94,11 @@ export class StandingGrants {
   async promote(id:string):Promise<void> {
     if(!this.enabled)return;
     const row=await this.db.prepare("SELECT * FROM pending_approvals WHERE id=? AND status='consumed' AND execution_success=1 AND grant_id IS NULL AND level!='strong'").get(id) as {shape_key:string|null;approval_context:string|null;tool:string;matched:string;profile:string;token_id:string}|undefined;
-    if(!row?.shape_key || !row.approval_context?.trim() || !row.profile || !row.token_id || await this.exception(row.tool,row.matched,false))return;
-    const shape=JSON.parse(row.shape_key) as OperationShape;
+    if(!row){logger.info('grant promotion skipped: approval not promotable',{approval_id:id});return;}
+    const missing=!row.shape_key ? 'shape_key' : !row.approval_context?.trim() ? 'approval_context' : !row.profile ? 'profile' : !row.token_id ? 'token_id' : null;
+    if(missing){logger.info('grant promotion skipped: missing field',{tool:row.tool,approval_id:id,field:missing});return;}
+    if(await this.exception(row.tool,row.matched,false)){logger.info('grant promotion skipped: exception',{tool:row.tool,approval_id:id});return;}
+    const shape=JSON.parse(row.shape_key!) as OperationShape;
     if(classifierDeniesGrant(shape)){logger.info('grant promotion skipped: classifier',{tool:row.tool,approval_id:id});return;}
     if(!this.namespaces.has(shape.namespace)){logger.info('grant promotion skipped: namespace not in allowlist',{tool:row.tool,approval_id:id,namespace:shape.namespace});return;}
     // Serialise promotion against other promotions and rejections of the same
@@ -104,7 +107,7 @@ export class StandingGrants {
     // insert revokes nothing and leaves the new grant live.
     await this.lockScope(shape.profile,shape.token_id,shape.tool,shape.verb_path);
     const scopeKey=this.scopeKey(shape.profile,shape.token_id,shape.tool,shape.verb_path);
-    if(await this.blocked(baseShapeKey(shape)) || await this.blocked(scopeKey))return;
+    if(await this.blocked(baseShapeKey(shape)) || await this.blocked(scopeKey)){logger.info('grant promotion skipped: blocked after rejection',{tool:row.tool,approval_id:id});return;}
     const until=this.db.prepare('SELECT until FROM grant_blocks WHERE shape_key=?');
     const block=await until.get(baseShapeKey(shape)) as {until:number}|undefined;
     const scopeBlock=await until.get(scopeKey) as {until:number}|undefined;
@@ -112,7 +115,7 @@ export class StandingGrants {
     // admin listing's global pagination (which could renew an older quota).
     const identity='tool=? AND verb_path=? AND profile=? AND token_id=? AND resource_kind=? AND namespace=?';
     const params=[shape.tool,shape.verb_path,shape.profile,shape.token_id,shape.resource_kind,shape.namespace];
-    if(await this.db.prepare(`SELECT 1 FROM standing_grants WHERE ${identity} AND name_prefix IS NOT NULL AND revoked_at IS NULL AND suspended_at IS NULL AND expires_at>? AND created_at>?`).get(...params,this.now(),this.now()-GRANT_TTL))return;
+    if(await this.db.prepare(`SELECT 1 FROM standing_grants WHERE ${identity} AND name_prefix IS NOT NULL AND revoked_at IS NULL AND suspended_at IS NULL AND expires_at>? AND created_at>?`).get(...params,this.now(),this.now()-GRANT_TTL)){logger.info('grant promotion skipped: active grant exists',{tool:row.tool,approval_id:id});return;}
     // A grant ends at revocation, suspension or its effective expiry; ADR 0008 grants keep a longer stored expires_at.
     const ended=await this.db.prepare(`SELECT revoked_at,suspended_at,expires_at,created_at FROM standing_grants WHERE ${identity}`).all(...params) as {revoked_at:number|null;suspended_at:number|null;expires_at:number;created_at:number}[];
     const history=ended.reduce((latest,g)=>Math.max(latest,g.revoked_at ?? g.suspended_at ?? Math.min(g.expires_at,g.created_at+GRANT_TTL)),0);
