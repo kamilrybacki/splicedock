@@ -6,6 +6,13 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-11-28
+
+### Fixed
+
+- Standing grant promotion now logs every skipped path, so a missing grant can be
+  traced from the logs.
+
 ## [2.0.0] - 2026-11-28
 
 ### Added
@@ -234,7 +241,8 @@ First public release.
   `X-Cellarette-CSRF` or `X-Cellarette-Authelia` headers. Use `SPLICEDOCK_*`,
   `X-Splicedock-CSRF` and `X-Splicedock-Authelia`.
 
-[Unreleased]: https://github.com/kamilrybacki/splice-dock/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/kamilrybacki/splice-dock/compare/v2.0.1...HEAD
+[2.0.1]: https://github.com/kamilrybacki/splice-dock/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/kamilrybacki/splice-dock/compare/v1.1.1...v2.0.0
 [1.1.1]: https://github.com/kamilrybacki/splice-dock/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/kamilrybacki/splice-dock/compare/v1.0.0...v1.1.0
