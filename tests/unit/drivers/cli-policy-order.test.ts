@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { compilePolicy, evaluatePolicy, type ApprovalHook } from '../../../src/services/policy/cli/rules.js';
 
-const BASE = { max_args: 256, on_violation: 'deny' as const, audit: false };
+const BASE = { max_args: 256, audit: false };
 
 function spyHook() {
   const fn = vi.fn().mockReturnValue({ approved: true, id: 'abc' });

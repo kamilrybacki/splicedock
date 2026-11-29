@@ -1,4 +1,6 @@
+import { credentialExamples } from './credential-examples.mjs';
 import { grantsSections } from './grants-page.mjs';
+import { policyMechanismsSections } from './policy-page.mjs';
 export const escape = value => String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 export const terminal = (label, value) => `<figure class="terminal"><figcaption><span>${escape(label)}</span><span aria-hidden="true">[ _ ] [ + ] [ x ]</span></figcaption><pre><code>${escape(value)}</code></pre><button class="copy" type="button" aria-label="Copy code">Copy</button></figure>`;
 const section=(id,title,body)=>`<section id="${id}" class="doc-section"><h2><a href="#${id}">${title}</a></h2>${body}</section>`;
@@ -167,13 +169,16 @@ export function makePages(config, quickstart) {
     ]),
     page('policies', 'Policies and approvals', 'Configure CLI rules and request approval for individual operations.', 'Check the operation before it runs.', 'shield-56.svg',
       'CLI passthrough checks the argument array before starting a process.', [
-      ['order', 'Evaluation order', paragraph('The gateway checks the argument limit, deny rules, allow rules, and required arguments before handling approval. A hard denial takes precedence.')],
-      ['example', 'Policy example', terminal('kubectl tool policy', 'policy:\n  max_args: 64\n  deny_subcommands: [delete]\n  approval_subcommands: [apply]\n  require_any_of:\n    - ["--namespace", "-n"]\n  audit: true') + paragraph('<code>delete</code> is denied. An <code>apply</code> request with a namespace flag requests approval.')],
+      ['order', 'Evaluation order', paragraph('The gateway checks a CLI call in this short order. The first step that refuses the call ends it.') + '<ol><li>Executable whitelist and credential-print denies.</li><li>Argument limit, then the regex and substring deny rules.</li><li>Subcommand deny and allow rules, then required arguments. For kubectl, the namespace confinement is part of this step.</li><li>The circuit breaker, which can force strong approval after many denials.</li><li>Approval rules. A denial always beats an approval rule.</li></ol>' + paragraph('See <a href="policy-mechanisms.html">Every policy mechanism</a> for the exact order and every key.')],
+      ['example', 'Policy example', terminal('kubectl tool policy', 'policy:\n  max_args: 64\n  deny_args_regex: ["^--token"]\n  deny_subcommands: [delete]\n  approval_subcommands: [apply]\n  require_any_of:\n    - ["--namespace=demo"]\n  audit: true') + paragraph('<code>delete</code> is denied, and so is any argument that starts with <code>--token</code>. An <code>apply</code> request in the <code>demo</code> namespace requests approval. A call without <code>--namespace=demo</code> is denied.')],
       ['approval', 'Request and consume approval', paragraph('The tool returns <code>approval_id</code> and <code>expires_at</code>. Wait through <code>approvals__wait</code> for up to 120 seconds per call. After approval, submit the same operation with the same token, profile, argument array, and resolved working directory before expiry. Each approval can be used once.') + terminal('Arguments for approvals__wait', '{"id":"<APPROVAL_ID>","timeout_s":120}')],
       ['strong', 'Strong approval with WebAuthn', paragraph('Set <code>server.consent.rp_id</code>, its HTTPS <code>origin</code>, and the trusted hardware attestation roots. Configure the public origin used by the browser.')],
       ['classifier', 'Operation classes', paragraph('For kubectl, Splicedock rates each operation as <code>benign</code>, <code>disruptive</code>, <code>destructive</code> or <code>unknown</code>. Today the rating only limits learned grants: destructive and unrecognised operations always need a person. It never allows anything by itself and does not replace your allow and deny rules.')],
       ['grants', 'Optional learned grants', paragraph('Enable <code>SPLICEDOCK_GRANTS=1</code> to let Splicedock approve a repeated, low-risk operation after you approved the same kind of operation three times successfully. Grants apply only in namespaces listed in <code>SPLICEDOCK_GRANT_NAMESPACES</code> (default none), only to object names sharing the approved name prefix, and never to destructive or unrecognised operations. Free-text context can only send a request back to a human. Read <a href="grants.html">Learned grants</a> for the full algorithm.')],
     ]),
+    page('policy-mechanisms', 'Every policy mechanism', 'Every way policy can be applied to a tool call, with a YAML example for each.', 'Know every rule that can stop a call.', 'shield-56.svg',
+      'This page lists each place where policy is applied, what it matches, which tools it covers, and where it sits in the evaluation order.',
+      policyMechanismsSections({ terminal, table, paragraph })),
     page('grants', 'Learned grants', 'How Splicedock learns, matches, limits and revokes standing grants.', 'Approve once, repeat safely.', 'shield-56.svg',
       'A standing grant is a short-lived, capped permission learned from your own approvals. This page explains exactly when one forms, what it covers and how it ends.',
       grantsSections({ terminal, table, paragraph })),
@@ -181,7 +186,16 @@ export function makePages(config, quickstart) {
       'The agent uses a profile token. Splicedock selects the backend credential for the call.', [
       ['resolution', 'Credential selection', paragraph('Splicedock checks the profile binding, the deployment defaults, and the backend configuration in that order.')],
       ['env', 'Existing secret', terminal('Profile fragment', 'credentials:\n  gh:\n    env:\n      - name: GH_TOKEN\n        from: env:GH_TOKEN_DEMO') + paragraph('Declare <code>gh</code> first and set the referenced variable on the gateway. Use an environment or Vault reference to keep the raw secret out of the YAML.')],
-      ['mint', 'Issue credentials on demand', paragraph('Define a provider in <code>credential_providers</code> and refer to it with <code>mint</code> in the profile. On first use the broker requests a credential, caches it, and refreshes it before expiry. Choose the backend credential’s minimum required scope.') + terminal('Profile binding', 'credentials:\n  gh:\n    env:\n      - name: GH_TOKEN\n        mint: github-app') + paragraph('The server must define the named <code>github-app</code> provider. It can run a configured helper that returns a GitHub App installation token.')],
+      ['mint', 'Issue credentials on demand',
+        paragraph('Register a named command under <code>credential_providers</code> in gateway YAML. Reference that name with <code>mint</code> in a profile’s <code>credentials</code> or in <code>credential_defaults</code>. Declare the backend under <code>tools</code> before adding the binding. The examples below show gateway YAML fragments to merge into your configuration.') +
+        paragraph('On first use, the broker runs the helper and caches the result for the profile, agent, backend and provider. Concurrent calls for that key share one mint. The broker refreshes before expiry and uses <code>ttl_seconds</code> when the helper supplies no expiry. A minting error fails the call. Scope the issued credential to the permissions the backend needs.') +
+        paragraph('The examples use JSON output with a <code>token</code> and an <code>expires_in</code> value in seconds. Entries in <code>env_allowlist</code> pass named gateway environment variables to the helper. For other secret references, use the provider’s <code>env</code> list with <code>from</code>.')],
+      ...credentialExamples.map(example => [
+        example.id, example.title,
+        paragraph(example.detail) +
+        terminal('Gateway provider', example.provider) +
+        terminal('Profile binding', example.binding),
+      ]),
     ]),
     page('code-mode', 'Code Mode', 'Run several tool calls in one JavaScript workflow.', 'Compose tools in a sandbox.', 'terminal-80.svg',
       'Give the gateway an async JavaScript function body. It runs the workflow and returns the result and a call summary.', [

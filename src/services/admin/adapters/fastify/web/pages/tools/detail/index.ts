@@ -194,11 +194,6 @@ ${pathGroupField('require_any_of', 'require_any_of (OR-groups)')}
   <input type="number" min="1" max="10000" x-model.number="policy.max_args" />
 </div>
 <div class="field-group">
-  <span class="field-label">on_violation</span>
-  <label class="approval-toggle"><input type="radio" name="onv" value="deny" x-model="policy.on_violation" /> deny</label>
-  <label class="approval-toggle" style="margin-left:var(--gap-sm)"><input type="radio" name="onv" value="approval" x-model="policy.on_violation" /> approval</label>
-</div>
-<div class="field-group">
   <label class="approval-toggle"><input type="checkbox" x-model="policy.audit" /> audit (log accepted invocations)</label>
 </div>
 <div class="action-bar">

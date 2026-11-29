@@ -38,7 +38,6 @@ const echoTool: CliPassthroughToolConfig = {
   timeout_ms: 5000,
   policy: {
     max_args: 256,
-    on_violation: 'deny' as const,
     audit: false,
     allow_subcommands: ['hello', 'world'],
   },
@@ -170,7 +169,6 @@ describe('WebUI E2E — API + policy round-trip', () => {
       body: JSON.stringify({
         policy: {
           max_args: 256,
-          on_violation: 'deny',
           audit: false,
           allow_subcommands: ['only-this'],
         },
@@ -208,7 +206,7 @@ describe('WebUI E2E — API + policy round-trip', () => {
       headers: { cookie, 'x-splicedock-csrf': '1', 'content-type': 'application/json' },
       body: JSON.stringify({
         argv: ['delete', 'pod'],
-        policy: { max_args: 256, on_violation: 'deny', audit: false, deny_subcommands: ['delete'] },
+        policy: { max_args: 256, audit: false, deny_subcommands: ['delete'] },
       }),
     });
     expect(res.status).toBe(200);

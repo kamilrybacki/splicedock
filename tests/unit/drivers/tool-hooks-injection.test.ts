@@ -15,7 +15,7 @@ function mkConfig(name: string, policy: Partial<CliToolPolicy> = {}): CliPassthr
     deny_subcommands: [],
     env: [],
     timeout_ms: 5000,
-    policy: { max_args: 64, on_violation: 'deny', audit: true, ...policy } as CliToolPolicy,
+    policy: { max_args: 64, audit: true, ...policy } as CliToolPolicy,
   };
 }
 
@@ -64,7 +64,7 @@ describe('configurePassthrough', () => {
     configurePassthrough({
       effectivePolicyResolver: cfg => {
         seen.push(cfg.name);
-        return { max_args: 64, on_violation: 'deny', audit: false, deny_args: ['--blocked'] } as CliToolPolicy;
+        return { max_args: 64, audit: false, deny_args: ['--blocked'] } as CliToolPolicy;
       },
     });
     const cfg = mkConfig('resolver_tool', { audit: false });

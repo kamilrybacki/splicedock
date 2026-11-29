@@ -43,7 +43,6 @@ const echoPolicyConfig: CliPassthroughToolConfig = {
     deny_args: ['--token'],
     deny_args_regex: ['^--secret='],
     max_args: 32,
-    on_violation: 'deny',
     audit: true,
   },
 };

@@ -11,7 +11,7 @@ import {
 import type { CliToolPolicy } from '../../../src/config/types.js';
 import { cliProfile } from '../../helpers/cli-profiles.js';
 
-const BASE = { max_args: 256, on_violation: 'deny', audit: false } as const;
+const BASE = { max_args: 256, audit: false } as const;
 const mk = (command: string, p?: Partial<CliToolPolicy>, known?: 'enforce' | 'off') =>
   compilePolicy(p ? ({ ...BASE, ...p } as CliToolPolicy) : undefined, {
     profile: cliProfile(command),
@@ -96,7 +96,7 @@ describe('policy with a known-command table (default: enforce)', () => {
 
   it('approval rules match through aliases; the hook sees the argv as given', async () => {
     const fn = vi.fn<ApprovalHook>(() => ({ approved: false, id: 'a1', expires_at: Date.now() + 1000 }));
-    const p = mk('gh', { on_violation: 'approval', approval_subcommand_paths: [['extension', 'remove']] });
+    const p = mk('gh', { approval_subcommand_paths: [['extension', 'remove']] });
     const d = await evaluatePolicy(['ext', 'uninstall', 'x'], p, { tool: 'gh', fn });
     expect(rule(d)).toBe('approval_subcommand_paths');
     expect(fn).toHaveBeenCalledTimes(1);

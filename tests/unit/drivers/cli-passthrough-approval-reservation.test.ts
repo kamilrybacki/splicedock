@@ -17,7 +17,6 @@ import { runWithCaller } from '../../../src/common/request/context.js';
 const CALLER = { profile: 'p', tokenId: 'tok-a', authenticated: true };
 const POLICY = {
   max_args: 8,
-  on_violation: 'approval',
   approval_subcommands: ['pwd', 'false', 'sleep'],
   audit: false,
 } as CliToolPolicy;

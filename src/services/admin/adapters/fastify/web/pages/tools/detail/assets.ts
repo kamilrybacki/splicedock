@@ -45,7 +45,7 @@ document.addEventListener('alpine:init', () => {
       allow_subcommand_paths: [], deny_sp_entries: [],
       deny_args: [], deny_args_regex: [], deny_argv_regex: [],
       require_args: [], require_any_of: [],
-      max_args: 256, on_violation: 'deny', audit: false,
+      max_args: 256, audit: false,
     },
     scopeProfile: '', inputs: {}, msg: '', msgError: false, showDiff: false,
     filePolicyJson: '', dryArgv: '', dryResult: null, dryError: '',
@@ -71,7 +71,6 @@ document.addEventListener('alpine:init', () => {
         ? p.require_any_of.map(g => Array.isArray(g) ? [...g] : []) : [];
       const n = p.max_args;
       this.policy.max_args = Number.isFinite(n) && n >= 1 ? n : 256;
-      this.policy.on_violation = p.on_violation === 'approval' ? 'approval' : 'deny';
       this.policy.audit = !!p.audit;
     },
     policyUrl(suffix) {
@@ -97,7 +96,6 @@ document.addEventListener('alpine:init', () => {
       const _n = this.policy.max_args;
       const out = {
         max_args: Number.isFinite(_n) && _n >= 1 ? _n : 256,
-        on_violation: this.policy.on_violation,
         audit: !!this.policy.audit,
       };
       if (this.policy.allow_subcommands.length) out.allow_subcommands = [...this.policy.allow_subcommands];

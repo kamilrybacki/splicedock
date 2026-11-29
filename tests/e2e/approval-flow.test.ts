@@ -1,7 +1,7 @@
 // End-to-end coverage of the approval flow.
 //
 // Boots splicedock's MCP express app in-process with a cli_passthrough
-// tool whose policy uses `on_violation: approval`. Wires a real
+// tool whose policy uses `approval_subcommands`. Wires a real
 // ApprovalService (backed by an in-memory SQLite).
 // The harness then:
 //   1. Calls the tool with an approval-required argv → expects a pending row
@@ -42,7 +42,6 @@ const approvalCfg: CliPassthroughToolConfig = {
   policy: {
     approval_subcommand_paths: [['undo']],
     max_args: 32,
-    on_violation: 'deny',
     audit: false,
   },
 };

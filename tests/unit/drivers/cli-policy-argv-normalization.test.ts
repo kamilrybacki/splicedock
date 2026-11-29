@@ -19,7 +19,7 @@ import {
 import type { CliToolPolicy } from '../../../src/config/types.js';
 import { cliProfile } from '../../helpers/cli-profiles.js';
 
-const BASE = { max_args: 256, on_violation: 'deny', audit: false } as const;
+const BASE = { max_args: 256, audit: false } as const;
 const gh = (p: Partial<CliToolPolicy>) => compilePolicy({ ...BASE, ...p } as CliToolPolicy, { profile: cliProfile('gh') });
 const kubectl = (p: Partial<CliToolPolicy>) =>
   compilePolicy({ ...BASE, ...p } as CliToolPolicy, { profile: cliProfile('/usr/local/bin/kubectl') });

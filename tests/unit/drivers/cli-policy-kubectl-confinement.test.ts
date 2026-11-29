@@ -26,7 +26,7 @@ type Extra = {
   boolean_flags?: string[];
 };
 const kube = (extra: Extra, command = 'kubectl') =>
-  compilePolicy({ max_args: 256, audit: false, on_violation: 'deny', ...extra }, { profile: cliProfile(command) });
+  compilePolicy({ max_args: 256, audit: false, ...extra }, { profile: cliProfile(command) });
 const confined = (extra: Extra = {}) => kube({ require_args: ['--namespace=isolated'], ...extra });
 const denied = (d: PolicyDecision): boolean => d.ok === false;
 
@@ -161,7 +161,7 @@ describe('callCliPassthrough enforces confinement before spawning', () => {
     const config = {
       type: 'cli_passthrough', name: 'kube_confined', description: 'confined kubectl', command: cmd,
       deny_subcommands: [], env: [], timeout_ms: 5000, isolate_config: false,
-      policy: { max_args: 64, on_violation: 'deny', audit: false, require_args: ['--namespace=isolated'] } as CliToolPolicy,
+      policy: { max_args: 64, audit: false, require_args: ['--namespace=isolated'] } as CliToolPolicy,
     } as CliPassthroughToolConfig;
     return { dir, marker, cmd, config };
   };

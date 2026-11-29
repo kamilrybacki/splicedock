@@ -21,7 +21,7 @@ const cfg: CliPassthroughToolConfig = {
   deny_subcommands: [],
   env: [],
   timeout_ms: 5000,
-  policy: { max_args: 8, on_violation: 'approval', approval_subcommands: ['pwd'], audit: false } as CliToolPolicy,
+  policy: { max_args: 8, approval_subcommands: ['pwd'], audit: false } as CliToolPolicy,
 };
 
 describe('approval cwd binding through the wrapper', () => {

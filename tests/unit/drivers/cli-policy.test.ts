@@ -10,7 +10,6 @@ import type { CliToolPolicy } from '../../../src/config/types.js';
 function mkPolicy(overrides: Partial<CliToolPolicy> = {}): CliToolPolicy {
   return {
     max_args: 256,
-    on_violation: 'deny',
     audit: false,
     ...overrides,
   };
@@ -272,7 +271,6 @@ describe('policyFor double-set guard (via wrapper)', () => {
         policy: {
           deny_subcommands: ['edit'],
           max_args: 256,
-          on_violation: 'deny' as const,
           audit: false,
         },
       },

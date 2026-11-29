@@ -40,7 +40,7 @@ const cfg: CliPassthroughToolConfig = {
   deny_subcommands: [],
   env: [],
   timeout_ms: 5_000,
-  policy: { approval_subcommand_paths: [['undo']], max_args: 32, on_violation: 'deny', audit: false },
+  policy: { approval_subcommand_paths: [['undo']], max_args: 32, audit: false },
 };
 
 let http: Server | null = null;

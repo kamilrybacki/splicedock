@@ -8,7 +8,7 @@ import { cliProfile } from '../../helpers/cli-profiles.js';
 // classification, so it is denied for every gh policy and approval cannot
 // override it. There is no kill switch.
 
-const BASE = { max_args: 256, on_violation: 'deny', audit: false } as const;
+const BASE = { max_args: 256, audit: false } as const;
 
 async function expectHardDeny(argv: string[], p: CliToolPolicy | undefined, command = 'gh'): Promise<void> {
   const fn = vi.fn(() => ({ approved: true as const, id: 'approved-row' }));
@@ -34,12 +34,10 @@ describe('gh api hard deny', () => {
     await expectHardDeny(['api', 'x'], { ...BASE, allow_subcommands: ['api'] } as CliToolPolicy);
     await expectHardDeny(['api', 'x'], {
             ...BASE,
-            on_violation: 'approval',
             approval_subcommands: ['api'],
           } as CliToolPolicy);
     await expectHardDeny(['api', 'x'], {
             ...BASE,
-            on_violation: 'approval',
             approval_subcommand_paths: [['api']],
           } as CliToolPolicy);
   });

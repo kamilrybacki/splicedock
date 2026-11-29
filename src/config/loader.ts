@@ -44,7 +44,6 @@ function normalizeCliPassthroughPolicy(
     if (legacy.length > 0) {
       tool.policy = {
         max_args: 256,
-        on_violation: 'deny' as const,
         audit: false,
         ...(tool.policy ?? {}),
         deny_subcommands: legacy,

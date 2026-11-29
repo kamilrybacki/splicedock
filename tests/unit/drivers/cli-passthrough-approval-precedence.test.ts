@@ -16,7 +16,7 @@ import { runWithCaller } from '../../../src/common/request/context.js';
 
 const TOOL = 'precedence_tool';
 const CALLER = { profile: 'p', tokenId: 'tok-a', authenticated: true };
-const BASE = { max_args: 8, on_violation: 'approval', audit: false } as const;
+const BASE = { max_args: 8, audit: false } as const;
 
 describe('bound approval vs narrower deny/require rules', () => {
   let svc: ApprovalService;

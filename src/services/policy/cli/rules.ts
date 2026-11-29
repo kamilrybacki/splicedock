@@ -71,7 +71,7 @@ export type PolicyDecision =
     };
 
 /** Approval check hook injected by the host. Called when a policy
- *  rule with `on_violation: "approval"` matches. Must return either:
+ *  approval rule (approval_subcommands or approval_subcommand_paths) matches. Must return either:
  *    - `{ approved: true, id }`  — an approved+unconsumed request matches; it is reserved + bypass
  *      (the wrapper finalizes it after spawn).
  *    - `{ approved: false, pending }` — record a new pending request (or return existing one).
@@ -627,8 +627,8 @@ function namespaceGate(argv: readonly string[], policy: CompiledCliPolicy): Name
 /** Apply the compiled policy to a concrete argv. Returns {ok:true} on accept,
  *  or {ok:false, rule, message, matched?} on first deny.
  *
- *  When `approvalHook` is provided AND a rule with on_violation=approval
- *  matches, the hook is consulted. If it returns approved, the call is
+ *  When `approvalHook` is provided AND an approval rule
+ *  (approval_subcommands or approval_subcommand_paths) matches, the hook is consulted. If it returns approved, the call is
  *  allowed (and the hook is responsible for consuming the approval row);
  *  otherwise a structured pending-approval decision is returned and the
  *  caller is expected to retry once approved.

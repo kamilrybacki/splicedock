@@ -15,7 +15,7 @@ export interface Approvals {
   readonly pushNotifier: ReturnType<typeof createPushNotifier> | undefined;
 }
 
-/** SQLite/Postgres-backed approval flow (on_violation: approval) plus optional web push. */
+/** SQLite/Postgres-backed approval flow (approval_subcommands and approval_subcommand_paths) plus optional web push. */
 export function createApprovals(
   store: SplicedockStore,
   config: SplicedockConfig,

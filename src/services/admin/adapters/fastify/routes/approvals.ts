@@ -1,5 +1,5 @@
 // Admin routes for the per-call approval workflow used by policies with
-// on_violation: approval. Mounts under the auth-gated plugin scope so every
+// approval_subcommands or approval_subcommand_paths. Mounts under the auth-gated plugin scope so every
 // endpoint requires either the Bearer Authorization header or the WebUI
 // session cookie.
 

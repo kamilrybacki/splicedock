@@ -3,7 +3,7 @@ import { StandingGrants, type GrantException } from './grants/standing.js';
 import { baseShapeKey } from '../policy/shape/base.js';
 import { NO_SHAPES, type ShapeRegistry } from '../policy/shape/registry.js';
 import { DEFAULT_GRANT_THRESHOLD } from '../policy/grants/config.js';
-// Approval flow for policies with on_violation: approval.
+// Approval flow for policies that set approval_subcommands or approval_subcommand_paths.
 //
 // Responsibilities:
 //   - Compute argv_hash (binds an approval to one exact tool + resolved cwd +

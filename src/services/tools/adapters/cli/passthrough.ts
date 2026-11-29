@@ -126,7 +126,6 @@ async function policyFor(config: CliPassthroughToolConfig): Promise<CompiledCliP
     (legacy.length > 0
       ? {
           max_args: 256,
-          on_violation: 'deny' as const,
           audit: false,
           deny_subcommands: legacy,
         }

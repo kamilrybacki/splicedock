@@ -20,7 +20,7 @@ function mkConfig(name: string, policy: Partial<CliToolPolicy>): CliPassthroughT
     deny_subcommands: [],
     env: [],
     timeout_ms: 5000,
-    policy: { max_args: 64, on_violation: 'deny', audit: false, ...policy } as CliToolPolicy,
+    policy: { max_args: 64, audit: false, ...policy } as CliToolPolicy,
   };
 }
 
@@ -84,7 +84,7 @@ describe('no raw argv in any sink', () => {
       policyDecisionSink: e => { decisions.push(JSON.stringify(e)); captured.push(JSON.stringify(e)); },
       approvalHookFactory: (name, { cwd }) => svc.makeHook(name, cwd),
     });
-    const cfg = mkConfig('leak_approval', { on_violation: 'approval', approval_subcommands: [SECRET] });
+    const cfg = mkConfig('leak_approval', { approval_subcommands: [SECRET] });
     const caller = { profile: 'p', tokenId: 'tok-a', authenticated: true };
 
     const pending = await runWithCaller(caller, () => callCliPassthrough(cfg, 'run', { args: [SECRET] }, ['echo']));

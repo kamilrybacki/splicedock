@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Removed
+
+- The policy field `on_violation` is gone. It never had any effect: approval comes from `approval_subcommands` and `approval_subcommand_paths`. Old configs and stored overrides that still contain it keep loading, and the key is ignored. Delete it from your files and from the admin UI policy forms.
+
 ## [2.0.1] - 2026-11-28
 
 ### Fixed

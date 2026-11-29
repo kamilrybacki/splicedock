@@ -26,7 +26,7 @@ type Extra = {
   boolean_flags?: string[];
 };
 const kube = (extra: Extra) =>
-  compilePolicy({ max_args: 256, audit: false, on_violation: 'deny', ...extra }, { profile: cliProfile('kubectl') });
+  compilePolicy({ max_args: 256, audit: false, ...extra }, { profile: cliProfile('kubectl') });
 const confined = (extra: Extra = {}) => kube({ require_args: ['--namespace=isolated'], ...extra });
 const MIXED: Extra = { require_any_of: [['--namespace=isolated', '--selector=app=x']] };
 const denied = (d: PolicyDecision): boolean => d.ok === false;
@@ -208,7 +208,7 @@ describe('callCliPassthrough enforces the namespace gate before spawning', () =>
     const config = {
       type: 'cli_passthrough', name: 'kube_ns_gate', description: 'confined kubectl', command: cmd,
       deny_subcommands: [], env: [], timeout_ms: 5000, isolate_config: false,
-      policy: { max_args: 64, on_violation: 'deny', audit: false, ...policy } as CliToolPolicy,
+      policy: { max_args: 64, audit: false, ...policy } as CliToolPolicy,
     } as CliPassthroughToolConfig;
     try {
       const r = await callCliPassthrough(config, 'run', { args }, [cmd]);

@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS metrics_snapshots (
   updated_at       INTEGER NOT NULL
 );
 
--- One-shot approval requests for policies with on_violation: approval.
+-- One-shot approval requests for policies with approval_subcommands or approval_subcommand_paths.
 --
 -- Lifecycle: pending → approved/rejected/expired; the first matching call
 -- after approval reserves the row ("reserved"), which becomes "consumed" once

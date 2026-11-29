@@ -192,12 +192,6 @@ export const cliToolPolicySchema = z.object({
   require_any_of: z.array(z.array(z.string().min(1)).min(1)).max(20).optional(),
   // Defense against argv-explosion DoS.
   max_args: z.number().int().min(1).max(10000).default(256),
-  // Action on rule match.
-  //   `deny`     — return error to caller (default; previous behaviour).
-  //   `approval` — block but record a pending_approvals row; caller must
-  //                retry the same argv after a human approves via the admin
-  //                WebUI/API. Approvals are one-shot (consumed on first hit).
-  on_violation: z.enum(['deny', 'approval']).default('deny'),
   // Paths whose matches require operator approval instead of running. They
   // must not overlap deny_subcommand_paths (deny always wins, so compilePolicy
   // rejects the overlap). The path-extraction caveat from

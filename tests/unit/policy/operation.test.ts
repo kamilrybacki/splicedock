@@ -125,7 +125,6 @@ describe('contract: one canonical argv for policy, hook, argvHash and opDigest',
   const policy = compilePolicy(
     {
       max_args: 256,
-      on_violation: 'approval',
       audit: false,
       approval_subcommand_paths: [['repo', 'delete']],
     } as CliToolPolicy,

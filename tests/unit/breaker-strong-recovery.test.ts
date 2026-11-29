@@ -18,7 +18,7 @@ useBuiltinCliProfiles();
 
 const caller={profile:'test',tokenId:'one',authenticated:true};
 const cfg={enabled:true,mode:'enforce' as const,window_seconds:60,deny_threshold:1,cooldown_seconds:1800,half_open_probes:3,scopes:['global','profile:test','token'],read_allowlist:[{tool:'kubectl',argv:['get','pods']}]};
-const config={type:'cli_passthrough' as const,name:'kubectl',command:'echo',description:'local harmless substitute',env:[],deny_subcommands:[],timeout_ms:5000,policy:{approval_subcommands:['get'],on_violation:'deny' as const,audit:false}};
+const config={type:'cli_passthrough' as const,name:'kubectl',command:'echo',description:'local harmless substitute',env:[],deny_subcommands:[],timeout_ms:5000,policy:{approval_subcommands:['get'],audit:false}};
 afterEach(()=>{configurePassthrough({ cliProfiles: builtinCliProfiles });});
 
 it.each(['open','half_open'])('real weak consent in %s never advances any recovery scope',async phase=>{

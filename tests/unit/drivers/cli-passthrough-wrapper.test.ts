@@ -80,7 +80,6 @@ describe('callCliPassthrough — policy', () => {
         policy: {
           allow_subcommands: ['hello'],
           max_args: 256,
-          on_violation: 'deny' as const,
           audit: false,
         },
       }),
@@ -98,7 +97,6 @@ describe('callCliPassthrough — policy', () => {
         policy: {
           deny_args_regex: ['^--token='],
           max_args: 256,
-          on_violation: 'deny' as const,
           audit: false,
         },
       }),
@@ -116,7 +114,6 @@ describe('callCliPassthrough — policy', () => {
         policy: {
           deny_args_regex: ['[broken'],
           max_args: 256,
-          on_violation: 'deny' as const,
           audit: false,
         },
       }),
@@ -142,7 +139,6 @@ describe('callCliPassthrough — policy', () => {
         policy: {
           allow_subcommands: ['nothing'],
           max_args: 256,
-          on_violation: 'deny' as const,
           audit: false,
         },
       }),
@@ -161,7 +157,7 @@ describe('callCliPassthrough — policy decision metric sink', () => {
     const { runWithCaller } = await import('../../../src/common/request/context.js');
     const seen: unknown[] = [];
     configurePassthrough({ cliProfiles: builtinCliProfiles, policyDecisionSink: e => seen.push(e)});
-    const cfg = mkConfig({ policy: { deny_subcommands: ['bad'], max_args: 32, on_violation: 'deny', audit: false } });
+    const cfg = mkConfig({ policy: { deny_subcommands: ['bad'], max_args: 32, audit: false } });
     await runWithCaller({ profile: 'p1', tokenId: 't1', authenticated: true }, async () => {
       await callCliPassthrough(cfg, 'run', { args: ['ok'] }, ['echo']);
       await callCliPassthrough(cfg, 'run', { args: ['bad', 'secret-value'] }, ['echo']);
