@@ -6,6 +6,33 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-11-29
+
+### Changed
+
+- **Breaking:** access policy moved from the tool definition to the profile. A tool
+  now holds only its usage and authentication spec. Rules live in
+  `profiles.<profile>.policy.<tool>` and `policy_defaults.<tool>`, each entry being
+  `{cli?, args?, require_strong?}`. A profile entry replaces the default entry whole.
+  Precedence, highest first: DB override for (tool, profile), DB override for all
+  profiles, the profile's file entry, `policy_defaults`. See `docs/migration-3.0.md`.
+- The admin policy API reads and writes the `{cli, args, require_strong}` shape.
+  Overrides stored before 3.0.0 are read as `{cli: <row>}`; `value_flags`,
+  `boolean_flags` and `on_violation` inside them are dropped with a warning.
+- `value_flags` and `boolean_flags` are tool-level settings (flag arity), not policy.
+
+### Removed
+
+- **Breaking:** tool-level `policy`, `args_policy` and passthrough `deny_subcommands`,
+  and `server.consent.strong_default_tools` (use `require_strong: true` on the policy
+  entry). Configs that still use them fail validation with a migration message.
+  `on_violation` is no longer accepted.
+
+### Added
+
+- Observability guide (metrics, logs, OTLP traces) and a backend authentication guide.
+- `docs/migration-3.0.md` and a Migration page on the docs site.
+
 ## [2.1.0] - 2026-11-29
 
 ### Added
@@ -256,7 +283,8 @@ First public release.
   `X-Cellarette-CSRF` or `X-Cellarette-Authelia` headers. Use `SPLICEDOCK_*`,
   `X-Splicedock-CSRF` and `X-Splicedock-Authelia`.
 
-[Unreleased]: https://github.com/kamilrybacki/splice-dock/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/kamilrybacki/splice-dock/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/kamilrybacki/splice-dock/compare/v2.1.0...v3.0.0
 [2.1.0]: https://github.com/kamilrybacki/splice-dock/compare/v2.0.1...v2.1.0
 [2.0.1]: https://github.com/kamilrybacki/splice-dock/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/kamilrybacki/splice-dock/compare/v1.1.1...v2.0.0
