@@ -36,6 +36,7 @@ import { logger } from '../../common/logger.js';
 import type { ApprovalVerdict, AsyncApprovalHook } from '../policy/cli/rules.js';
 import { currentCaller, type CallerIdentity } from '../../common/request/context.js';
 import { opDigest, canonicalizeArgv } from '../policy/operation.js';
+import { ARGS_APPROVAL_CWD, ARGS_POLICY_RULE, displayArgv } from '../policy/args/index.js';
 
 export class ApprovalWaitLimitError extends Error {
   constructor() {
@@ -135,6 +136,14 @@ export class ApprovalService {
       await this.store.consentDatabase().transaction(async () => await this.handle(tool, cwd, caller ?? currentCaller(), argv, rule, matched, requireStrong, approvalContext))();
   }
 
+  /** Approval hook for the argument policy. `canonical` is the canonical JSON of the
+   *  call arguments (sorted keys). The approval is bound to the tool, that exact
+   *  string and the caller, so any change to the arguments needs a new approval. */
+  makeArgsHook(tool: string, caller?: CallerIdentity): (canonical: string, matched: string) => Promise<ApprovalVerdict> {
+    return async (canonical, matched) =>
+      await this.store.consentDatabase().transaction(async () => await this.handle(tool, ARGS_APPROVAL_CWD, caller ?? currentCaller(), [canonical], ARGS_POLICY_RULE, matched))();
+  }
+
   private emit(tool: string, event: ApprovalEvent, count = 1): void {
     for (let i = 0; i < count; i++) this.onEvent?.(tool, event);
   }
@@ -144,7 +153,7 @@ export class ApprovalService {
     cwd: string,
     caller: CallerIdentity | undefined,
     argv: readonly string[],
-    rule: 'approval_subcommands' | 'approval_subcommand_paths',
+    rule: 'approval_subcommands' | 'approval_subcommand_paths' | typeof ARGS_POLICY_RULE,
     matched: string,
     requireStrong = false,
     approvalContext?: string,
@@ -273,7 +282,9 @@ export class ApprovalService {
 
   private async payload(id:string) {
     const r=(await this.consent.get(id))!;
-    return {approval_id:r.id,op_hash:(r.op_digest ?? opDigest({tool:r.tool,argv:JSON.parse(r.argv_json),cwd:r.cwd,profile:r.profile,tokenId:r.token_id},Math.floor(r.expires_at/1000),r.level,r.id)).slice(0,16),canonical_argv:canonicalizeArgv(JSON.parse(r.argv_json)),cwd:r.cwd,level:r.level,expires_at:r.expires_at,retry_hint:'Retry the SAME argv and cwd with the same profile token after operator approval; an approved request stays executable until its own expires_at'};
+    const op_hash=(r.op_digest ?? opDigest({tool:r.tool,argv:JSON.parse(r.argv_json),cwd:r.cwd,profile:r.profile,tokenId:r.token_id},Math.floor(r.expires_at/1000),r.level,r.id)).slice(0,16);
+    if(r.rule===ARGS_POLICY_RULE)return {approval_id:r.id,op_hash,canonical_argv:displayArgv(r.rule,r.argv_json),cwd:r.cwd,level:r.level,expires_at:r.expires_at,retry_hint:'Retry the SAME arguments with the same profile token after operator approval; any change to the arguments needs a new approval'};
+    return {approval_id:r.id,op_hash,canonical_argv:canonicalizeArgv(JSON.parse(r.argv_json)),cwd:r.cwd,level:r.level,expires_at:r.expires_at,retry_hint:'Retry the SAME argv and cwd with the same profile token after operator approval; an approved request stays executable until its own expires_at'};
   }
 
   /** reserved → consumed, once the child process has spawned. */

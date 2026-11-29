@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { ConsentStore } from '../../approvals/consent/store.js';
 import { authEvent, tokenEvent } from '../../authentication/lifecycle/events.js';
+import { displayArgv } from '../../policy/args/preview.js';
 // Splicedock persistent store (SQLite via better-sqlite3).
 //
 // What lives here:
@@ -765,13 +766,8 @@ interface ApprovalRowRaw {
 }
 
 function mapApproval(r: ApprovalRowRaw): ApprovalRow {
-  let argv: string[] = [];
-  try {
-    const parsed = JSON.parse(r.argv_json);
-    if (Array.isArray(parsed)) argv = parsed.filter((x): x is string => typeof x === 'string');
-  } catch {
-    /* malformed → empty argv; logged on insert path */
-  }
+  // Argument-policy rows hold call arguments: expose only a redacted preview.
+  const argv = displayArgv(r.rule, r.argv_json);
   return {
     id: r.id,
     tool: r.tool,

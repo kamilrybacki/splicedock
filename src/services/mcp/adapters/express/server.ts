@@ -20,6 +20,8 @@ import { callHttpTool, type HttpExchange } from '../../../tools/adapters/http/dr
 import { callCliTool } from '../../../tools/adapters/cli/static.js';
 import { callCliPassthrough, callReviewedCliPassthrough } from '../../../tools/adapters/cli/passthrough.js';
 import { logger } from '../../../../common/logger.js';
+import type { ArgsGuard, ArgsSettle } from '../../../policy/args/guard.js';
+import type { ArgsPolicyConfig } from '../../../policy/args/schema.js';
 import { PACKAGE_VERSION } from '../../../../version.js';
 import { createQueryFallbackWarner, type ProfileSelectionSource } from './profiles/selection.js';
 import { randomUUID } from 'node:crypto';
@@ -62,6 +64,9 @@ export function buildMcpServer(
   profileAuth?: (profile: string, backend: string) => McpProxyToolConfig['auth'] | undefined,
   /** Hands out minted credentials. Required: every driver resolves credentials through it. */
   credentials?: CredentialBroker,
+  /** Argument policy (`args_policy`) for mcp_proxy and http tools. A tool that
+   *  configures one is refused when no guard is wired. */
+  argsGuard?: ArgsGuard,
 ): Server {
   if (!credentials) throw new Error('buildMcpServer requires a credential broker');
   const broker: CredentialBroker = credentials;
@@ -115,13 +120,48 @@ export function buildMcpServer(
       throw new Error('Tool registry is not available');
     }
 
-    const entry = toolRegistry.getTool(toolName);
-    if (!entry) {
+    const found = toolRegistry.getTool(toolName);
+    if (!found) {
       return { content: [{ type: 'text', text: `Tool '${safeName}' not registered` }], isError: true } as ToolResult;
     }
 
+    const entry = found;
+    const argsPolicy = entry.driver === 'mcp_proxy' || entry.driver === 'http'
+      ? (entry.config as { args_policy?: ArgsPolicyConfig }).args_policy
+      : undefined;
+    let settle: ArgsSettle | undefined;
+    if (argsPolicy) {
+      const gate = argsGuard
+        ? await argsGuard({ tool: toolName, policy: argsPolicy, args: rawArgs, dryRun: exchange !== undefined })
+        : { kind: 'blocked' as const, message: 'args policy is not available' };
+      if (gate.kind === 'blocked') return { content: [{ type: 'text', text: gate.message }], isError: true } as ToolResult;
+      settle = gate.settle;
+    }
+    let sent = false;
+    const markSent = async (): Promise<void> => { sent = true; await settle?.dispatched(); };
+
     const start = Date.now();
     try {
+      const result = await route();
+      await settle?.result(!result.isError);
+      return result;
+    } catch (err) {
+      if (!sent) await settle?.preSendFailure();
+      else await settle?.result(false);
+      throw err;
+    } finally {
+      logger.info('tool call', {
+        request_id: requestId,
+        tool: safeName,
+        profile,
+        agent: agent ?? profile,
+        ...clientLogFields(server.getClientVersion(), userAgent),
+        driver: entry.driver,
+        duration_ms: Date.now() - start,
+      });
+    }
+
+    async function route(): Promise<ToolResult> {
       if (entry.driver === 'mcp_proxy') {
         const namespace = toolName.split('__')[0];
         // A profile bound to its own credential cannot reuse the shared
@@ -136,6 +176,7 @@ export function buildMcpServer(
         let driver = proxyDrivers.get(driverKey);
         if (operation) {
           if (!driver || !signal) throw Error('No connected MCP upstream for guarded Code Mode');
+          await markSent();
           return driver.callReviewedTool(toolName, rawArgs, operation, signal);
         }
         if (!driver && proxyConfigs && resolver) {
@@ -176,12 +217,14 @@ export function buildMcpServer(
           }
         }
         if (!driver) throw new Error(`No proxy driver for namespace '${namespace}'`);
+        await markSent();
         return await driver.callTool(toolName, rawArgs) as ToolResult;
       }
 
       if (entry.driver === 'http') {
         const httpConfig = entry.config as HttpToolConfig;
         const override = profileAuth?.(profile, httpConfig.name);
+        await markSent();
         return await callHttpTool(
           override === undefined ? httpConfig : { ...httpConfig, auth: override },
           stringArgs, broker, exchange,
@@ -203,16 +246,6 @@ export function buildMcpServer(
       }
 
       return { content: [{ type: 'text', text: 'Unknown driver type' }], isError: true } as ToolResult;
-    } finally {
-      logger.info('tool call', {
-        request_id: requestId,
-        tool: safeName,
-        profile,
-        agent: agent ?? profile,
-        ...clientLogFields(server.getClientVersion(), userAgent),
-        driver: entry.driver,
-        duration_ms: Date.now() - start,
-      });
     }
   };
 
@@ -276,6 +309,8 @@ export interface McpExpressAppOptions {
   profileAuth?: (profile: string, backend: string) => McpProxyToolConfig['auth'] | undefined;
   /** The credential broker shared by every connection this app serves. */
   credentials: CredentialBroker;
+  /** Enforces `args_policy` on mcp_proxy and http tools. */
+  argsGuard?: ArgsGuard;
 }
 
 /**
@@ -360,6 +395,7 @@ export function createMcpExpressApp(
       req.headers['user-agent'],
       profileAuth,
       credentials,
+      options.argsGuard,
     );
     // Closing the HTTP response must abort SDK request handlers, including waits.
     const onDisconnect = () => { void server.close().catch(logCloseFailure); };

@@ -105,6 +105,20 @@ tools:
     service_dns: vault-mcp.example.internal
     port: 8000
     transport: sse
+    # Optional argument policy (http and mcp_proxy tools). Rules run in order, deny
+    # wins over approval, no match allows. A missing path fails closed except for
+    # not_in and exists: false. File config only; not per profile. For mcp_proxy,
+    # use a `tool` glob because one config covers every tool of the backend.
+    # args_policy:
+    #   rules:
+    #     - name: no-secret-delete
+    #       tool: "vault__delete_*"
+    #       when: { path: path, exists: true }
+    #       action: deny
+    #     - name: big-write
+    #       tool: "vault__write_*"
+    #       when: { path: amount, gt: 100 }
+    #       action: approval
 
   - type: mcp_proxy
     name: grafana

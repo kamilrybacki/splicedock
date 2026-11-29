@@ -268,6 +268,9 @@ listed the available tools, and then ran the three reads in parallel.
   multiple replicas. [Storage configuration and migration](docs/operations.md#storage-backend).
 - **Approvals.** Review [learned grants and phone approvals](docs/operations.md) (the algorithm is on the Learned grants docs page)
   before enabling them. See the [hardening runbooks](docs/hardening/) for deployment details.
+- **Argument policy.** Add `args_policy` to an `http` or `mcp_proxy` tool to deny a call or hold it
+  for phone approval based on its arguments, for example a spend limit or a recipient allowlist.
+  [Argument policy](https://kamilrybacki.github.io/splice-dock/args-policy.html).
 
 ## <img src="docs/assets/section-build.svg" width="30" height="24" alt="">Develop locally
 

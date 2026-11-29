@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { argsPolicySchema } from '../services/policy/args/schema.js';
 
 const authFromSchema = z
   .string()
@@ -68,6 +69,9 @@ const mcpProxyToolSchema = z.object({
   // (netpol-protected), but some require a credential the proxy must attach itself —
   // e.g. a service reached directly instead of via a Bearer-injecting sidecar.
   auth: httpAuthSchema.prefault({ type: 'none' }),
+  // Declarative argument policy (deny / approval). Rules carry a `tool` glob because
+  // one backend serves many upstream tools.
+  args_policy: argsPolicySchema.optional(),
 });
 
 const httpToolSchema = z.object({
@@ -88,6 +92,8 @@ const httpToolSchema = z.object({
   // configs and existing tools need not set it. Do NOT pair a long timeout with
   // `retry`: the backend starts real work on receipt, so a retry double-runs it.
   timeout_ms: z.number().int().min(1000).max(1_200_000).optional(),
+  // Declarative argument policy (deny / approval).
+  args_policy: argsPolicySchema.optional(),
 });
 
 const cliToolSchema = z.object({

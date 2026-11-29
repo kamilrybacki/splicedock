@@ -31,7 +31,7 @@ import { setApprovalWaitHandler } from './services/mcp/adapters/express/server.j
 import { createApprovals } from './create-approvals.js';
 import { adminListenOptions, mcpListenOptions, warnIfProfileTokenOptional } from './bind-config.js';
 import { createCacheSync } from './create-cache-sync.js';
-import { createToolHooks } from './create-hooks.js';
+import { createArgsGuardSlot, createToolArgsGuard, createToolHooks } from './create-hooks.js';
 import { createMcpServer } from './create-mcp.js';
 import { createBreaker, createShadow } from './create-observers.js';
 import { builtinCliProfiles } from './builtin-backends.js';
@@ -115,7 +115,9 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const upstreams = new McpUpstreamManager(proxyConfigs, toolRegistry, refreshService, store, logger);
   await seedProfilesFromConfig(store, config.profiles, logger, yamlManifestCodec);
   const stopTokenSweep = startTokenSweep(store, config.server.token_policy, metrics);
+  const argsGuardSlot = createArgsGuardSlot();
   const mcpServer = createMcpServer({
+    argsGuard: argsGuardSlot.guard,
     config, profileService, toolRegistry, proxyConfigs, podResolver, metrics, store, credentials: reg.credentials,
     authFor: (profileName, backend) => credentialFor(profileName, backend)?.auth,
   });
@@ -125,7 +127,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   await loadRuntimeTools(store, toolRegistry, toolService, logger, config.server.cli_whitelist);
   await upstreams.syncFromStore();
   await loadRuntimeProfiles(store, profileRegistry, logger, yamlManifestCodec);
-  return { store, upstreams, stopTokenSweep, mcpServer, invalidationBus, cacheSync };
+  return { store, upstreams, stopTokenSweep, mcpServer, argsGuardSlot, invalidationBus, cacheSync };
 }
 
 type Persistence = Awaited<ReturnType<typeof openPersistence>>;
@@ -147,10 +149,12 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
   const breaker = await createBreaker(store, config, metrics);
   const { approvalService, pushStore, pushNotifier } = createApprovals(store, config, metrics, env);
   setApprovalWaitHandler(async (id, timeout, caller, signal) => await approvalService.wait(id, timeout, caller, signal));
-  configurePassthrough(createToolHooks({
+  const hookDeps = {
     policyStore, auditBuffer, toolMetrics, metrics, shadow, breaker, approvalService,
-    profileEnvFor: (tool, profileName) => credentialFor(profileName, tool)?.env,
-  }));
+    profileEnvFor: (tool: string, profileName: string) => credentialFor(profileName, tool)?.env,
+  };
+  configurePassthrough(createToolHooks(hookDeps));
+  db.argsGuardSlot.bind(createToolArgsGuard(hookDeps));
   // Validate the complete config before reloading breaker/shadow and consent strength.
   const configReloader = createConfigReloader(() => loadConfig(CONFIG_PATH), { breaker, shadow, approvals: approvalService }, logger);
   process.on('SIGHUP', () => { void configReloader.reload(); });

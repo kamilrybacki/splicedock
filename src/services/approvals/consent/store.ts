@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { opDigest } from '../../policy/operation.js';
 export const hash = (s: string): string => createHash('sha256').update(s).digest('hex');
 export interface ConsentRow {
-  id:string; tool:string; argv_json:string; cwd:string|null; profile:string; token_id:string;
+  id:string; tool:string; argv_json:string; rule?:string; cwd:string|null; profile:string; token_id:string;
   reserved_at:number|null; expires_at:number; requested_at:number; status:string; level:'weak'|'strong'; op_digest:string|null;
   link_token_hash:string|null; link_expires_at:number|null; link_used_at:number|null; consent_attempts:number;
 }

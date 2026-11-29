@@ -1,0 +1,124 @@
+import { currentCaller } from '../../../common/request/context.js';
+import type { CircuitBreaker } from '../breaker/index.js';
+import type { ApprovalVerdict } from '../cli/rules.js';
+import type { ApprovalSettler, AuditSink, MetricsSink, PolicyDecisionEvent } from '../../tools/hooks.js';
+import { compileArgsPolicy, evaluateArgsPolicy } from './evaluate.js';
+import type { ArgsPolicyConfig } from './schema.js';
+
+export interface ArgsGuardCall {
+  readonly tool: string;
+  readonly policy: ArgsPolicyConfig;
+  readonly args: Record<string, unknown>;
+  /** Evaluate only: deny still blocks, approval neither reserves nor blocks.
+   *  Used for Code Mode preflight, which sends nothing. */
+  readonly dryRun?: boolean;
+}
+
+/** Settles the approval reserved for an approved call. All no-ops without one. */
+export interface ArgsSettle {
+  /** The request is about to leave: the approval is spent. */
+  dispatched(): Promise<void>;
+  /** Confirmed failure before anything was sent: give the approval back. */
+  preSendFailure(): Promise<void>;
+  /** Final outcome, for the breaker's recovery probe. */
+  result(success: boolean): Promise<void>;
+}
+
+export type ArgsGuardOutcome =
+  | { kind: 'proceed'; settle: ArgsSettle }
+  | { kind: 'blocked'; message: string };
+
+export type ArgsGuard = (call: ArgsGuardCall) => Promise<ArgsGuardOutcome>;
+
+export interface ArgsGuardDeps {
+  readonly profile: () => string;
+  readonly approve?: (tool: string) => (canonical: string, matched: string) => Promise<ApprovalVerdict>;
+  readonly settler?: ApprovalSettler;
+  readonly breaker?: CircuitBreaker;
+  readonly audit?: AuditSink;
+  readonly metrics?: MetricsSink;
+  readonly decision?: (e: PolicyDecisionEvent) => void;
+  readonly now?: () => number;
+}
+
+const NOOP_SETTLE: ArgsSettle = {
+  dispatched: async () => undefined,
+  preSendFailure: async () => undefined,
+  result: async () => undefined,
+};
+
+const ruleId = (label: string): string => `args_policy.${label}`;
+const proceed = (settle: ArgsSettle = NOOP_SETTLE): ArgsGuardOutcome => ({ kind: 'proceed', settle });
+const blocked = (message: string): ArgsGuardOutcome => ({ kind: 'blocked', message });
+const denied = (label: string): ArgsGuardOutcome => blocked(`Denied by policy.${ruleId(label)}`);
+
+function settleFor(id: string, settler: ApprovalSettler | undefined): ArgsSettle {
+  if (!settler) return NOOP_SETTLE;
+  return {
+    dispatched: async () => { await settler.finalize(id); },
+    preSendFailure: async () => { await settler.release(id); },
+    result: async ok => { await settler.executionResult?.(id, ok); },
+  };
+}
+
+/** Builds the argument guard used by mcp_proxy and http dispatch. Audit and
+ *  metrics carry rule labels and counts only, never argument values. */
+export function createArgsGuard(deps: ArgsGuardDeps): ArgsGuard {
+  const now = deps.now ?? Date.now;
+
+  const breakerOk = async (deny: boolean): Promise<boolean> => {
+    try {
+      if (deny) await deps.breaker?.securityDenial(currentCaller());
+      else await deps.breaker?.record(currentCaller(), false);
+      return true;
+    } catch {
+      return deps.breaker?.config.mode === 'observe';
+    }
+  };
+
+  const emit = (tool: string, decision: 'deny' | 'approval_required', rule: string, argc: number): void => {
+    deps.decision?.({ tool, profile: deps.profile(), decision, rule });
+    deps.audit?.({ tool, decision: 'deny', rule, argv_len: argc });
+    deps.metrics?.({ tool, decision: 'deny', rule });
+  };
+
+  return async ({ tool, policy, args, dryRun }) => {
+    const result = evaluateArgsPolicy(compileArgsPolicy(policy), tool, args);
+    if (result.decision === 'allow') return proceed();
+    const argc = Object.keys(args).length;
+    const rule = ruleId(result.rule);
+    if (result.decision === 'deny') {
+      if (!await breakerOk(true)) return blocked('breaker_unavailable');
+      emit(tool, 'deny', rule, argc);
+      return denied(result.rule);
+    }
+    if (dryRun) return proceed();
+    if (!deps.approve) {
+      emit(tool, 'deny', rule, argc);
+      return denied(result.rule);
+    }
+    const verdict = await deps.approve(tool)(result.canonical, result.rule);
+    if (verdict.approved) return approvedOutcome(tool, rule, verdict.id, argc);
+    if (!('id' in verdict)) {
+      emit(tool, 'deny', rule, argc);
+      return denied(result.rule);
+    }
+    if (!await breakerOk(false)) return blocked('breaker_unavailable');
+    emit(tool, 'approval_required', rule, argc);
+    const ttl = Math.max(0, Math.round((verdict.expires_at - now()) / 1000));
+    return blocked(
+      `Approval required: ${JSON.stringify(verdict.payload ?? { approval_id: verdict.id })}. ` +
+        `Retry the SAME arguments within ${ttl}s after approval (approval id: ${verdict.id}).`,
+    );
+  };
+
+  async function approvedOutcome(tool: string, rule: string, id: string, argc: number): Promise<ArgsGuardOutcome> {
+    if (!await breakerOk(false)) {
+      try { await deps.settler?.release(id); } catch { /* the reservation expires on its own */ }
+      return blocked('breaker_unavailable');
+    }
+    deps.decision?.({ tool, profile: deps.profile(), decision: 'approved', rule: 'approval' });
+    deps.audit?.({ tool, decision: 'allow', rule, argv_len: argc });
+    return proceed(settleFor(id, deps.settler));
+  }
+}

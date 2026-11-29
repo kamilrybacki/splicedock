@@ -6,6 +6,7 @@ import { hashProfileToken } from './services/authentication/base.js';
 import type { PrometheusMetrics } from './services/metrics/adapters/prometheus/index.js';
 import type { ProfileService } from './services/profiles/base.js';
 import type { CredentialBroker } from './services/secrets/base.js';
+import type { ArgsGuard } from './services/policy/args/guard.js';
 import type { ToolRegistry } from './services/tools/registry.js';
 import type { PodResolver } from './services/upstreams/adapters/dns/pods.js';
 
@@ -18,6 +19,7 @@ export interface McpDeps {
   readonly metrics: PrometheusMetrics;
   readonly store: SplicedockStore;
   readonly credentials: CredentialBroker;
+  readonly argsGuard: ArgsGuard;
   readonly authFor: (profile: string, backend: string) => McpProxyToolConfig['auth'] | undefined;
 }
 
@@ -40,6 +42,7 @@ export function createMcpServer(deps: McpDeps): Server {
       lookupProfileByToken: rawToken => store.findProfileByToken(hashProfileToken(rawToken), Date.now()),
       profileAuth: deps.authFor,
       credentials: deps.credentials,
+      argsGuard: deps.argsGuard,
     },
   );
   return createServer(app);

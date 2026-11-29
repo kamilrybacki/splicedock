@@ -1,6 +1,7 @@
 import { credentialExamples } from './credential-examples.mjs';
 import { grantsSections } from './grants-page.mjs';
 import { policyMechanismsSections } from './policy-page.mjs';
+import { argsPolicySections } from './args-policy-page.mjs';
 export const escape = value => String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 export const terminal = (label, value) => `<figure class="terminal"><figcaption><span>${escape(label)}</span><span aria-hidden="true">[ _ ] [ + ] [ x ]</span></figcaption><pre><code>${escape(value)}</code></pre><button class="copy" type="button" aria-label="Copy code">Copy</button></figure>`;
 const section=(id,title,body)=>`<section id="${id}" class="doc-section"><h2><a href="#${id}">${title}</a></h2>${body}</section>`;
@@ -182,6 +183,9 @@ export function makePages(config, quickstart) {
     page('grants', 'Learned grants', 'How Splicedock learns, matches, limits and revokes standing grants.', 'Approve once, repeat safely.', 'shield-56.svg',
       'A standing grant is a short-lived, capped permission learned from your own approvals. This page explains exactly when one forms, what it covers and how it ends.',
       grantsSections({ terminal, table, paragraph })),
+    page('args-policy', 'Argument policy', 'Deny or require approval for http and mcp_proxy calls based on their arguments.', 'Reads run. Spending waits for you.', 'shield-56.svg',
+      'An argument policy checks what a call is about to send. It can deny it or hold it for your approval on your phone. This page shows how to set it up, test it and fix it.',
+      argsPolicySections({ terminal, table, paragraph })),
     page('credentials', 'Backend credentials', 'Use stored or short-lived credentials to reach a backend.', 'Keep backend credentials in the gateway.', 'key-56.svg',
       'The agent uses a profile token. Splicedock selects the backend credential for the call.', [
       ['resolution', 'Credential selection', paragraph('Splicedock checks the profile binding, the deployment defaults, and the backend configuration in that order.')],

@@ -6,6 +6,15 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Per-tool `args_policy` for `http` and `mcp_proxy` tools. Rules match call
+  arguments by path (`equals`, `in`, `not_in`, `regex`, `gt`, `gte`, `lt`,
+  `lte`, `exists`) and either deny the call or hold it for one-shot approval
+  bound to the exact arguments. Deny wins, and a missing path fails closed.
+  File config only; there are no per-profile overrides. See the Argument
+  policy docs page.
+
 ### Removed
 
 - The policy field `on_violation` is gone. It never had any effect: approval comes from `approval_subcommands` and `approval_subcommand_paths`. Old configs and stored overrides that still contain it keep loading, and the key is ignored. Delete it from your files and from the admin UI policy forms.
