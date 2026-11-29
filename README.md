@@ -186,7 +186,8 @@ the call, deny it, or require an
 
 For backends that need credentials, configure a
 [gateway credential binding](https://kamilrybacki.github.io/splice-dock/credentials.html)
-separately from the client’s profile token.
+separately from the client’s profile token. The full
+[backend authentication guide](docs/authentication.md) covers every tool type.
 
 ## <img src="docs/assets/section-code.svg" width="30" height="24" alt="">Run a Code Mode workflow
 
@@ -287,7 +288,7 @@ listed the available tools, and then ran the three reads in parallel.
 
 Gateway code lives in [`src/`](src/), tests in [`tests/`](tests/), and the
 public user guide in [`docs/web/`](docs/web/). The
-[architecture decisions](docs/adrs/), [token and metrics authentication](docs/profile-token-and-metrics-auth.md),
+[architecture decisions](docs/adrs/), [backend authentication](docs/authentication.md), [token and metrics authentication](docs/profile-token-and-metrics-auth.md),
 and [admin identity and CSRF](docs/admin-identity-and-csrf.md) notes document the design.
 Check the [CI runs](https://github.com/kamilrybacki/splice-dock/actions/workflows/ci.yml) for build and test results.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for how pull requests and releases work.
