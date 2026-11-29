@@ -27,7 +27,7 @@ export async function callHttpTool(
     ...(hasBody ? { body: JSON.stringify(body.params) } : {}),
   };
   const send = async (signal: AbortSignal) => {
-    const headers = await buildHeaders(config, broker);
+    const headers = { ...paramHeaders(config.params, args), ...await buildHeaders(config, broker) };
     signal.throwIfAborted();
     return fetch(request.url, {
       method: request.method, headers, body: request.body, signal,
@@ -85,6 +85,17 @@ function buildUrl(template: string, args: Record<string, string>, params: HttpTo
     }
   }
   return queryParams.length ? `${url}?${queryParams.join('&')}` : url;
+}
+
+/** Values for params declared `in: header`. Auth headers are applied after these, so a caller cannot override them. */
+function paramHeaders(params: HttpToolConfig['params'], args: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const param of params) {
+    if (param.in !== 'header') continue;
+    const value = args[param.name] ?? param.default;
+    if (value) out[param.name] = value;
+  }
+  return out;
 }
 
 async function buildHeaders(config: HttpToolConfig, broker: CredentialBroker): Promise<Record<string, string>> {
