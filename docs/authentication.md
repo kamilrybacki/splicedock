@@ -118,6 +118,8 @@ tools:
 
 `mint` needs a caller identity, so it lives in a profile binding or in `credential_defaults`, never in the tool. The caller must be authenticated with a profile token (otherwise `credential_identity_unauthenticated`).
 
+The tool (here the `reports_list` http tool above, without its own `auth`) must already be declared under `tools`. Merge these fragments into your config:
+
 ```yaml
 credential_providers:
   reports-token:
@@ -138,6 +140,7 @@ credential_storage:
 
 profiles:
   analyst:
+    tools: ["*"]
     credentials:
       reports_list:
         auth:
@@ -153,6 +156,8 @@ The helper runs with a minimal environment (PATH, HOME, locale, TZ, TMPDIR) plus
 tools:
   - type: cli
     name: report_cli
+    namespace: reports
+    description: Reports CLI
     command: report-cli
     env: [REPORTS_URL]        # read from the gateway environment
 ```
@@ -163,6 +168,7 @@ tools:
 tools:
   - type: cli_passthrough
     name: gh
+    description: GitHub CLI
     command: gh
     env:
       - { name: GH_TOKEN, from: "vault:secret/data/splicedock/gh#token" }
@@ -174,6 +180,7 @@ tools:
 tools:
   - type: cli_passthrough
     name: kubectl
+    description: Kubernetes CLI
     command: kubectl
     env:
       - { name: KUBECONFIG, from: "env:KUBECONFIG_PATH" }   # must be an absolute path
@@ -187,6 +194,7 @@ tools:
 tools:
   - type: cli_passthrough
     name: aws
+    description: AWS CLI
     command: aws
     env:
       - { name: AWS_ACCESS_KEY_ID, from: "vault:secret/data/splicedock/aws#access_key_id" }
@@ -206,12 +214,14 @@ Environment variables cannot carry an SSH private key, and Splicedock has no ssh
 tools:
   - type: cli_passthrough
     name: gh
+    description: GitHub CLI
     command: gh
     env:
       - { name: GH_TOKEN, from: "vault:secret/data/splicedock/gh#readonly" }
 
 profiles:
   release-bot:
+    tools: ["*"]
     credentials:
       gh:
         env:
