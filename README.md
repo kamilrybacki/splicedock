@@ -265,6 +265,8 @@ listed the available tools, and then ran the three reads in parallel.
   The admin listener defaults to port `8789` and exposes Prometheus metrics
   at `/metrics`. Outside a container, set `server.admin_host: 127.0.0.1` unless a
   reverse proxy on another host must reach it. [Admin UI and observability](https://kamilrybacki.github.io/splice-dock/webui.html).
+- **Observability.** Prometheus metrics, configurable JSON logs and optional OTLP traces,
+  with Grafana, Loki and Alloy examples. [Observability guide](docs/observability.md).
 - **Storage.** Run a single replica with SQLite or use shared PostgreSQL for
   multiple replicas. [Storage configuration and migration](docs/operations.md#storage-backend).
 - **Approvals.** Review [learned grants and phone approvals](docs/operations.md) (the algorithm is on the Learned grants docs page)

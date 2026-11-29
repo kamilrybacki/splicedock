@@ -407,7 +407,53 @@ const credentialStorageSchema = z
   .strict()
   .prefault({});
 
+/**
+ * Observability: log level/format and optional OTLP trace export. Everything is
+ * optional; secrets (OTLP headers) are never written here, only the NAME of the
+ * env var that holds them.
+ */
+export const observabilitySchema = z
+  .object({
+    logging: z
+      .object({
+        level: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
+        format: z.enum(['json', 'pretty']).default('json'),
+      })
+      .default({ level: 'info', format: 'json' }),
+    otlp: z
+      .object({
+        enabled: z.boolean().default(false),
+        // Base OTLP/HTTP URL, e.g. http://alloy.example.internal:4318. The
+        // exporter appends /v1/traces. Overridden by the env var named below.
+        endpoint: z.string().url().optional(),
+        endpoint_env: z.string().default('OTEL_EXPORTER_OTLP_ENDPOINT'),
+        // Env var holding comma-separated key=value headers (e.g. "Authorization=Bearer ...").
+        headers_env: z.string().default('OTEL_EXPORTER_OTLP_HEADERS'),
+        service_name: z.string().min(1).default('splicedock'),
+        // Fraction of root traces to sample (parent-based).
+        sample_ratio: z.number().min(0).max(1).default(1),
+      })
+      .default({
+        enabled: false,
+        endpoint_env: 'OTEL_EXPORTER_OTLP_ENDPOINT',
+        headers_env: 'OTEL_EXPORTER_OTLP_HEADERS',
+        service_name: 'splicedock',
+        sample_ratio: 1,
+      }),
+  })
+  .default({
+    logging: { level: 'info', format: 'json' },
+    otlp: {
+      enabled: false,
+      endpoint_env: 'OTEL_EXPORTER_OTLP_ENDPOINT',
+      headers_env: 'OTEL_EXPORTER_OTLP_HEADERS',
+      service_name: 'splicedock',
+      sample_ratio: 1,
+    },
+  });
+
 export const splicedockConfigSchema = z.object({
+  observability: observabilitySchema,
   server: z
     .object({
       port: z.number().int().min(1).max(65535).default(8788),
