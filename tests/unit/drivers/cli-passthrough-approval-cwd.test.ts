@@ -10,6 +10,7 @@ import type { CliPassthroughToolConfig, CliToolPolicy } from '../../../src/confi
 import { SplicedockStore } from '../../../src/services/database/adapters/store.js';
 import { ApprovalService } from '../../../src/services/approvals/base.js';
 import { runWithCaller } from '../../../src/common/request/context.js';
+import { cliPolicyHooks } from '../../helpers/cli-profiles.js';
 
 const CALLER = { profile: 'p', tokenId: 'tok-a', authenticated: true };
 
@@ -21,7 +22,6 @@ const cfg: CliPassthroughToolConfig = {
   deny_subcommands: [],
   env: [],
   timeout_ms: 5000,
-  policy: { max_args: 8, approval_subcommands: ['pwd'], audit: false } as CliToolPolicy,
 };
 
 describe('approval cwd binding through the wrapper', () => {
@@ -33,7 +33,7 @@ describe('approval cwd binding through the wrapper', () => {
 
   beforeEach(async () => {
     svc = new ApprovalService({ store: await SplicedockStore.open(':memory:'), sweepIntervalMs: 0 });
-    configurePassthrough({approvalHookFactory: (tool, ctx) => svc.makeHook(tool, ctx.cwd), approvalSettler: svc});
+    configurePassthrough({approvalHookFactory: (tool, ctx) => svc.makeHook(tool, ctx.cwd), approvalSettler: svc, ...cliPolicyHooks({ max_args: 8, approval_subcommands: ['pwd'], audit: false } as CliToolPolicy)});
     root = realpathSync(mkdtempSync(join(tmpdir(), 'splicedock-r4-')));
     dirA = join(root, 'a');
     dirB = join(root, 'b');

@@ -23,8 +23,14 @@ const BASE = { max_args: 256, audit: false } as const;
 const gh = (p: Partial<CliToolPolicy>) => compilePolicy({ ...BASE, ...p } as CliToolPolicy, { profile: cliProfile('gh') });
 const kubectl = (p: Partial<CliToolPolicy>) =>
   compilePolicy({ ...BASE, ...p } as CliToolPolicy, { profile: cliProfile('/usr/local/bin/kubectl') });
-const unknownTool = (p: Partial<CliToolPolicy>) =>
-  compilePolicy({ ...BASE, ...p } as CliToolPolicy, { profile: cliProfile('sometool') });
+// value_flags / boolean_flags describe the tool's CLI, not policy: they go in as `flags`.
+const unknownTool = (p: Partial<CliToolPolicy> & { value_flags?: string[]; boolean_flags?: string[] }) => {
+  const { value_flags, boolean_flags, ...policy } = p;
+  return compilePolicy({ ...BASE, ...policy } as CliToolPolicy, {
+    profile: cliProfile('sometool'),
+    flags: { value_flags, boolean_flags },
+  });
+};
 
 function denied(d: PolicyDecision, rule?: string): void {
   expect(d.ok).toBe(false);

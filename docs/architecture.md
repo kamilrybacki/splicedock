@@ -83,7 +83,9 @@ CI. `tests/unit/architecture-rules.test.ts` holds fixtures for each rule.
 ### YAML tools
 
 Each tool in the configuration names a driver (MCP upstream, HTTP, CLI). Its
-argument schema, policy and approval rules sit next to it in YAML. Service cores
+argument schema sits next to it in YAML. Its access policy and approval rules
+live on the profile side, in `policy_defaults.<tool>` or
+`profiles.<profile>.policy.<tool>`, keyed by the tool's config name. Service cores
 never test a tool's name. Tool-specific knowledge is data keyed by the YAML tool
 name and injected through two registries:
 
@@ -141,30 +143,32 @@ register a `BuiltinTool`; the server needs no other change.
 
 Destructive operations, such as deleting a repository, are ordinary YAML tools,
 not built-ins. A `cli_passthrough` tool routes the operation to approval with
-`policy.approval_subcommand_paths`. Approval paths must not overlap the deny
+`approval_subcommand_paths` in the `cli` part of its policy entry. Approval paths must not overlap the deny
 lists: deny always wins, and `compilePolicy` rejects the overlap.
 
 Some paths are marked in the CLI profile itself (`strongApprovalPaths`; for `gh`
 that is `repo delete`). The wrapper refuses such a path in every tool whose
-policy does not route it to approval, counts the refusal toward the circuit
-breaker, and asks for WebAuthn whenever it does go to approval. Listing a tool in
-`server.consent.strong_default_tools` makes every approval of that tool strong.
+policy entry does not route it to approval, counts the refusal toward the circuit
+breaker, and asks for WebAuthn whenever it does go to approval. Setting
+`require_strong: true` on the tool's policy entry makes every approval of that
+tool strong, for both `cli` and `args` approvals.
 The approval is bound to the caller, profile, cwd and exact argv, and no standing
 grant covers it.
 
 ```yaml
-server:
-  consent:
-    strong_default_tools: [gh_repo_delete]
 tools:
   - type: cli_passthrough
     name: gh_repo_delete
     description: "Delete a GitHub repository (WebAuthn approval per call)"
     command: gh
     env: [GH_TOKEN]
-    policy:
+
+policy_defaults:
+  gh_repo_delete:
+    cli:
       allow_subcommand_paths: [["repo", "delete"]]
       approval_subcommand_paths: [["repo", "delete"]]
+    require_strong: true
 ```
 
 ### Credentials in CLI output

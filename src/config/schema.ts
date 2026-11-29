@@ -1,6 +1,19 @@
 import { z } from 'zod';
 import { argsPolicySchema } from '../services/policy/args/schema.js';
 
+// A key that no longer exists. Tool and top-level schemas are not strict, so
+// without this a stale key would be stripped silently and the policy it held
+// would stop applying without any error.
+function removedKey(key: string, replacement: string, verb: 'moved' | 'removed' = 'moved') {
+  const where = verb === 'moved'
+    ? `profiles.<profile>.${replacement} or policy_defaults.${replacement.replace(/^policy\./, '')}`
+    : replacement;
+  const message = replacement.startsWith('policy.')
+    ? `'${key}' moved in 3.0: access policy lives on the profile side, set ${where}`
+    : `'${key}' ${verb} in 3.0: use ${replacement}`;
+  return z.never({ error: message }).optional();
+}
+
 const authFromSchema = z
   .string()
   .regex(/^(env:|vault:).+/, "Auth 'from' must start with 'env:' or 'vault:'");
@@ -69,9 +82,8 @@ const mcpProxyToolSchema = z.object({
   // (netpol-protected), but some require a credential the proxy must attach itself —
   // e.g. a service reached directly instead of via a Bearer-injecting sidecar.
   auth: httpAuthSchema.prefault({ type: 'none' }),
-  // Declarative argument policy (deny / approval). Rules carry a `tool` glob because
-  // one backend serves many upstream tools.
-  args_policy: argsPolicySchema.optional(),
+  args_policy: removedKey('args_policy', 'policy.<tool>.args'),
+  policy: removedKey('policy', 'policy.<tool>'),
 });
 
 const httpToolSchema = z.object({
@@ -92,8 +104,8 @@ const httpToolSchema = z.object({
   // configs and existing tools need not set it. Do NOT pair a long timeout with
   // `retry`: the backend starts real work on receipt, so a retry double-runs it.
   timeout_ms: z.number().int().min(1000).max(1_200_000).optional(),
-  // Declarative argument policy (deny / approval).
-  args_policy: argsPolicySchema.optional(),
+  args_policy: removedKey('args_policy', 'policy.<tool>.args'),
+  policy: removedKey('policy', 'policy.<tool>'),
 });
 
 const cliToolSchema = z.object({
@@ -108,6 +120,7 @@ const cliToolSchema = z.object({
   timeout_ms: z.number().int().min(1000).max(300000).default(30000),
   env: z.array(z.string()).default([]),
   auth: z.literal('none').default('none'),
+  policy: removedKey('policy', 'policy.<tool>'),
 });
 
 // Install instructions executed by splicedock itself at startup (before the MCP server binds).
@@ -144,14 +157,10 @@ const cliPassthroughEnvRefSchema = z.union([
   z.object({ name: envNameSchema, mint: providerNameSchema }).strict(),
 ]);
 
-// Fine-grained argv policy for cli_passthrough tools. Exported so admin
-// routes can re-validate runtime override payloads. Every field is optional;
-// when set, ALL constraints must pass (intersection). Evaluation order is
-// deterministic and documented in src/services/policy/cli/rules.ts.
-//
-// Backward compatibility: the top-level `deny_subcommands` on
-// cli_passthrough is kept and folded into policy.deny_subcommands by the
-// config loader. Setting both fields is rejected at validation time.
+// Fine-grained argv policy for cli_passthrough tools (the `cli` part of an
+// access policy). Every field is optional; when set, ALL constraints must pass
+// (intersection). Evaluation order is deterministic and documented in
+// src/services/policy/cli/rules.ts.
 // `--long-name` or `-x` (single short char).
 const flagNameSchema = z
   .string()
@@ -167,8 +176,8 @@ export const cliToolPolicySchema = z.object({
   // for `gh repo view ...`. Mutually exclusive with deny_subcommand_paths.
   //
   // Path extraction is tool-aware (src/services/policy/cli/flags/arity.ts): built-in
-  // flag tables for gh and kubectl (by command basename), extended by
-  // `value_flags` / `boolean_flags` below. `--flag=value` and `-xVALUE` never
+  // flag tables for gh and kubectl (by command basename), extended by the
+  // tool's own `value_flags` / `boolean_flags`. `--flag=value` and `-xVALUE` never
   // consume the next token; a known value flag always does (even `--`); `--`
   // ends flags. A flag whose arity is unknown is read both ways, and the call
   // is denied with rule `ambiguous_argv` when the readings disagree on any
@@ -180,7 +189,7 @@ export const cliToolPolicySchema = z.object({
   // Substring deny on any single argv element. Cheap, regex-free.
   deny_args: z.array(z.string().min(1)).max(200).optional(),
   // Per-argv-element regex deny (anchored or not — operator's choice).
-  // Regexes are compiled by `loader.ts::normalizeCliPassthroughPolicy` at
+  // Regexes are compiled by `loader.ts::validateAccessPolicies` at
   // config-load time; invalid patterns fail startup. Avoid nested
   // quantifiers (`(a+)+`) — they invite catastrophic backtracking and run on
   // every hot-path call.
@@ -208,12 +217,26 @@ export const cliToolPolicySchema = z.object({
   // Emit a structured log entry on every accepted invocation in addition to
   // the always-on deny log.
   audit: z.boolean().default(false),
-  // Flag arity declarations for subcommand-path extraction, merged over the
-  // built-in table for the tool's command. Long flags as `--name`, short flags
-  // as `-x`. Only list flags whose arity is the same in every subcommand.
-  value_flags: z.array(flagNameSchema).max(500).optional(),
-  boolean_flags: z.array(flagNameSchema).max(500).optional(),
-});
+  // Flag arity describes the CLI, not who may call it, so it lives on the tool.
+  value_flags: removedKey('value_flags', 'value_flags on the cli_passthrough tool itself', 'moved'),
+  boolean_flags: removedKey('boolean_flags', 'boolean_flags on the cli_passthrough tool itself', 'moved'),
+  on_violation: removedKey('on_violation', 'nothing: a violation is always denied', 'removed'),
+}).strict();
+
+// Who may do what with one tool. Lives on the profile side
+// (`profiles.<p>.policy.<tool>`) or in `policy_defaults.<tool>` for profiles
+// without their own entry. A profile entry REPLACES the default entry as a
+// whole; nothing is merged.
+//   cli            argv rules, cli_passthrough tools only
+//   args           declarative argument rules (deny / approval), any tool type
+//   require_strong approvals for this tool need strong (WebAuthn) consent
+export const toolAccessPolicySchema = z.object({
+  cli: cliToolPolicySchema.optional(),
+  args: argsPolicySchema.optional(),
+  require_strong: z.boolean().optional(),
+}).strict();
+
+const accessPolicyMapSchema = z.record(z.string().min(1), toolAccessPolicySchema);
 
 // cli_passthrough exposes any CLI uniformly through two tools per entry:
 //   <name>__help(subcommand?)  — runs `<command> [subcommand] --help`
@@ -226,12 +249,14 @@ const cliPassthroughToolSchema = z.object({
   description: z.string().min(1),
   // Full path to the executable. Must match an entry in server.cli_whitelist.
   command: z.string().min(1),
-  // Legacy top-level deny list — kept for backward compatibility. The loader
-  // folds this into `policy.deny_subcommands`. Setting both forms is rejected.
-  deny_subcommands: z.array(z.string()).default([]),
-  // Fine-grained argv policy (allow/deny lists, regex, require). Optional;
-  // when omitted the only constraint is the legacy `deny_subcommands` above.
-  policy: cliToolPolicySchema.optional(),
+  deny_subcommands: removedKey('deny_subcommands', 'policy.<tool>.cli.deny_subcommands'),
+  policy: removedKey('policy', 'policy.<tool>.cli'),
+  args_policy: removedKey('args_policy', 'policy.<tool>.args'),
+  // Flag arity declarations for subcommand-path extraction, merged over the
+  // built-in table for the tool's command. Long flags as `--name`, short flags
+  // as `-x`. Only list flags whose arity is the same in every subcommand.
+  value_flags: z.array(flagNameSchema).max(500).optional(),
+  boolean_flags: z.array(flagNameSchema).max(500).optional(),
   // Env vars forwarded to install scripts and runtime tool invocations. Bare strings are read
   // from process env; object form uses splicedock's auth resolver (env: / vault:) at startup.
   env: z.array(cliPassthroughEnvRefSchema).default([]),
@@ -283,6 +308,9 @@ export const profileSchema = z.object({
   // Tool name -> credential override. Tools not listed inherit the tool-level
   // credential, which every profile then shares.
   credentials: z.record(z.string(), profileCredentialSchema).default({}),
+  // Tool name -> access policy. An entry replaces `policy_defaults.<tool>`
+  // for this profile as a whole.
+  policy: accessPolicyMapSchema.default({}),
 }).strict();
 
 // A named admin token: the name becomes the approver identity. Exactly one
@@ -379,7 +407,53 @@ const credentialStorageSchema = z
   .strict()
   .prefault({});
 
+/**
+ * Observability: log level/format and optional OTLP trace export. Everything is
+ * optional; secrets (OTLP headers) are never written here, only the NAME of the
+ * env var that holds them.
+ */
+export const observabilitySchema = z
+  .object({
+    logging: z
+      .object({
+        level: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
+        format: z.enum(['json', 'pretty']).default('json'),
+      })
+      .default({ level: 'info', format: 'json' }),
+    otlp: z
+      .object({
+        enabled: z.boolean().default(false),
+        // Base OTLP/HTTP URL, e.g. http://alloy.example.internal:4318. The
+        // exporter appends /v1/traces. Overridden by the env var named below.
+        endpoint: z.string().url().optional(),
+        endpoint_env: z.string().default('OTEL_EXPORTER_OTLP_ENDPOINT'),
+        // Env var holding comma-separated key=value headers (e.g. "Authorization=Bearer ...").
+        headers_env: z.string().default('OTEL_EXPORTER_OTLP_HEADERS'),
+        service_name: z.string().min(1).default('splicedock'),
+        // Fraction of root traces to sample (parent-based).
+        sample_ratio: z.number().min(0).max(1).default(1),
+      })
+      .default({
+        enabled: false,
+        endpoint_env: 'OTEL_EXPORTER_OTLP_ENDPOINT',
+        headers_env: 'OTEL_EXPORTER_OTLP_HEADERS',
+        service_name: 'splicedock',
+        sample_ratio: 1,
+      }),
+  })
+  .default({
+    logging: { level: 'info', format: 'json' },
+    otlp: {
+      enabled: false,
+      endpoint_env: 'OTEL_EXPORTER_OTLP_ENDPOINT',
+      headers_env: 'OTEL_EXPORTER_OTLP_HEADERS',
+      service_name: 'splicedock',
+      sample_ratio: 1,
+    },
+  });
+
 export const splicedockConfigSchema = z.object({
+  observability: observabilitySchema,
   server: z
     .object({
       port: z.number().int().min(1).max(65535).default(8788),
@@ -417,9 +491,7 @@ export const splicedockConfigSchema = z.object({
       consent: z.object({
         enabled:z.boolean().default(true),
         hardware_roots:z.array(z.string().min(1)).default([]),
-        // YAML tools whose every approval needs strong (WebAuthn) consent, e.g.
-        // a repository-deletion CLI tool. See docs/architecture.md.
-        strong_default_tools:z.array(z.string()).default([]),
+        strong_default_tools: removedKey('server.consent.strong_default_tools', 'policy.<tool>.require_strong: true'),
         rp_id:z.string().min(1).optional(), origin:z.string().url().optional(),
         approval_ttl_seconds:z.number().int().positive().max(600).default(600),
         link_ttl_seconds:z.number().int().positive().max(600).default(600),
@@ -449,10 +521,7 @@ export const splicedockConfigSchema = z.object({
       mcp_upstream_allowlist: z.array(z.string().min(1)).default([]),
     }).strict()
     .prefault({}),
-  // Deprecated and ignored: the built-in repo_delete broker was removed (#29);
-  // repository deletion is a YAML tool now. Still accepted so configs that set
-  // it keep loading; drop it from deployed values, then from here.
-  broker:z.unknown().optional(),
+  broker: removedKey('broker', 'nothing: the built-in broker was removed; delete the key', 'removed'),
   profiles: z.record(z.string(), profileSchema).prefault({}),
   credential_providers: z.record(providerNameSchema, credentialProviderSchema).prefault({}),
   credential_storage: credentialStorageSchema,
@@ -460,6 +529,9 @@ export const splicedockConfigSchema = z.object({
   // including profiles created at runtime through the admin API. This is what
   // makes a new profile credentialed without touching config.
   credential_defaults: z.record(z.string(), profileCredentialSchema).prefault({}),
+  // Access policy that applies to ANY profile without its own
+  // `profiles.<p>.policy.<tool>` entry, including runtime-created profiles.
+  policy_defaults: accessPolicyMapSchema.prefault({}),
   tools: z.array(toolSchema).default([]),
 });
 
@@ -470,6 +542,7 @@ export type HttpToolConfig = z.infer<typeof httpToolSchema>;
 export type CliToolConfig = z.infer<typeof cliToolSchema>;
 export type CliPassthroughToolConfig = z.infer<typeof cliPassthroughToolSchema>;
 export type CliToolPolicy = z.infer<typeof cliToolPolicySchema>;
+export type ToolAccessPolicy = z.infer<typeof toolAccessPolicySchema>;
 export type ProfileConfig = z.infer<typeof profileSchema>;
 export type ProfileCredential = z.infer<typeof profileCredentialSchema>;
 export type CredentialSource = z.infer<typeof credentialSourceSchema>;

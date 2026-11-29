@@ -178,15 +178,17 @@ to the gateway configuration, then add its exposed MCP name to the client’s
 | `cli` | Run a fixed executable with a declared argument template | [Read the Node.js version with `demo__version`](https://kamilrybacki.github.io/splice-dock/tools.html#fixed-cli) |
 | `cli_passthrough` | Run an allowlisted executable with a caller-supplied argument array | [Allow `git version` and deny `git status` with `git__run`](https://kamilrybacki.github.io/splice-dock/tools.html#cli) |
 
-CLI passthrough checks its policy before running the command. A rule can allow
-the call, deny it, or require an
+CLI passthrough checks its policy before running the command. The policy lives in
+`policy_defaults.<tool>.cli` or `profiles.<profile>.policy.<tool>.cli`, not on the tool.
+A rule can allow the call, deny it, or require an
 [approval](https://kamilrybacki.github.io/splice-dock/policies.html#approval).
 
 ![CLI policy decisions after checking the argument array: allow, require approval, or deny](docs/assets/cli-policy.svg)
 
 For backends that need credentials, configure a
 [gateway credential binding](https://kamilrybacki.github.io/splice-dock/credentials.html)
-separately from the client’s profile token.
+separately from the client’s profile token. The full
+[backend authentication guide](docs/authentication.md) covers every tool type.
 
 ## <img src="docs/assets/section-code.svg" width="30" height="24" alt="">Run a Code Mode workflow
 
@@ -264,13 +266,18 @@ listed the available tools, and then ran the three reads in parallel.
   The admin listener defaults to port `8789` and exposes Prometheus metrics
   at `/metrics`. Outside a container, set `server.admin_host: 127.0.0.1` unless a
   reverse proxy on another host must reach it. [Admin UI and observability](https://kamilrybacki.github.io/splice-dock/webui.html).
+- **Observability.** Prometheus metrics, configurable JSON logs and optional OTLP traces,
+  with Grafana, Loki and Alloy examples. [Observability guide](docs/observability.md).
 - **Storage.** Run a single replica with SQLite or use shared PostgreSQL for
   multiple replicas. [Storage configuration and migration](docs/operations.md#storage-backend).
 - **Approvals.** Review [learned grants and phone approvals](docs/operations.md) (the algorithm is on the Learned grants docs page)
   before enabling them. See the [hardening runbooks](docs/hardening/) for deployment details.
-- **Argument policy.** Add `args_policy` to an `http` or `mcp_proxy` tool to deny a call or hold it
-  for phone approval based on its arguments, for example a spend limit or a recipient allowlist.
+- **Argument policy.** Add an `args` policy to any tool, under `policy_defaults.<tool>` or
+  `profiles.<profile>.policy.<tool>`, to deny a call or hold it for phone approval based on its
+  arguments, for example a spend limit or a recipient allowlist.
   [Argument policy](https://kamilrybacki.github.io/splice-dock/args-policy.html).
+- **Upgrading to 3.0.** Access policy moved from the tool to the profile side. See the
+  [3.0 migration guide](docs/migration-3.0.md).
 
 ## <img src="docs/assets/section-build.svg" width="30" height="24" alt="">Develop locally
 
@@ -287,7 +294,7 @@ listed the available tools, and then ran the three reads in parallel.
 
 Gateway code lives in [`src/`](src/), tests in [`tests/`](tests/), and the
 public user guide in [`docs/web/`](docs/web/). The
-[architecture decisions](docs/adrs/), [token and metrics authentication](docs/profile-token-and-metrics-auth.md),
+[architecture decisions](docs/adrs/), [backend authentication](docs/authentication.md), [token and metrics authentication](docs/profile-token-and-metrics-auth.md),
 and [admin identity and CSRF](docs/admin-identity-and-csrf.md) notes document the design.
 Check the [CI runs](https://github.com/kamilrybacki/splice-dock/actions/workflows/ci.yml) for build and test results.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for how pull requests and releases work.

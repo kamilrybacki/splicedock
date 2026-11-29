@@ -40,7 +40,6 @@ export function createApprovals(
     shapes: builtinShapes,
     onGrantUsed: (tool, verb) => metrics.approvalGrantUsed.inc({ tool, verb }),
     ttlMs: approvalTtlMsFromEnv(env) ?? consent.approval_ttl_seconds * 1000,
-    strongTools: consent.strong_default_tools,
     consentEnabled: consent.enabled,
     linkTtlMs: consent.link_ttl_seconds * 1000,
     consentOrigin: consent.enabled ? consent.origin : undefined,

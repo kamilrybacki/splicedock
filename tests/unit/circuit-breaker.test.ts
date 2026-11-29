@@ -42,7 +42,7 @@ it('bounds floods, cooldown is exact, probes need approvals, denial reopens, res
 }, 60_000); // 100k durable writes need more time on the slower ARC runner.
 it('actual CLI path refuses weak consent, creates strong, preserves hard deny',async()=>{
  const store=await SplicedockStore.open(':memory:');const b=await CircuitBreaker.create(store.consentDatabase(),{...cfg,deny_threshold:1});
- const svc=new ApprovalService({store,sweepIntervalMs:0,strongTools:[]});
+ const svc=new ApprovalService({store,sweepIntervalMs:0,});
  const input={tool:'echo',argv:['hello'],rule:'approval_subcommands' as const,matched:'hello'};
  const weak=await svc.makeHook('echo',process.cwd(),caller)(input);
  if(!('id' in weak))throw new Error('missing id');await svc.approve(weak.id,'admin');
@@ -53,7 +53,8 @@ it('actual CLI path refuses weak consent, creates strong, preserves hard deny',a
  const out=await runWithCaller(caller,()=>callCliPassthrough(config,'run',{args:['hello']},['echo']));
  expect(out.isError).toBe(true);expect(out.content[0].text).toContain('strong');
  expect((await svc.get(weak.id))?.status).toBe('approved');
- const denied=await runWithCaller(caller,()=>callCliPassthrough({...config,deny_subcommands:['delete']},'run',{args:['delete']},['echo']));
+ configurePassthrough({ cliProfiles: builtinCliProfiles, circuitBreaker: b, approvalHookFactory: (t,c)=>svc.makeHook(t,c.cwd,undefined,c.requireStrong), approvalSettler: svc, ...cliPolicyHooks({max_args:64,audit:false,deny_subcommands:['delete']})});
+ const denied=await runWithCaller(caller,()=>callCliPassthrough(config,'run',{args:['delete']},['echo']));
  expect(denied.content[0].text).toContain('deny_subcommands');
  }finally{configurePassthrough({ cliProfiles: builtinCliProfiles });await store.close();}
 });
@@ -65,12 +66,12 @@ it('counts a sliding window across first-event window boundaries',async ()=>{
 
 it('strengthened tool policy refuses an admin-approved weak row',async ()=>{
  const store=await SplicedockStore.open(':memory:');
- const weak=new ApprovalService({store,sweepIntervalMs:0,strongTools:[]});
+ const weak=new ApprovalService({store,sweepIntervalMs:0,});
  const input={tool:'gh',argv:['pr','create'],rule:'approval_subcommands' as const,matched:'pr'};
  const first=await weak.makeHook('gh',process.cwd(),caller)(input);
  if(!('id' in first))throw new Error('missing id');await weak.approve(first.id,'admin');
- const strong=new ApprovalService({store,sweepIntervalMs:0,strongTools:['gh']});
- const retry=await strong.makeHook('gh',process.cwd(),caller)(input);
+ // require_strong in the resolved policy reaches the hook as requireStrong.
+ const retry=await weak.makeHook('gh',process.cwd(),caller,true)(input);
  expect(retry.approved).toBe(false);
  if('id' in retry)expect(retry.payload?.level).toBe('strong');
  await store.close();
@@ -96,10 +97,10 @@ it.each(['observe','enforce'] as const)('full scope storage preserves %s semanti
  expect(await b.list()).toHaveLength(4096);db.close();
 });
 it('strengthened policy replaces pending weak consent without changing binding',async ()=>{
- const store=await SplicedockStore.open(':memory:');const options={store,sweepIntervalMs:0,strongTools:[] as string[]};const svc=new ApprovalService(options);
+ const store=await SplicedockStore.open(':memory:');const options={store,sweepIntervalMs:0};const svc=new ApprovalService(options);
  const input={tool:'gh',argv:['pr','create'],rule:'approval_subcommands' as const,matched:'pr'};
  const first=await svc.makeHook('gh',process.cwd(),caller)(input);
- svc.reconfigureStrongTools(['gh']);const second=await svc.makeHook('gh',process.cwd(),caller)(input);
+ const second=await svc.makeHook('gh',process.cwd(),caller,true)(input);
  if(!('id' in first)||!('id' in second))throw new Error('missing id');
  expect(second.id).not.toBe(first.id);expect((await svc.get(first.id))?.status).toBe('rejected');expect(second.payload?.level).toBe('strong');
  const row=await store.consentDatabase().prepare('SELECT token_id,cwd FROM pending_approvals WHERE id=?').get(second.id) as {token_id:string;cwd:string};expect(row.token_id).toBe(caller.tokenId);expect(row.cwd).toBe(process.cwd());await store.close();
@@ -108,17 +109,17 @@ it('strengthened policy replaces pending weak consent without changing binding',
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import { builtinCliProfiles, useBuiltinCliProfiles } from '../helpers/cli-profiles.js';
+import { builtinCliProfiles, cliPolicyHooks, useBuiltinCliProfiles } from '../helpers/cli-profiles.js';
 
 useBuiltinCliProfiles();
 it('disk restart and idempotent migration cannot bless an old weak approval',async ()=>{
  const dir=mkdtempSync(join(tmpdir(),'approval-strength-'));const path=join(dir,'state.sqlite');
  try{
- let store=await SplicedockStore.open(path);let svc=new ApprovalService({store,sweepIntervalMs:0,strongTools:[]});
+ let store=await SplicedockStore.open(path);let svc=new ApprovalService({store,sweepIntervalMs:0,});
  const input={tool:'gh',argv:['pr','create'],rule:'approval_subcommands' as const,matched:'pr'};
  const first=await svc.makeHook('gh',process.cwd(),caller)(input);if(!('id' in first))throw new Error('missing id');await svc.approve(first.id,'admin');await store.close();
- store=await SplicedockStore.open(path);svc=new ApprovalService({store,sweepIntervalMs:0,strongTools:['gh']});
- const retry=await svc.makeHook('gh',process.cwd(),caller)(input);expect(retry.approved).toBe(false);if('id' in retry)expect(retry.payload?.level).toBe('strong');
+ store=await SplicedockStore.open(path);svc=new ApprovalService({store,sweepIntervalMs:0});
+ const retry=await svc.makeHook('gh',process.cwd(),caller,true)(input);expect(retry.approved).toBe(false);if('id' in retry)expect(retry.payload?.level).toBe('strong');
  expect((await svc.get(first.id))?.status).toBe('approved');await store.close();
  }finally{rmSync(dir,{recursive:true,force:true});}
 });

@@ -58,9 +58,6 @@ export class ToolService implements ToolDefinitions {
   // and __run for invocation. Claude calls __help first, reads the CLI's own help
   // text, then invokes __run with a typed args array (no shell parsing).
   buildMcpDefsForCliPassthroughTool(config: CliPassthroughToolConfig): McpToolDef[] {
-    const deny = config.deny_subcommands.length
-      ? ` Denied subcommands: ${config.deny_subcommands.join(', ')}.`
-      : '';
     return [
       {
         name: `${config.name}__help`,
@@ -77,7 +74,7 @@ export class ToolService implements ToolDefinitions {
       },
       {
         name: `${config.name}__run`,
-        description: `${config.description} — execute with a typed argv array (no shell parsing). Use __help first to learn subcommands. For approval-gated operations supply approval_context: one or two sentences explaining why this conversation needs the operation.${deny}`,
+        description: `${config.description} — execute with a typed argv array (no shell parsing). Use __help first to learn subcommands. For approval-gated operations supply approval_context: one or two sentences explaining why this conversation needs the operation.`,
         inputSchema: {
           type: 'object',
           properties: {

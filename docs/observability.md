@@ -1,0 +1,313 @@
+# Observability
+
+Splicedock exposes Prometheus metrics, structured JSON logs and, optionally, OpenTelemetry traces. This page covers the configuration, the metric and log reference, and how to wire them into Grafana, Prometheus, Loki and Grafana Alloy. All hosts below are placeholders.
+
+| Signal | Transport | Default | Switch |
+|--------|-----------|---------|--------|
+| Metrics | Prometheus scrape of `GET /metrics` on the admin port (default `8789`) | on | `server.metrics_token_env` for auth |
+| Logs | One JSON object per line on stdout | on, level `info` | `observability.logging`, `SPLICEDOCK_LOG_LEVEL`, `SPLICEDOCK_LOG_FORMAT` |
+| Traces | OTLP/HTTP export | **off** | `observability.otlp.enabled` |
+
+OTLP covers traces only. Metrics stay on Prometheus.
+
+## Configuration
+
+Everything lives in one optional `observability` block. A config without it behaves as the defaults below.
+
+```yaml
+observability:
+  logging:
+    level: info        # debug | info | warn | error
+    format: json       # json | pretty
+  otlp:
+    enabled: false
+    endpoint: http://otel-collector.example.internal:4318   # optional; env var wins
+    endpoint_env: OTEL_EXPORTER_OTLP_ENDPOINT
+    headers_env: OTEL_EXPORTER_OTLP_HEADERS
+    service_name: splicedock
+    sample_ratio: 1    # 0..1, head sampling of new traces
+```
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `observability.logging.level` | `info` | Lines below this level are dropped. |
+| `observability.logging.format` | `json` | `json` for machines, `pretty` for a terminal. |
+| `observability.otlp.enabled` | `false` | Turns trace export on. Without an endpoint it stays off and logs a warning. |
+| `observability.otlp.endpoint` | unset | Collector base URL. `/v1/traces` is appended unless already present. |
+| `observability.otlp.endpoint_env` | `OTEL_EXPORTER_OTLP_ENDPOINT` | Env var that overrides `endpoint`. |
+| `observability.otlp.headers_env` | `OTEL_EXPORTER_OTLP_HEADERS` | Env var holding headers as `key=value,key=value`. |
+| `observability.otlp.service_name` | `splicedock` | The `service.name` resource attribute. |
+| `observability.otlp.sample_ratio` | `1` | Fraction of root traces sampled; child spans follow their parent. |
+
+Environment overrides for logging, applied over the config file:
+
+| Variable | Values |
+|----------|--------|
+| `SPLICEDOCK_LOG_LEVEL` | `debug`, `info`, `warn`, `error` (case-insensitive; invalid values are ignored) |
+| `SPLICEDOCK_LOG_FORMAT` | `json`, `pretty` (invalid values are ignored) |
+
+OTLP header values (for example an `Authorization` bearer token) are read **only from the environment**, never from the config file. Keep them in a Kubernetes Secret and inject them as an env var:
+
+```bash
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector.example.internal:4318
+export OTEL_EXPORTER_OTLP_HEADERS='Authorization=Bearer <token-from-secret>'
+```
+
+On shutdown Splicedock flushes pending spans, waiting at most 5 seconds so a dead collector cannot block exit.
+
+### Spans
+
+Each tool call produces one `tool.call` span. A failed call sets the span status to `ERROR`. Tool arguments and results are never attached.
+
+## Metrics reference
+
+`GET /metrics` is served on the admin port. Process and Node.js runtime metrics (`process_*`, `nodejs_*`) from `prom-client` are included.
+
+Label values are bounded. `tool` is a registered tool name and `upstream` is the tool's namespace, so both come from configuration, not from caller input. Arguments, tokens and request IDs are never labels.
+
+### Tool calls and upstreams
+
+| Metric | Type | Labels |
+|--------|------|--------|
+| `splicedock_tool_call_duration_seconds` | histogram | `upstream`, `tool` |
+| `splicedock_tool_call_errors_total` | counter | `upstream`, `tool`, `kind` |
+| `splicedock_upstream_connect_duration_seconds` | histogram | `upstream` |
+| `splicedock_upstream_connect_failures_total` | counter | `upstream` |
+
+`kind` is `tool_error` (the tool returned an error result) or `exception` (the call threw).
+
+| Metric | Type | Labels |
+|--------|------|--------|
+| `splicedock_upstream_connections_active` | gauge | `upstream` |
+| `splicedock_refresh_success_total` | counter | `upstream` |
+| `splicedock_refresh_failures_total` | counter | `upstream` |
+
+### Sessions, auth and tokens
+
+| Metric | Type | Labels |
+|--------|------|--------|
+| `splicedock_sessions_active` | gauge | none |
+| `splicedock_sessions_total` | counter | `reason` |
+| `splicedock_profile_selection_total` | counter | `source` |
+| `splicedock_auth_total` | counter | `result` |
+| `splicedock_token_lifecycle_total` | counter | `event` |
+| `splicedock_tokens_active` | gauge | none |
+| `splicedock_vault_requests_total` | counter | `outcome` |
+| `splicedock_failclosed_active` | gauge | none |
+
+### Policy and approvals
+
+| Metric | Type | Labels |
+|--------|------|--------|
+| `splicedock_policy_decisions_total` | counter | `tool`, `profile`, `decision`, `rule` |
+| `splicedock_approvals_total` | counter | `tool`, `event` |
+| `splicedock_approvals_pending` | gauge | none |
+| `splicedock_approval_grant_used_total` | counter | `tool`, `verb` |
+| `splicedock_consent_total` | counter | `level`, `event` |
+| `splicedock_consent_latency_seconds` | histogram | `level` |
+| `splicedock_cli_calls_total` | counter | `tool`, `decision` |
+| `splicedock_cli_deny_total` | counter | `tool`, `rule` |
+| `splicedock_cli_last_duration_ms` | gauge | `tool` |
+
+### Shadow model and circuit breaker
+
+| Metric | Type | Labels |
+|--------|------|--------|
+| `splicedock_shadow_total` | counter | `outcome` |
+| `splicedock_shadow_agreement_total` | counter | `result` |
+| `splicedock_shadow_latency_seconds` | histogram | none |
+| `splicedock_shadow_queue_depth` | gauge | none |
+| `splicedock_shadow_feature_psi` | gauge | `feature` |
+| `splicedock_breaker_state` | gauge | `scope` |
+| `splicedock_breaker_transitions_total` | counter | `scope`, `to` |
+| `splicedock_breaker_would_trip_total` | counter | `scope` |
+| `splicedock_breaker_forced_approvals_total` | counter | `scope` |
+| `splicedock_breaker_escalations_total` | counter | none |
+| `splicedock_breaker_events_total` | counter | `event`, `scope` |
+
+Counters reset on restart, so use `rate()` or `increase()`, never raw values.
+
+## Logs
+
+Logs go to stdout, one JSON object per line. The key names are stable:
+
+```json
+{"timestamp":"2026-01-01T12:00:00.000Z","level":"info","message":"tool call","request_id":"d883bea7-545","tool":"alpha__search","profile":"coding","agent":"coding","driver":"mcp_proxy","duration_ms":42}
+```
+
+| Field | Present | Meaning |
+|-------|---------|---------|
+| `timestamp` | always | ISO-8601 UTC. |
+| `level` | always | `debug`, `info`, `warn`, `error`. |
+| `message` | always | Short event text. |
+| `request_id` | per request | Correlates the lines of one request. |
+| `tool` | tool calls | Registered tool name, `namespace__name`. |
+| `profile`, `agent` | tool calls | The caller's profile and agent label. |
+| `driver` | tool calls | `http`, `mcp_proxy`, `cli_passthrough`, and so on. |
+| `duration_ms` | tool calls | Wall time of the call. |
+| `error` | failed calls | `tool_error` or `exception`. |
+| `rule`, `decision` | policy lines | The rule that fired and its outcome. |
+
+The time key is `timestamp` and the text key is `message`, not `ts` and `msg`. Map them in your collector (see below) if your pipeline expects other names.
+
+Use `format: pretty` locally. Keep `json` anywhere a collector reads the output.
+
+## Prometheus
+
+### Authentication
+
+`/metrics` is open unless the environment variable named by `server.metrics_token_env` (default `SPLICEDOCK_METRICS_TOKEN`) is set. When set, every scrape must send `Authorization: Bearer <token>`; otherwise the response is `401`. Use a dedicated token, separate from admin tokens.
+
+### Scrape config
+
+```yaml
+scrape_configs:
+  - job_name: splicedock
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/secrets/splicedock-metrics-token
+    static_configs:
+      - targets: ['splicedock.example.internal:8789']
+```
+
+### ServiceMonitor
+
+For the Prometheus Operator. The Service must expose the admin port by name, and the Secret holds the same value as `SPLICEDOCK_METRICS_TOKEN`.
+
+```yaml
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: splicedock
+  namespace: monitoring
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: splicedock
+  namespaceSelector:
+    matchNames: [splicedock]
+  endpoints:
+    - port: admin
+      path: /metrics
+      interval: 30s
+      authorization:
+        type: Bearer
+        credentials:
+          name: splicedock-metrics-token
+          key: token
+```
+
+A `PodMonitor` works the same way with `podMetricsEndpoints` and the container port name. With several replicas, scrape every pod, not a load-balanced address.
+
+### Sample PromQL
+
+```promql
+# Tool call rate by upstream
+sum by (upstream) (rate(splicedock_tool_call_duration_seconds_count[5m]))
+
+# p95 latency per upstream
+histogram_quantile(0.95, sum by (le, upstream) (rate(splicedock_tool_call_duration_seconds_bucket[5m])))
+
+# Error ratio per upstream
+sum by (upstream) (rate(splicedock_tool_call_errors_total[5m]))
+  / sum by (upstream) (rate(splicedock_tool_call_duration_seconds_count[5m]))
+
+# Errors by kind
+sum by (kind) (increase(splicedock_tool_call_errors_total[1h]))
+
+# Upstream connect failures
+sum by (upstream) (increase(splicedock_upstream_connect_failures_total[15m]))
+
+# Policy denials by rule
+sum by (rule) (increase(splicedock_policy_decisions_total{decision="deny"}[1h]))
+
+# Approvals waiting for a person
+splicedock_approvals_pending
+```
+
+## Loki with Grafana Alloy
+
+Alloy tails the container logs, parses the JSON and promotes only low-cardinality fields to labels. Everything else stays in the log line, where LogQL can still filter it. Never make `request_id`, `tool`, `profile` or `duration_ms` a label: they would multiply the number of streams.
+
+```alloy
+discovery.kubernetes "pods" {
+  role = "pod"
+  namespaces { names = ["splicedock"] }
+}
+
+loki.source.kubernetes "splicedock" {
+  targets    = discovery.kubernetes.pods.targets
+  forward_to = [loki.process.splicedock.receiver]
+}
+
+loki.process "splicedock" {
+  stage.json {
+    expressions = {
+      level     = "level",
+      message   = "message",
+      timestamp = "timestamp",
+      tool      = "tool",
+    }
+  }
+
+  stage.timestamp {
+    source = "timestamp"
+    format = "RFC3339Nano"
+  }
+
+  // Only the level becomes a label.
+  stage.labels {
+    values = { level = "" }
+  }
+
+  // Queryable but not indexed.
+  stage.structured_metadata {
+    values = { tool = "" }
+  }
+
+  forward_to = [loki.write.default.receiver]
+}
+
+loki.write "default" {
+  endpoint {
+    url = "http://loki.example.internal:3100/loki/api/v1/push"
+  }
+}
+```
+
+### Sample LogQL
+
+```logql
+# All Splicedock errors
+{app="splicedock", level="error"}
+
+# Failed tool calls
+{app="splicedock"} | json | message="tool call" | error != ""
+
+# One request, end to end
+{app="splicedock"} | json | request_id="d883bea7-545"
+
+# Slow calls over one second
+{app="splicedock"} | json | message="tool call" | duration_ms > 1000
+
+# Error rate by tool
+sum by (tool) (rate({app="splicedock"} | json | error != "" [5m]))
+
+# Policy denials
+{app="splicedock"} | json | decision="deny"
+```
+
+## Minimal dashboard
+
+| Panel | Query | Type |
+|-------|-------|------|
+| Tool calls per second | `sum by (upstream) (rate(splicedock_tool_call_duration_seconds_count[5m]))` | time series |
+| p95 tool latency | `histogram_quantile(0.95, sum by (le, upstream) (rate(splicedock_tool_call_duration_seconds_bucket[5m])))` | time series |
+| Error ratio | errors divided by calls, per upstream | time series, threshold at 5% |
+| Errors by kind | `sum by (kind) (increase(splicedock_tool_call_errors_total[1h]))` | bar gauge |
+| Upstream connect failures | `sum by (upstream) (increase(splicedock_upstream_connect_failures_total[15m]))` | stat |
+| Pending approvals | `splicedock_approvals_pending` | stat, alert above 0 for 10 minutes |
+| Policy denials | `sum by (rule) (increase(splicedock_policy_decisions_total{decision="deny"}[1h]))` | table |
+| Recent errors | `{app="splicedock", level="error"}` | logs |
+| Slow calls | `{app="splicedock"} \| json \| duration_ms > 1000` | logs |

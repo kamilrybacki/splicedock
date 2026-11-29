@@ -2,9 +2,11 @@ import { mkdtempSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
-import { callCliPassthrough } from '../../../src/services/tools/adapters/cli/passthrough.js';
+import { callCliPassthrough, configurePassthrough } from '../../../src/services/tools/adapters/cli/passthrough.js';
 import type { CliPassthroughToolConfig } from '../../../src/config/types.js';
-import { builtinCliProfiles, useBuiltinCliProfiles } from '../../helpers/cli-profiles.js';
+import { toolSchema } from '../../../src/config/schema.js';
+import type { CliToolPolicy } from '../../../src/config/types.js';
+import { builtinCliProfiles, cliPolicyHooks, useBuiltinCliProfiles } from '../../helpers/cli-profiles.js';
 
 useBuiltinCliProfiles();
 
@@ -19,6 +21,12 @@ function mkConfig(overrides: Partial<CliPassthroughToolConfig> = {}): CliPassthr
     timeout_ms: 5000,
   };
   return { ...base, ...overrides };
+}
+
+// Access policy is profile-side: serve it through the resolver hook for this call.
+function withPolicy(policy: Record<string, unknown>): CliPassthroughToolConfig {
+  configurePassthrough({ cliProfiles: builtinCliProfiles, ...cliPolicyHooks(policy as unknown as CliToolPolicy) });
+  return mkConfig();
 }
 
 describe('callCliPassthrough — policy', () => {
@@ -63,9 +71,15 @@ describe('callCliPassthrough — policy', () => {
     expect(r.content[0].text).toContain('not in cli_whitelist');
   });
 
-  it('honors top-level legacy deny_subcommands (backward compat)', async () => {
+  it('rejects a top-level deny_subcommands on the tool and points at the profile-side key', () => {
+    const r = toolSchema.safeParse({ ...mkConfig(), deny_subcommands: ['delete'] });
+    expect(r.success).toBe(false);
+    expect(JSON.stringify(r.error?.issues)).toContain('policy.<tool>.cli.deny_subcommands');
+  });
+
+  it('honors a profile-side deny_subcommands', async () => {
     const r = await callCliPassthrough(
-      mkConfig({ deny_subcommands: ['delete'] }),
+      withPolicy({ deny_subcommands: ['delete'], max_args: 256, audit: false }),
       'run',
       { args: ['delete', 'x'] },
       ['echo'],
@@ -76,13 +90,7 @@ describe('callCliPassthrough — policy', () => {
 
   it('honors policy.allow_subcommands', async () => {
     const r = await callCliPassthrough(
-      mkConfig({
-        policy: {
-          allow_subcommands: ['hello'],
-          max_args: 256,
-          audit: false,
-        },
-      }),
+      withPolicy({ allow_subcommands: ['hello'], max_args: 256, audit: false }),
       'run',
       { args: ['goodbye'] },
       ['echo'],
@@ -93,13 +101,7 @@ describe('callCliPassthrough — policy', () => {
 
   it('honors policy.deny_args_regex', async () => {
     const r = await callCliPassthrough(
-      mkConfig({
-        policy: {
-          deny_args_regex: ['^--token='],
-          max_args: 256,
-          audit: false,
-        },
-      }),
+      withPolicy({ deny_args_regex: ['^--token='], max_args: 256, audit: false }),
       'run',
       { args: ['hi', '--token=secret'] },
       ['echo'],
@@ -110,13 +112,7 @@ describe('callCliPassthrough — policy', () => {
 
   it('returns a clean error for invalid policy regex (caught at first use)', async () => {
     const r = await callCliPassthrough(
-      mkConfig({
-        policy: {
-          deny_args_regex: ['[broken'],
-          max_args: 256,
-          audit: false,
-        },
-      }),
+      withPolicy({ deny_args_regex: ['[broken'], max_args: 256, audit: false }),
       'run',
       { args: ['hi'] },
       ['echo'],
@@ -135,13 +131,7 @@ describe('callCliPassthrough — policy', () => {
 
   it('still runs __help even when policy is restrictive', async () => {
     const r = await callCliPassthrough(
-      mkConfig({
-        policy: {
-          allow_subcommands: ['nothing'],
-          max_args: 256,
-          audit: false,
-        },
-      }),
+      withPolicy({ allow_subcommands: ['nothing'], max_args: 256, audit: false }),
       'help',
       { subcommand: '' },
       ['echo'],
@@ -156,8 +146,8 @@ describe('callCliPassthrough — policy decision metric sink', () => {
     const { configurePassthrough } = await import('../../../src/services/tools/adapters/cli/passthrough.js');
     const { runWithCaller } = await import('../../../src/common/request/context.js');
     const seen: unknown[] = [];
-    configurePassthrough({ cliProfiles: builtinCliProfiles, policyDecisionSink: e => seen.push(e)});
-    const cfg = mkConfig({ policy: { deny_subcommands: ['bad'], max_args: 32, audit: false } });
+    configurePassthrough({ cliProfiles: builtinCliProfiles, policyDecisionSink: e => seen.push(e), ...cliPolicyHooks({ deny_subcommands: ['bad'], max_args: 32, audit: false } as CliToolPolicy) });
+    const cfg = mkConfig();
     await runWithCaller({ profile: 'p1', tokenId: 't1', authenticated: true }, async () => {
       await callCliPassthrough(cfg, 'run', { args: ['ok'] }, ['echo']);
       await callCliPassthrough(cfg, 'run', { args: ['bad', 'secret-value'] }, ['echo']);

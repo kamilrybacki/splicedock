@@ -1,5 +1,7 @@
 import { loadConfig } from './config-file.js';
-import { logger, setLogSink } from './common/logger.js';
+import { logger, setLogFormat, setLogLevel, setLogSink } from './common/logger.js';
+import { logFormatFromEnv, logLevelFromEnv } from './env-config.js';
+import { resolveOtlpSettings, startTracing } from './telemetry.js';
 import { stdoutLogSink } from './stdout-log-sink.js';
 import { resolveDbTarget } from './services/database/adapters/target.js';
 import { SplicedockStore } from './services/database/adapters/store.js';
@@ -35,12 +37,15 @@ import { createArgsGuardSlot, createToolArgsGuard, createToolHooks } from './cre
 import { createMcpServer } from './create-mcp.js';
 import { createBreaker, createShadow } from './create-observers.js';
 import { builtinCliProfiles } from './builtin-backends.js';
+import { createAccessPolicyValidator, createFilePolicySource, type PolicyDefaultsRef } from './services/policy/access.js';
 import { proxyConfigsOf, registerFileTools, resolveAvailablePassthroughs } from './create-tools.js';
 import { drainTimeoutMs, registerShutdown } from './shutdown.js';
 
 const CONFIG_PATH = process.env['SPLICEDOCK_CONFIG'] ?? '/etc/splicedock/splicedock.yaml';
 
 setLogSink(stdoutLogSink);
+if (logLevelFromEnv(process.env)) setLogLevel(logLevelFromEnv(process.env) ?? 'info');
+if (logFormatFromEnv(process.env)) setLogFormat(logFormatFromEnv(process.env) ?? 'json');
 
 type Config = ReturnType<typeof loadConfig>;
 type CredentialFor = (profileName: string, tool: string) => Config['credential_defaults'][string] | undefined;
@@ -139,7 +144,13 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
   const auditBuffer = new AuditBuffer(2000); // in-memory only; Loki has the long-term log
   const toolMetrics = new ToolMetrics(store);
   await toolMetrics.start();
-  const policyStore = new PolicyStore(store);
+  const policyDefaults: PolicyDefaultsRef = { current: config.policy_defaults };
+  const toolConfigFor = (name: string) => reg.toolRegistry.getAllTools().find(e => e.config.name === name)?.config;
+  const policyStore = new PolicyStore(
+    store,
+    createFilePolicySource(name => reg.profileRegistry.getProfile(name), policyDefaults),
+    createAccessPolicyValidator(toolConfigFor, builtinCliProfiles),
+  );
   policyStore.onChange(invalidatePolicyForTool);
   // Tell sibling replicas to drop their compiled-policy cache after the override committed.
   policyStore.onChange((tool) => { void invalidationBus.publish('policy', tool); });
@@ -156,7 +167,7 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
   configurePassthrough(createToolHooks(hookDeps));
   db.argsGuardSlot.bind(createToolArgsGuard(hookDeps));
   // Validate the complete config before reloading breaker/shadow and consent strength.
-  const configReloader = createConfigReloader(() => loadConfig(CONFIG_PATH), { breaker, shadow, approvals: approvalService }, logger);
+  const configReloader = createConfigReloader(() => loadConfig(CONFIG_PATH), { breaker, shadow, policy: { reconfigureDefaults: (next) => { policyDefaults.current = next; policyStore.notifyFileChange(); } } }, logger);
   process.on('SIGHUP', () => { void configReloader.reload(); });
   return { auditBuffer, toolMetrics, policyStore, shadow, breaker, approvalService, pushStore, pushNotifier };
 }
@@ -184,24 +195,29 @@ async function startAdminServer(config: Config, reg: Registries, db: Persistence
 
 type AdminServer = Awaited<ReturnType<typeof startAdminServer>>;
 
-function installShutdown(env: NodeJS.ProcessEnv, reg: Registries, db: Persistence, svc: PolicyServices, adminServer: AdminServer): void {
+function installShutdown(env: NodeJS.ProcessEnv, reg: Registries, db: Persistence, svc: PolicyServices, adminServer: AdminServer, stopTracing: () => Promise<void>): void {
   registerShutdown({
     mcpServer: db.mcpServer,
     drainTimeoutMs: drainTimeoutMs(env),
-    stops: [() => adminServer.close(), () => db.cacheSync.stop(), () => db.invalidationBus.stop(), () => svc.toolMetrics.stop(), () => svc.approvalService.stop(), () => reg.credentials.close(), db.stopTokenSweep, () => db.store.close()],
+    stops: [() => adminServer.close(), () => db.cacheSync.stop(), () => db.invalidationBus.stop(), () => svc.toolMetrics.stop(), () => svc.approvalService.stop(), () => reg.credentials.close(), db.stopTokenSweep, () => db.store.close(), stopTracing],
   });
 }
 
 async function main(): Promise<void> {
   const env = process.env;
   const config = loadRuntimeConfig();
+  // Env wins over the config file; both default to info/json.
+  setLogLevel(logLevelFromEnv(env) ?? config.observability.logging.level);
+  setLogFormat(logFormatFromEnv(env) ?? config.observability.logging.format);
+  const otlp = resolveOtlpSettings(config.observability.otlp, env);
+  const stopTracing = otlp ? startTracing(otlp) : async () => {};
   warnIfProfileTokenOptional(config.server);
   const reg = await buildRegistries(config);
   const up = await discoverUpstreams(config, reg);
   const db = await openPersistence(config, env, reg, up);
   const svc = await buildPolicyServices(config, env, reg, db);
   const adminServer = await startAdminServer(config, reg, db, svc);
-  installShutdown(env, reg, db, svc, adminServer);
+  installShutdown(env, reg, db, svc, adminServer, stopTracing);
   // Accept MCP calls only after the catalog and the policy and approval hooks are ready.
   const listen = mcpListenOptions(config.server);
   db.mcpServer.listen(listen, () => {

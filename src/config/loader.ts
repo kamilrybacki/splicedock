@@ -1,6 +1,7 @@
 import { splicedockConfigSchema, type SplicedockConfig } from './schema.js';
 import { authMintSources, toolLevelMintIssues } from './tool-credentials.js';
-import { compilePolicy, PolicyCompileError } from '../services/policy/cli/rules.js';
+import { AccessPolicyError, createAccessPolicyValidator } from '../services/policy/access.js';
+import type { ToolAccessPolicy } from './types.js';
 import type { CliProfileRegistry } from '../services/policy/cli/profiles/index.js';
 import { KUBECONFIG_RELATIVE_MESSAGE, KUBECONFIG_VAR, kubeconfigIsRelative } from '../services/policy/cli/kubeconfig/path.js';
 
@@ -21,48 +22,36 @@ function declaredKubeconfigs(
   });
 }
 
-/** Fold the legacy top-level `deny_subcommands` on cli_passthrough tools into
- *  `policy.deny_subcommands` and pre-compile policies so bad regex / mutually-
- *  exclusive rules fail at config-load time rather than on first __run. */
-function normalizeCliPassthroughPolicy(
+/** Check the access policies on the profile side (`policy_defaults` and every
+ *  `profiles.<p>.policy`) against the tools they name, and pre-compile them so
+ *  a bad rule fails at config-load time rather than on the first call. */
+function validateAccessPolicies(
   config: SplicedockConfig,
   env: ConfigEnv,
   cliProfiles: CliProfileRegistry,
 ): SplicedockConfig {
   for (const tool of config.tools) {
-    if (tool.type !== 'cli_passthrough') continue;
-    if (declaredKubeconfigs(tool, env).some(kubeconfigIsRelative)) {
+    if (tool.type === 'cli_passthrough' && declaredKubeconfigs(tool, env).some(kubeconfigIsRelative)) {
       throw new Error(`cli_passthrough '${tool.name}': ${KUBECONFIG_RELATIVE_MESSAGE}`);
     }
-    const legacy = tool.deny_subcommands ?? [];
-    const policyDeny = tool.policy?.deny_subcommands ?? [];
-    if (legacy.length > 0 && policyDeny.length > 0) {
-      throw new Error(
-        `cli_passthrough '${tool.name}': set deny_subcommands at the top level OR inside policy, not both`,
-      );
-    }
-    if (legacy.length > 0) {
-      tool.policy = {
-        max_args: 256,
-        audit: false,
-        ...(tool.policy ?? {}),
-        deny_subcommands: legacy,
-      };
-      // Top-level field intentionally retained for round-trip serialization.
-      // The runtime always reads from tool.policy after this normalization.
-    }
-    // Eager compile so misconfigurations crash startup instead of leaking
-    // through to a first-use 500. Schema comment promises this; we honor it.
-    if (tool.policy) {
+  }
+  const tools = new Map(config.tools.map(t => [t.name, t]));
+  const check = createAccessPolicyValidator(name => tools.get(name), cliProfiles);
+  const validateMap = (prefix: string, policies: Readonly<Record<string, ToolAccessPolicy>>): void => {
+    for (const [toolName, policy] of Object.entries(policies)) {
       try {
-        compilePolicy(tool.policy, { profile: cliProfiles.profileFor(tool.command), knownSubcommands: tool.known_subcommands });
+        check(toolName, policy);
       } catch (err) {
-        if (err instanceof PolicyCompileError) {
-          throw new Error(`cli_passthrough '${tool.name}': ${err.message}`, { cause: err });
+        if (err instanceof AccessPolicyError) {
+          throw new Error(`${prefix}.${toolName}: ${err.message}`, { cause: err });
         }
         throw err;
       }
     }
+  };
+  validateMap('policy_defaults', config.policy_defaults);
+  for (const [profileName, profile] of Object.entries(config.profiles)) {
+    validateMap(`profiles.${profileName}.policy`, profile.policy);
   }
   return config;
 }
@@ -128,5 +117,5 @@ export function validateConfig(parsed: unknown, env: ConfigEnv, cliProfiles: Cli
     throw new Error('Config is empty or contains only comments');
   }
   const config = splicedockConfigSchema.parse(parsed);
-  return validateCredentialBindings(normalizeCliPassthroughPolicy(config, env, cliProfiles));
+  return validateCredentialBindings(validateAccessPolicies(config, env, cliProfiles));
 }

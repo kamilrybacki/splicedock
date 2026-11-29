@@ -1,45 +1,62 @@
-// PolicyStore — resolves the effective policy for a cli_passthrough tool.
+// PolicyStore — resolves the effective access policy for a call to a tool.
 //
-// Effective policy = runtime override (if any) OR file-loaded policy. The
-// override is a full replacement, not a merge — merging fields silently was
-// rejected as too foot-gun-y during design.
+// Resolution order, highest first. Each level REPLACES the ones below it as a
+// whole; nothing is merged:
+//   1. runtime override for (tool, profile)       profile_policy_overrides
+//   2. runtime override for tool, all profiles     policy_overrides
+//   3. profiles.<profile>.policy.<tool>            config file / manifest
+//   4. policy_defaults.<tool>                      config file
 //
-// Persistence: overrides are stored in SQLite (the policy_overrides table, via PolicyOverrideRepository)
-// so they survive pod restart. File policies remain helm-managed and are
-// considered the operator-controlled source of truth.
-//
-// The wrapper's WeakMap-by-config cache is invalidated indirectly: when an
-// override changes, listeners (currently just cli-passthrough-wrapper) call
-// invalidate(tool) which clears any cached compiled policy keyed by the
-// matching config object.
+// Runtime overrides live in SQLite so they survive restarts and are read on
+// every call, which keeps replicas consistent. Listeners registered with
+// onChange() hear about every override change so they can drop caches.
 
-import type { CliPassthroughToolConfig, CliToolPolicy } from '../../config/types.js';
-import { compilePolicy, PolicyCompileError, type CompiledCliPolicy, type CompileOptions } from './cli/rules.js';
+import type { ToolAccessPolicy } from '../../config/types.js';
 import { logger } from '../../common/logger.js';
 import type { PolicyOverrideRepository } from '../../contracts/outbound/repositories.js';
+import type { FilePolicySource } from './access.js';
 
 export interface EffectivePolicyView {
   tool: string;
-  file_policy: CliToolPolicy | undefined;
-  /** All-profiles override (applies when no profile override matches). */
-  override: CliToolPolicy | null;
-  /** Policy a caller with no profile override gets: override ?? file. */
-  effective: CliToolPolicy | undefined;
+  /** Profile the view was resolved for, or null for callers on no profile. */
+  profile: string | null;
+  /** Policy from the config file for that profile (profile entry or default). */
+  file_policy: ToolAccessPolicy | undefined;
+  /** policy_defaults.<tool>, shown so the UI can tell the two apart. */
+  default_policy: ToolAccessPolicy | undefined;
+  /** All-profiles override. */
+  override: ToolAccessPolicy | null;
+  /** Override for this profile, when a profile was given. */
+  profile_override: ToolAccessPolicy | null;
+  /** What a call on that profile is actually evaluated against. */
+  effective: ToolAccessPolicy | undefined;
   /** Profiles that carry their own override for this tool. */
   profile_overrides: string[];
 }
 
 export type PolicyInvalidator = (tool: string) => void;
 
+/** Throws PolicyCompileError (or another Error) when `policy` cannot be
+ *  applied to `tool`, e.g. a `cli` section on a non-cli_passthrough tool. */
+export type AccessPolicyValidator = (tool: string, policy: ToolAccessPolicy) => void;
+
 export class PolicyStore {
   private invalidators: PolicyInvalidator[] = [];
 
-  constructor(private readonly db: PolicyOverrideRepository) {}
+  constructor(
+    private readonly db: PolicyOverrideRepository,
+    private readonly file: FilePolicySource,
+    private readonly validate: AccessPolicyValidator = () => {},
+  ) {}
 
-  /** Subscribe to override changes. Each call to setOverride/deleteOverride
-   *  fires every registered invalidator with the affected tool name. */
   onChange(fn: PolicyInvalidator): void {
     this.invalidators.push(fn);
+  }
+
+  /** Tell listeners that file-side policy for `tool` (or every tool, with
+   *  '*') changed, e.g. after a profile edit or SIGHUP reload. */
+  notifyFileChange(tool = '*'): void {
+    this.fire(tool);
   }
 
   private fire(tool: string): void {
@@ -52,52 +69,60 @@ export class PolicyStore {
     }
   }
 
-  async getOverride(tool: string): Promise<CliToolPolicy | null> {
-    return await this.db.getPolicyOverride(tool);
+  filePolicy(tool: string, profile?: string): ToolAccessPolicy | undefined {
+    return this.file(tool, profile);
   }
 
-  /** Resolve the effective policy for a config, applying any stored override.
-   *  Invariant: the override is read from the DB on every call (no in-process
-   *  cache here), so overrides are already consistent across replicas. */
-  async effective(config: CliPassthroughToolConfig, profile?: string): Promise<CliToolPolicy | undefined> {
-    // Resolution order: profile override -> all-profiles override -> file policy.
+  async effective(tool: string, profile?: string): Promise<ToolAccessPolicy | undefined> {
     if (profile) {
-      const scoped = await this.db.getProfilePolicyOverride(config.name, profile);
+      const scoped = await this.db.getProfilePolicyOverride(tool, profile);
       if (scoped) return scoped;
     }
-    const override = await this.db.getPolicyOverride(config.name);
+    const override = await this.db.getPolicyOverride(tool);
     if (override) return override;
-    return config.policy;
+    return this.file(tool, profile);
   }
 
-  /** Build a view of all three forms (file, override, effective) for the WebUI. */
-  async view(config: CliPassthroughToolConfig): Promise<EffectivePolicyView> {
-    const override = await this.db.getPolicyOverride(config.name);
+  async view(tool: string, profile?: string): Promise<EffectivePolicyView> {
+    const override = await this.db.getPolicyOverride(tool);
+    const profileOverride = profile ? await this.db.getProfilePolicyOverride(tool, profile) : null;
+    const filePolicy = this.file(tool, profile);
     return {
-      tool: config.name,
-      file_policy: config.policy,
+      tool,
+      profile: profile ?? null,
+      file_policy: filePolicy,
+      default_policy: this.file(tool),
       override,
-      effective: override ?? config.policy,
-      profile_overrides: await this.db.listProfilePolicyOverrideProfiles(config.name),
+      profile_override: profileOverride,
+      effective: profileOverride ?? override ?? filePolicy,
+      profile_overrides: await this.db.listProfilePolicyOverrideProfiles(tool),
     };
   }
 
-  async getProfileOverride(tool: string, profile: string): Promise<CliToolPolicy | null> {
+  async getOverride(tool: string): Promise<ToolAccessPolicy | null> {
+    return await this.db.getPolicyOverride(tool);
+  }
+
+  async getProfileOverride(tool: string, profile: string): Promise<ToolAccessPolicy | null> {
     return await this.db.getProfilePolicyOverride(tool, profile);
   }
 
-  async setProfileOverride(
-    tool: string,
-    profile: string,
-    policy: CliToolPolicy,
-    updatedBy: string | null = null,
-    compileOptions: CompileOptions = {},
-  ): Promise<CompiledCliPolicy> {
-    const compiled = compilePolicy(policy, compileOptions); // throws PolicyCompileError
+  private check(tool: string, policy: ToolAccessPolicy, scope: string): void {
+    try {
+      this.validate(tool, policy);
+    } catch (err) {
+      logger.warn('policy override rejected', {
+        tool, scope, error: err instanceof Error ? err.message : String(err),
+      });
+      throw err;
+    }
+  }
+
+  async setProfileOverride(tool: string, profile: string, policy: ToolAccessPolicy, updatedBy: string | null = null): Promise<void> {
+    this.check(tool, policy, `profile:${profile}`);
     await this.db.setProfilePolicyOverride(tool, profile, policy, updatedBy);
     this.fire(tool);
     logger.info('profile policy override set', { tool, profile, updated_by: updatedBy });
-    return compiled;
   }
 
   async deleteProfileOverride(tool: string, profile: string): Promise<boolean> {
@@ -109,30 +134,11 @@ export class PolicyStore {
     return existed;
   }
 
-  /** Store a runtime override. Validates by attempting compilePolicy() first;
-   *  throws PolicyCompileError on malformed regex / contradictory rules.
-   *  Pass the tool's compile options so command-specific checks (flag arity,
-   *  known subcommands) reject a bad override here instead of on first use. */
-  async setOverride(
-    tool: string,
-    policy: CliToolPolicy,
-    updatedBy: string | null = null,
-    compileOptions: CompileOptions = {},
-  ): Promise<CompiledCliPolicy> {
-    let compiled: CompiledCliPolicy;
-    try {
-      compiled = compilePolicy(policy, compileOptions);
-    } catch (err) {
-      if (err instanceof PolicyCompileError) {
-        logger.warn('policy override rejected', { tool, error: err.message });
-        throw err;
-      }
-      throw err;
-    }
+  async setOverride(tool: string, policy: ToolAccessPolicy, updatedBy: string | null = null): Promise<void> {
+    this.check(tool, policy, 'all-profiles');
     await this.db.setPolicyOverride(tool, policy, updatedBy);
     this.fire(tool);
     logger.info('policy override set', { tool, updated_by: updatedBy });
-    return compiled;
   }
 
   async deleteOverride(tool: string): Promise<boolean> {

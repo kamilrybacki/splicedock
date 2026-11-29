@@ -37,7 +37,8 @@ import type { SqlDb } from '../base.js';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-import type { CliToolPolicy, ToolConfig } from '../../../config/types.js';
+import type { ToolAccessPolicy, ToolConfig } from '../../../config/types.js';
+import { normalizeStoredPolicy } from '../../policy/access.js';
 import { logger } from '../../../common/logger.js';
 
 
@@ -121,13 +122,13 @@ export class SplicedockStore
   // policy_overrides
   // ---------------------------------------------------------------------
 
-  async getPolicyOverride(tool: string): Promise<CliToolPolicy | null> {
+  async getPolicyOverride(tool: string): Promise<ToolAccessPolicy | null> {
     const row = await this.db
       .prepare('SELECT policy_json FROM policy_overrides WHERE tool_name = ?')
       .get(tool) as { policy_json: string } | undefined;
     if (!row) return null;
     try {
-      return JSON.parse(row.policy_json) as CliToolPolicy;
+      return normalizeStoredPolicy(JSON.parse(row.policy_json), `policy_overrides:${tool}`);
     } catch (err) {
       logger.error('policy_overrides: malformed JSON; ignoring', {
         tool,
@@ -151,9 +152,11 @@ export class SplicedockStore
     const out: PolicyOverrideRow[] = [];
     for (const r of rows) {
       try {
+        const policy = normalizeStoredPolicy(JSON.parse(r.policy_json), `policy_overrides:${r.tool_name}`);
+        if (!policy) continue;
         out.push({
           tool_name: r.tool_name,
-          policy: JSON.parse(r.policy_json),
+          policy,
           updated_at: r.updated_at,
           updated_by: r.updated_by,
         });
@@ -164,7 +167,7 @@ export class SplicedockStore
     return out;
   }
 
-  async setPolicyOverride(tool: string, policy: CliToolPolicy, updatedBy: string | null = null): Promise<void> {
+  async setPolicyOverride(tool: string, policy: ToolAccessPolicy, updatedBy: string | null = null): Promise<void> {
     await this.db
       .prepare(
         `INSERT INTO policy_overrides (tool_name, policy_json, updated_at, updated_by)
@@ -178,13 +181,13 @@ export class SplicedockStore
   }
 
   // Per-profile overrides: replace the tool's policy for callers on one profile.
-  async getProfilePolicyOverride(tool: string, profile: string): Promise<CliToolPolicy | null> {
+  async getProfilePolicyOverride(tool: string, profile: string): Promise<ToolAccessPolicy | null> {
     const row = await this.db
       .prepare('SELECT policy_json FROM profile_policy_overrides WHERE tool_name = ? AND profile = ?')
       .get(tool, profile) as { policy_json: string } | undefined;
     if (!row) return null;
     try {
-      return JSON.parse(row.policy_json) as CliToolPolicy;
+      return normalizeStoredPolicy(JSON.parse(row.policy_json), `profile_policy_overrides:${profile}:${tool}`);
     } catch (err) {
       logger.error('profile_policy_overrides: malformed JSON; ignoring', {
         tool, profile, error: err instanceof Error ? err.message : String(err),
@@ -201,7 +204,7 @@ export class SplicedockStore
     return rows.map(r => r.profile);
   }
 
-  async setProfilePolicyOverride(tool: string, profile: string, policy: CliToolPolicy, updatedBy: string | null): Promise<void> {
+  async setProfilePolicyOverride(tool: string, profile: string, policy: ToolAccessPolicy, updatedBy: string | null): Promise<void> {
     await this.db
       .prepare(
         `INSERT INTO profile_policy_overrides (tool_name, profile, policy_json, updated_at, updated_by)
@@ -383,7 +386,7 @@ export class SplicedockStore
   /** Backward-compatible JSON-path adapter. Manifest writes use base revisions. */
   async upsertRuntimeProfile(name: string, tools: string[], updatedBy: string | null = null): Promise<void> {
     const current = await this.getRuntimeProfile(name);
-    const profile = { tools, enable_code_mode: false, credentials: {} };
+    const profile = { tools, enable_code_mode: false, credentials: {}, policy: {} };
     const { dumpProfileManifest } = await import('../../profiles/adapters/yaml.js');
     const result = await this.saveRuntimeProfile(name, profile, dumpProfileManifest(profile), updatedBy, current?.revision ?? 0);
     if (result.status !== 'ok') throw new Error(`Concurrent profile update for '${name}'`);

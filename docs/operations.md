@@ -53,7 +53,7 @@ history** filters grant-approved operations. Authenticated admin endpoints:
 and `POST /api/v1/grant-exceptions` (`tool`, optional `verb_path`, `remove`).
 Cookie-authenticated mutations require the existing CSRF header.
 
-Prometheus metrics count automatic approvals by tool and verb. Structured logs
+Prometheus metrics count automatic approvals by tool and verb (see [Observability](observability.md) for the full metric, logging and tracing reference). Structured logs
 name each decision (`grant promotion evidence`, `standing grant created`, `grant context
 escalated`, `grant promotion skipped: ...`). Grant-reserved approvals that
 fail before spawn expire instead of being refunded, so revocation cannot be
@@ -68,14 +68,24 @@ with `approvals__wait`.
 
 ## Per-profile policy overrides
 
-For `cli_passthrough` tools, a policy can be overridden at runtime from the tool's page
+Access policy is a `ToolAccessPolicy` entry, `{cli?, args?, require_strong?}`, keyed by the tool's
+config name. Any tool type can have one: `cli` applies to `cli_passthrough` tools, `args` applies
+to every tool type. An entry can be overridden at runtime from the tool's page
 (**Admin → Tools → tool**). Pick the scope at the top: **All profiles** edits the default,
 a profile chip edits only callers on that profile (a dot marks scopes with their own override).
-Resolution order: profile override, then the all-profiles override, then the file policy.
+
+Resolution order, most specific first: the stored override for the tool and profile, the stored
+all-profiles override, `profiles.<profile>.policy.<tool>` from the file, then
+`policy_defaults.<tool>`. Each level replaces the ones below it whole, with no merging, so an
+override that only sets `args` drops the `cli` rules of the default.
+
 **Remove (inherit)** deletes the override at that scope. The API takes `?profile=<name>` on
-`PUT`/`DELETE /api/v1/policies/:tool` and on `/dry-run`; an unknown profile returns 404.
-Overrides are full replacements (not merged), persisted in `profile_policy_overrides`, and
-propagate to other replicas through the policy invalidation channel and the reconcile poll.
+`GET`/`PUT`/`DELETE /api/v1/policies/:tool`. `PUT` takes `{"policy": {"cli": {...}, "args": {...},
+"require_strong": true}}`; `/dry-run` takes `{"argv": [...], "policy": ...}` with either a full entry
+or a bare `cli` policy, works on `cli_passthrough` tools only, and checks the `cli` part. An unknown
+profile returns 404. Overrides are persisted in `profile_policy_overrides` and propagate to other
+replicas through the policy invalidation channel and the reconcile poll. Rows stored before 3.0 as
+a flat CLI policy are read as `{cli: ...}` automatically. See [migration-3.0.md](migration-3.0.md).
 
 ## Phone approvals
 
@@ -110,6 +120,13 @@ leaves the cluster, and the click always opens `/admin/swipe`, where the normal
 admin session and WebAuthn rules apply. Subscriptions live in SQLite
 (`push_subscriptions`); push services are restricted to FCM, Apple, Mozilla and
 Windows hosts, and subscriptions that return 404/410 are pruned.
+
+## Backend authentication
+
+How each tool type authenticates to its backend (bearer, basic, header, minted
+tokens, CLI environment, per-profile identities), when secrets are read and what
+happens on failure are in [authentication.md](authentication.md).
+`env:` and `vault:` references are read on every call, so rotating a Vault value applies on the next call. Changing bindings, providers or tool auth, or the value of an `env:` variable, needs a restart; SIGHUP does not reload them.
 
 ## MCP upstreams
 

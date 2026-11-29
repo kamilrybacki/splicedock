@@ -13,8 +13,9 @@ import { describe, expect, it } from 'vitest';
 import { compilePolicy, evaluatePolicy, type PolicyDecision } from '../../../src/services/policy/cli/rules.js';
 import { kubectlConfinementBreach } from '../../../src/services/policy/cli/kubectl/confinement.js';
 import { callCliPassthrough } from '../../../src/services/tools/adapters/cli/passthrough.js';
-import type { CliPassthroughToolConfig, CliToolPolicy } from '../../../src/config/types.js';
-import { cliProfile, useBuiltinCliProfiles } from '../../helpers/cli-profiles.js';
+import { configurePassthrough } from '../../../src/services/tools/adapters/cli/passthrough.js';
+import type { CliPassthroughToolConfig } from '../../../src/config/types.js';
+import { builtinCliProfiles, cliPolicyHooks, cliProfile, useBuiltinCliProfiles } from '../../helpers/cli-profiles.js';
 
 useBuiltinCliProfiles();
 
@@ -25,8 +26,12 @@ type Extra = {
   value_flags?: string[];
   boolean_flags?: string[];
 };
-const kube = (extra: Extra, command = 'kubectl') =>
-  compilePolicy({ max_args: 256, audit: false, ...extra }, { profile: cliProfile(command) });
+// value_flags / boolean_flags are tool-level usage hints, passed to the compiler as `flags`.
+const kube = ({ value_flags, boolean_flags, ...policy }: Extra, command = 'kubectl') =>
+  compilePolicy(
+    { max_args: 256, audit: false, ...policy },
+    { profile: cliProfile(command), flags: { value_flags, boolean_flags } },
+  );
 const confined = (extra: Extra = {}) => kube({ require_args: ['--namespace=isolated'], ...extra });
 const denied = (d: PolicyDecision): boolean => d.ok === false;
 
@@ -161,8 +166,11 @@ describe('callCliPassthrough enforces confinement before spawning', () => {
     const config = {
       type: 'cli_passthrough', name: 'kube_confined', description: 'confined kubectl', command: cmd,
       deny_subcommands: [], env: [], timeout_ms: 5000, isolate_config: false,
-      policy: { max_args: 64, audit: false, require_args: ['--namespace=isolated'] } as CliToolPolicy,
     } as CliPassthroughToolConfig;
+    configurePassthrough({
+      cliProfiles: builtinCliProfiles,
+      ...cliPolicyHooks({ max_args: 64, audit: false, require_args: ['--namespace=isolated'] }),
+    });
     return { dir, marker, cmd, config };
   };
   it('--raw next to the required namespace is refused and kubectl never runs', async () => {

@@ -4,23 +4,24 @@ import { policyGuideSections } from './policy-recipes.mjs';
 export function policyMechanismsSections({ terminal, table, paragraph }) {
   const c = text => `<code>${text}</code>`;
   const sections = [
-    ['overview', 'All mechanisms at a glance', paragraph('Policy is applied in several places. Most of it works on CLI passthrough tools, because Splicedock can read their argument array before it starts a process. MCP and HTTP tools are covered only by the profile tool globs and the MCP upstream allowlist.') +
+    ['overview', 'All mechanisms at a glance', paragraph('Policy is applied in several places. Most of it works on CLI passthrough tools, because Splicedock can read their argument array before it starts a process. Other tool types are covered by the profile tool globs, the MCP upstream allowlist and the argument rules in the ' + c('args') + ' part of a policy entry. Policy entries live in ' + c('policy_defaults.<tool>') + ' or ' + c('profiles.<profile>.policy.<tool>') + ', and a profile entry replaces the default whole.') +
       table(['Mechanism', 'Matches on', 'Applies to', 'Configured in', 'Result'], [
         ['Profile ' + c('tools') + ' globs', 'Tool name', 'All tools', 'Profile YAML', 'Tool is hidden'],
         [c('server.cli_whitelist'), 'Executable', 'CLI', 'Server YAML', 'Deny'],
-        [c('max_args'), 'Argument count', 'CLI', 'Tool ' + c('policy'), 'Deny'],
-        [c('deny_args'), 'Substring of one argument', 'CLI', 'Tool ' + c('policy'), 'Deny'],
-        [c('deny_args_regex'), 'Regex on one argument', 'CLI', 'Tool ' + c('policy'), 'Deny'],
-        [c('deny_argv_regex'), 'Regex on the joined arguments', 'CLI', 'Tool ' + c('policy'), 'Deny'],
-        [c('deny_subcommands') + ', ' + c('deny_subcommand_paths'), 'Subcommand or path', 'CLI', 'Tool ' + c('policy'), 'Deny'],
-        [c('allow_subcommands') + ', ' + c('allow_subcommand_paths'), 'Subcommand or path', 'CLI', 'Tool ' + c('policy'), 'Deny if not listed'],
-        [c('require_args') + ', ' + c('require_any_of'), 'Required arguments', 'CLI', 'Tool ' + c('policy'), 'Deny if missing'],
-        [c('approval_subcommands') + ', ' + c('approval_subcommand_paths'), 'Subcommand or path', 'CLI', 'Tool ' + c('policy'), 'Approval'],
+        [c('max_args'), 'Argument count', 'CLI', c('policy_defaults.<tool>.cli'), 'Deny'],
+        [c('deny_args'), 'Substring of one argument', 'CLI', c('policy_defaults.<tool>.cli'), 'Deny'],
+        [c('deny_args_regex'), 'Regex on one argument', 'CLI', c('policy_defaults.<tool>.cli'), 'Deny'],
+        [c('deny_argv_regex'), 'Regex on the joined arguments', 'CLI', c('policy_defaults.<tool>.cli'), 'Deny'],
+        [c('deny_subcommands') + ', ' + c('deny_subcommand_paths'), 'Subcommand or path', 'CLI', c('policy_defaults.<tool>.cli'), 'Deny'],
+        [c('allow_subcommands') + ', ' + c('allow_subcommand_paths'), 'Subcommand or path', 'CLI', c('policy_defaults.<tool>.cli'), 'Deny if not listed'],
+        [c('require_args') + ', ' + c('require_any_of'), 'Required arguments', 'CLI', c('policy_defaults.<tool>.cli'), 'Deny if missing'],
+        [c('approval_subcommands') + ', ' + c('approval_subcommand_paths'), 'Subcommand or path', 'CLI', c('policy_defaults.<tool>.cli'), 'Approval'],
+        [c('args.rules'), 'JSON arguments of a call', 'Any tool type', c('policy_defaults.<tool>.args') + ' or the profile equivalent', 'Deny or approval'],
         ['Namespace confinement', 'Namespace arguments', 'kubectl', 'The ' + c('require_*') + ' keys', 'Deny'],
         ['Built-in hard denies', 'Fixed paths such as ' + c('gh api'), 'gh', 'Built in', 'Deny'],
         ['Credential-print denies', 'Calls that print a credential', 'gh', 'Built in', 'Deny'],
         ['Unknown subcommand check', 'First subcommand', 'CLI with a command table', c('known_subcommands'), 'Deny'],
-        ['Strong approval', 'Tool or path', 'CLI', c('server.consent') + ', built-in paths', 'Stronger approval'],
+        ['Strong approval', 'Tool or path', 'Any tool type', c('require_strong: true') + ', ' + c('server.consent') + ', built-in paths', 'Stronger approval'],
         ['Circuit breaker', 'Rate of denials', 'CLI', c('server.breaker'), 'Strong approval forced'],
         ['Fixed template', 'Template and parameters', c('cli') + ' tools', 'Tool YAML', 'Fixed command only'],
         ['Profile token requirement', 'Bearer token', 'All MCP calls', c('server.require_profile_token'), 'Deny'],
@@ -28,7 +29,7 @@ export function policyMechanismsSections({ terminal, table, paragraph }) {
         ['Shadow observer', 'Feature summary of a decision', 'CLI', c('server.shadow'), 'Log only'],
         ['Learned grants', 'Shape of an approved call', 'kubectl', 'Environment variables', 'Skips a human'],
         ['MCP upstream allowlist', 'Host name', 'Runtime MCP upstreams', c('server.mcp_upstream_allowlist'), 'Deny'],
-        ['Policy overrides', 'Whole tool policy', 'CLI', 'Admin API and WebUI', 'Replaces the file policy'],
+        ['Policy overrides', 'Whole policy entry (cli, args, require_strong)', 'Any tool type', 'Admin API and WebUI', 'Replaces the file policy for that tool'],
       ])],
     ['order', 'Evaluation order', paragraph('A CLI call goes through these steps in this order. The first step that refuses the call ends it. Approval is always last, so a deny rule always beats an approval rule.') +
       '<ol>' +
@@ -49,9 +50,9 @@ export function policyMechanismsSections({ terminal, table, paragraph }) {
     ['whitelist', 'Executable whitelist', paragraph('The command of a CLI tool must match an entry in ' + c('server.cli_whitelist') + '. A call that fails this check is refused before any policy runs.') +
       terminal('server YAML', 'server:\n  cli_whitelist: [kubectl, gh]')],
     ['limits-args', 'Argument count and substrings', paragraph(c('max_args') + ' caps the number of arguments (1 to 10000, default 256). ' + c('deny_args') + ' denies a call when any single argument contains one of the listed strings. The match is a plain substring test on one argument.') +
-      terminal('tool policy', 'policy:\n  max_args: 64\n  deny_args: ["--token", "--insecure-skip-tls-verify"]')],
+      terminal('policy_defaults', 'policy_defaults:\n  kubectl:\n    cli:\n      max_args: 64\n      deny_args: ["--token", "--insecure-skip-tls-verify"]')],
     ['regex', 'Regex rules', paragraph(c('deny_args_regex') + ' tests each argument on its own. ' + c('deny_argv_regex') + ' tests all arguments joined with single spaces. A match denies the call.') +
-      terminal('tool policy', 'policy:\n  deny_args_regex:\n    - "^--(token|as)(=|$)"\n  deny_argv_regex:\n    - "\\\\bsecrets?\\\\b"') +
+      terminal('policy_defaults', 'policy_defaults:\n  kubectl:\n    cli:\n      deny_args_regex:\n        - "^--(token|as)(=|$)"\n      deny_argv_regex:\n        - "\\\\bsecrets?\\\\b"') +
       paragraph('Rules of use:') +
       '<ul>' +
       '<li>Regex rules only deny. They never allow or request approval.</li>' +
@@ -64,23 +65,23 @@ export function policyMechanismsSections({ terminal, table, paragraph }) {
       '<li>The deny message shows a redacted preview of the matching text.</li>' +
       '</ul>'],
     ['subcommands', 'Deny and allow subcommands', paragraph('A subcommand rule matches the first command word. A path rule matches a sequence of command words. Deny rules win over allow rules. You cannot set both an allow list and a deny list of the same kind. With an allow list, anything not listed is denied.') +
-      terminal('deny list', 'policy:\n  deny_subcommands: [delete, exec]\n  deny_subcommand_paths:\n    - [rollout, undo]') +
-      terminal('allow list', 'policy:\n  allow_subcommands: [get, describe, logs]\n  # or, for finer control:\n  # allow_subcommand_paths:\n  #   - [rollout, status]\n  #   - [get]')],
+      terminal('deny list', 'policy_defaults:\n  kubectl:\n    cli:\n      deny_subcommands: [delete, exec]\n      deny_subcommand_paths:\n        - [rollout, undo]') +
+      terminal('allow list', 'policy_defaults:\n  kubectl:\n    cli:\n      allow_subcommands: [get, describe, logs]\n      # or, for finer control:\n      # allow_subcommand_paths:\n      #   - [rollout, status]\n      #   - [get]')],
     ['require', 'Required arguments', paragraph(c('require_args') + ' lists arguments that must all be present. ' + c('require_any_of') + ' is a list of groups. Every group needs at least one match, so put alternatives inside one group. An entry for a flag that takes a value must be written as ' + c('--flag=value') + '. A bare flag name is rejected when the policy is compiled.') +
-      terminal('tool policy', 'policy:\n  allow_subcommands: [get]\n  require_any_of:\n    - ["--namespace=dev", "--namespace=staging"]') +
+      terminal('policy_defaults', 'policy_defaults:\n  kubectl:\n    cli:\n      allow_subcommands: [get]\n      require_any_of:\n        - ["--namespace=dev", "--namespace=staging"]') +
       paragraph('This allows ' + c('get pods --namespace=dev') + ' and ' + c('get pods -n staging') + '. It refuses other namespaces, ' + c('-A') + ' and calls with no namespace.')],
     ['namespace', 'Namespace confinement (kubectl)', paragraph('For kubectl, a ' + c('--namespace=name') + ' entry in ' + c('require_args') + ' or ' + c('require_any_of') + ' also works as a boundary. The call must name a namespace in the set you wrote. The example in the previous section shows it.')],
     ['approval-rules', 'Approval rules', paragraph(c('approval_subcommands') + ' and ' + c('approval_subcommand_paths') + ' send a match to a person instead of running it. Approval is the last step, so every deny and require rule still applies first. Without an approval hook, a match is denied. The caller needs an authenticated profile token. See <a href="policies.html#approval">Request and consume approval</a>.') +
-      terminal('tool policy', 'policy:\n  approval_subcommands: [apply]\n  approval_subcommand_paths:\n    - [rollout, restart]')],
-    ['strong', 'Strong approval', paragraph('A strong approval needs a WebAuthn confirmation. A tool in ' + c('strong_default_tools') + ' always needs it. Some built-in paths need it, for example ' + c('gh repo delete') + '. The circuit breaker can also force it.') +
-      terminal('server YAML', 'server:\n  consent:\n    rp_id: example.com\n    origin: https://splicedock.example.com\n    strong_default_tools: [gh]')],
+      terminal('policy_defaults', 'policy_defaults:\n  kubectl:\n    cli:\n      approval_subcommands: [apply]\n      approval_subcommand_paths:\n        - [rollout, restart]')],
+    ['strong', 'Strong approval', paragraph('A strong approval needs a WebAuthn confirmation. A policy entry with ' + c('require_strong: true') + ' always needs it, for both CLI and argument approvals. Some built-in paths need it, for example ' + c('gh repo delete') + '. The circuit breaker can also force it.') +
+      terminal('policy_defaults', 'policy_defaults:\n  gh:\n    require_strong: true')],
     ['builtin', 'Built-in denies', paragraph('Some rules are built into the tool profile and cannot be turned off. ' + c('gh api') + ' is never allowed, even if you list it in ' + c('allow_subcommands') + '. Credential-print denies refuse calls that would print a credential. They run before your policy, and approval cannot override them. The deny rule ends with ' + c('credential_print_denied:id') + '.')],
     ['flags', 'Flag declarations', paragraph('Policy has to know which flags take a value to find the real subcommand. When two readings of a call disagree, it is refused as ' + c('ambiguous_argv') + '. List the flags of your tool to remove the doubt.') +
-      terminal('tool policy', 'policy:\n  value_flags: ["--output-dir"]\n  boolean_flags: ["--dry"]')],
+      terminal('policy_defaults', 'tools:\n  - type: cli_passthrough\n    name: kubectl\n    description: kubectl\n    command: kubectl\n    value_flags: ["--output-dir"]\n    boolean_flags: ["--dry"]')],
     ['known', 'Unknown subcommands', paragraph('For tools with a known command table, a first subcommand that is not in the table is refused as ' + c('unknown_subcommand') + '. Set ' + c('known_subcommands') + ' to ' + c('off') + ' only for a tool you cannot describe this way.') +
       terminal('tool YAML', 'known_subcommands: enforce')],
     ['audit', 'Audit', paragraph('Denials are always logged. Set ' + c('audit') + ' to log allowed calls too.') +
-      terminal('tool policy', 'policy:\n  audit: true')],
+      terminal('policy_defaults', 'policy_defaults:\n  kubectl:\n    cli:\n      audit: true')],
     ['breaker', 'Circuit breaker', paragraph('The breaker counts denials per scope in a time window. When the count reaches ' + c('deny_threshold') + ' inside ' + c('window_seconds') + ', it opens. While it is open, a call that policy would allow needs strong approval. In ' + c('observe') + ' mode (the default) it only records what it would have done. Commands in ' + c('read_allowlist') + ' are exempt. If its storage fails in ' + c('enforce') + ' mode, calls are refused.') +
       terminal('server YAML', 'server:\n  breaker:\n    enabled: true\n    mode: enforce\n    window_seconds: 60\n    deny_threshold: 10\n    cooldown_seconds: 1800\n    half_open_probes: 3\n    scopes: [global]\n    read_allowlist:\n      - tool: kubectl\n        argv: [get, pods]') +
       paragraph('How it closes again:') +
@@ -96,7 +97,7 @@ export function policyMechanismsSections({ terminal, table, paragraph }) {
       terminal('server YAML', 'server:\n  mcp_upstream_allowlist:\n    - mcp.example.com\n    - "*.internal.example.com"')],
     ['overrides', 'Policy overrides', paragraph('An operator can replace the policy of a CLI tool at runtime, for all profiles or for one. The override is stored in the database. It replaces the file policy completely and is not merged with it. A profile override beats an all-profiles override, which beats the file policy. Invalid regexes and contradictory rules are rejected when it is saved.') +
       terminal('admin API', 'PUT    /api/v1/policies/kubectl?profile=reader\nDELETE /api/v1/policies/kubectl?profile=reader\nPOST   /api/v1/policies/kubectl/dry-run') +
-      paragraph('The dry-run call tests an argument array against the current or a draft policy without running anything. The tool page in the WebUI offers the same. Overrides exist only for CLI tools.')],
+      paragraph('The dry-run call tests an argument array against the current or a draft policy without running anything. The tool page in the WebUI offers the same. The PUT body is {"policy": {"cli": ..., "args": ..., "require_strong": ...}}. An override replaces the file entry whole. The dry-run covers the CLI part only. An override saved before 3.0 as a flat CLI policy is read as the cli part automatically.')],
     ['profile-token', 'Profile token requirement', paragraph(c('server.require_profile_token') + ' is ' + c('true') + ' by default. A call to the MCP endpoint then needs a valid profile token as a bearer token, and the ' + c('?profile=') + ' query is ignored. Approval also needs an authenticated token. Setting it to ' + c('false') + ' brings back the old unauthenticated ' + c('?profile=') + ' selection. Splicedock logs a warning at start when it is off.') +
       terminal('server YAML', 'server:\n  require_profile_token: true')],
     ['token-policy', 'Token lifetime and inactivity', paragraph(c('server.token_policy') + ' sets how long profile tokens live. A new token gets ' + c('default_ttl_seconds') + ' and an admin cannot ask for more than ' + c('max_ttl_seconds') + '. Both are at most 30 days (2592000 seconds), and the default may not exceed the maximum. A background sweep, every ' + c('sweep_interval_seconds') + ', looks for tokens not used for ' + c('inactivity_days') + ' days. In ' + c('observe') + ' mode (the default) it only counts them. In ' + c('enforce') + ' mode it revokes them. ' + c('touch_interval_seconds') + ' limits how often the last-used time is written.') +

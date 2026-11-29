@@ -8,6 +8,7 @@ export type {
   CliToolConfig,
   CliPassthroughToolConfig,
   CliToolPolicy,
+  ToolAccessPolicy,
   ProfileConfig,
   ProfileCredential,
   CredentialSource,

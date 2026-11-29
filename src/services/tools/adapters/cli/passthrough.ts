@@ -92,49 +92,38 @@ const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
  * unsupported and will keep the stale compiled form — reload through
  * parseConfig to refresh.
  *
- * Production configs always flow through `normalizeCliPassthroughPolicy`,
- * which eagerly merges legacy `deny_subcommands` into `policy.deny_subcommands`
- * and pre-compiles the policy. The fallback synthesis here handles the
- * minority case where a config is constructed programmatically (tests, ad-hoc
- * scripts) without going through the loader.
+ * The policy itself is profile-side (`profiles.<p>.policy` / `policy_defaults`,
+ * plus runtime overrides) and arrives through effectivePolicyResolver. With no
+ * entry the permissive profile default applies.
  */
 let policyCache = new WeakMap<CliPassthroughToolConfig, Map<string, CompiledCliPolicy>>();
 
-async function policyFor(config: CliPassthroughToolConfig): Promise<CompiledCliPolicy> {
+interface ResolvedCliPolicy {
+  readonly compiled: CompiledCliPolicy;
+  /** policy.<tool>.require_strong: every approval for this call needs strong consent. */
+  readonly requireStrong: boolean;
+}
+
+async function policyFor(config: CliPassthroughToolConfig): Promise<ResolvedCliPolicy> {
   // Capture the map: an invalidation while the resolver is awaited replaces
   // policyCache, so the stale compile lands in the discarded map, not the live one.
   const cache = policyCache;
-  // Compiled per caller profile: a profile-scoped override changes the policy.
+  // Resolved on every call and cached by content: a profile edit or override on
+  // another replica changes the key, so a stale compile is never reused.
   const profile = currentCaller()?.profile;
-  const key = profile ?? '';
+  const access = injected.effectivePolicyResolver ? await injected.effectivePolicyResolver(config, profile) : undefined;
+  const requireStrong = access?.require_strong === true;
+  const key = JSON.stringify(access?.cli ?? null);
   const cached = cache.get(config)?.get(key);
-  if (cached) return cached;
-
-  const legacy = config.deny_subcommands ?? [];
-  const policyDeny = config.policy?.deny_subcommands ?? [];
-  // Same guard as the loader, so configs constructed outside parseConfig can't
-  // silently drop the legacy field (security-review finding #3).
-  if (legacy.length > 0 && policyDeny.length > 0) {
-    throw new Error(
-      `cli_passthrough '${config.name}': set deny_subcommands at the top level OR inside policy, not both`,
-    );
-  }
-
-  // Runtime override from the PolicyStore wins over the file policy when wired.
-  const filePolicy =
-    config.policy ??
-    (legacy.length > 0
-      ? {
-          max_args: 256,
-          audit: false,
-          deny_subcommands: legacy,
-        }
-      : undefined);
-  const synthesized = injected.effectivePolicyResolver ? (await injected.effectivePolicyResolver(config, profile)) ?? filePolicy : filePolicy;
+  if (cached) return { compiled: cached, requireStrong };
 
   let compiled: CompiledCliPolicy;
   try {
-    compiled = compilePolicy(synthesized, { profile: cliProfileOf(config.command), knownSubcommands: config.known_subcommands });
+    compiled = compilePolicy(access?.cli, {
+      profile: cliProfileOf(config.command),
+      knownSubcommands: config.known_subcommands,
+      flags: { value_flags: config.value_flags, boolean_flags: config.boolean_flags },
+    });
   } catch (err) {
     if (err instanceof PolicyCompileError) {
       logger.error('policy compile failed', { tool: config.name, error: err.message });
@@ -145,7 +134,7 @@ async function policyFor(config: CliPassthroughToolConfig): Promise<CompiledCliP
   const perProfile = cache.get(config) ?? new Map<string, CompiledCliPolicy>();
   perProfile.set(key, compiled);
   cache.set(config, perProfile);
-  return compiled;
+  return { compiled, requireStrong };
 }
 
 export async function callReviewedCliPassthrough(
@@ -258,8 +247,9 @@ export async function callCliPassthrough(
     if (commandError) return errorResult(commandError);
 
     let compiled: CompiledCliPolicy;
+    let policyStrong: boolean;
     try {
-      compiled = await policyFor(config);
+      ({ compiled, requireStrong: policyStrong } = await policyFor(config));
     } catch (err) {
       return errorResult(
         `Policy for '${config.name}' is invalid: ${err instanceof Error ? err.message : String(err)}`,
@@ -269,7 +259,7 @@ export async function callCliPassthrough(
     let forced:boolean;
     try {forced=await injected.circuitBreaker?.force(currentCaller(),config.name,cmdArgs)??false;} catch {if(injected.circuitBreaker?.config.mode!=='observe')return errorResult('breaker_unavailable');forced=false;}
     const approvalHook = injected.approvalHookFactory
-      ? { tool: config.name, fn: injected.approvalHookFactory(config.name, { cwd: runCwd, requireStrong:forced||needsStrong, approvalContext:args.approval_context as string | undefined }) }
+      ? { tool: config.name, fn: injected.approvalHookFactory(config.name, { cwd: runCwd, requireStrong:forced||needsStrong||policyStrong, approvalContext:args.approval_context as string | undefined }) }
       : undefined;
     let decision = await evaluatePolicy(cmdArgs, compiled, approvalHook);
     // A strong-approval path runs only when this tool's policy routed it to approval.

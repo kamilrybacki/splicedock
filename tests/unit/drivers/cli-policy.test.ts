@@ -255,32 +255,37 @@ describe('evaluatePolicy — error message redaction', () => {
   });
 });
 
-describe('policyFor double-set guard (via wrapper)', () => {
-  // Integration here via the wrapper module to avoid duplicating the guard.
-  it('legacy + policy.deny_subcommands both set throws via wrapper compile', async () => {
-    const { callCliPassthrough } = await import('../../../src/services/tools/adapters/cli/passthrough.js');
+describe('wrapper takes rules only from the injected resolver', () => {
+  it('a legacy policy / deny_subcommands field on the tool config is ignored', async () => {
+    const { callCliPassthrough, configurePassthrough } = await import('../../../src/services/tools/adapters/cli/passthrough.js');
+    configurePassthrough({});
     const result = await callCliPassthrough(
       {
-        type: 'cli_passthrough',
-        name: 'broken',
-        description: 'broken',
-        command: 'echo',
-        deny_subcommands: ['delete'],
-        env: [],
-        timeout_ms: 5000,
-        policy: {
-          deny_subcommands: ['edit'],
-          max_args: 256,
-          audit: false,
-        },
-      },
+        type: 'cli_passthrough', name: 'legacy', description: 'legacy', command: 'echo',
+        deny_subcommands: ['get'], env: [], timeout_ms: 5000,
+        policy: { deny_subcommands: ['get'], max_args: 256, audit: false },
+      } as never,
       'run',
       { args: ['get'] },
       ['echo'],
     );
-    expect(result.isError).toBe(true);
-    expect(result.content[0].text).toContain('deny_subcommands');
-    expect(result.content[0].text).toContain('both');
+    expect(result.isError).toBeFalsy();
+  });
+  it('rules served by the resolver are enforced', async () => {
+    const { callCliPassthrough, configurePassthrough } = await import('../../../src/services/tools/adapters/cli/passthrough.js');
+    configurePassthrough({ effectivePolicyResolver: () => ({ cli: { deny_subcommands: ['get'], max_args: 256, audit: false } }) });
+    try {
+      const result = await callCliPassthrough(
+        { type: 'cli_passthrough', name: 'served', description: 'served', command: 'echo', env: [], timeout_ms: 5000 } as never,
+        'run',
+        { args: ['get'] },
+        ['echo'],
+      );
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain('deny_subcommands');
+    } finally {
+      configurePassthrough({});
+    }
   });
 });
 

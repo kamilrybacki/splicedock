@@ -100,8 +100,8 @@ describe('ApprovalService', () => {
 
 it('consent metrics include admin refusal and exactly one expiry per transition',async ()=>{
  const store=await SplicedockStore.open(':memory:');let now=Date.now();const events:string[]=[];
- const svc=new ApprovalService({store,strongTools:['repo_delete'],sweepIntervalMs:0,now:()=>now,onConsentEvent:(level,event)=>events.push(`${level}:${event}`)});
- const out=await svc.makeHook('repo_delete',CWD,CALLER)({tool:'repo_delete',argv:['delete','fixture'],rule:'approval_subcommands',matched:'delete'});
+ const svc=new ApprovalService({store,sweepIntervalMs:0,now:()=>now,onConsentEvent:(level,event)=>events.push(`${level}:${event}`)});
+ const out=await svc.makeHook('repo_delete',CWD,CALLER,true)({tool:'repo_delete',argv:['delete','fixture'],rule:'approval_subcommands',matched:'delete'});
  expect(await svc.approve(out.id,'admin')).toBe(false);expect(events).toEqual(['strong:webauthn_required_refused']);
  now+=600001;await svc.sweep();await svc.sweep();expect(events).toEqual(['strong:webauthn_required_refused','strong:expired']);svc.stop();await store.close();
 });

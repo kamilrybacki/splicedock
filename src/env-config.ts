@@ -1,4 +1,4 @@
-import { logger } from './common/logger.js';
+import { logger, isLevel, isLogFormat, type Level, type LogFormat } from './common/logger.js';
 
 /** The only place that interprets these process environment variables for the services. */
 export type Env = Readonly<Record<string, string | undefined>>;
@@ -34,4 +34,16 @@ export function grantNamespacesFromEnv(env: Env): string[] {
 /** SPLICEDOCK_SHADOW=off disables the shadow observer regardless of config. Read live. */
 export function shadowKillSwitchFromEnv(env: Env): boolean {
   return env['SPLICEDOCK_SHADOW'] === 'off';
+}
+
+/** SPLICEDOCK_LOG_LEVEL (debug|info|warn|error). Overrides observability.logging.level; invalid values are ignored. */
+export function logLevelFromEnv(env: Env): Level | undefined {
+  const raw = env['SPLICEDOCK_LOG_LEVEL']?.trim().toLowerCase();
+  return isLevel(raw) ? raw : undefined;
+}
+
+/** SPLICEDOCK_LOG_FORMAT (json|pretty). Overrides observability.logging.format; invalid values are ignored. */
+export function logFormatFromEnv(env: Env): LogFormat | undefined {
+  const raw = env['SPLICEDOCK_LOG_FORMAT']?.trim().toLowerCase();
+  return isLogFormat(raw) ? raw : undefined;
 }

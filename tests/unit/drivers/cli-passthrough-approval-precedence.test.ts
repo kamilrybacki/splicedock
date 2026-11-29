@@ -13,6 +13,7 @@ import type { CliPassthroughToolConfig, CliToolPolicy } from '../../../src/confi
 import { SplicedockStore } from '../../../src/services/database/adapters/store.js';
 import { ApprovalService } from '../../../src/services/approvals/base.js';
 import { runWithCaller } from '../../../src/common/request/context.js';
+import { cliPolicyHooks } from '../../helpers/cli-profiles.js';
 
 const TOOL = 'precedence_tool';
 const CALLER = { profile: 'p', tokenId: 'tok-a', authenticated: true };
@@ -42,7 +43,7 @@ describe('bound approval vs narrower deny/require rules', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  const cfg = (policy: Partial<CliToolPolicy>): CliPassthroughToolConfig => ({
+  const cfg = (): CliPassthroughToolConfig => ({
     type: 'cli_passthrough',
     name: TOOL,
     description: 'approval precedence tests',
@@ -50,11 +51,15 @@ describe('bound approval vs narrower deny/require rules', () => {
     deny_subcommands: [],
     env: [],
     timeout_ms: 5000,
-    policy: { ...BASE, ...policy } as CliToolPolicy,
   });
 
-  const run = (policy: Partial<CliToolPolicy>, args: string[]) =>
-    runWithCaller(CALLER, () => callCliPassthrough(cfg(policy), 'run', { args, cwd: work }, [script]));
+  const run = (policy: Partial<CliToolPolicy>, args: string[]) => {
+    configurePassthrough({
+      approvalHookFactory: (tool, ctx) => svc.makeHook(tool, ctx.cwd), approvalSettler: svc,
+      ...cliPolicyHooks({ ...BASE, ...policy } as CliToolPolicy),
+    });
+    return runWithCaller(CALLER, () => callCliPassthrough(cfg(), 'run', { args, cwd: work }, [script]));
+  };
 
   /** Create and approve a row bound to CALLER for exactly this argv + cwd,
    *  bypassing the evaluator (as if a broader rule had requested it). */
