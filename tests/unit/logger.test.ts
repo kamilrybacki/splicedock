@@ -17,13 +17,15 @@ describe('logger', () => {
 
   it('all four log levels produce valid JSON output', async () => {
     const spy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
-    const { logger } = await import('../../src/common/logger.js');
+    const { logger, setLogLevel } = await import('../../src/common/logger.js');
+    setLogLevel('debug');
     logger.debug('d', { duration_ms: 1 });
     logger.info('i');
     logger.warn('w');
     logger.error('e', { error: 'oops' });
     const calls = spy.mock.calls.map(c => JSON.parse((c[0] as string).trim()));
     spy.mockRestore();
+    setLogLevel('info');
     expect(calls.map((c: { level: string }) => c.level)).toEqual(['debug', 'info', 'warn', 'error']);
     expect(calls[0]).toHaveProperty('duration_ms', 1);
     expect(calls[3]).toHaveProperty('error', 'oops');
