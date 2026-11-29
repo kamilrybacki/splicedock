@@ -53,7 +53,7 @@ history** filters grant-approved operations. Authenticated admin endpoints:
 and `POST /api/v1/grant-exceptions` (`tool`, optional `verb_path`, `remove`).
 Cookie-authenticated mutations require the existing CSRF header.
 
-Prometheus metrics count automatic approvals by tool and verb. Structured logs
+Prometheus metrics count automatic approvals by tool and verb (see [Observability](observability.md) for the full metric, logging and tracing reference). Structured logs
 name each decision (`grant promotion evidence`, `standing grant created`, `grant context
 escalated`, `grant promotion skipped: ...`). Grant-reserved approvals that
 fail before spawn expire instead of being refunded, so revocation cannot be
