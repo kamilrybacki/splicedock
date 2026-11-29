@@ -1,4 +1,4 @@
-import type { CliPassthroughToolConfig, CliToolPolicy, ToolAccessPolicy } from '../../config/types.js';
+import type { CliPassthroughToolConfig, ToolAccessPolicy } from '../../config/types.js';
 import type { CircuitBreaker } from '../policy/breaker/index.js';
 import type { ApprovalHook } from '../policy/cli/rules.js';
 import type { CliProfileRegistry } from '../policy/cli/profiles/index.js';

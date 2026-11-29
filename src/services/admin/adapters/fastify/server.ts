@@ -30,7 +30,7 @@ import type { ProfileRegistry } from '../../../profiles/registry.js';
 import type { ToolDefinitions } from '../../../tools/base.js';
 import type { ProfileAccess } from '../../../profiles/base.js';
 import type { McpProxyDriver } from '../../../upstreams/adapters/mcp/driver.js';
-import type { SplicedockConfig, CliPassthroughToolConfig } from '../../../../config/types.js';
+import type { SplicedockConfig } from '../../../../config/types.js';
 import type { MetricsExposition, MetricsPort } from '../../../../contracts/outbound/metrics.js';
 import type { AuditBuffer } from '../../../audit/base.js';
 import type { ToolMetrics } from '../../../metrics/base.js';
