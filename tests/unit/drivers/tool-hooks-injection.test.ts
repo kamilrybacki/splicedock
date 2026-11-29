@@ -3,10 +3,14 @@ import { callCliPassthrough, configurePassthrough } from '../../../src/services/
 import type { ToolHooks } from '../../../src/services/tools/hooks.js';
 import type { CliPassthroughToolConfig, CliToolPolicy } from '../../../src/config/types.js';
 import { runWithCaller } from '../../../src/common/request/context.js';
+import { cliPolicyHooks } from '../../helpers/cli-profiles.js';
 
 const SECRET = 'FAKE-SECRET-PLACEHOLDER-1111';
 
-function mkConfig(name: string, policy: Partial<CliToolPolicy> = {}): CliPassthroughToolConfig {
+// Access policy is profile-side: audited by default, served through the resolver hook.
+const auditedPolicy = cliPolicyHooks({ max_args: 64, audit: true } as CliToolPolicy);
+
+function mkConfig(name: string, _policy: Partial<CliToolPolicy> = {}): CliPassthroughToolConfig {
   return {
     type: 'cli_passthrough',
     name,
@@ -15,7 +19,6 @@ function mkConfig(name: string, policy: Partial<CliToolPolicy> = {}): CliPassthr
     deny_subcommands: [],
     env: [],
     timeout_ms: 5000,
-    policy: { max_args: 64, audit: true, ...policy } as CliToolPolicy,
   };
 }
 
@@ -32,7 +35,7 @@ describe('configurePassthrough', () => {
 
   it('copies the hook object so later mutation of the input has no effect', async () => {
     const calls: unknown[] = [];
-    const hooks: { -readonly [K in keyof ToolHooks]: ToolHooks[K] } = { auditSink: e => calls.push(e) };
+    const hooks: { -readonly [K in keyof ToolHooks]: ToolHooks[K] } = { auditSink: e => calls.push(e), ...auditedPolicy };
     configurePassthrough(hooks);
     hooks.auditSink = () => { throw new Error('must not be used'); };
     const r = await run(mkConfig('copy_tool'), ['hi']);
@@ -48,6 +51,7 @@ describe('configurePassthrough', () => {
       auditSink: e => audit.push({ ...e }),
       metricsSink: e => metrics.push(e),
       policyDecisionSink: e => decisions.push(e),
+      ...auditedPolicy,
     });
     const r = await run(mkConfig('sinks_tool'), [SECRET, 'x']);
     expect(r.isError).toBeFalsy();
@@ -64,7 +68,7 @@ describe('configurePassthrough', () => {
     configurePassthrough({
       effectivePolicyResolver: cfg => {
         seen.push(cfg.name);
-        return { max_args: 64, audit: false, deny_args: ['--blocked'] } as CliToolPolicy;
+        return { cli: { max_args: 64, audit: false, deny_args: ['--blocked'] } as CliToolPolicy };
       },
     });
     const cfg = mkConfig('resolver_tool', { audit: false });
@@ -93,12 +97,12 @@ describe('configurePassthrough', () => {
   it('replaces the whole hook set on a second call', async () => {
     const first: unknown[] = [];
     const second: unknown[] = [];
-    configurePassthrough({ auditSink: e => first.push(e), policyDecisionSink: e => first.push(e) });
+    configurePassthrough({ auditSink: e => first.push(e), policyDecisionSink: e => first.push(e), ...auditedPolicy });
     await run(mkConfig('replace_tool'), ['a']);
     const firstCount = first.length;
     expect(firstCount).toBeGreaterThan(0);
 
-    configurePassthrough({ auditSink: e => second.push(e) });
+    configurePassthrough({ auditSink: e => second.push(e), ...auditedPolicy });
     await run(mkConfig('replace_tool'), ['b']);
     expect(first.length).toBe(firstCount);
     expect(second.length).toBeGreaterThan(0);

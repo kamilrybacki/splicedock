@@ -23,13 +23,14 @@ export function createArgsGuardSlot(): { readonly guard: ArgsGuard; bind(next: A
   };
 }
 
-/** The argument-policy guard for mcp_proxy and http tools, on the same sinks,
+/** The argument-policy guard for every tool type, on the same sinks,
  *  breaker and approval flow as the CLI passthrough. */
 export function createToolArgsGuard(deps: ToolHooksDeps): ArgsGuard {
   const { approvalService, auditBuffer, toolMetrics, metrics } = deps;
   return createArgsGuard({
     profile: () => currentCaller()?.profile ?? 'unknown',
-    approve: tool => approvalService.makeArgsHook(tool),
+    accessPolicy: async configName => await deps.policyStore.effective(configName, currentCaller()?.profile),
+    approve: (tool, requireStrong) => approvalService.makeArgsHook(tool, undefined, requireStrong),
     settler: approvalService,
     breaker: deps.breaker,
     audit: entry => auditBuffer.push({ ...entry, ts: Date.now() }),
@@ -54,7 +55,7 @@ export interface ToolHooksDeps {
 export function createToolHooks(deps: ToolHooksDeps): ToolHooks {
   const { approvalService, auditBuffer, toolMetrics, metrics, shadow, policyStore } = deps;
   return {
-    effectivePolicyResolver: (cfg, profile) => policyStore.effective(cfg, profile),
+    effectivePolicyResolver: async (cfg, profile) => await policyStore.effective(cfg.name, profile),
     auditSink: entry => auditBuffer.push({ ...entry, ts: Date.now() }),
     metricsSink: entry => toolMetrics.record(entry),
     observationSink: (e, argv, cwd) => shadow.submit({ tool: e.tool, profile: e.profile, argv, cwd }, e.decision),

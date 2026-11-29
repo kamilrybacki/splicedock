@@ -54,7 +54,6 @@ export interface ApprovalServiceOptions {
   /** Per-tool standing-grant shapes. Default: none, so no grant ever applies. */
   shapes?: ShapeRegistry;
   onGrantUsed?: (tool:string,verb:string)=>void;
-  strongTools?: readonly string[];
   consentEnabled?:boolean;
   consentOrigin?: string;
   linkTtlMs?:number;
@@ -139,9 +138,9 @@ export class ApprovalService {
   /** Approval hook for the argument policy. `canonical` is the canonical JSON of the
    *  call arguments (sorted keys). The approval is bound to the tool, that exact
    *  string and the caller, so any change to the arguments needs a new approval. */
-  makeArgsHook(tool: string, caller?: CallerIdentity): (canonical: string, matched: string) => Promise<ApprovalVerdict> {
+  makeArgsHook(tool: string, caller?: CallerIdentity, requireStrong = false): (canonical: string, matched: string) => Promise<ApprovalVerdict> {
     return async (canonical, matched) =>
-      await this.store.consentDatabase().transaction(async () => await this.handle(tool, ARGS_APPROVAL_CWD, caller ?? currentCaller(), [canonical], ARGS_POLICY_RULE, matched))();
+      await this.store.consentDatabase().transaction(async () => await this.handle(tool, ARGS_APPROVAL_CWD, caller ?? currentCaller(), [canonical], ARGS_POLICY_RULE, matched, requireStrong))();
   }
 
   private emit(tool: string, event: ApprovalEvent, count = 1): void {
@@ -158,7 +157,6 @@ export class ApprovalService {
     requireStrong = false,
     approvalContext?: string,
   ): Promise<ApprovalVerdict> {
-    requireStrong = requireStrong || (this.options.strongTools ?? []).includes(tool);
     if (approvalContext !== undefined && (typeof approvalContext !== 'string' || approvalContext.length > 500)) throw new Error('approval_context must be at most 500 characters');
     const now = this.now();
     if (!caller?.authenticated) {
@@ -277,8 +275,6 @@ export class ApprovalService {
       else this.activeWaits.delete(key);
     }
   }
-
-  reconfigureStrongTools(tools:readonly string[]):void {this.options.strongTools=[...tools];}
 
   private async payload(id:string) {
     const r=(await this.consent.get(id))!;

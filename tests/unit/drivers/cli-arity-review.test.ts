@@ -48,8 +48,8 @@ it.each(['create','new'])('canonical pr %s aliases enforce body-file and draft',
 });
 
 describe('bare requirements on value-taking flags are rejected at compile time',()=>{
-  const compile=(policy:{require_args?:string[];require_any_of?:string[][];value_flags?:string[]},command?:string)=>
-    compilePolicy({max_args:256,audit:false,...policy},{ profile: cliProfile(command) });
+  const compile=({value_flags,...policy}:{require_args?:string[];require_any_of?:string[][];value_flags?:string[]},command?:string)=>
+    compilePolicy({max_args:256,audit:false,...policy},{ profile: cliProfile(command),flags:{value_flags} });
   it.each([
     ['require_args',{require_args:['--namespace']},'--namespace'],
     ['require_args',{require_args:['-n']},'-n'],
@@ -58,7 +58,7 @@ describe('bare requirements on value-taking flags are rejected at compile time',
     expect(()=>compile(policy,'kubectl')).toThrow(PolicyCompileError);
     expect(()=>compile(policy,'kubectl')).toThrow(new RegExp(`policy\\.${field}: bare requirement "${flag}" names a value-taking flag`));
   });
-  it('a policy value_flags override makes a bare requirement unsatisfiable too',()=>{
+  it('a tool value_flags override makes a bare requirement unsatisfiable too',()=>{
     expect(()=>compile({require_args:['--foo'],value_flags:['--foo']})).toThrow(/bare requirement "--foo"/);
   });
   it.each([
@@ -118,7 +118,7 @@ describe('kubectl required namespace conflicts with all-namespaces',()=>{
     expect(evaluatePolicy(['get','pods','-n','s'],ns({require_args:['--namespace=s']})).ok).toBe(true);
   });
   it('non-kubectl tools keep their own semantics',()=>{
-    const p=compilePolicy({max_args:256,audit:false,require_args:['--namespace=s'],boolean_flags:['--all-namespaces']},{ profile: cliProfile('other') });
+    const p=compilePolicy({max_args:256,audit:false,require_args:['--namespace=s']},{ profile: cliProfile('other'),flags:{boolean_flags:['--all-namespaces']} });
     expect(evaluatePolicy(['--namespace=s','--all-namespaces'],p).ok).toBe(true);
   });
 });

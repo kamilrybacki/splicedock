@@ -1,5 +1,6 @@
 import {it,expect} from 'vitest';
 import Database from 'better-sqlite3';
+import {cliPolicyHooks} from '../helpers/cli-profiles.js';
 import {ShadowObserver} from '../../src/services/shadow/base.js';
 it('shadow disabled by default, never calls provider',async()=>{
  let calls=0;const observer=await ShadowObserver.create(sqliteDb(new Database(':memory:')),{enabled:false,queue_max:1,timeout_ms:10,retention_days:30,sample_rate:1},async()=>{calls++;return {label:'allow',confidence:1};});
@@ -46,9 +47,9 @@ it('provider failure and retention are isolated',async()=>{
  expect((db.prepare('SELECT count(*) n FROM s1_shadow_log').get() as {n:number}).n).toBe(1);
 });
 it('actual CLI decision unaffected by a failing observation sink',async()=>{
- configurePassthrough({observationSink: ()=>{throw new Error('provider');}});
+ configurePassthrough({observationSink: ()=>{throw new Error('provider');},...cliPolicyHooks({max_args:64,audit:false,deny_subcommands:['delete']} as never)});
  try{
- const c={type:'cli_passthrough' as const,name:'echo',description:'test',command:'echo',deny_subcommands:['delete'],env:[],timeout_ms:5000};
+ const c={type:'cli_passthrough' as const,name:'echo',description:'test',command:'echo',env:[],timeout_ms:5000};
  const allowed=await callCliPassthrough(c,'run',{args:['hello']},['echo']);
  const denied=await callCliPassthrough(c,'run',{args:['delete']},['echo']);
  expect(allowed.isError).toBeFalsy();expect(denied.isError).toBe(true);

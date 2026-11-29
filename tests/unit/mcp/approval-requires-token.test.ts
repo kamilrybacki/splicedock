@@ -5,6 +5,7 @@
 // consumed by any other. Requesting or consuming an approval now requires a
 // bearer profile token, whatever require_profile_token says. The legacy path is
 // refused with rule `approval_requires_profile_token` and counted in metrics.
+import { cliPolicyHooks } from '../../helpers/cli-profiles.js';
 import { unusedBroker } from '../../helpers/broker.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { realpathSync } from 'node:fs';
@@ -40,7 +41,6 @@ const cfg: CliPassthroughToolConfig = {
   deny_subcommands: [],
   env: [],
   timeout_ms: 5_000,
-  policy: { approval_subcommand_paths: [['undo']], max_args: 32, audit: false },
 };
 
 let http: Server | null = null;
@@ -67,7 +67,7 @@ beforeEach(async () => {
     sweepIntervalMs: 0,
     onEvent: (tool, event) => metrics.approvals.inc({ tool, event }),
   });
-  configurePassthrough({approvalHookFactory: (tool, { cwd }) => approvals.makeHook(tool, cwd), approvalSettler: approvals, policyDecisionSink: e => metrics.policyDecisions.inc(e as unknown as Record<string, string>)});
+  configurePassthrough({...cliPolicyHooks({ approval_subcommand_paths: [['undo']], max_args: 32, audit: false } as never), approvalHookFactory: (tool, { cwd }) => approvals.makeHook(tool, cwd), approvalSettler: approvals, policyDecisionSink: e => metrics.policyDecisions.inc(e as unknown as Record<string, string>)});
 
   const app = createMcpExpressApp(profiles, toolReg, new Map(), ['echo'], {
     credentials: unusedBroker(),

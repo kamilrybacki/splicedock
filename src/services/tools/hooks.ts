@@ -1,11 +1,13 @@
-import type { CliPassthroughToolConfig, CliToolPolicy } from '../../config/types.js';
+import type { CliPassthroughToolConfig, CliToolPolicy, ToolAccessPolicy } from '../../config/types.js';
 import type { CircuitBreaker } from '../policy/breaker/index.js';
 import type { ApprovalHook } from '../policy/cli/rules.js';
 import type { CliProfileRegistry } from '../policy/cli/profiles/index.js';
 
 /** When a PolicyStore is wired (admin webui mode) it provides the effective
  *  policy per call; absent, the config's own `policy` field is used. */
-export type EffectivePolicyResolver = (config: CliPassthroughToolConfig, profile?: string) => CliToolPolicy | undefined | Promise<CliToolPolicy | undefined>;
+/** The caller's whole access policy for a cli_passthrough tool: `cli` rules are
+ *  compiled, `require_strong` makes every approval it raises need strong consent. */
+export type EffectivePolicyResolver = (config: CliPassthroughToolConfig, profile?: string) => ToolAccessPolicy | undefined | Promise<ToolAccessPolicy | undefined>;
 
 /** Sinks never receive argv content: only tool, rule id, decision and argv length. */
 export type AuditSink = (entry: {

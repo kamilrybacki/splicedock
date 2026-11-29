@@ -7,11 +7,17 @@ import type { CliPassthroughToolConfig, CliToolPolicy } from '../../../src/confi
 import { SplicedockStore } from '../../../src/services/database/adapters/store.js';
 import { ApprovalService } from '../../../src/services/approvals/base.js';
 import { runWithCaller } from '../../../src/common/request/context.js';
+import { cliPolicyHooks } from '../../helpers/cli-profiles.js';
 
 // Obvious placeholder that looks like a credential passed as argv[0].
 const SECRET = 'FAKE-SECRET-PLACEHOLDER-0000';
 
+// Access policy is profile-side: mkConfig records the policy and the resolver hook serves it.
+let currentPolicy: CliToolPolicy;
+const policyHooks = () => cliPolicyHooks(currentPolicy);
+
 function mkConfig(name: string, policy: Partial<CliToolPolicy>): CliPassthroughToolConfig {
+  currentPolicy = { max_args: 64, audit: false, ...policy } as CliToolPolicy;
   return {
     type: 'cli_passthrough',
     name,
@@ -20,7 +26,6 @@ function mkConfig(name: string, policy: Partial<CliToolPolicy>): CliPassthroughT
     deny_subcommands: [],
     env: [],
     timeout_ms: 5000,
-    policy: { max_args: 64, audit: false, ...policy } as CliToolPolicy,
   };
 }
 
@@ -33,7 +38,7 @@ describe('no raw argv in any sink', () => {
       captured.push(String(chunk));
       return true;
     });
-    configurePassthrough({auditSink: e => captured.push(JSON.stringify(e)), metricsSink: e => captured.push(JSON.stringify(e)), policyDecisionSink: e => captured.push(JSON.stringify(e))});
+    configurePassthrough({auditSink: e => captured.push(JSON.stringify(e)), metricsSink: e => captured.push(JSON.stringify(e)), policyDecisionSink: e => captured.push(JSON.stringify(e)), effectivePolicyResolver: (...a) => policyHooks().effectivePolicyResolver(...a)});
   });
 
   afterEach(() => {
@@ -83,6 +88,7 @@ describe('no raw argv in any sink', () => {
       metricsSink: e => { metrics.push(JSON.stringify(e)); captured.push(JSON.stringify(e)); },
       policyDecisionSink: e => { decisions.push(JSON.stringify(e)); captured.push(JSON.stringify(e)); },
       approvalHookFactory: (name, { cwd }) => svc.makeHook(name, cwd),
+      effectivePolicyResolver: (...a) => policyHooks().effectivePolicyResolver(...a),
     });
     const cfg = mkConfig('leak_approval', { approval_subcommands: [SECRET] });
     const caller = { profile: 'p', tokenId: 'tok-a', authenticated: true };

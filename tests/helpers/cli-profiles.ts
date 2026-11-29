@@ -17,3 +17,13 @@ export function cliProfile(command: string | undefined): CliProfile | undefined 
 export function useBuiltinCliProfiles(): void {
   beforeEach(() => configurePassthrough({ cliProfiles: builtinCliProfiles }));
 }
+
+/** Hooks that serve `policy` as the CLI rules of every tool, the way the
+ *  profile-side policy resolver does in production. Spread into
+ *  configurePassthrough alongside the test's own hooks. */
+export function cliPolicyHooks(
+  policy: import('../../src/config/types.js').CliToolPolicy | undefined,
+  extra: { require_strong?: boolean } = {},
+): Pick<import('../../src/services/tools/hooks.js').ToolHooks, 'effectivePolicyResolver'> {
+  return { effectivePolicyResolver: () => ({ ...(policy ? { cli: policy } : {}), ...extra }) };
+}

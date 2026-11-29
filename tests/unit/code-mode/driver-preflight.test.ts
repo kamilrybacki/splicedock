@@ -5,6 +5,8 @@ import { executeWithPreflight } from '../../../src/services/code-mode/preflight.
 import { callCliTool } from '../../../src/services/tools/adapters/cli/static.js';
 import { callReviewedCliPassthrough } from '../../../src/services/tools/adapters/cli/passthrough.js';
 import { McpProxyDriver } from '../../../src/services/upstreams/adapters/mcp/driver.js';
+import { configurePassthrough } from '../../../src/services/tools/adapters/cli/passthrough.js';
+import { cliPolicyHooks } from '../../helpers/cli-profiles.js';
 import { unusedBroker } from '../../helpers/broker.js';
 import type { CliToolConfig, CliPassthroughToolConfig } from '../../../src/config/types.js';
 
@@ -41,8 +43,9 @@ describe('Code Mode driver preflight', () => {
 
   it('keeps the live passthrough DENY policy after a reviewer allows a simulated command', async () => {
     const config = { type: 'cli_passthrough', name: 'demo', command: 'node', description: 'demo',
-      policy: { deny_subcommands: ['fixture'] }, timeout_ms: 3000, env: [] } as CliPassthroughToolConfig;
+      timeout_ms: 3000, env: [] } as CliPassthroughToolConfig;
     let captured: unknown;
+    configurePassthrough(cliPolicyHooks({ max_args: 64, audit: false, deny_subcommands: ['fixture'] } as never));
     const result = await executeWithPreflight({
       executeCode,
       code: 'return await tools.call("demo__run",{args:["fixture"]});', profile: 'test', catalog: () => [],

@@ -36,12 +36,20 @@ describe('splicedockConfigSchema nested defaults', () => {
     expect(cfg.server.vault.fail_closed_destructive).toBe(true);
   });
 
-  it('has no strong-consent tools unless configured', () => {
-    expect(cfg.server.consent.strong_default_tools).toEqual([]);
+  it('rejects the removed strong_default_tools key, pointing at require_strong', () => {
+    const r = splicedockConfigSchema.safeParse({ server: { consent: { strong_default_tools: ['a'] } } });
+    expect(r.success).toBe(false);
+    expect(JSON.stringify(r.error?.issues)).toContain('require_strong');
   });
 
-  it('still accepts the deprecated broker block', () => {
-    expect(() => splicedockConfigSchema.parse({ broker: { repo_delete: { enabled: false } } })).not.toThrow();
+  it('rejects the removed broker block', () => {
+    const r = splicedockConfigSchema.safeParse({ broker: { repo_delete: { enabled: false } } });
+    expect(r.success).toBe(false);
+    expect(JSON.stringify(r.error?.issues)).toContain('broker');
+  });
+
+  it('defaults policy_defaults to empty', () => {
+    expect(cfg.policy_defaults).toEqual({});
   });
 
   it('keeps profiles as a string-keyed record', () => {

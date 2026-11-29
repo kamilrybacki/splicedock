@@ -5,12 +5,12 @@
 // SQLite/Postgres-backed `SplicedockStore` adapter implements all of them.
 // Row shapes live here so callers never import the adapter module.
 
-import type { CliToolPolicy, ProfileConfig, ToolConfig } from '../../config/types.js';
+import type { ToolAccessPolicy, ProfileConfig, ToolConfig } from '../../config/types.js';
 import type { SqlDb } from './sql/database.js';
 
 export interface PolicyOverrideRow {
   tool_name: string;
-  policy: CliToolPolicy;
+  policy: ToolAccessPolicy;
   updated_at: number;
   updated_by: string | null;
 }
@@ -161,12 +161,12 @@ export interface SqlDatabaseProvider {
 }
 
 export interface PolicyOverrideRepository {
-  getPolicyOverride(tool: string): Promise<CliToolPolicy | null>;
-  setPolicyOverride(tool: string, policy: CliToolPolicy, updatedBy: string | null): Promise<void>;
+  getPolicyOverride(tool: string): Promise<ToolAccessPolicy | null>;
+  setPolicyOverride(tool: string, policy: ToolAccessPolicy, updatedBy: string | null): Promise<void>;
   deletePolicyOverride(tool: string): Promise<boolean>;
-  getProfilePolicyOverride(tool: string, profile: string): Promise<CliToolPolicy | null>;
+  getProfilePolicyOverride(tool: string, profile: string): Promise<ToolAccessPolicy | null>;
   listProfilePolicyOverrideProfiles(tool: string): Promise<string[]>;
-  setProfilePolicyOverride(tool: string, profile: string, policy: CliToolPolicy, updatedBy: string | null): Promise<void>;
+  setProfilePolicyOverride(tool: string, profile: string, policy: ToolAccessPolicy, updatedBy: string | null): Promise<void>;
   deleteProfilePolicyOverride(tool: string, profile: string): Promise<boolean>;
 }
 

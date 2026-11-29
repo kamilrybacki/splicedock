@@ -12,21 +12,21 @@ import {CircuitBreaker} from '../../src/services/policy/breaker/index.js';
 import { callCliPassthrough, configurePassthrough } from '../../src/services/tools/adapters/cli/passthrough.js';
 import {runWithCaller} from '../../src/common/request/context.js';
 import { sqliteDb } from "../helpers/sqlite.js";
-import { builtinCliProfiles, useBuiltinCliProfiles } from '../helpers/cli-profiles.js';
+import { builtinCliProfiles, cliPolicyHooks, useBuiltinCliProfiles } from '../helpers/cli-profiles.js';
 
 useBuiltinCliProfiles();
 
 const caller={profile:'test',tokenId:'one',authenticated:true};
 const cfg={enabled:true,mode:'enforce' as const,window_seconds:60,deny_threshold:1,cooldown_seconds:1800,half_open_probes:3,scopes:['global','profile:test','token'],read_allowlist:[{tool:'kubectl',argv:['get','pods']}]};
-const config={type:'cli_passthrough' as const,name:'kubectl',command:'echo',description:'local harmless substitute',env:[],deny_subcommands:[],timeout_ms:5000,policy:{approval_subcommands:['get'],audit:false}};
+const config={type:'cli_passthrough' as const,name:'kubectl',command:'echo',description:'local harmless substitute',env:[],deny_subcommands:[],timeout_ms:5000};
 afterEach(()=>{configurePassthrough({ cliProfiles: builtinCliProfiles });});
 
 it.each(['open','half_open'])('real weak consent in %s never advances any recovery scope',async phase=>{
  const store=await SplicedockStore.open(':memory:');const db=store.consentDatabase();
  try{
- const b=await CircuitBreaker.create(db,cfg,()=>{},builtinReadonlyProbes);const probes=vi.spyOn(b,'approved');const svc=new ApprovalService({store,sweepIntervalMs:0,strongTools:[]});
+ const b=await CircuitBreaker.create(db,cfg,()=>{},builtinReadonlyProbes);const probes=vi.spyOn(b,'approved');const svc=new ApprovalService({store,sweepIntervalMs:0,});
  const weak=new WeakConsent(await ConsentStore.open(db),true);await store.insertProfileToken(caller.tokenId,caller.profile,'test-hash');
- configurePassthrough({ cliProfiles: builtinCliProfiles, circuitBreaker: b, approvalHookFactory: (t,c)=>svc.makeHook(t,c.cwd,undefined,c.requireStrong), approvalSettler: svc});
+ configurePassthrough({ cliProfiles: builtinCliProfiles, circuitBreaker: b, approvalHookFactory: (t,c)=>svc.makeHook(t,c.cwd,undefined,c.requireStrong), approvalSettler: svc, ...cliPolicyHooks({approval_subcommands:['get'],audit:false} as never)});
  await b.record(caller,true);
  if(phase==='half_open')await db.prepare('UPDATE breaker_state SET cooldown_until=0').run();
  const run=(args=['get','pods'])=>runWithCaller(caller,()=>callCliPassthrough(config,'run',{args},['echo']));
@@ -41,7 +41,8 @@ it.each(['open','half_open'])('real weak consent in %s never advances any recove
  }
  expect(ids.size).toBe(3);expect(credentials.size).toBe(3);
  // A read-allowlisted operation needing no approval also never calls the counter.
- expect((await runWithCaller(caller,()=>callCliPassthrough({...config,policy:undefined},'run',{args:['get','pods']},['echo']))).isError).toBe(false);
+ configurePassthrough({ cliProfiles: builtinCliProfiles, circuitBreaker: b, approvalHookFactory: (t,c)=>svc.makeHook(t,c.cwd,undefined,c.requireStrong), approvalSettler: svc});
+ expect((await runWithCaller(caller,()=>callCliPassthrough(config,'run',{args:['get','pods']},['echo']))).isError).toBe(false);
  expect(probes).not.toHaveBeenCalled();
  expect(await b.list()).toHaveLength(3);
  expect((await b.list()).map(r=>r.probes)).toEqual([0,0,0]);

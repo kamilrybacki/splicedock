@@ -13,6 +13,7 @@ import type { ToolHooks } from '../../../src/services/tools/hooks.js';
 import { SplicedockStore } from '../../../src/services/database/adapters/store.js';
 import { ApprovalService } from '../../../src/services/approvals/base.js';
 import { runWithCaller } from '../../../src/common/request/context.js';
+import { cliPolicyHooks } from '../../helpers/cli-profiles.js';
 
 const CALLER = { profile: 'p', tokenId: 'tok-a', authenticated: true };
 const POLICY = {
@@ -29,7 +30,6 @@ const cfgFor = (command: string, timeout_ms = 5000): CliPassthroughToolConfig =>
   deny_subcommands: [],
   env: [],
   timeout_ms,
-  policy: POLICY,
 });
 
 describe('approval reservation through the wrapper', () => {
@@ -40,7 +40,7 @@ describe('approval reservation through the wrapper', () => {
 
   beforeEach(async () => {
     svc = new ApprovalService({ store: await SplicedockStore.open(':memory:'), sweepIntervalMs: 0 });
-    baseHooks = { approvalHookFactory: (tool, ctx) => svc.makeHook(tool, ctx.cwd), approvalSettler: svc };
+    baseHooks = { approvalHookFactory: (tool, ctx) => svc.makeHook(tool, ctx.cwd), approvalSettler: svc, ...cliPolicyHooks(POLICY) };
     configurePassthrough(baseHooks);
     root = realpathSync(mkdtempSync(join(tmpdir(), 'splicedock-r6-')));
     work = join(root, 'work');

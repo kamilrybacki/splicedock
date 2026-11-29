@@ -178,72 +178,69 @@ tools: []
   });
 });
 
-describe('parseConfig — cli_passthrough policy shim', () => {
-  it('folds legacy top-level deny_subcommands into policy.deny_subcommands', () => {
-    const cfg = parseConfig(`
+describe('parseConfig — cli_passthrough access policy is profile-side', () => {
+  const base = `
 server:
   port: 8788
   admin_port: 8789
   admin_token_env: SPLICEDOCK_ADMIN_TOKEN
   cli_whitelist: [echo]
-profiles: {}
-tools:
-  - type: cli_passthrough
+`;
+  const tool = (extra = '') => `  - type: cli_passthrough
     name: echo_tool
     description: "echo for tests"
     command: echo
-    deny_subcommands: [delete]
-`);
-    const tool = cfg.tools[0];
-    expect(tool.type).toBe('cli_passthrough');
-    if (tool.type === 'cli_passthrough') {
-      expect(tool.policy?.deny_subcommands).toEqual(['delete']);
-    }
+${extra}`;
+
+  it('rejects top-level deny_subcommands with a pointer to policy.<tool>.cli.deny_subcommands', () => {
+    expect(() => parseConfig(`${base}profiles: {}\ntools:\n${tool('    deny_subcommands: [delete]\n')}`))
+      .toThrow(/'deny_subcommands' moved in 3\.0.*policy\.echo_tool\.cli\.deny_subcommands|policy\.<tool>\.cli\.deny_subcommands|policy\.<tool>.*deny_subcommands/s);
   });
 
-  it('rejects setting deny_subcommands at both legacy + policy locations', () => {
-    expect(() =>
-      parseConfig(`
-server:
-  port: 8788
-  admin_port: 8789
-  admin_token_env: SPLICEDOCK_ADMIN_TOKEN
-  cli_whitelist: [echo]
-profiles: {}
-tools:
-  - type: cli_passthrough
-    name: echo_tool
-    description: "echo for tests"
-    command: echo
-    deny_subcommands: [delete]
-    policy:
-      deny_subcommands: [edit]
-`),
-    ).toThrow(/deny_subcommands/);
+  it('rejects a tool-side policy with a pointer to the profile side', () => {
+    expect(() => parseConfig(`${base}profiles: {}\ntools:\n${tool('    policy:\n      allow_subcommands: [hello]\n')}`))
+      .toThrow(/'policy' moved in 3\.0/);
   });
 
-  it('accepts policy.allow_subcommands with no legacy field', () => {
-    const cfg = parseConfig(`
-server:
-  port: 8788
-  admin_port: 8789
-  admin_token_env: SPLICEDOCK_ADMIN_TOKEN
-  cli_whitelist: [echo]
-profiles: {}
-tools:
-  - type: cli_passthrough
-    name: echo_tool
-    description: "echo for tests"
-    command: echo
+  it('rejects a tool-side args_policy with a pointer to policy.<tool>.args', () => {
+    expect(() => parseConfig(`${base}profiles: {}\ntools:\n${tool('    args_policy:\n      rules: []\n')}`))
+      .toThrow(/'args_policy' moved in 3\.0/);
+  });
+
+  it('accepts cli rules under profiles.<p>.policy.<tool>.cli', () => {
+    const cfg = parseConfig(`${base}profiles:
+  p:
+    tools: ['*']
     policy:
-      allow_subcommands: [hello]
-      deny_args_regex: ['^--token=']
-`);
-    const tool = cfg.tools[0];
-    if (tool.type === 'cli_passthrough') {
-      expect(tool.policy?.allow_subcommands).toEqual(['hello']);
-      expect(tool.policy?.deny_args_regex).toEqual(['^--token=']);
-    }
+      echo_tool:
+        cli:
+          allow_subcommands: [hello]
+          deny_args_regex: ['^--token=']
+tools:
+${tool()}`);
+    expect(cfg.profiles.p!.policy.echo_tool?.cli?.allow_subcommands).toEqual(['hello']);
+    expect(cfg.profiles.p!.policy.echo_tool?.cli?.deny_args_regex).toEqual(['^--token=']);
+  });
+
+  it('accepts cli rules under policy_defaults.<tool>.cli', () => {
+    const cfg = parseConfig(`${base}profiles: {}
+policy_defaults:
+  echo_tool:
+    cli:
+      deny_subcommands: [delete]
+tools:
+${tool()}`);
+    expect(cfg.policy_defaults.echo_tool?.cli?.deny_subcommands).toEqual(['delete']);
+  });
+
+  it('rejects a policy naming an unknown tool', () => {
+    expect(() => parseConfig(`${base}profiles: {}
+policy_defaults:
+  nope:
+    cli:
+      deny_subcommands: [delete]
+tools:
+${tool()}`)).toThrow(/policy_defaults\.nope.*no tool named 'nope'/);
   });
 });
 
@@ -271,18 +268,22 @@ server:
   admin_port: 8789
   admin_token_env: SPLICEDOCK_ADMIN_TOKEN
   cli_whitelist: [kubectl]
-profiles: {}
+profiles:
+  p:
+    tools: ['*']
+    policy:
+      kube_tool:
+        cli:
+          require_args: ['${requirement}']
 tools:
   - type: cli_passthrough
     name: kube_tool
     description: "kubectl for tests"
     command: kubectl
-    policy:
-      require_args: ['${requirement}']
 `;
-  it('rejects a bare --namespace requirement, naming the tool and the flag', () => {
+  it('rejects a bare --namespace requirement, naming the profile policy, tool and the flag', () => {
     expect(() => parseConfig(kubectlTool('--namespace'))).toThrow(
-      /cli_passthrough 'kube_tool': policy\.require_args: bare requirement "--namespace"/,
+      /profiles\.p\.policy\.kube_tool: cli: .*bare requirement "--namespace"/,
     );
   });
   it('accepts the --namespace=<value> form', () => {

@@ -35,6 +35,7 @@ import { createArgsGuardSlot, createToolArgsGuard, createToolHooks } from './cre
 import { createMcpServer } from './create-mcp.js';
 import { createBreaker, createShadow } from './create-observers.js';
 import { builtinCliProfiles } from './builtin-backends.js';
+import { createAccessPolicyValidator, createFilePolicySource, type PolicyDefaultsRef } from './services/policy/access.js';
 import { proxyConfigsOf, registerFileTools, resolveAvailablePassthroughs } from './create-tools.js';
 import { drainTimeoutMs, registerShutdown } from './shutdown.js';
 
@@ -139,7 +140,13 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
   const auditBuffer = new AuditBuffer(2000); // in-memory only; Loki has the long-term log
   const toolMetrics = new ToolMetrics(store);
   await toolMetrics.start();
-  const policyStore = new PolicyStore(store);
+  const policyDefaults: PolicyDefaultsRef = { current: config.policy_defaults };
+  const toolConfigFor = (name: string) => reg.toolRegistry.getAllTools().find(e => e.config.name === name)?.config;
+  const policyStore = new PolicyStore(
+    store,
+    createFilePolicySource(name => reg.profileRegistry.getProfile(name), policyDefaults),
+    createAccessPolicyValidator(toolConfigFor, builtinCliProfiles),
+  );
   policyStore.onChange(invalidatePolicyForTool);
   // Tell sibling replicas to drop their compiled-policy cache after the override committed.
   policyStore.onChange((tool) => { void invalidationBus.publish('policy', tool); });
@@ -156,7 +163,7 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
   configurePassthrough(createToolHooks(hookDeps));
   db.argsGuardSlot.bind(createToolArgsGuard(hookDeps));
   // Validate the complete config before reloading breaker/shadow and consent strength.
-  const configReloader = createConfigReloader(() => loadConfig(CONFIG_PATH), { breaker, shadow, approvals: approvalService }, logger);
+  const configReloader = createConfigReloader(() => loadConfig(CONFIG_PATH), { breaker, shadow, policy: { reconfigureDefaults: (next) => { policyDefaults.current = next; policyStore.notifyFileChange(); } } }, logger);
   process.on('SIGHUP', () => { void configReloader.reload(); });
   return { auditBuffer, toolMetrics, policyStore, shadow, breaker, approvalService, pushStore, pushNotifier };
 }

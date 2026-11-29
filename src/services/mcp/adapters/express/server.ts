@@ -21,7 +21,6 @@ import { callCliTool } from '../../../tools/adapters/cli/static.js';
 import { callCliPassthrough, callReviewedCliPassthrough } from '../../../tools/adapters/cli/passthrough.js';
 import { logger } from '../../../../common/logger.js';
 import type { ArgsGuard, ArgsSettle } from '../../../policy/args/guard.js';
-import type { ArgsPolicyConfig } from '../../../policy/args/schema.js';
 import { PACKAGE_VERSION } from '../../../../version.js';
 import { createQueryFallbackWarner, type ProfileSelectionSource } from './profiles/selection.js';
 import { randomUUID } from 'node:crypto';
@@ -64,8 +63,7 @@ export function buildMcpServer(
   profileAuth?: (profile: string, backend: string) => McpProxyToolConfig['auth'] | undefined,
   /** Hands out minted credentials. Required: every driver resolves credentials through it. */
   credentials?: CredentialBroker,
-  /** Argument policy (`args_policy`) for mcp_proxy and http tools. A tool that
-   *  configures one is refused when no guard is wired. */
+  /** Enforces the caller's `policy.<tool>.args` before every tool call. */
   argsGuard?: ArgsGuard,
 ): Server {
   if (!credentials) throw new Error('buildMcpServer requires a credential broker');
@@ -126,14 +124,9 @@ export function buildMcpServer(
     }
 
     const entry = found;
-    const argsPolicy = entry.driver === 'mcp_proxy' || entry.driver === 'http'
-      ? (entry.config as { args_policy?: ArgsPolicyConfig }).args_policy
-      : undefined;
     let settle: ArgsSettle | undefined;
-    if (argsPolicy) {
-      const gate = argsGuard
-        ? await argsGuard({ tool: toolName, policy: argsPolicy, args: rawArgs, dryRun: exchange !== undefined })
-        : { kind: 'blocked' as const, message: 'args policy is not available' };
+    if (argsGuard) {
+      const gate = await argsGuard({ tool: toolName, configName: entry.config.name, args: rawArgs, dryRun: exchange !== undefined });
       if (gate.kind === 'blocked') return { content: [{ type: 'text', text: gate.message }], isError: true } as ToolResult;
       settle = gate.settle;
     }
@@ -309,7 +302,7 @@ export interface McpExpressAppOptions {
   profileAuth?: (profile: string, backend: string) => McpProxyToolConfig['auth'] | undefined;
   /** The credential broker shared by every connection this app serves. */
   credentials: CredentialBroker;
-  /** Enforces `args_policy` on mcp_proxy and http tools. */
+  /** Enforces the caller's `policy.<tool>.args` on every tool type. */
   argsGuard?: ArgsGuard;
 }
 

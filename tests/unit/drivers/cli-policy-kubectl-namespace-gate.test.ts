@@ -14,8 +14,9 @@ import { describe, expect, it } from 'vitest';
 import { compilePolicy, evaluatePolicy, type PolicyDecision } from '../../../src/services/policy/cli/rules.js';
 import { kubectlNamespaceValues } from '../../../src/services/policy/cli/kubectl/confinement.js';
 import { callCliPassthrough } from '../../../src/services/tools/adapters/cli/passthrough.js';
-import type { CliPassthroughToolConfig, CliToolPolicy } from '../../../src/config/types.js';
-import { cliProfile, useBuiltinCliProfiles } from '../../helpers/cli-profiles.js';
+import { configurePassthrough } from '../../../src/services/tools/adapters/cli/passthrough.js';
+import type { CliPassthroughToolConfig } from '../../../src/config/types.js';
+import { builtinCliProfiles, cliPolicyHooks, cliProfile, useBuiltinCliProfiles } from '../../helpers/cli-profiles.js';
 
 useBuiltinCliProfiles();
 
@@ -25,8 +26,12 @@ type Extra = {
   value_flags?: string[];
   boolean_flags?: string[];
 };
-const kube = (extra: Extra) =>
-  compilePolicy({ max_args: 256, audit: false, ...extra }, { profile: cliProfile('kubectl') });
+// value_flags / boolean_flags are tool-level usage hints, passed to the compiler as `flags`.
+const kube = ({ value_flags, boolean_flags, ...policy }: Extra) =>
+  compilePolicy(
+    { max_args: 256, audit: false, ...policy },
+    { profile: cliProfile('kubectl'), flags: { value_flags, boolean_flags } },
+  );
 const confined = (extra: Extra = {}) => kube({ require_args: ['--namespace=isolated'], ...extra });
 const MIXED: Extra = { require_any_of: [['--namespace=isolated', '--selector=app=x']] };
 const denied = (d: PolicyDecision): boolean => d.ok === false;
@@ -200,7 +205,11 @@ describe('compile-time checks for confined kubectl policies', () => {
 // End to end through callCliPassthrough with a fake kubectl: the gate is live
 // on the enforcement path, and kubectl never runs.
 describe('callCliPassthrough enforces the namespace gate before spawning', () => {
-  const run = async (policy: Extra, args: string[]) => {
+  const run = async ({ value_flags, boolean_flags, ...policy }: Extra, args: string[]) => {
+    configurePassthrough({
+      cliProfiles: builtinCliProfiles,
+      ...cliPolicyHooks({ max_args: 64, audit: false, ...policy }),
+    });
     const dir = mkdtempSync(join(tmpdir(), 'kube-ns-gate-'));
     const marker = join(dir, 'ran');
     const cmd = join(dir, 'kubectl');
@@ -208,7 +217,7 @@ describe('callCliPassthrough enforces the namespace gate before spawning', () =>
     const config = {
       type: 'cli_passthrough', name: 'kube_ns_gate', description: 'confined kubectl', command: cmd,
       deny_subcommands: [], env: [], timeout_ms: 5000, isolate_config: false,
-      policy: { max_args: 64, audit: false, ...policy } as CliToolPolicy,
+      value_flags, boolean_flags,
     } as CliPassthroughToolConfig;
     try {
       const r = await callCliPassthrough(config, 'run', { args }, [cmd]);

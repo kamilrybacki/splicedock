@@ -66,6 +66,32 @@ server:
 #       - name: GH_TOKEN
 #         mint: mint_example
 
+# Access policy lives on the profile side, never on the tool definition.
+# policy_defaults.<tool> applies to every profile without its own
+# profiles.<profile>.policy.<tool> entry (a profile entry replaces the default
+# whole). Each entry may set:
+#   cli:            cli_passthrough rules (deny_subcommands, allow_subcommands, ...)
+#   args:           argument rules for http and mcp_proxy tools. Rules run in order,
+#                   deny wins over approval, no match allows. For mcp_proxy use a
+#                   `tool` glob because one entry covers every tool of the backend.
+#   require_strong: true makes every approval for the tool need WebAuthn consent.
+policy_defaults:
+  gh:
+    cli:
+      deny_subcommands: ["auth", "config", "secret", "variable", "alias"]
+  # vault:
+  #   args:
+  #     rules:
+  #       - name: no-secret-delete
+  #         tool: "vault__delete_*"
+  #         when: { path: path, exists: true }
+  #         action: deny
+  #       - name: big-write
+  #         tool: "vault__write_*"
+  #         when: { path: amount, gt: 100 }
+  #         action: approval
+  #   require_strong: true
+
 profiles:
   default:
     tools:
@@ -105,20 +131,6 @@ tools:
     service_dns: vault-mcp.example.internal
     port: 8000
     transport: sse
-    # Optional argument policy (http and mcp_proxy tools). Rules run in order, deny
-    # wins over approval, no match allows. A missing path fails closed except for
-    # not_in and exists: false. File config only; not per profile. For mcp_proxy,
-    # use a `tool` glob because one config covers every tool of the backend.
-    # args_policy:
-    #   rules:
-    #     - name: no-secret-delete
-    #       tool: "vault__delete_*"
-    #       when: { path: path, exists: true }
-    #       action: deny
-    #     - name: big-write
-    #       tool: "vault__write_*"
-    #       when: { path: amount, gt: 100 }
-    #       action: approval
 
   - type: mcp_proxy
     name: grafana
@@ -165,7 +177,6 @@ tools:
     name: gh
     description: "GitHub CLI — repos, pull requests, issues, code search, releases, actions"
     command: gh
-    deny_subcommands: ["auth", "config", "secret", "variable", "alias"]
     env:
       - GH_TOKEN
     install:

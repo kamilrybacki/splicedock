@@ -31,7 +31,7 @@ export interface ApprovalPayload { approval_id:string; op_hash:string; canonical
 // could never be reached because a deny entry covers it.
 
 import type { CliToolPolicy } from '../../../config/types.js';
-import { extractSubcommandPaths, flagTableFor, invocationFlagTable, type FlagTable } from './flags/arity.js';
+import { extractSubcommandPaths, flagTableFor, invocationFlagTable, type FlagOverrides, type FlagTable } from './flags/arity.js';
 import type { CliProfile } from './profiles/types.js';
 import { ArgvCanonicalizationError, canonicalizeArgv } from '../operation.js';
 import {
@@ -130,6 +130,9 @@ export interface CompileOptions {
   /** Tool-level `known_subcommands` (default 'enforce'). 'off' drops the
    *  known-command table; the hard denies stay. */
   knownSubcommands?: 'enforce' | 'off';
+  /** Tool-level `value_flags` / `boolean_flags` from the cli_passthrough
+   *  definition. They declare flag arity for the CLI; they are not policy. */
+  flags?: FlagOverrides;
 }
 
 export class PolicyCompileError extends Error {}
@@ -225,6 +228,7 @@ function assertNamespaceConfinement(
   p: CliToolPolicy,
   profile: CliProfile | undefined,
   aliases: Readonly<Record<string, string>>,
+  flags: FlagOverrides | undefined,
 ): void {
   const confinement = profile?.namespaceConfinement;
   if (!confinement) return;
@@ -249,12 +253,12 @@ function assertNamespaceConfinement(
     }
   }
   if (!confined) return;
-  for (const [field, list] of [['value_flags', p.value_flags ?? []], ['boolean_flags', p.boolean_flags ?? []]] as const) {
+  for (const [field, list] of [['value_flags', flags?.value_flags ?? []], ['boolean_flags', flags?.boolean_flags ?? []]] as const) {
     for (const f of list) {
       const name = f.startsWith('--') ? `--${f.slice(2).replaceAll('_', '-')}` : f;
       if ((aliases[name] ?? name) === '--namespace') {
         throw new PolicyCompileError(
-          `policy.${field}: ${JSON.stringify(f)} overrides the arity of the namespace flag, which a namespace-confined ${confinement.label} policy reads with ${confinement.label}'s own table`,
+          `${field}: ${JSON.stringify(f)} overrides the arity of the namespace flag, which a namespace-confined ${confinement.label} policy reads with ${confinement.label}'s own table`,
         );
       }
     }
@@ -290,7 +294,7 @@ export function compilePolicy(raw: CliToolPolicy | undefined, opts: CompileOptio
       maxArgs: 256,
       audit: false,
       profile: opts.profile,
-      flagTable: flagTableFor(opts.profile),
+      flagTable: flagTableFor(opts.profile, opts.flags),
       optionAliases: optionAliasesFor(opts.profile),
       hardDenyPaths: hardDenyPathsFor(opts.profile),
       knownCommands,
@@ -330,13 +334,10 @@ export function compilePolicy(raw: CliToolPolicy | undefined, opts: CompileOptio
   };
 
   assertNoUnreachableApprovals(p);
-  const flagTable = flagTableFor(opts.profile, {
-    value_flags: p.value_flags,
-    boolean_flags: p.boolean_flags,
-  });
+  const flagTable = flagTableFor(opts.profile, opts.flags);
   const optionAliases = optionAliasesFor(opts.profile);
   assertSatisfiableRequirements(p, flagTable, optionAliases);
-  assertNamespaceConfinement(p, opts.profile, optionAliases);
+  assertNamespaceConfinement(p, opts.profile, optionAliases, opts.flags);
 
   return {
     allowSubcommands:

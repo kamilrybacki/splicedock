@@ -3,11 +3,13 @@ import type { CircuitBreaker } from '../breaker/index.js';
 import type { ApprovalVerdict } from '../cli/rules.js';
 import type { ApprovalSettler, AuditSink, MetricsSink, PolicyDecisionEvent } from '../../tools/hooks.js';
 import { compileArgsPolicy, evaluateArgsPolicy } from './evaluate.js';
-import type { ArgsPolicyConfig } from './schema.js';
+import type { ToolAccessPolicy } from '../../../config/types.js';
 
 export interface ArgsGuardCall {
+  /** Exposed MCP tool name: matched by rule `tool` globs, recorded on approvals. */
   readonly tool: string;
-  readonly policy: ArgsPolicyConfig;
+  /** Config name of the tool: the key its access policy is stored under. */
+  readonly configName: string;
   readonly args: Record<string, unknown>;
   /** Evaluate only: deny still blocks, approval neither reserves nor blocks.
    *  Used for Code Mode preflight, which sends nothing. */
@@ -32,7 +34,9 @@ export type ArgsGuard = (call: ArgsGuardCall) => Promise<ArgsGuardOutcome>;
 
 export interface ArgsGuardDeps {
   readonly profile: () => string;
-  readonly approve?: (tool: string) => (canonical: string, matched: string) => Promise<ApprovalVerdict>;
+  /** The caller's access policy for a tool (profile entry, default or override). */
+  readonly accessPolicy: (configName: string) => Promise<ToolAccessPolicy | undefined>;
+  readonly approve?: (tool: string, requireStrong: boolean) => (canonical: string, matched: string) => Promise<ApprovalVerdict>;
   readonly settler?: ApprovalSettler;
   readonly breaker?: CircuitBreaker;
   readonly audit?: AuditSink;
@@ -61,7 +65,7 @@ function settleFor(id: string, settler: ApprovalSettler | undefined): ArgsSettle
   };
 }
 
-/** Builds the argument guard used by mcp_proxy and http dispatch. Audit and
+/** Builds the argument guard run before every tool call. Audit and
  *  metrics carry rule labels and counts only, never argument values. */
 export function createArgsGuard(deps: ArgsGuardDeps): ArgsGuard {
   const now = deps.now ?? Date.now;
@@ -82,8 +86,10 @@ export function createArgsGuard(deps: ArgsGuardDeps): ArgsGuard {
     deps.metrics?.({ tool, decision: 'deny', rule });
   };
 
-  return async ({ tool, policy, args, dryRun }) => {
-    const result = evaluateArgsPolicy(compileArgsPolicy(policy), tool, args);
+  return async ({ tool, configName, args, dryRun }) => {
+    const access = await deps.accessPolicy(configName);
+    if (!access?.args) return proceed();
+    const result = evaluateArgsPolicy(compileArgsPolicy(access.args), tool, args);
     if (result.decision === 'allow') return proceed();
     const argc = Object.keys(args).length;
     const rule = ruleId(result.rule);
@@ -97,7 +103,7 @@ export function createArgsGuard(deps: ArgsGuardDeps): ArgsGuard {
       emit(tool, 'deny', rule, argc);
       return denied(result.rule);
     }
-    const verdict = await deps.approve(tool)(result.canonical, result.rule);
+    const verdict = await deps.approve(tool, access.require_strong === true)(result.canonical, result.rule);
     if (verdict.approved) return approvedOutcome(tool, rule, verdict.id, argc);
     if (!('id' in verdict)) {
       emit(tool, 'deny', rule, argc);

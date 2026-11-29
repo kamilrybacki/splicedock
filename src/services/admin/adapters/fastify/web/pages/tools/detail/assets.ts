@@ -47,7 +47,7 @@ document.addEventListener('alpine:init', () => {
       require_args: [], require_any_of: [],
       max_args: 256, audit: false,
     },
-    scopeProfile: '', inputs: {}, msg: '', msgError: false, showDiff: false,
+    access: {}, scopeProfile: '', inputs: {}, msg: '', msgError: false, showDiff: false,
     filePolicyJson: '', dryArgv: '', dryResult: null, dryError: '',
     _loadFrom(p) {
       const denySC = Array.isArray(p.deny_subcommands) ? p.deny_subcommands : [];
@@ -84,7 +84,10 @@ document.addEventListener('alpine:init', () => {
         const fileRaw = this.$el.dataset.filePolicy || 'null';
         this.filePolicyJson = JSON.stringify(JSON.parse(fileRaw) || {}, null, 2);
         const p = JSON.parse(raw) || {};
-        this._loadFrom(p);
+        // The server sends a ToolAccessPolicy {cli?, args?, require_strong?};
+        // this editor edits only the cli part and keeps the rest on save.
+        this.access = (p && typeof p === 'object' && !Array.isArray(p)) ? p : {};
+        this._loadFrom(this.access.cli || {});
       } catch (e) {
         this.msg = 'failed to parse server policy: ' + (e && e.message ? e.message : String(e));
         this.msgError = true;
@@ -115,7 +118,8 @@ document.addEventListener('alpine:init', () => {
       if (this.policy.require_any_of.length) out.require_any_of = this.policy.require_any_of.map(g => [...g]);
       return out;
     },
-    get jsonPreview() { return JSON.stringify(this.toApiPayload(), null, 2); },
+    toAccessPayload() { return { ...this.access, cli: this.toApiPayload() }; },
+    get jsonPreview() { return JSON.stringify(this.toAccessPayload(), null, 2); },
     addTag(field, key) {
       const v = (this.inputs[key] || '').trim(); if (!v) return;
       const a = this.policy[field]; if (!a.includes(v)) a.push(v); this.inputs[key] = '';
@@ -156,7 +160,7 @@ document.addEventListener('alpine:init', () => {
       try {
         const res = await fetch(this.policyUrl(), {
           method: 'PUT', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ policy: this.toApiPayload() }),
+          body: JSON.stringify({ policy: this.toAccessPayload() }),
         });
         if (!res.ok) {
           let detail = '';
@@ -178,7 +182,7 @@ document.addEventListener('alpine:init', () => {
       } catch (e) { this.setMsg('failed: ' + (e && e.message ? e.message : String(e)), true); }
     },
     exportJson() {
-      const blob = new Blob([JSON.stringify(this.toApiPayload(), null, 2)], { type: 'application/json' });
+      const blob = new Blob([JSON.stringify(this.toAccessPayload(), null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url; a.download = (this.$el.dataset.tool || 'policy') + '-policy.json';
@@ -191,7 +195,11 @@ document.addEventListener('alpine:init', () => {
       reader.onload = () => {
         try {
           const data = JSON.parse(String(reader.result));
-          this._loadFrom(data); this.setMsg('imported', false);
+          const keys = data && typeof data === 'object' && !Array.isArray(data) ? Object.keys(data) : [];
+          const isAccess = keys.length > 0 && keys.every(k => k === 'cli' || k === 'args' || k === 'require_strong');
+          if (isAccess) { this.access = data; this._loadFrom(data.cli || {}); }
+          else this._loadFrom(data || {});
+          this.setMsg('imported', false);
         } catch (e) { this.setMsg('invalid JSON: ' + (e && e.message ? e.message : String(e)), true); }
       };
       reader.readAsText(f); ev.target.value = '';

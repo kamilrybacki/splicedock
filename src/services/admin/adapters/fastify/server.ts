@@ -18,7 +18,7 @@ import { registerProfileRoutes } from './routes/profiles.js';
 import { registerProfileTokenRoutes } from './routes/profiles/tokens.js';
 import { registerManifestRoutes } from './routes/manifest.js';
 import { registerStatusRoutes } from './routes/status.js';
-import { registerPolicyRoutes } from './routes/policies.js';
+import { registerPolicyRoutes, type PolicyRouteTools } from './routes/policies.js';
 import type { CliProfileRegistry } from '../../../policy/cli/profiles/index.js';
 import { registerAuditRoutes } from './routes/audit.js';
 import { registerUsageRoutes } from './routes/usage.js';
@@ -96,6 +96,14 @@ export async function createAdminServer(
   // Needed for the /admin/login form (application/x-www-form-urlencoded).
   await app.register(formbody);
 
+  // Policy routes and the WebUI address tools by config name; the registry
+  // holds one entry per exposed MCP tool (e.g. <name>__help and <name>__run),
+  // so collapse them to one config each. Runtime-added tools are included.
+  const policyTools: PolicyRouteTools = {
+    list: () => [...new Map(toolRegistry.getAllTools().map(e => [e.config.name, e.config] as const)).values()],
+    get: name => toolRegistry.getAllTools().find(e => e.config.name === name)?.config,
+  };
+
   // Rate limiting — applied to all routes.
   await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
 
@@ -157,7 +165,7 @@ export async function createAdminServer(
     if (extras?.store) registerProfileTokenRoutes(authed, extras.store, config.server.token_policy);
 
     if (extras) {
-      registerPolicyRoutes(authed, config, extras.policyStore, extras.cliProfiles, () => profileRegistry.getAllProfiles().map(p => p.name));
+      registerPolicyRoutes(authed, policyTools, extras.policyStore, extras.cliProfiles, () => profileRegistry.getAllProfiles().map(p => p.name));
       registerAuditRoutes(authed, extras.auditBuffer);
       registerUsageRoutes(authed, extras.toolMetrics);
       if (extras.approvalService) {
@@ -178,8 +186,7 @@ export async function createAdminServer(
       tokens: adminTokens,
       autheliaBypassSecret: process.env['SPLICEDOCK_AUTHELIA_SECRET'] || undefined,
       snapshot: async () => {
-        const policies = await Promise.all((config.tools.filter(t => t.type === 'cli_passthrough') as CliPassthroughToolConfig[])
-          .map(t => extras.policyStore.view(t)));
+        const policies = await Promise.all(policyTools.list().map(t => extras.policyStore.view(t.name)));
         const recent_denies = extras.auditBuffer.recent(50, { decision: 'deny' });
         const metricsList = extras.toolMetrics.list().map(m => ({
           tool: m.tool, total: m.total, allow: m.allow, deny: m.deny,
@@ -190,11 +197,11 @@ export async function createAdminServer(
         return { policies, recent_denies, metrics: metricsList };
       },
       detail: async (tool, profileParam) => {
-        const cfg = (config.tools.find(t => t.type === 'cli_passthrough' && t.name === tool) as CliPassthroughToolConfig | undefined);
+        const cfg = policyTools.get(tool);
         if (!cfg) return null;
-        const view = await extras.policyStore.view(cfg);
         const profiles = profileRegistry.getAllProfiles().map(p => p.name).sort();
         const profile = profileParam && profiles.includes(profileParam) ? profileParam : null;
+        const view = await extras.policyStore.view(cfg.name, profile ?? undefined);
         const profile_override = profile ? await extras.policyStore.getProfileOverride(tool, profile) : null;
         const m = extras.toolMetrics.get(tool);
         const recent = extras.auditBuffer.recent(20, { tool });
