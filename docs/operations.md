@@ -111,6 +111,13 @@ admin session and WebAuthn rules apply. Subscriptions live in SQLite
 (`push_subscriptions`); push services are restricted to FCM, Apple, Mozilla and
 Windows hosts, and subscriptions that return 404/410 are pruned.
 
+## Backend authentication
+
+How each tool type authenticates to its backend (bearer, basic, header, minted
+tokens, CLI environment, per-profile identities), when secrets are read and what
+happens on failure are in [authentication.md](authentication.md). Credential
+changes need a restart; SIGHUP does not reload them.
+
 ## MCP upstreams
 
 `mcp_proxy` upstreams can be declared in `splicedock.yaml` (type `mcp_proxy`) **or**

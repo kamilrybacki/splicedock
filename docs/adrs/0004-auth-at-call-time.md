@@ -19,7 +19,7 @@ Resolve auth references **at the moment of each tool call** (`callHttpTool`, `ca
 
 3. **Vault lease management**: Vault KV v2 secrets have no leases, so there is no lease renewal problem. Call-time reads are always fresh and do not require a lease management loop.
 
-4. **Simplicity**: The resolver (`src/auth/resolver.ts`) is a single pure async function with no state. There is no invalidation logic, no TTL management, and no race condition between cache eviction and a concurrent call.
+4. **Simplicity**: The resolver (the secrets resolver under `src/services/secrets/`) is a single pure async function with no state. There is no invalidation logic, no TTL management, and no race condition between cache eviction and a concurrent call.
 
 ## Consequences
 
