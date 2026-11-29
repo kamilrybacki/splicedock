@@ -209,3 +209,20 @@ arity on the tool instead.
 2. Move each `args_policy:` block to `policy_defaults.<tool>.args`.
 3. Replace each name in `strong_default_tools` with `require_strong: true` on its entry.
 4. Start the gateway. Fix each error it names, then check the denials you rely on with the dry-run.
+
+## Existing profiles and `profiles.<profile>.policy`
+
+Profiles are seeded from the config file only once. A profile that already exists in the database
+with a stored manifest is not re-seeded on restart, so a new `profiles.<profile>.policy` block in
+the file does not reach it. `policy_defaults` is different: it is reloaded from the file on every
+start and on SIGHUP, so it takes effect on existing deployments straight away.
+
+To give an existing profile its own `policy`, either use `policy_defaults` (and a DB override per
+profile through the admin API when one profile must differ), or `PUT` the profile manifest with
+the new `policy` block.
+
+## Runtime tools
+
+3.0 stores no policy on the tool. A runtime tool (admin API or WebUI) that still carries a `policy`,
+`args_policy` or `deny_subcommands` key fails validation on load and is skipped. Re-create it
+without those keys and set the rules through `/api/v1/policies/:name`.
