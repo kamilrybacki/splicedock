@@ -2,6 +2,7 @@ import { credentialExamples } from './credential-examples.mjs';
 import { grantsSections } from './grants-page.mjs';
 import { policyMechanismsSections } from './policy-page.mjs';
 import { argsPolicySections } from './args-policy-page.mjs';
+import { migrationSections } from './migration-page.mjs';
 export const escape = value => String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 export const terminal = (label, value) => `<figure class="terminal"><figcaption><span>${escape(label)}</span><span aria-hidden="true">[ _ ] [ + ] [ x ]</span></figcaption><pre><code>${escape(value)}</code></pre><button class="copy" type="button" aria-label="Copy code">Copy</button></figure>`;
 const section=(id,title,body)=>`<section id="${id}" class="doc-section"><h2><a href="#${id}">${title}</a></h2>${body}</section>`;
@@ -82,7 +83,10 @@ tools:
     name: git
     description: Show the installed Git version
     command: /usr/bin/git
-    policy:
+
+policy_defaults:
+  git:
+    cli:
       allow_subcommands: [version]
       max_args: 1`,
       'git__run', { args: ['version'] }, 'git version 2.43.0',
@@ -171,7 +175,7 @@ export function makePages(config, quickstart) {
     page('policies', 'Policies and approvals', 'Configure CLI rules and request approval for individual operations.', 'Check the operation before it runs.', 'shield-56.svg',
       'CLI passthrough checks the argument array before starting a process.', [
       ['order', 'Evaluation order', paragraph('The gateway checks a CLI call in this short order. The first step that refuses the call ends it.') + '<ol><li>Executable whitelist and credential-print denies.</li><li>Argument limit, then the regex and substring deny rules.</li><li>Subcommand deny and allow rules, then required arguments. For kubectl, the namespace confinement is part of this step.</li><li>The circuit breaker, which can force strong approval after many denials.</li><li>Approval rules. A denial always beats an approval rule.</li></ol>' + paragraph('See <a href="policy-mechanisms.html">Every policy mechanism</a> for the exact order and every key.')],
-      ['example', 'Policy example', terminal('kubectl tool policy', 'policy:\n  max_args: 64\n  deny_args_regex: ["^--token"]\n  deny_subcommands: [delete]\n  approval_subcommands: [apply]\n  require_any_of:\n    - ["--namespace=demo"]\n  audit: true') + paragraph('<code>delete</code> is denied, and so is any argument that starts with <code>--token</code>. An <code>apply</code> request in the <code>demo</code> namespace requests approval. A call without <code>--namespace=demo</code> is denied.')],
+      ['example', 'Policy example', terminal('kubectl policy', 'policy_defaults:\n  kubectl:\n    cli:\n      max_args: 64\n      deny_args_regex: ["^--token"]\n      deny_subcommands: [delete]\n      approval_subcommands: [apply]\n      require_any_of:\n        - ["--namespace=demo"]\n      audit: true') + paragraph('<code>delete</code> is denied, and so is any argument that starts with <code>--token</code>. An <code>apply</code> request in the <code>demo</code> namespace requests approval. A call without <code>--namespace=demo</code> is denied.')],
       ['approval', 'Request and consume approval', paragraph('The tool returns <code>approval_id</code> and <code>expires_at</code>. Wait through <code>approvals__wait</code> for up to 120 seconds per call. After approval, submit the same operation with the same token, profile, argument array, and resolved working directory before expiry. Each approval can be used once.') + terminal('Arguments for approvals__wait', '{"id":"<APPROVAL_ID>","timeout_s":120}')],
       ['strong', 'Strong approval with WebAuthn', paragraph('Set <code>server.consent.rp_id</code>, its HTTPS <code>origin</code>, and the trusted hardware attestation roots. Configure the public origin used by the browser.')],
       ['classifier', 'Operation classes', paragraph('For kubectl, Splicedock rates each operation as <code>benign</code>, <code>disruptive</code>, <code>destructive</code> or <code>unknown</code>. Today the rating only limits learned grants: destructive and unrecognised operations always need a person. It never allows anything by itself and does not replace your allow and deny rules.')],
@@ -183,9 +187,12 @@ export function makePages(config, quickstart) {
     page('grants', 'Learned grants', 'How Splicedock learns, matches, limits and revokes standing grants.', 'Approve once, repeat safely.', 'shield-56.svg',
       'A standing grant is a short-lived, capped permission learned from your own approvals. This page explains exactly when one forms, what it covers and how it ends.',
       grantsSections({ terminal, table, paragraph })),
-    page('args-policy', 'Argument policy', 'Deny or require approval for http and mcp_proxy calls based on their arguments.', 'Reads run. Spending waits for you.', 'shield-56.svg',
+    page('args-policy', 'Argument policy', 'Deny or require approval for calls of any tool type based on their arguments.', 'Reads run. Spending waits for you.', 'shield-56.svg',
       'An argument policy checks what a call is about to send. It can deny it or hold it for your approval on your phone. This page shows how to set it up, test it and fix it.',
       argsPolicySections({ terminal, table, paragraph })),
+    page('migration-3-0', 'Upgrading to 3.0', 'Move tool-level policy, args_policy and strong_default_tools to the 3.0 profile-side layout.', 'Policy moved to profiles.', 'shield-56.svg',
+      'Version 3.0 keeps access policy out of the tool definition. This page shows each old setting next to its new home, and what to watch for when a profile overrides a default.',
+      migrationSections({ terminal, table, paragraph })),
     page('credentials', 'Backend credentials', 'Use stored or short-lived credentials to reach a backend.', 'Keep backend credentials in the gateway.', 'key-56.svg',
       'The agent uses a profile token. Splicedock selects the backend credential for the call.', [
       ['resolution', 'Credential selection', paragraph('Splicedock checks the profile binding, the deployment defaults, and the backend configuration in that order.')],

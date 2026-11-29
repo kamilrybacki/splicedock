@@ -14,7 +14,7 @@ export function howto({ when, yaml, sees, verify, mistakes }, { terminal }) {
 
 const denied = rule => '<p>The call returns an error result with the text ' + c(DENIED + rule) + '. The agent gets the rule name only. The longer message goes to the gateway log and to the dry-run answer.</p>';
 const gh = args => 'Call ' + c('gh__run') + ' with ' + c('{"args": ' + JSON.stringify(args) + '}') + '.';
-const dry = 'You can also test without running anything. Send ' + c('POST /api/v1/policies/<tool>/dry-run') + ' with ' + c('{"argv": [...]}') + '. It returns ' + c('{ok: true}') + ' or the rule and message that hit.';
+const dry = 'You can also test without running anything. Send ' + c('POST /api/v1/policies/<tool>/dry-run') + ' with ' + c('{"argv": [...]}') + ' for a CLI tool. It returns ' + c('{ok: true}') + ' or the rule and message that hit.';
 
 export const HOWTO = {
   profile: {
@@ -24,14 +24,14 @@ export const HOWTO = {
     verify: '<p>Connect with a ' + c('reader') + ' token and list the tools. You should see ' + c('gh__help') + ', ' + c('gh__run') + ' and ' + c('kubectl__help') + ', and no ' + c('kubectl__run') + '.</p>',
     mistakes: [
       'A glob such as ' + c('gh__*') + ' includes ' + c('gh__run') + '. If you only want help text, list ' + c('gh__help') + ' alone.',
-      'Globs do not look at arguments. Use a tool policy for that.',
+      'Globs do not look at arguments. Use the ' + c('cli') + ' or ' + c('args') + ' part of a policy entry for that.',
     ],
   },
   whitelist: {
     when: 'Use it as a fixed list of programs the gateway may start. Every CLI tool needs its command listed here.',
     yaml: ['server YAML', 'server:\n  cli_whitelist: [kubectl, gh, terraform]'],
     sees: '<p>A command that is not listed is refused before any policy runs. The tool cannot run.</p>',
-    verify: '<p>Remove a command from the list, restart, and call the tool. It must fail. Add it back and the call is judged by the tool policy.</p>',
+    verify: '<p>Remove a command from the list, restart, and call the tool. It must fail. Add it back and the call is judged by the policy entry.</p>',
     mistakes: [
       'Adding a tool but forgetting its command here.',
       'The entry is the bare program name, not a path.',
@@ -39,7 +39,7 @@ export const HOWTO = {
   },
   'limits-args': {
     when: 'Use ' + c('max_args') + ' to stop very long calls. Use ' + c('deny_args') + ' to ban an exact flag that is always unsafe.',
-    yaml: ['tool YAML', 'tools:\n  - type: cli_passthrough\n    name: kubectl\n    description: kubectl for the reader profile\n    command: kubectl\n    policy:\n      max_args: 64\n      deny_args: ["--token", "--insecure-skip-tls-verify"]'],
+    yaml: ['tool YAML', 'tools:\n  - type: cli_passthrough\n    name: kubectl\n    description: kubectl for the reader profile\n    command: kubectl\n\npolicy_defaults:\n  kubectl:\n    cli:\n      max_args: 64\n      deny_args: ["--token", "--insecure-skip-tls-verify"]'],
     sees: denied('max_args') + '<p>A banned argument gives ' + c(DENIED + 'deny_args') + '.</p>',
     verify: '<p>Call ' + c('kubectl__run') + ' with ' + c('{"args": ["get","pods","--token=x"]}') + '. Expect ' + c(DENIED + 'deny_args') + '. ' + dry + '</p>',
     mistakes: [
@@ -49,7 +49,7 @@ export const HOWTO = {
   },
   regex: {
     when: 'Use ' + c('deny_args_regex') + ' for a shape of one argument. Use ' + c('deny_argv_regex') + ' for a pattern across the whole call, such as a word that may appear anywhere.',
-    yaml: ['tool YAML', 'tools:\n  - type: cli_passthrough\n    name: kubectl\n    description: kubectl without secrets\n    command: kubectl\n    policy:\n      deny_args_regex:\n        - "^--(token|as)(=|$)"\n      deny_argv_regex:\n        - "\\\\bsecrets?\\\\b"'],
+    yaml: ['tool YAML', 'tools:\n  - type: cli_passthrough\n    name: kubectl\n    description: kubectl without secrets\n    command: kubectl\n\npolicy_defaults:\n  kubectl:\n    cli:\n      deny_args_regex:\n        - "^--(token|as)(=|$)"\n      deny_argv_regex:\n        - "\\\\bsecrets?\\\\b"'],
     sees: denied('deny_args_regex') + denied('deny_argv_regex'),
     verify: '<p>Call with ' + c('{"args": ["get","secrets","-n","dev"]}') + '. Expect ' + c(DENIED + 'deny_argv_regex') + '. Call ' + c('{"args": ["get","pods","--as=admin"]}') + ' and expect ' + c(DENIED + 'deny_args_regex') + '. ' + dry + '</p>',
     mistakes: [
@@ -60,7 +60,7 @@ export const HOWTO = {
   },
   subcommands: {
     when: 'Use an allow list for a read-only tool. It is safer, because anything new is denied. Use a deny list only to remove a few verbs from an otherwise open tool.',
-    yaml: ['tool YAML', 'tools:\n  - type: cli_passthrough\n    name: kubectl\n    description: Read-only kubectl\n    command: kubectl\n    policy:\n      allow_subcommands: [get, describe, logs]'],
+    yaml: ['tool YAML', 'tools:\n  - type: cli_passthrough\n    name: kubectl\n    description: Read-only kubectl\n    command: kubectl\n\npolicy_defaults:\n  kubectl:\n    cli:\n      allow_subcommands: [get, describe, logs]'],
     sees: denied('allow_subcommands') + '<p>A deny list gives ' + c(DENIED + 'deny_subcommands') + '. A path rule gives ' + c(DENIED + 'deny_subcommand_paths') + ' or ' + c(DENIED + 'allow_subcommand_paths') + '.</p>',
     verify: '<p>Call ' + c('{"args": ["get","pods"]}') + ' and expect success. Call ' + c('{"args": ["delete","pod","x"]}') + ' and expect ' + c(DENIED + 'allow_subcommands') + '.</p>',
     mistakes: [
@@ -70,7 +70,7 @@ export const HOWTO = {
   },
   require: {
     when: 'Use it to force an argument to be present on every call, for example a namespace.',
-    yaml: ['tool YAML', 'tools:\n  - type: cli_passthrough\n    name: kubectl\n    description: kubectl confined to dev or staging\n    command: kubectl\n    policy:\n      allow_subcommands: [get]\n      require_any_of:\n        - ["--namespace=dev", "--namespace=staging"]'],
+    yaml: ['tool YAML', 'tools:\n  - type: cli_passthrough\n    name: kubectl\n    description: kubectl confined to dev or staging\n    command: kubectl\n\npolicy_defaults:\n  kubectl:\n    cli:\n      allow_subcommands: [get]\n      require_any_of:\n        - ["--namespace=dev", "--namespace=staging"]'],
     sees: denied('require_args') + denied('require_any_of'),
     verify: '<p>Call ' + c('{"args": ["get","pods","-n","dev"]}') + ' and expect success. Call ' + c('{"args": ["get","pods"]}') + ' and expect a ' + c(DENIED + 'require_any_of') + ' denial.</p>',
     mistakes: [
@@ -81,7 +81,7 @@ export const HOWTO = {
   },
   namespace: {
     when: 'Use it to keep kubectl inside named namespaces. You set it with the same ' + c('require_args') + ' key, so no extra setting is needed.',
-    yaml: ['tool YAML', 'tools:\n  - type: cli_passthrough\n    name: kubectl\n    description: kubectl for dev only\n    command: kubectl\n    policy:\n      allow_subcommands: [get, describe, logs]\n      require_args: ["--namespace=dev"]'],
+    yaml: ['tool YAML', 'tools:\n  - type: cli_passthrough\n    name: kubectl\n    description: kubectl for dev only\n    command: kubectl\n\npolicy_defaults:\n  kubectl:\n    cli:\n      allow_subcommands: [get, describe, logs]\n      require_args: ["--namespace=dev"]'],
     sees: denied('require_args') + '<p>The log message says why. Flags that move the request elsewhere are refused too, such as another server, context, identity or kubeconfig.</p>',
     verify: '<p>Call ' + c('{"args": ["get","pods","-A"]}') + ' and ' + c('{"args": ["get","pods","-n","prod"]}') + '. Both must be denied. Call ' + c('{"args": ["get","pods","-n","dev"]}') + ' and expect success.</p>',
     mistakes: [
@@ -92,7 +92,7 @@ export const HOWTO = {
   },
   'approval-rules': {
     when: 'Use it when a verb is useful but risky, such as ' + c('apply') + ' or ' + c('pr merge') + '. A person decides each time, on the phone page ' + c('/admin/swipe') + ' or in ' + c('/admin/approvals') + '.',
-    yaml: ['tool YAML', 'tools:\n  - type: cli_passthrough\n    name: kubectl\n    description: kubectl with approval for rollout restart\n    command: kubectl\n    policy:\n      allow_subcommands: [get, describe, rollout]\n      approval_subcommand_paths:\n        - [rollout, restart]'],
+    yaml: ['tool YAML', 'tools:\n  - type: cli_passthrough\n    name: kubectl\n    description: kubectl with approval for rollout restart\n    command: kubectl\n\npolicy_defaults:\n  kubectl:\n    cli:\n      allow_subcommands: [get, describe, rollout]\n      approval_subcommand_paths:\n        - [rollout, restart]'],
     sees: '<p>The first call returns an error result like this:</p><pre><code>Approval required: {...payload...}. Retry the SAME argv within 300s after approval (approval id: ID).</code></pre><p>The number of seconds is the time left. A caller with no profile token gets ' + c(DENIED + 'approval_requires_profile_token') + '.</p>',
     verify: '<ol><li>Call ' + c('kubectl__run') + ' with ' + c('{"args": ["rollout","restart","deploy/web","-n","dev"]}') + '. Expect ' + c('Approval required') + '.</li><li>Approve on ' + c('/admin/swipe') + ' or ' + c('/admin/approvals') + '.</li><li>Call ' + c('approvals__wait') + ' with the approval id.</li><li>Send the SAME call again, with the same argv, cwd and token. It runs once.</li></ol>',
     mistakes: [
@@ -103,13 +103,13 @@ export const HOWTO = {
   },
   strong: {
     when: 'Use it for actions where a swipe is not enough. A person must confirm with a hardware key or passkey (WebAuthn). Use it for deletes, or for every approval of a sensitive tool.',
-    yaml: ['server YAML', 'server:\n  consent:\n    rp_id: example.com\n    origin: https://splicedock.example.com\n    strong_default_tools: [terraform]'],
+    yaml: ['YAML', 'server:\n  consent:\n    rp_id: example.com\n    origin: https://splicedock.example.com\n\npolicy_defaults:\n  terraform:\n    require_strong: true'],
     sees: '<p>The same ' + c('Approval required: ...') + ' result as any approval. The phone swipe is not enough. A browser must complete the WebAuthn check.</p>',
     verify: '<p>Call a tool that needs strong approval. Approve it in the admin page with your key. Call ' + c('approvals__wait') + ', then retry the same call.</p>',
     mistakes: [
       'The origin must be HTTPS and its host must be ' + c('rp_id') + ' or a subdomain of it. Otherwise the load fails with ' + c('consent origin must be HTTPS and bound to rp_id') + '.',
       c('rp_id') + ' needs ' + c('origin') + '. Otherwise: ' + c('consent rp_id requires origin') + '.',
-      'A built-in strong path such as ' + c('gh repo delete') + ' is denied unless the tool policy routes it to approval. Add ' + c('approval_subcommand_paths: [[repo, delete]]') + '.',
+      'A built-in strong path such as ' + c('gh repo delete') + ' is denied unless the policy entry routes it to approval. Add ' + c('approval_subcommand_paths: [[repo, delete]]') + ' under ' + c('cli') + '. Set ' + c('require_strong: true') + ' on the same entry to make the confirmation a strong one.',
     ],
   },
   builtin: {
@@ -123,16 +123,16 @@ export const HOWTO = {
   },
   known: {
     when: 'Keep it on for tools with a command table such as gh and kubectl. It catches typos and unknown verbs early.',
-    yaml: ['tool YAML', 'tools:\n  - type: cli_passthrough\n    name: gh\n    description: GitHub CLI\n    command: gh\n    known_subcommands: enforce\n    policy:\n      allow_subcommands: [pr, issue]'],
+    yaml: ['tool YAML', 'tools:\n  - type: cli_passthrough\n    name: gh\n    description: GitHub CLI\n    command: gh\n    known_subcommands: enforce\n\npolicy_defaults:\n  gh:\n    cli:\n      allow_subcommands: [pr, issue]'],
     sees: denied('unknown_subcommand'),
     verify: '<p>' + gh(['not-a-command']) + ' Expect ' + c(DENIED + 'unknown_subcommand') + '.</p>',
     mistakes: [
-      'Putting the setting inside ' + c('policy') + '. It belongs on the tool.',
+      'Putting the setting inside ' + c('policy_defaults.<tool>.cli') + '. It belongs on the tool under ' + c('tools:') + '.',
     ],
   },
   audit: {
     when: 'Turn it on while you tune a policy, or for tools you want a full trail of. Denials are logged either way.',
-    yaml: ['tool YAML', 'tools:\n  - type: cli_passthrough\n    name: kubectl\n    description: Audited kubectl\n    command: kubectl\n    policy:\n      audit: true\n      allow_subcommands: [get]'],
+    yaml: ['tool YAML', 'tools:\n  - type: cli_passthrough\n    name: kubectl\n    description: Audited kubectl\n    command: kubectl\n\npolicy_defaults:\n  kubectl:\n    cli:\n      audit: true\n      allow_subcommands: [get]'],
     sees: '<p>Nothing changes for the agent. The effect is on the operator side.</p>',
     verify: '<p>Run an allowed call. The gateway log then has a line ' + c('cli_passthrough audit accept') + '. The log holds the argument count, not the values. The admin audit page filters by decision: ' + c('allow') + ', ' + c('deny') + ' or ' + c('approval') + '.</p>',
     mistakes: [
@@ -160,10 +160,10 @@ export const HOWTO = {
     ],
   },
   overrides: {
-    when: 'Use it to change a tool policy without a restart, for one profile or for all. Good for a quick tighten during an incident.',
-    yaml: ['admin API', 'PUT /api/v1/policies/kubectl?profile=reader\n{\n  "policy": {\n    "allow_subcommands": ["get"],\n    "require_args": ["--namespace=dev"]\n  },\n  "updated_by": "ops"\n}'],
+    when: 'Use it to change the access policy of a tool without a restart, for one profile or for all. Good for a quick tighten during an incident.',
+    yaml: ['admin API', 'PUT /api/v1/policies/kubectl?profile=reader\n{\n  "policy": {\n    "cli": {\n      "allow_subcommands": ["get"],\n      "require_args": ["--namespace=dev"]\n    }\n  },\n  "updated_by": "ops"\n}'],
     sees: '<p>Agents see the new policy with the same denial texts as before. The API answers 400 ' + c('invalid_policy') + ' for a bad body, 404 ' + c('not_found') + ' for an unknown tool and 404 ' + c('unknown_profile') + ' for an unknown profile.</p>',
-    verify: '<p>Send the draft to ' + c('POST /api/v1/policies/kubectl/dry-run') + ' with ' + c('{"argv": ["get","pods","-n","dev"], "policy": {...}}') + ' before you save. Add ' + c('?profile=reader') + ' to test a profile.</p>',
+    verify: '<p>Send the draft to ' + c('POST /api/v1/policies/kubectl/dry-run') + ' with ' + c('{"argv": ["get","pods","-n","dev"], "policy": {"cli": {...}}}') + ' before you save. Add ' + c('?profile=reader') + ' to test a profile.</p>',
     mistakes: [
       'An override replaces the file policy. It is not merged. Copy the rules you want to keep.',
       'A profile override beats an all-profiles override.',

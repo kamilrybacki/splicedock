@@ -14,13 +14,16 @@ const PAY_TOOL = `tools:
 
 export function argsPolicySections({ terminal, table, paragraph }) {
   return [
-    ['idea', 'What it does', paragraph('<code>args_policy</code> looks at the arguments of a call before the gateway sends it. It works on <code>http</code> and <code>mcp_proxy</code> tools. A rule can <strong>deny</strong> the call or hold it until you <strong>approve</strong> it on your phone. Calls that match no rule run as before.') +
-      paragraph('Use it so reads run freely and anything that spends money or messages a new person waits for your yes. CLI passthrough tools have their own argument rules. This page is for the other two drivers.') +
-      paragraph('<strong>Limits up front.</strong> It is set in the gateway file config, per tool. There are no per-profile overrides. For <code>mcp_proxy</code> the policy covers every tool of that backend, so each rule can carry a <code>tool</code> glob.')],
+    ['idea', 'What it does', paragraph('The <code>args</code> part of an access policy looks at the arguments of a call before the gateway sends it. It works on every tool type. A rule can <strong>deny</strong> the call or hold it until you <strong>approve</strong> it on your phone. Calls that match no rule run as before.') +
+      paragraph('Use it so reads run freely and anything that spends money or messages a new person waits for your yes. CLI passthrough tools also have <code>cli</code> rules that read the argument array. They are on <a href="policy-mechanisms.html">Every policy mechanism</a>. This page covers <code>args</code>, which reads the JSON arguments of a call.') +
+      paragraph('<strong>Where it lives.</strong> Since 3.0 the tool definition under <code>tools:</code> holds only usage and authentication. Access policy goes under <code>policy_defaults.&lt;tool&gt;</code> for every profile, or <code>profiles.&lt;profile&gt;.policy.&lt;tool&gt;</code> for one profile. The key is the <code>name</code> from the tool config, such as <code>send</code> or <code>crm</code>, not the exposed name <code>pay__send</code>. A profile entry replaces the default whole. See <a href="migration-3-0.html">Migrating to 3.0</a>. For <code>mcp_proxy</code> the policy covers every tool of that backend, so each rule can carry a <code>tool</code> glob.')],
 
-    ['quickstart', 'Quick start', '<ol><li><strong>Add the policy.</strong> Put <code>args_policy</code> on the tool in the gateway config. Here a payment tool needs approval above 100.</li></ol>' +
+    ['quickstart', 'Quick start', '<ol><li><strong>Add the policy.</strong> Define the tool under <code>tools:</code> and put the rule under <code>policy_defaults</code>, keyed by the tool name. Here a payment tool needs approval above 100.</li></ol>' +
       terminal('Gateway configuration', PAY_TOOL + `
-    args_policy:
+
+policy_defaults:
+  send:
+    args:
       rules:
         - name: big-payment
           when: { path: amount, gt: 100 }
@@ -67,7 +70,10 @@ export function argsPolicySections({ terminal, table, paragraph }) {
     ['recipes', 'Recipes', paragraph('Each recipe is complete. Copy it, change the names and restart the gateway.') + '<h3>1. Spend limit</h3>' +
       paragraph('Small payments run. Above 100 you approve. Above 10000 the call is denied. Deny wins, so the order does not matter.') +
       terminal('Gateway configuration', PAY_TOOL + `
-    args_policy:
+
+policy_defaults:
+  send:
+    args:
       rules:
         - name: huge-payment
           when: { path: amount, gt: 10000 }
@@ -80,7 +86,7 @@ export function argsPolicySections({ terminal, table, paragraph }) {
       terminal('Gateway configuration', `tools:
   - type: http
     namespace: mail
-    name: send
+    name: send_email
     description: Send an email
     method: POST
     url: https://mail.example.internal/v1/send
@@ -89,14 +95,19 @@ export function argsPolicySections({ terminal, table, paragraph }) {
       - { name: subject, in: body }
       - { name: body, in: body }
     auth: { type: none }
-    args_policy:
+
+policy_defaults:
+  send_email:
+    args:
       rules:
         - name: new-recipient
           when: { path: to, not_in: ["alice@corp.example", "bob@corp.example"] }
           action: approval`) +
       '<h3>3. Deny a secret-looking body</h3>' +
-      paragraph('Block messages that look like they carry a key or a private block, whatever the recipient. This rule goes on the same mail tool as recipe 2, next to the other rule.') +
-      terminal('Add to the mail tool args_policy', `    args_policy:
+      paragraph('Block messages that look like they carry a key or a private block, whatever the recipient. This rule goes in the same <code>args.rules</code> list as recipe 2. A policy entry replaces the whole entry below it, so list both rules together.') +
+      terminal('Replace policy_defaults.send_email', `policy_defaults:
+  send_email:
+    args:
       rules:
         - name: secret-in-body
           when: { path: body, regex: "(api[_-]?key|secret|password|BEGIN [A-Z ]*PRIVATE KEY)", flags: i }
@@ -112,7 +123,10 @@ export function argsPolicySections({ terminal, table, paragraph }) {
     service_dns: crm.internal
     port: 9100
     transport: streamable_http
-    args_policy:
+
+policy_defaults:
+  crm:
+    args:
       rules:
         - name: crm-delete
           tool: "crm__delete_*"
@@ -123,11 +137,24 @@ export function argsPolicySections({ terminal, table, paragraph }) {
           when: { path: email, exists: true }
           action: approval`) +
       terminal('Profile manifest', 'tools:\n  - "crm__*"\nenable_code_mode: false\ncredentials: {}') +
-      paragraph('A rule needs a condition, so each write rule tests a field that the write always sends (<code>id</code> or <code>email</code> here). If a write tool does not send that field, the rule does not match and the call runs. Check each write tool, and add one rule per tool you care about.')],
+      paragraph('A rule needs a condition, so each write rule tests a field that the write always sends (<code>id</code> or <code>email</code> here). If a write tool does not send that field, the rule does not match and the call runs. Check each write tool, and add one rule per tool you care about.') +
+      '<h3>5. Stricter rules for one profile</h3>' +
+      paragraph('Give the profile <code>ops</code> a different policy for the payment tool. A profile entry <strong>replaces</strong> the default whole, so repeat every rule that profile should keep. An entry that only sets <code>args</code> also drops the default <code>cli</code> part, which matters only for CLI tools. Add <code>require_strong: true</code> to ask for a hardware-key approval whenever a rule holds the call.') +
+      terminal('Gateway configuration', `profiles:
+  ops:
+    tools: ["pay__*"]
+    policy:
+      send:
+        args:
+          rules:
+            - name: any-payment
+              when: { path: amount, gt: 0 }
+              action: approval
+        require_strong: true`)],
 
-    ['test', 'Test a policy before you enable it', paragraph('<strong>There is no shadow mode.</strong> A policy on a tool is always enforced. The guard has a dry-run mode, but the gateway uses it only for Code Mode preflight (<code>exchange</code>), where deny rules block and nothing is sent. You cannot switch it on for normal calls.') +
+    ['test', 'Test a policy before you enable it', paragraph('<strong>There is no shadow mode.</strong> A policy that applies to a tool is always enforced. The guard has a dry-run mode, but the gateway uses it only for Code Mode preflight (<code>exchange</code>), where deny rules block and nothing is sent. You cannot switch it on for normal calls.') +
       '<p>Safe ways to try a rule:</p><ol>' +
-      '<li>Point a copy of the tool at a harmless URL, such as a local echo server, and apply the policy there.</li>' +
+      '<li>Point a copy of the tool at a harmless URL, such as a local echo server, and give the copy its own policy entry there.</li>' +
       '<li>Start with <code>action: approval</code>. Nothing is sent until you approve, you can reject the card, and the audit log shows which rule fired.</li>' +
       '<li>Change to <code>deny</code> once the audit log shows only the calls you expect.</li></ol>' +
       paragraph('Unit tests for your own rules are easy to write against <code>compileArgsPolicy</code> and <code>evaluateArgsPolicy</code> in <code>src/services/policy/args</code>. The repository tests there are a good template.') +
@@ -148,6 +175,8 @@ export function argsPolicySections({ terminal, table, paragraph }) {
       ['<code>invalid flags: use only i, m, s, u, each once</code>', 'Remove unknown or repeated flags. Use <code>flags: i</code> instead of <code>(?i)</code>.'],
       ['<code>regex longer than 500 characters</code>', 'Split the rule or simplify the pattern.'],
       ['<code>invalid regex: …</code>', 'The pattern does not compile. Escape special characters.'],
+      ['<code>\'args_policy\' moved in 3.0</code> or <code>\'policy\' moved in 3.0</code>', 'The old key is still on the tool. Move the rules to <code>policy_defaults.&lt;tool&gt;.args</code> or <code>.cli</code>. See <a href="migration-3-0.html">Migrating to 3.0</a>.'],
+      ['<code>no tool named …</code>', 'A key under <code>policy_defaults</code> or a profile <code>policy</code> is not a tool <code>name</code> from <code>tools:</code>. Use the config name, not the exposed name with its namespace.'],
     ]) + paragraph('Messages the agent can see:') + table(['Message', 'Meaning'], [
       ['<code>Denied by policy.args_policy.&lt;rule&gt;</code>', 'A deny rule matched, or an approval was rejected or expired.'],
       ['<code>args policy is not ready yet; retry shortly</code>', 'The gateway is still starting. Retry.'],
@@ -156,12 +185,15 @@ export function argsPolicySections({ terminal, table, paragraph }) {
 
     ['faq', 'FAQ and limits', '<h3>Does matching normalize Unicode?</h3>' + paragraph('No. Matching is exact by code point. A precomposed "é" and an "e" with a combining accent are different strings. If a backend normalizes text, list both forms, or write a <code>regex</code> that covers both.') + '<h3>Why does a retry with changed arguments need a new approval?</h3>' +
       paragraph('Because you approved those exact arguments. If the agent changes the amount or the recipient, it is a different operation. A retry with the same arguments is accepted, in any key order.') +
-      '<h3>Can I set it per profile?</h3>' + paragraph('No. It is part of the tool in the gateway file config and applies to every profile that has the tool.') +
-      '<h3>Does it work for CLI tools?</h3>' + paragraph('No. Use the CLI rules for those.') +
+      '<h3>Can I set it per profile?</h3>' + paragraph('Yes. Use <code>profiles.&lt;profile&gt;.policy.&lt;tool&gt;.args</code>. It replaces <code>policy_defaults.&lt;tool&gt;</code> for that profile, with no merging. Overrides saved from the admin API replace the file policy in the same way, and the most specific one wins: a stored override for the tool and profile, then a stored override for all profiles, then the profile entry, then the default.') +
+      '<h3>Does it work for CLI tools?</h3>' + paragraph('Yes. <code>args</code> applies to any tool type. For a <code>cli_passthrough</code> tool the guard reads the JSON arguments of the call (for example <code>{"args": [...]}</code>), and the <code>cli</code> part of the same entry reads the argument array. Both must allow the call.') +
+      '<h3>Which name do I use as the key?</h3>' + paragraph('The <code>name</code> from the tool config. For an <code>http</code> tool that is <code>send</code>, not <code>pay__send</code>. Two <code>http</code> tools with the same <code>name</code> in different namespaces share one key, so give them different names. An unknown name stops the gateway at startup.') +
+      '<h3>What is require_strong?</h3>' + paragraph('<code>require_strong: true</code> on the policy entry makes every approval for that tool a strong one (WebAuthn), for both <code>cli</code> and <code>args</code> approvals. It replaces <code>approvals.strong_default_tools</code>, which was removed in 3.0.') +
       '<h3>What if no approval service is running?</h3>' + paragraph('An <code>approval</code> rule then acts as a deny.') +
       '<h3>Other limits</h3><ul>' +
       '<li>Canonical arguments must be at most 65536 characters. Larger calls are denied.</li>' +
       '<li>There are no wildcards in paths.</li>' +
+      '<li>The <code>tool</code> glob in a rule is for <code>mcp_proxy</code> only. On any other tool type the gateway refuses to start.</li>' +
       '<li>For <code>mcp_proxy</code>, upstream tool names are not checked at startup.</li>' +
       '<li>For <code>http</code>, the policy checks the arguments the agent sent, not the final request after URL building.</li>' +
       '<li>It does not read the response.</li></ul>'],

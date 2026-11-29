@@ -178,8 +178,9 @@ to the gateway configuration, then add its exposed MCP name to the client’s
 | `cli` | Run a fixed executable with a declared argument template | [Read the Node.js version with `demo__version`](https://kamilrybacki.github.io/splice-dock/tools.html#fixed-cli) |
 | `cli_passthrough` | Run an allowlisted executable with a caller-supplied argument array | [Allow `git version` and deny `git status` with `git__run`](https://kamilrybacki.github.io/splice-dock/tools.html#cli) |
 
-CLI passthrough checks its policy before running the command. A rule can allow
-the call, deny it, or require an
+CLI passthrough checks its policy before running the command. The policy lives in
+`policy_defaults.<tool>.cli` or `profiles.<profile>.policy.<tool>.cli`, not on the tool.
+A rule can allow the call, deny it, or require an
 [approval](https://kamilrybacki.github.io/splice-dock/policies.html#approval).
 
 ![CLI policy decisions after checking the argument array: allow, require approval, or deny](docs/assets/cli-policy.svg)
@@ -271,9 +272,12 @@ listed the available tools, and then ran the three reads in parallel.
   multiple replicas. [Storage configuration and migration](docs/operations.md#storage-backend).
 - **Approvals.** Review [learned grants and phone approvals](docs/operations.md) (the algorithm is on the Learned grants docs page)
   before enabling them. See the [hardening runbooks](docs/hardening/) for deployment details.
-- **Argument policy.** Add `args_policy` to an `http` or `mcp_proxy` tool to deny a call or hold it
-  for phone approval based on its arguments, for example a spend limit or a recipient allowlist.
+- **Argument policy.** Add an `args` policy to any tool, under `policy_defaults.<tool>` or
+  `profiles.<profile>.policy.<tool>`, to deny a call or hold it for phone approval based on its
+  arguments, for example a spend limit or a recipient allowlist.
   [Argument policy](https://kamilrybacki.github.io/splice-dock/args-policy.html).
+- **Upgrading to 3.0.** Access policy moved from the tool to the profile side. See the
+  [3.0 migration guide](docs/migration-3.0.md).
 
 ## <img src="docs/assets/section-build.svg" width="30" height="24" alt="">Develop locally
 
