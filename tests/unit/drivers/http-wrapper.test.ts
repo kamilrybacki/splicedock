@@ -57,6 +57,19 @@ describe('callHttpTool', () => {
     expect(headers['Authorization']).toBe('Bearer secret-value');
   });
 
+  it('does not let a differently-cased header param combine with the auth header', async () => {
+    const fetch = vi.fn(async () => new Response('ok'));
+    vi.stubGlobal('fetch', fetch);
+    vi.stubEnv('TEST_HDR_TOKEN', 'secret-value');
+    const config = makeConfig({
+      params: [{ name: 'authorization', in: 'header', required: false }],
+      auth: { type: 'bearer', token: { from: 'env:TEST_HDR_TOKEN' } },
+    });
+    await callHttpTool(config, { authorization: 'Bearer attacker' }, unusedBroker());
+    const init = (fetch.mock.calls[0] as unknown as [string, { headers: Record<string, string> }])[1];
+    expect(new Headers(init.headers).get('authorization')).toBe('Bearer secret-value');
+  });
+
   it('uses one guarded send and disables automatic redirects and retries', async () => {
     const fetch = vi.fn(async () => { throw new Error('network failed'); });
     vi.stubGlobal('fetch', fetch);

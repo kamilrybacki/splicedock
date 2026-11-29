@@ -27,7 +27,12 @@ export async function callHttpTool(
     ...(hasBody ? { body: JSON.stringify(body.params) } : {}),
   };
   const send = async (signal: AbortSignal) => {
-    const headers = { ...paramHeaders(config.params, args), ...await buildHeaders(config, broker) };
+    const authHeaders = await buildHeaders(config, broker);
+    const taken = new Set(Object.keys(authHeaders).map(name => name.toLowerCase()));
+    const callerHeaders = Object.fromEntries(
+      Object.entries(paramHeaders(config.params, args)).filter(([name]) => !taken.has(name.toLowerCase())),
+    );
+    const headers = { ...callerHeaders, ...authHeaders };
     signal.throwIfAborted();
     return fetch(request.url, {
       method: request.method, headers, body: request.body, signal,
