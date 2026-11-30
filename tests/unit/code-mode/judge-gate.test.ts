@@ -26,9 +26,10 @@ describe('code mode judge gate', () => {
 
   it('escalates to a human approval bound to the exact script', async () => {
     const d = deps({ judge: vi.fn(async () => ({ verdict: 'escalate' as const, reason: 'deletes data' })) });
-    const out = await createCodeModeGate(d.base)('return await tools.call("x", {});');
+    const code = 'return await tools.call("argocd__list_applications", {});';
+    const out = await createCodeModeGate(d.base)(code);
     expect(d.approve).toHaveBeenCalledWith('code_mode__execute', false);
-    expect(d.hook).toHaveBeenCalledWith(JSON.stringify({ code: 'return await tools.call("x", {});' }), 'llm_judge');
+    expect(d.hook).toHaveBeenCalledWith(JSON.stringify({ code }), 'llm_judge');
     expect(out.kind).toBe('blocked');
     const message = (out as { message: string }).message;
     expect(message).toMatch(/^Approval required: .*approval id: a1\)\.$/);
@@ -96,5 +97,102 @@ describe('code mode judge gate', () => {
   it('a judge that throws escalates rather than allows', async () => {
     const d = deps({ judge: vi.fn(async () => { throw new Error('bug'); }) });
     expect((await createCodeModeGate(d.base)('x')).kind).toBe('blocked');
+  });
+});
+
+describe('code mode judge gate: static pre-check', () => {
+  const destructive = `await tools.call('argocd__delete_application', { name: 'a' });`;
+
+  it('never lets the model allow a script the static check cannot prove read-only', async () => {
+    const d = deps(); // the judge says allow
+    const out = await createCodeModeGate(d.base)(destructive);
+    expect(out.kind).toBe('blocked');
+    expect(d.judge).not.toHaveBeenCalled();
+    expect(d.hook).toHaveBeenCalledWith(JSON.stringify({ code: destructive }), 'static_check');
+    expect(d.decision).toHaveBeenCalledWith(expect.objectContaining({ decision: 'approval_required', rule: 'static_check' }));
+    expect(JSON.stringify(d.decision.mock.calls)).not.toContain('argocd__delete_application');
+    expect((out as { message: string }).message).toContain('not_read_only:argocd__delete_application');
+  });
+
+  it('lets a statically clean read-only script through when the model allows it', async () => {
+    const d = deps();
+    const out = await createCodeModeGate(d.base)(`return await tools.call('argocd__list_applications', {});`);
+    expect(out.kind).toBe('proceed');
+    expect(d.judge).toHaveBeenCalledOnce();
+    expect(d.approve).not.toHaveBeenCalled();
+  });
+
+  it('still escalates a statically clean script when the model says escalate', async () => {
+    const d = deps({ judge: vi.fn(async () => ({ verdict: 'escalate' as const, reason: 'odd' })) });
+    const out = await createCodeModeGate(d.base)(`return await tools.call('argocd__list_applications', {});`);
+    expect(out.kind).toBe('blocked');
+    expect(d.hook).toHaveBeenCalledWith(expect.any(String), 'llm_judge');
+  });
+
+  it('escalates a script the analyzer cannot parse', async () => {
+    const d = deps();
+    expect((await createCodeModeGate(d.base)('await tools.call(')).kind).toBe('blocked');
+    expect(d.judge).not.toHaveBeenCalled();
+  });
+
+  it('honours operator-listed read-only tools', async () => {
+    const code = `return await tools.call('n8n__cluster_snapshot', {});`;
+    expect((await createCodeModeGate(deps().base)(code)).kind).toBe('blocked');
+    const d = deps({ config: { ...config, readOnlyTools: ['n8n__cluster_snapshot'] } });
+    expect((await createCodeModeGate(d.base)(code)).kind).toBe('proceed');
+  });
+
+  it('honours the configured call limit', async () => {
+    const code = Array.from({ length: 3 }, () => `await tools.call('argocd__list_applications', {});`).join('\n');
+    const d = deps({ config: { ...config, maxStaticCalls: 2 } });
+    expect((await createCodeModeGate(d.base)(code)).kind).toBe('blocked');
+    expect((await createCodeModeGate(deps({ config: { ...config, maxStaticCalls: 3 } }).base)(code)).kind).toBe('proceed');
+  });
+
+  it('observe mode records the static result and the disagreement, and never blocks', async () => {
+    const d = deps({ config: { ...config, mode: 'observe' } }); // the judge says allow
+    const out = await createCodeModeGate(d.base)(destructive);
+    expect(out.kind).toBe('proceed');
+    expect(d.judge).toHaveBeenCalledOnce();
+    expect(d.approve).not.toHaveBeenCalled();
+    const rules = d.decision.mock.calls.map(([e]) => (e as { rule: string }).rule);
+    expect(rules).toEqual(expect.arrayContaining(['static_check_observed', 'llm_static_disagree']));
+  });
+
+  it('observe mode records no disagreement when both agree', async () => {
+    const d = deps({ config: { ...config, mode: 'observe' }, judge: vi.fn(async () => ({ verdict: 'escalate' as const, reason: 'r' })) });
+    await createCodeModeGate(d.base)(destructive);
+    const rules = d.decision.mock.calls.map(([e]) => (e as { rule: string }).rule);
+    expect(rules).toContain('static_check_observed');
+    expect(rules).not.toContain('llm_static_disagree');
+  });
+
+  it('reports static reasons, not a judge reason, on the static path', async () => {
+    const d = deps();
+    const message = ((await createCodeModeGate(d.base)(destructive)) as { message: string }).message;
+    expect(message).toContain('static_reasons');
+    expect(message).not.toContain('judge_reason');
+  });
+
+  it('blocks an unclean script when no approval service exists', async () => {
+    const d = deps({ approve: undefined, settler: undefined });
+    const out = await createCodeModeGate(d.base)(destructive);
+    expect(out.kind).toBe('blocked');
+    expect(d.judge).not.toHaveBeenCalled();
+    expect(d.decision).toHaveBeenCalledWith(expect.objectContaining({ decision: 'deny', rule: 'static_check' }));
+  });
+
+  it('observe mode with a clean script and an escalating model emits only llm_judge_observed', async () => {
+    const d = deps({ config: { ...config, mode: 'observe' }, judge: vi.fn(async () => ({ verdict: 'escalate' as const, reason: 'r' })) });
+    await createCodeModeGate(d.base)(`return await tools.call('argocd__list_applications', {});`);
+    const rules = d.decision.mock.calls.map(([e]) => (e as { rule: string }).rule);
+    expect(rules).toEqual(['llm_judge_observed']);
+  });
+
+  it('does not run the static check for profiles outside the configured list', async () => {
+    const d = deps({ config: { ...config, profiles: ['other'] } });
+    const out = await createCodeModeGate(d.base)(destructive);
+    expect(out.kind).toBe('proceed');
+    expect(d.decision).not.toHaveBeenCalled();
   });
 });

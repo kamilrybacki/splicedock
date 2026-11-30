@@ -59,7 +59,7 @@ the `node:` prefix):
 | `common` | `node:async_hooks`, `node:crypto` |
 | `contracts` | none |
 | `config` | `zod` |
-| service core | `node:crypto`, `node:path`, `node:timers/promises`, `zod`, `minimatch` |
+| service core | `node:crypto`, `node:path`, `node:timers/promises`, `zod`, `minimatch`, `acorn` |
 
 Code that is not an import is checked by ESLint (`npm run lint`), in a block of
 `eslint.config.js` scoped to everything below `src/` except adapters and the

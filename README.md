@@ -265,6 +265,8 @@ SPLICEDOCK_CODE_MODE_JUDGE_BASE_URL=http://127.0.0.1:11434/v1
 SPLICEDOCK_CODE_MODE_JUDGE_MODEL=qwen2.5:1.5b
 ```
 
+A deterministic static check runs first: the model can only tighten it, so a
+script that is not provably read-only always needs a human in `enforce` mode.
 Unset the variable (or set `off`) to disable it. See
 [Code Mode judge](docs/operations.md#code-mode-llm-judge) for all settings.
 

@@ -52,7 +52,7 @@ module.exports = {
     ...layer('contracts', '^src/contracts/', [common, config, contracts], []),
     ...layer('config', '^src/config/', [common, config, contracts, services], ['zod']),
     ...layer('core', CORE, [common, config, contracts, services],
-      ['node:crypto', 'node:path', 'node:timers/promises', 'zod', 'minimatch']),
+      ['node:crypto', 'node:path', 'node:timers/promises', 'zod', 'minimatch', 'acorn']),
     {
       name: 'backends-only-from-root',
       comment: 'gh/kubectl modules are imported only by root files (src/builtin-backends.ts) or by each other.',

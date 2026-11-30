@@ -30,6 +30,30 @@ describe('loadJudgeConfig', () => {
     expect(cfg).toMatchObject({ mode: 'observe', baseUrl: 'https://llm.example.com/v1', timeoutMs: 3000, maxScriptChars: 500, profiles: ['a', 'b'] });
   });
 
+  it('parses the static pre-check settings', () => {
+    const cfg = loadJudgeConfig({
+      ...base, SPLICEDOCK_CODE_MODE_JUDGE_READ_ONLY_TOOLS: ' n8n__cluster_snapshot, custom__* ,',
+      SPLICEDOCK_CODE_MODE_JUDGE_MAX_STATIC_CALLS: '3',
+    });
+    expect(cfg).toMatchObject({ readOnlyTools: ['n8n__cluster_snapshot', 'custom__*'], maxStaticCalls: 3 });
+    expect(loadJudgeConfig(base)).toMatchObject({ readOnlyTools: undefined, maxStaticCalls: undefined });
+    expect(() => loadJudgeConfig({ ...base, SPLICEDOCK_CODE_MODE_JUDGE_MAX_STATIC_CALLS: '0' })).toThrow(/MAX_STATIC_CALLS/);
+  });
+
+  it('accepts a blank or maximal static call limit', () => {
+    expect(loadJudgeConfig({ ...base, SPLICEDOCK_CODE_MODE_JUDGE_MAX_STATIC_CALLS: '  ' })?.maxStaticCalls).toBeUndefined();
+    expect(loadJudgeConfig({ ...base, SPLICEDOCK_CODE_MODE_JUDGE_MAX_STATIC_CALLS: '50' })?.maxStaticCalls).toBe(50);
+    expect(loadJudgeConfig({ ...base, SPLICEDOCK_CODE_MODE_JUDGE_READ_ONLY_TOOLS: ' , ' })?.readOnlyTools).toBeUndefined();
+  });
+
+  it.each(['2.5', '51', '1e9', '0x10', '-1', 'abc'])('rejects a static call limit of %s', raw => {
+    expect(() => loadJudgeConfig({ ...base, SPLICEDOCK_CODE_MODE_JUDGE_MAX_STATIC_CALLS: raw })).toThrow(/MAX_STATIC_CALLS/);
+  });
+
+  it.each(['*', '*__delete_*', 'noprefix', '__get_x'])('rejects the read-only glob %s', glob => {
+    expect(() => loadJudgeConfig({ ...base, SPLICEDOCK_CODE_MODE_JUDGE_READ_ONLY_TOOLS: glob })).toThrow(/CODE_MODE_JUDGE/);
+  });
+
   it('allows a missing key (local endpoints)', () => {
     const env = { ...base };
     delete env.SPLICEDOCK_CODE_MODE_JUDGE_API_KEY;
