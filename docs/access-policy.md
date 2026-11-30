@@ -55,6 +55,10 @@ tools:
     description: Send a payment
     method: POST
     url: https://pay.example.com/send
+    params:
+      - name: amount
+        in: body
+        required: true
 
 policy_defaults:
   send:
@@ -64,6 +68,10 @@ policy_defaults:
           when: { path: amount, gt: 100 }
           action: approval
 ```
+
+The rule reads the call arguments, so the tool must declare the parameter the rule tests. An
+`http` tool sends only the declared `params`, and `in: body` puts `amount` in the JSON body. A call
+with `{"amount": 40}` runs. A call with `{"amount": 250}` is held for approval.
 
 A denial reads `Denied by policy.args_policy.<rule>`. Decisions are counted in the metric
 `splicedock_policy_decisions_total{rule}`.

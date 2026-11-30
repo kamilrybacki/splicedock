@@ -6,6 +6,17 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Documentation
+
+- Added a self-hosting guide (`docs/self-hosting.md`) and a matching Self-hosting page on the docs site:
+  HTTPS and a reverse proxy (Caddy and nginx), a minimal single-replica Kubernetes manifest, backup and
+  restore for SQLite and Postgres, and the SQLite to Postgres migration run from the container image.
+- README now says that the admin UI needs HTTPS when opened from another machine and links the guide.
+- `docs/operations.md` gained a backup and restore section and a pointer to the container migration.
+- Fixed the argument-policy example in `docs/access-policy.md`: the tool now declares the `amount`
+  parameter that the rule tests.
+- Fixed the Alloy example in `docs/observability.md`: it now sets the `app` label that the Loki queries use.
+
 ## [4.0.2] - 2026-11-30
 
 Version number continues the npm history of the package (4.0.1 was the last
