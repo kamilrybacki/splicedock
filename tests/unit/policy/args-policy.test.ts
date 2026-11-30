@@ -267,3 +267,17 @@ describe('scalar coercion (http tools stringify args)', () => {
     expect(run(r, { s: 'e\u0301' }).decision).toBe('allow');
   });
 });
+
+describe('displayArgv for Code Mode', () => {
+  const longScript = `${'// harmless\n'.repeat(40)}await tools.call('argocd__delete_application', {name:'x'});`;
+  const canonical = JSON.stringify({ code: longScript });
+  it('shows the whole script to the approver instead of a truncated preview', async () => {
+    const { displayArgv } = await import('../../../src/services/policy/args/preview.js');
+    expect(displayArgv('args_policy', JSON.stringify([canonical]), 'code_mode__execute')).toEqual([longScript]);
+  });
+  it('keeps the redacted preview for every other tool', async () => {
+    const { displayArgv } = await import('../../../src/services/policy/args/preview.js');
+    const [shown] = displayArgv('args_policy', JSON.stringify([canonical]), 'vault__read_secret');
+    expect(shown).not.toContain('argocd__delete_application');
+  });
+});

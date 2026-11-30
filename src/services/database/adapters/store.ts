@@ -770,7 +770,7 @@ interface ApprovalRowRaw {
 
 function mapApproval(r: ApprovalRowRaw): ApprovalRow {
   // Argument-policy rows hold call arguments: expose only a redacted preview.
-  const argv = displayArgv(r.rule, r.argv_json);
+  const argv = displayArgv(r.rule, r.argv_json, r.tool);
   return {
     id: r.id,
     tool: r.tool,

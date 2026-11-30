@@ -6,7 +6,8 @@ import { hashProfileToken } from './services/authentication/base.js';
 import type { PrometheusMetrics } from './services/metrics/adapters/prometheus/index.js';
 import type { ProfileService } from './services/profiles/base.js';
 import type { CredentialBroker } from './services/secrets/base.js';
-import type { ArgsGuard } from './services/policy/args/guard.js';
+import type { TraceReview } from './services/code-mode/trace-review.js';
+import type { ArgsGuard, ArgsGuardOutcome } from './services/policy/args/guard.js';
 import type { ToolRegistry } from './services/tools/registry.js';
 import type { PodResolver } from './services/upstreams/adapters/dns/pods.js';
 
@@ -20,6 +21,8 @@ export interface McpDeps {
   readonly store: SplicedockStore;
   readonly credentials: CredentialBroker;
   readonly argsGuard: ArgsGuard;
+  readonly codeModeGate?: (code: string) => Promise<ArgsGuardOutcome>;
+  readonly traceReview?: TraceReview;
 }
 
 /** The MCP SSE entry adapter. Not listening yet: the caller starts it once
@@ -41,6 +44,8 @@ export function createMcpServer(deps: McpDeps): Server {
       lookupProfileByToken: rawToken => store.findProfileByToken(hashProfileToken(rawToken), Date.now()),
       credentials: deps.credentials,
       argsGuard: deps.argsGuard,
+      codeModeGate: deps.codeModeGate,
+      traceReview: deps.traceReview,
     },
   );
   return createServer(app);

@@ -6,7 +6,7 @@ import type { CodeExecutor } from './base.js';
 
 type Result = ToolResult;
 export type ObservedRequest = HttpRequest & { tool: string };
-type TraceEntry = ObservedRequest | (ObservedOperation & { tool: string });
+export type TraceEntry = ObservedRequest | (ObservedOperation & { tool: string });
 export type ReplayPhase = 'preview' | 'live';
 export type PreflightServices = {
   mock(request: ObservedRequest, runId: string, signal: AbortSignal): Promise<Response>;

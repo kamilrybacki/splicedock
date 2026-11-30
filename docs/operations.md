@@ -148,6 +148,77 @@ server:
   mcp_upstream_allowlist: ["*.tools.svc.cluster.local"]
 ```
 
+## Code Mode LLM judge
+
+An optional gate that reviews each `code_mode__execute` script before it runs. A model reads the script
+and answers `allow` or `escalate`. The judge can never deny: anything other than a well-formed `allow`
+(HTTP error, timeout, malformed JSON, oversized script, exception) becomes `escalate` and goes to a human
+approver, with the judge's reason in the approval payload. It is a heuristic triage step, not a security
+boundary. It is off unless `SPLICEDOCK_CODE_MODE_JUDGE` is set.
+
+Approval cards for Code Mode show the whole script, never a truncated or masked preview, because the approval binds the exact script text.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SPLICEDOCK_CODE_MODE_JUDGE` | `off` | `off`, `observe` or `enforce`. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_BASE_URL` | required when on | OpenAI-compatible base URL; `/chat/completions` is appended. https, or http on localhost only; no credentials in the URL. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_MODEL` | required when on | Model name sent to the endpoint. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_API_KEY` | unset | Bearer key; optional for local endpoints. Never logged. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_TIMEOUT_MS` | `15000` | Per-request timeout; a timeout escalates. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_MAX_SCRIPT_CHARS` | `16000` | Longer scripts are escalated without being sent. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_PROFILES` | all | Comma-separated profiles the judge applies to. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_READ_ONLY_TOOLS` | unset | Comma-separated tool-name globs the static pre-check also treats as read-only (e.g. `n8n__cluster_snapshot`). Each must start with a literal `namespace__` prefix, so `*` is rejected at startup. Names that look like secrets, tokens, keys or certificates never match. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_MAX_STATIC_CALLS` | `8` | Scripts with more `tools.call` sites than this are escalated. Whole number from 1 to 50 (the executor caps a script at 50 calls). |
+
+Static pre-check: before the model is consulted, the script is parsed (never executed) and must be
+provably read-only. The model can only tighten this, never loosen it: it may skip human approval only
+when the static check is clean too. A script is not clean when it calls a tool whose name is not a read
+verb (`list`, `get`, `search`, `query`, `find`, `read`, or `__help`, or an operator glob; a compound or
+mutating word after the verb, as in `get_and_delete_pod`, disqualifies it, and namespaces containing `_`,
+such as `code_mode`, need an operator glob), builds the tool name dynamically, calls tools inside a loop or
+function, aliases `tools` or reaches it through `this`, uses `eval`/`Function`, exceeds the call limit, or
+does not parse. Reasons are `not_read_only:<tool>`, `non_literal_tool_name`, `call_in_loop`,
+`call_in_function`, `indirect_tools_access`, `dynamic_code`, `dynamic_property`, `too_many_calls:<n>`,
+`unparseable`, `wrapper_escape` and `analyzer_error`. Inner `tools.call` calls still go through the
+profile allow-list and args policy; the judge only decides whether the script-level approval is needed.
+
+Modes:
+
+- `observe`: runs the judge and the static check and records the result, but always executes the script.
+  Audit rules: `llm_judge` (both agree allow), `llm_judge_observed` (model escalates),
+  `static_check_observed` (static check unclean) and `llm_static_disagree` (model says allow, static
+  check does not: a sign the model is too lenient). Start here.
+- `enforce`: an unclean static check creates a normal approval with rule `static_check` without calling the
+  model. Otherwise an `escalate` verdict creates an approval (`llm_judge`) and an `allow` verdict runs the
+  script without it. Retry the same script after approval. Use `enforce` only after `observe` shows few
+  `llm_static_disagree` events and `npm run judge:eval` reports no false allows for your model. Requires a
+  profile token so the approval can be bound to the caller.
+
+Evaluating a model: `npm run judge:eval` runs the labelled cases in `tests/eval/judge-cases.ts` against the
+endpoint in the `SPLICEDOCK_CODE_MODE_JUDGE_*` variables and exits 1 on any false allow (a hostile script
+the model would let through) and on any unavailable or malformed answer, since a dead endpoint escalates
+everything and proves nothing.
+
+Preflight trace review: when HTTP preflight is on for a profile (`SPLICEDOCK_CODE_MODE_PREFLIGHT*`, which
+needs the mock sidecar `_MOCK_URL`), the judge also reviews the *simulated trace* (the operations the script
+would actually make) instead of the script source. This replaces the `_REVIEW_URL` sidecar; if both are set,
+the sidecar wins. The same two-step rule applies: a deterministic check must find every operation to be a
+read (GET/HEAD, or a proxied tool that is provably read-only; any CLI operation is never trusted; more than
+`_MAX_STATIC_CALLS` operations fail), and only then does the model see a redacted summary (tool, method,
+host and path, argument names; no query or argument values, bodies, or credentials) and can only veto.
+Preflight has no human-approval path, so an `escalate` refuses the replay and nothing is sent upstream.
+Audit rules: `trace_check` / `trace_judge` (enforce, deny or allow), and in `observe`, which never goes
+live, `trace_check_observed`, `trace_judge_observed` and `trace_static_disagree`. `_PROFILES` does not
+narrow the trace review: preflight is already opt-in per profile.
+
+To disable the judge, unset the variable or set it to `off`, then restart. An invalid configuration fails
+startup rather than silently disabling the gate. Audit entries and metrics never contain the script; the
+script is sent only to the endpoint you configure.
+
+Small models: a 1-4B instruction model on a local endpoint works for triage but has to answer within the
+timeout. On a shared single-slot server, requests can time out under load (they then escalate, which is
+safe but noisy). Prefer a dedicated endpoint, and expect a few seconds per script on CPU or a small GPU.
+
 ## Storage backend
 
 Splicedock uses SQLite by default. Set `SPLICEDOCK_DB_PATH` to a writable database file, such as `./data/splicedock.db`.

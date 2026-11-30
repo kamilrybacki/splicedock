@@ -8,7 +8,10 @@ import type { PolicyStore } from './services/policy/base.js';
 import type { PrometheusMetrics } from './services/metrics/adapters/prometheus/index.js';
 import { builtinCliProfiles } from './builtin-backends.js';
 import { currentCaller } from './common/request/context.js';
-import { createArgsGuard, type ArgsGuard } from './services/policy/args/guard.js';
+import { createArgsGuard, type ArgsGuard, type ArgsGuardOutcome } from './services/policy/args/guard.js';
+import { createScriptJudge, type JudgeConfig } from './services/code-mode/judge.js';
+import { createCodeModeGate } from './services/code-mode/judge-gate.js';
+import { createTraceJudge, createTraceReviewer, type TraceReview } from './services/code-mode/trace-review.js';
 
 /** The MCP server is built before the approval service exists, so it gets a
  *  slot. Until `bind` runs, every guarded call is refused (fail closed). */
@@ -20,6 +23,55 @@ export function createArgsGuardSlot(): { readonly guard: ArgsGuard; bind(next: A
       : { kind: 'blocked', message: 'args policy is not ready yet; retry shortly' },
     bind: next => { current = next; },
   };
+}
+
+export type CodeModeGate = (code: string) => Promise<ArgsGuardOutcome>;
+
+/** Same idea as the args guard slot, for the Code Mode judge. With the judge
+ *  off there is no gate at all; with it on, scripts are refused until `bind`. */
+export function createCodeModeGateSlot(config: JudgeConfig | undefined): { readonly gate: CodeModeGate | undefined; bind(next: CodeModeGate): void } {
+  if (!config) return { gate: undefined, bind: () => undefined };
+  let current: CodeModeGate | undefined;
+  return {
+    gate: async code => current
+      ? await current(code)
+      : { kind: 'blocked', message: 'Code Mode judge is not ready yet; retry shortly' },
+    bind: next => { current = next; },
+  };
+}
+
+/** The LLM-as-judge gate for `code_mode__execute`, on the same sinks and approval flow as the args guard. */
+export function createJudgeGate(config: JudgeConfig, deps: ToolHooksDeps): CodeModeGate {
+  const { approvalService, auditBuffer, metrics } = deps;
+  return createCodeModeGate({
+    config,
+    judge: createScriptJudge(config),
+    profile: () => currentCaller()?.profile ?? 'unknown',
+    approve: (tool, requireStrong) => approvalService.makeArgsHook(tool, undefined, requireStrong),
+    settler: approvalService,
+    audit: entry => auditBuffer.push({ ...entry, ts: Date.now() }),
+    decision: e => metrics.policyDecisions.inc(e as unknown as Record<string, string>),
+  });
+}
+
+/** Slot for the in-process preflight trace reviewer. With the judge off there
+ *  is none (the `_REVIEW_URL` sidecar applies); with it on, traces are refused until `bind`. */
+export function createTraceReviewSlot(config: JudgeConfig | undefined): { readonly review: TraceReview | undefined; bind(next: TraceReview): void } {
+  if (!config) return { review: undefined, bind: () => undefined };
+  let current: TraceReview | undefined;
+  return {
+    review: async (input, signal) => (current ? await current(input, signal) : false),
+    bind: next => { current = next; },
+  };
+}
+
+/** Reviews preflight traces with the judge model, on the same decision metric as the script gate. */
+export function createJudgeTraceReviewer(config: JudgeConfig, deps: ToolHooksDeps): TraceReview {
+  return createTraceReviewer({
+    config,
+    judge: createTraceJudge(config),
+    decision: e => deps.metrics.policyDecisions.inc(e as unknown as Record<string, string>),
+  });
 }
 
 /** The argument-policy guard for every tool type, on the same sinks,
