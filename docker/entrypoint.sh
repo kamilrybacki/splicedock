@@ -4,8 +4,8 @@ set -e
 # tini is PID 1 and forwards signals; this script ends by exec-ing node.
 #
 # Started as root (plain `docker run`): create the state directories, give
-# them to the node user, then drop to it. Volumes written by v1.0.0, which ran
-# as root, hold root-owned files, so ownership is fixed on every start; only
+# them to the node user, then drop to it. Volumes written by an image that ran
+# as root hold root-owned files, so ownership is fixed on every start; only
 # entries not already owned by node are touched.
 #
 # Started as another user (Kubernetes runAsUser, `docker run --user`): run as
@@ -21,7 +21,7 @@ if [ "$(id -u)" = 0 ]; then
     fi
   done
   # Without CAP_SETUID/CAP_SETGID (e.g. --cap-drop ALL) the drop is impossible;
-  # keep the v1.0.0 behaviour rather than refuse to start.
+  # keep running as root rather than refuse to start.
   if setpriv --reuid=node --regid=node --init-groups -- true 2>/dev/null; then
     export HOME=/home/node USER=node
     exec setpriv --reuid=node --regid=node --init-groups -- node /app/dist/main.js

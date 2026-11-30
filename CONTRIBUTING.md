@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for your interest in splice-dock.
+Thanks for your interest in splicedock.
 
 ## Pull requests
 
@@ -21,9 +21,9 @@ pull request against `main`. Pull requests are reviewed and merged here.
 ## Releases and images
 
 CI builds the container image on every push to `main` and publishes
-`ghcr.io/kamilrybacki/splice-dock:latest` and `:<commit sha>`. A release is a
+`ghcr.io/kamilrybacki/splicedock:latest` and `:<commit sha>`. A release is a
 `vX.Y.Z` tag on `main` (matching `version` in `package.json`), which also
-publishes `ghcr.io/kamilrybacki/splice-dock:vX.Y.Z` with an SBOM and build
+publishes `ghcr.io/kamilrybacki/splicedock:vX.Y.Z` with an SBOM and build
 provenance. Images are built for `linux/amd64` and `linux/arm64`. Pin a tag or a digest in production rather than `:latest`.
 
 The same tag publishes the `splicedock` npm package with provenance through npm
@@ -35,7 +35,7 @@ exists, so the first version was published by hand; the `npm` job skips any
 version that is already on the registry.
 
 The user guide is built from `docs/web/` and deployed to GitHub Pages
-(`https://kamilrybacki.github.io/splice-dock/`) by `.github/workflows/pages.yml`
+(`https://kamilrybacki.github.io/splicedock/`) by `.github/workflows/pages.yml`
 on every push to `main` that changes it.
 
 Record user-visible changes in [CHANGELOG.md](CHANGELOG.md) before tagging.

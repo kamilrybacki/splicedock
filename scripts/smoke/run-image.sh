@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Smoke-test a container image end to end on an isolated Docker network.
 #
-#   IMG=ghcr.io/kamilrybacki/splice-dock:latest scripts/smoke/run-image.sh
+#   IMG=ghcr.io/kamilrybacki/splicedock:latest scripts/smoke/run-image.sh
 #
 # 1. SQLite: start the image with the Quickstart config and a data volume on a
 #    network with no egress, check the gateway does not run as root, run

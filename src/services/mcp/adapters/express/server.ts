@@ -381,7 +381,7 @@ export function createMcpExpressApp(
     if (source === 'query') {
       warnQueryFallback(profile);
       res.setHeader('Deprecation', QUERY_SELECTION_DEPRECATED_AT);
-      res.append('Link', '<https://kamilrybacki.github.io/splice-dock/connect.html#selection>; rel="deprecation"');
+      res.append('Link', '<https://kamilrybacki.github.io/splicedock/connect.html#selection>; rel="deprecation"');
     }
 
     if (Array.isArray(req.body)) {

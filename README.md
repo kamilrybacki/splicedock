@@ -7,12 +7,12 @@
 
 <p align="center">Connect MCP servers, HTTP APIs, and command-line tools through one MCP endpoint.</p>
 
-<p align="center"><code>v4.0.0</code></p>
+<p align="center"><code>v1.0.0</code></p>
 
 <p align="center">
-  <a href="https://kamilrybacki.github.io/splice-dock/start.html"><strong>Quickstart</strong></a> ·
-  <a href="https://kamilrybacki.github.io/splice-dock/tools.html#drivers">Integration examples</a> ·
-  <a href="https://kamilrybacki.github.io/splice-dock/">User guide</a>
+  <a href="https://kamilrybacki.github.io/splicedock/start.html"><strong>Quickstart</strong></a> ·
+  <a href="https://kamilrybacki.github.io/splicedock/tools.html#drivers">Integration examples</a> ·
+  <a href="https://kamilrybacki.github.io/splicedock/">User guide</a>
 </p>
 
 <p align="center">
@@ -51,7 +51,7 @@ Splicedock and answers from the result. This replay comes from a local run.
 </picture>
 
 [Read the final frame](docs/assets/agent-demo.png) ·
-[Connect your own MCP client](https://kamilrybacki.github.io/splice-dock/connect.html)
+[Connect your own MCP client](https://kamilrybacki.github.io/splicedock/connect.html)
 
 ## <img src="docs/assets/section-terminal.svg" width="30" height="24" alt="">Quickstart
 
@@ -60,7 +60,7 @@ Install Git, Node.js 22, and npm. Use a local machine with ports `8788` and
 prints the gateway’s Node.js version.
 
 ```bash
-git clone https://github.com/kamilrybacki/splice-dock.git splicedock
+git clone https://github.com/kamilrybacki/splicedock.git
 cd splicedock
 npm ci
 npm run build
@@ -94,8 +94,8 @@ The example creates a short-lived profile token, lists tools, calls
 </picture>
 
 To leave the demo running and connect your own client, follow the
-[Quickstart guide](https://kamilrybacki.github.io/splice-dock/start.html) and
-[issue a profile token](https://kamilrybacki.github.io/splice-dock/connect.html#create-token).
+[Quickstart guide](https://kamilrybacki.github.io/splicedock/start.html) and
+[issue a profile token](https://kamilrybacki.github.io/splicedock/connect.html#create-token).
 
 ## <img src="docs/assets/section-build.svg" width="30" height="24" alt="">Install
 
@@ -151,16 +151,16 @@ docker run --rm \
   -e SPLICEDOCK_ADMIN_TOKEN \
   -v "$PWD/splicedock.yaml:/etc/splicedock/splicedock.yaml:ro" \
   -v splicedock-data:/var/splicedock/data \
-  ghcr.io/kamilrybacki/splice-dock:v4.0.0
+  ghcr.io/kamilrybacki/splicedock:v1.0.0
 ```
 
 Each tagged release publishes a multi-architecture image with an SBOM and
 build provenance. Pass secrets with `-e` or `--env-file`, never in the
 configuration file.
 
-From v1.1.0 the image runs the gateway as the `node` user (UID 1000). On
+The image runs the gateway as the `node` user (UID 1000). On
 start the entrypoint gives `/var/splicedock/data` and `/var/splicedock/bin` to
-that user, which also covers volumes written by v1.0.0. Files you mount, such
+that user, including volumes that hold root-owned files. Files you mount, such
 as SSH keys or a kubeconfig, must be readable by UID 1000. With `--user` or a
 Kubernetes `runAsUser`, the image runs as that user and leaves ownership to
 you.
@@ -169,24 +169,24 @@ you.
 
 Start with the [annotated configuration](splicedock.example.yaml). Add the tool
 to the gateway configuration, then add its exposed MCP name to the client’s
-[profile manifest](https://kamilrybacki.github.io/splice-dock/profiles.html#manifest).
+[profile manifest](https://kamilrybacki.github.io/splicedock/profiles.html#manifest).
 
 | Driver | Use it to | Example |
 | --- | --- | --- |
-| `mcp_proxy` | Forward calls to an existing MCP server | [Look up a product with `catalog__lookup_product`](https://kamilrybacki.github.io/splice-dock/tools.html#mcp) |
-| `http` | Wrap one HTTP API operation as a tool | [Map an argument into a URL with `catalog__product`](https://kamilrybacki.github.io/splice-dock/tools.html#http) |
-| `cli` | Run a fixed executable with a declared argument template | [Read the Node.js version with `demo__version`](https://kamilrybacki.github.io/splice-dock/tools.html#fixed-cli) |
-| `cli_passthrough` | Run an allowlisted executable with a caller-supplied argument array | [Allow `git version` and deny `git status` with `git__run`](https://kamilrybacki.github.io/splice-dock/tools.html#cli) |
+| `mcp_proxy` | Forward calls to an existing MCP server | [Look up a product with `catalog__lookup_product`](https://kamilrybacki.github.io/splicedock/tools.html#mcp) |
+| `http` | Wrap one HTTP API operation as a tool | [Map an argument into a URL with `catalog__product`](https://kamilrybacki.github.io/splicedock/tools.html#http) |
+| `cli` | Run a fixed executable with a declared argument template | [Read the Node.js version with `demo__version`](https://kamilrybacki.github.io/splicedock/tools.html#fixed-cli) |
+| `cli_passthrough` | Run an allowlisted executable with a caller-supplied argument array | [Allow `git version` and deny `git status` with `git__run`](https://kamilrybacki.github.io/splicedock/tools.html#cli) |
 
 CLI passthrough checks its policy before running the command. The policy lives in
 `policy_defaults.<tool>.cli` or `profiles.<profile>.policy.<tool>.cli`, not on the tool.
 A rule can allow the call, deny it, or require an
-[approval](https://kamilrybacki.github.io/splice-dock/policies.html#approval).
+[approval](https://kamilrybacki.github.io/splicedock/policies.html#approval).
 
 ![CLI policy decisions after checking the argument array: allow, require approval, or deny](docs/assets/cli-policy.svg)
 
 For backends that need credentials, set the
-[backend credential](https://kamilrybacki.github.io/splice-dock/credentials.html)
+[backend credential](https://kamilrybacki.github.io/splicedock/credentials.html)
 on the tool definition, separately from the client’s profile token. The full
 [backend authentication guide](docs/authentication.md) covers every tool type.
 
@@ -225,7 +225,7 @@ Send this request through an initialized MCP client using the Quickstart profile
 The workflow returns the tool result and a call summary. Each call uses the
 same profile and policies as a direct MCP call. The JavaScript runs in QuickJS
 with tool calls mediated by the gateway. See the
-[Code Mode guide](https://kamilrybacki.github.io/splice-dock/code-mode.html)
+[Code Mode guide](https://kamilrybacki.github.io/splicedock/code-mode.html)
 for parallel calls, resource limits, and optional preflight review.
 
 Agents can chain several tools in one `code_mode__execute` call instead of
@@ -261,11 +261,11 @@ listed the available tools, and then ran the three reads in parallel.
 
 - **Access.** Profile tokens are required by default (`server.require_profile_token: true`).
   To keep the unauthenticated `?profile=` selection, set it to `false` explicitly.
-  [Create, rotate, or revoke a token](https://kamilrybacki.github.io/splice-dock/connect.html).
+  [Create, rotate, or revoke a token](https://kamilrybacki.github.io/splicedock/connect.html).
 - **Admin UI.** Manage profile YAML, review approvals, and inspect the audit log.
   The admin listener defaults to port `8789` and exposes Prometheus metrics
   at `/metrics`. Outside a container, set `server.admin_host: 127.0.0.1` unless a
-  reverse proxy on another host must reach it. [Admin UI and observability](https://kamilrybacki.github.io/splice-dock/webui.html).
+  reverse proxy on another host must reach it. [Admin UI and observability](https://kamilrybacki.github.io/splicedock/webui.html).
 - **Observability.** Prometheus metrics, configurable JSON logs and optional OTLP traces,
   with Grafana, Loki and Alloy examples. [Observability guide](docs/observability.md).
 - **Storage.** Run a single replica with SQLite or use shared PostgreSQL for
@@ -275,7 +275,7 @@ listed the available tools, and then ran the three reads in parallel.
 - **Argument policy.** Add an `args` policy to any tool, under `policy_defaults.<tool>` or
   `profiles.<profile>.policy.<tool>`, to deny a call or hold it for phone approval based on its
   arguments, for example a spend limit or a recipient allowlist.
-  [Argument policy](https://kamilrybacki.github.io/splice-dock/args-policy.html).
+  [Argument policy](https://kamilrybacki.github.io/splicedock/args-policy.html).
 - **Access policy.** CLI rules, argument rules and strong approval live on the profile side, in
   `policy_defaults` and `profiles.<profile>.policy`. See [Access policy](docs/access-policy.md).
 
@@ -296,7 +296,7 @@ Gateway code lives in [`src/`](src/), tests in [`tests/`](tests/), and the
 public user guide in [`docs/web/`](docs/web/). The
 [architecture decisions](docs/adrs/), [backend authentication](docs/authentication.md), [token and metrics authentication](docs/profile-token-and-metrics-auth.md),
 and [admin identity and CSRF](docs/admin-identity-and-csrf.md) notes document the design.
-Check the [CI runs](https://github.com/kamilrybacki/splice-dock/actions/workflows/ci.yml) for build and test results.
+Check the [CI runs](https://github.com/kamilrybacki/splicedock/actions/workflows/ci.yml) for build and test results.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for how pull requests and releases work.
 
 ## License

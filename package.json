@@ -1,17 +1,17 @@
 {
   "name": "splicedock",
-  "version": "4.0.1",
+  "version": "1.0.0",
   "description": "MCP gateway — aggregates MCP servers, HTTP APIs, and CLI tools",
   "type": "module",
   "license": "MIT",
   "author": "Kamil Rybacki",
-  "homepage": "https://kamilrybacki.github.io/splice-dock/",
+  "homepage": "https://kamilrybacki.github.io/splicedock/",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kamilrybacki/splice-dock.git"
+    "url": "git+https://github.com/kamilrybacki/splicedock.git"
   },
   "bugs": {
-    "url": "https://github.com/kamilrybacki/splice-dock/issues"
+    "url": "https://github.com/kamilrybacki/splicedock/issues"
   },
   "keywords": [
     "mcp",

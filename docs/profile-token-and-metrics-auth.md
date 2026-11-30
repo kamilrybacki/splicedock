@@ -36,7 +36,7 @@ set `server.admin_host: 127.0.0.1` unless a reverse proxy on another host must
 reach the admin API. Inside a container leave it as is, or the published port
 is unreachable.
 
-See [MCP clients and tokens](https://kamilrybacki.github.io/splice-dock/connect.html#create-token)
+See [MCP clients and tokens](https://kamilrybacki.github.io/splicedock/connect.html#create-token)
 for a token-creation example.
 
 ## `server.metrics_token_env` (default `SPLICEDOCK_METRICS_TOKEN`)
