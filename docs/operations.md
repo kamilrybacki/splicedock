@@ -199,6 +199,18 @@ endpoint in the `SPLICEDOCK_CODE_MODE_JUDGE_*` variables and exits 1 on any fals
 the model would let through) and on any unavailable or malformed answer, since a dead endpoint escalates
 everything and proves nothing.
 
+Preflight trace review: when HTTP preflight is on for a profile (`SPLICEDOCK_CODE_MODE_PREFLIGHT*`, which
+needs the mock sidecar `_MOCK_URL`), the judge also reviews the *simulated trace* (the operations the script
+would actually make) instead of the script source. This replaces the `_REVIEW_URL` sidecar; if both are set,
+the sidecar wins. The same two-step rule applies: a deterministic check must find every operation to be a
+read (GET/HEAD, or a proxied tool that is provably read-only; any CLI operation is never trusted; more than
+`_MAX_STATIC_CALLS` operations fail), and only then does the model see a redacted summary (tool, method,
+host and path, argument names; no query or argument values, bodies, or credentials) and can only veto.
+Preflight has no human-approval path, so an `escalate` refuses the replay and nothing is sent upstream.
+Audit rules: `trace_check` / `trace_judge` (enforce, deny or allow), and in `observe`, which never goes
+live, `trace_check_observed`, `trace_judge_observed` and `trace_static_disagree`. `_PROFILES` does not
+narrow the trace review: preflight is already opt-in per profile.
+
 To disable the judge, unset the variable or set it to `off`, then restart. An invalid configuration fails
 startup rather than silently disabling the gate. Audit entries and metrics never contain the script; the
 script is sent only to the endpoint you configure.

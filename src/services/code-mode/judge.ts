@@ -127,40 +127,52 @@ async function readLimited(response: Response): Promise<string | undefined> {
   return text.length > MAX_RESPONSE_BYTES ? undefined : text;
 }
 
-/** Builds the judge client. Every failure path resolves to `escalate`; nothing
- *  from a transport error (which could echo headers) is surfaced. */
+/** Sends untrusted `data` to the judge model between unguessable per-request
+ *  delimiters and parses the verdict. Every failure path resolves to
+ *  `escalate`; nothing from a transport error (which could echo headers) is
+ *  surfaced. `buildSystem` receives the nonce so the prompt can name it. */
+export async function requestVerdict(
+  config: JudgeConfig,
+  buildSystem: (nonce: string) => string,
+  data: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<JudgeVerdict> {
+  // The data cannot close the region it sits in without knowing the nonce.
+  const nonce = randomBytes(16).toString('hex');
+  try {
+    const response = await fetchImpl(`${config.baseUrl}/chat/completions`, {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(config.timeoutMs),
+      headers: {
+        'content-type': 'application/json',
+        ...(config.apiKey ? { authorization: `Bearer ${config.apiKey}` } : {}),
+      },
+      body: JSON.stringify({
+        model: config.model,
+        temperature: 0,
+        max_tokens: 200,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: buildSystem(nonce) },
+          { role: 'user', content: `BEGIN_${nonce}\n${data}\nEND_${nonce}` },
+        ],
+      }),
+    });
+    if (!response.ok) return escalate('judge_unavailable');
+    const text = await readLimited(response);
+    if (text === undefined) return escalate('judge_malformed');
+    const body = JSON.parse(text) as { choices?: { message?: { content?: unknown } }[] };
+    return parseVerdict(body.choices?.[0]?.message?.content);
+  } catch {
+    return escalate('judge_unavailable');
+  }
+}
+
+/** Builds the script judge client. */
 export function createScriptJudge(config: JudgeConfig, fetchImpl: typeof fetch = fetch): ScriptJudge {
   return async code => {
     if (code.length > config.maxScriptChars) return escalate('script_too_large');
-    // Unguessable per-request delimiters: the script cannot close the data region it sits in.
-    const nonce = randomBytes(16).toString('hex');
-    try {
-      const response = await fetchImpl(`${config.baseUrl}/chat/completions`, {
-        method: 'POST',
-        redirect: 'error',
-        signal: AbortSignal.timeout(config.timeoutMs),
-        headers: {
-          'content-type': 'application/json',
-          ...(config.apiKey ? { authorization: `Bearer ${config.apiKey}` } : {}),
-        },
-        body: JSON.stringify({
-          model: config.model,
-          temperature: 0,
-          max_tokens: 200,
-          response_format: { type: 'json_object' },
-          messages: [
-            { role: 'system', content: systemPrompt(nonce) },
-            { role: 'user', content: `BEGIN_${nonce}\n${code}\nEND_${nonce}` },
-          ],
-        }),
-      });
-      if (!response.ok) return escalate('judge_unavailable');
-      const text = await readLimited(response);
-      if (text === undefined) return escalate('judge_malformed');
-      const body = JSON.parse(text) as { choices?: { message?: { content?: unknown } }[] };
-      return parseVerdict(body.choices?.[0]?.message?.content);
-    } catch {
-      return escalate('judge_unavailable');
-    }
+    return requestVerdict(config, systemPrompt, code, fetchImpl);
   };
 }

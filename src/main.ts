@@ -34,7 +34,7 @@ import { setApprovalWaitHandler } from './services/mcp/adapters/express/server.j
 import { createApprovals } from './create-approvals.js';
 import { adminListenOptions, mcpListenOptions, warnIfProfileTokenOptional } from './bind-config.js';
 import { createCacheSync } from './create-cache-sync.js';
-import { createArgsGuardSlot, createCodeModeGateSlot, createJudgeGate, createToolArgsGuard, createToolHooks } from './create-hooks.js';
+import { createArgsGuardSlot, createCodeModeGateSlot, createTraceReviewSlot, createJudgeGate, createJudgeTraceReviewer, createToolArgsGuard, createToolHooks } from './create-hooks.js';
 import { loadJudgeConfig } from './services/code-mode/judge.js';
 import { createMcpServer } from './create-mcp.js';
 import { createBreaker, createShadow } from './create-observers.js';
@@ -123,9 +123,11 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   // Throws on a bad judge config: a typo must not silently run Code Mode ungated.
   const judgeConfig = loadJudgeConfig(env);
   const codeModeGateSlot = createCodeModeGateSlot(judgeConfig);
+  const traceReviewSlot = createTraceReviewSlot(judgeConfig);
   const mcpServer = createMcpServer({
     argsGuard: argsGuardSlot.guard,
     codeModeGate: codeModeGateSlot.gate,
+    traceReview: traceReviewSlot.review,
     config, profileService, toolRegistry, proxyConfigs, podResolver, metrics, store, credentials: reg.credentials,
   });
 
@@ -134,7 +136,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   await loadRuntimeTools(store, toolRegistry, toolService, logger, config.server.cli_whitelist);
   await upstreams.syncFromStore();
   await loadRuntimeProfiles(store, profileRegistry, logger, yamlManifestCodec);
-  return { store, upstreams, stopTokenSweep, mcpServer, argsGuardSlot, codeModeGateSlot, judgeConfig, invalidationBus, cacheSync };
+  return { store, upstreams, stopTokenSweep, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
 }
 
 type Persistence = Awaited<ReturnType<typeof openPersistence>>;
@@ -169,6 +171,7 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
   db.argsGuardSlot.bind(createToolArgsGuard(hookDeps));
   if (db.judgeConfig) {
     db.codeModeGateSlot.bind(createJudgeGate(db.judgeConfig, hookDeps));
+    db.traceReviewSlot.bind(createJudgeTraceReviewer(db.judgeConfig, hookDeps));
     logger.info(`Code Mode judge enabled (mode=${db.judgeConfig.mode}, model=${db.judgeConfig.model})`);
   }
   // Validate the complete config before reloading breaker/shadow and consent strength.

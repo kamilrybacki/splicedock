@@ -16,6 +16,7 @@ import type { ToolRegistry } from '../../../tools/registry.js';
 import { McpProxyDriver, proxyDriverKey, usesMintedCredential } from '../../../upstreams/adapters/mcp/driver.js';
 import { executeWithPreflight } from '../../../code-mode/preflight.js';
 import { localPreflightServices } from '../../../code-mode/adapters/http/preflight.js';
+import type { TraceReview } from '../../../code-mode/trace-review.js';
 import { callHttpTool, type HttpExchange } from '../../../tools/adapters/http/driver.js';
 import { callCliTool } from '../../../tools/adapters/cli/static.js';
 import { callCliPassthrough, callReviewedCliPassthrough } from '../../../tools/adapters/cli/passthrough.js';
@@ -67,6 +68,8 @@ export function buildMcpServer(
   metrics?: MetricsPort,
   /** Runs before a Code Mode script executes (LLM-as-judge); absent when the judge is off. */
   codeModeGate?: (code: string) => Promise<ArgsGuardOutcome>,
+  /** In-process reviewer of the preflight trace; replaces the `_REVIEW_URL` sidecar when set. */
+  traceReview?: TraceReview,
 ): Server {
   if (!credentials) throw new Error('buildMcpServer requires a credential broker');
   const broker: CredentialBroker = credentials;
@@ -299,7 +302,7 @@ export function buildMcpServer(
       const mock = process.env.SPLICEDOCK_CODE_MODE_MOCK_URL;
       const review = process.env.SPLICEDOCK_CODE_MODE_REVIEW_URL;
       const caller = currentCaller();
-      if (!mock || !review || !caller?.authenticated || !['observe', 'enforce'].includes(mode)) {
+      if (!mock || (!review && !traceReview) || !caller?.authenticated || !['observe', 'enforce'].includes(mode)) {
         return { content: [{ type: 'text', text: 'Code Mode preflight requires an authenticated profile and configured local sidecars' }], isError: true };
       }
       return executeWithPreflight({
@@ -308,7 +311,10 @@ export function buildMcpServer(
         profile,
         catalog: () => profileService.getToolsForProfile(profile).filter(tool => ['http', 'mcp_proxy', 'cli', 'cli_passthrough'].includes(toolRegistry?.getTool(tool.name)?.driver ?? '')),
         dispatch: (tool, input, _phase, exchange, sig, operation) => dispatch(tool, input, sig, exchange, operation),
-        services: localPreflightServices(mock, review),
+        // A configured sidecar wins; otherwise the in-process judge reviews the trace.
+        services: review || !traceReview
+          ? localPreflightServices(mock, review ?? '')
+          : { ...localPreflightServices(mock, ''), review: traceReview },
         signal,
         allowLive: mode === 'enforce',
       });
@@ -344,6 +350,8 @@ export interface McpExpressAppOptions {
   argsGuard?: ArgsGuard;
   /** LLM-as-judge gate for Code Mode scripts; absent when the judge is off. */
   codeModeGate?: (code: string) => Promise<ArgsGuardOutcome>;
+  /** In-process preflight trace reviewer; absent when the judge is off. */
+  traceReview?: TraceReview;
 }
 
 /**
@@ -430,6 +438,7 @@ export function createMcpExpressApp(
       options.argsGuard,
       options.metrics,
       options.codeModeGate,
+      options.traceReview,
     );
     // Closing the HTTP response must abort SDK request handlers, including waits.
     const onDisconnect = () => { void server.close().catch(logCloseFailure); };
