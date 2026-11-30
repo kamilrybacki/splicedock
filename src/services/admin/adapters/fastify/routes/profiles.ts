@@ -35,13 +35,12 @@ export function registerProfileRoutes(
   const completeProfile = (entry: ProfileEntry): ProfileConfig => ({
     tools: entry.tools,
     enable_code_mode: entry.enable_code_mode === true,
-    credentials: entry.credentials ?? {},
     policy: entry.policy ?? {},
   });
 
   const documentFromRow = (row: RuntimeProfileRow, fallback?: ProfileConfig): ManifestDocument => ({
     name: row.name,
-    manifest: row.manifest_yaml ?? dumpProfileManifest(fallback ?? { tools: row.tools, enable_code_mode: false, credentials: {}, policy: {} }),
+    manifest: row.manifest_yaml ?? dumpProfileManifest(fallback ?? { tools: row.tools, enable_code_mode: false, policy: {} }),
     revision: row.revision,
     updated_at: row.updated_at,
     updated_by: row.updated_by,
@@ -211,7 +210,7 @@ export function registerProfileRoutes(
 
   // Legacy JSON adapter. New clients and the browser editor use manifests.
   app.post('/api/v1/profiles', async (req, reply) => {
-    const body = req.body as { name?: string; tools?: string[]; enable_code_mode?: boolean; credentials?: ProfileConfig['credentials']; policy?: ProfileConfig['policy'] };
+    const body = req.body as { name?: string; tools?: string[]; enable_code_mode?: boolean; policy?: ProfileConfig['policy'] };
     if (!body?.name) { reply.code(400).send({ error: { code: 'bad_request', message: "'name' is required" } }); return; }
     if (!/^[a-zA-Z0-9_-]{1,64}$/.test(body.name) || RESERVED_PROFILE_NAMES.has(body.name)) {
       reply.code(RESERVED_PROFILE_NAMES.has(body.name) ? 409 : 422).send({
@@ -224,7 +223,6 @@ export function registerProfileRoutes(
     const parsed = profileSchema.safeParse({
       tools: body.tools ?? existing?.tools,
       enable_code_mode: body.enable_code_mode ?? existing?.enable_code_mode,
-      credentials: body.credentials ?? existing?.credentials,
       policy: body.policy ?? existing?.policy,
     });
     if (!parsed.success) { reply.code(422).send({ error: { code: 'validation_error', message: 'Invalid profile', details: parsed.error.issues } }); return; }

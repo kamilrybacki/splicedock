@@ -6,7 +6,6 @@ import type { AuditBuffer } from './services/audit/base.js';
 import type { ToolMetrics } from './services/metrics/base.js';
 import type { PolicyStore } from './services/policy/base.js';
 import type { PrometheusMetrics } from './services/metrics/adapters/prometheus/index.js';
-import type { CliPassthroughToolConfig } from './config/types.js';
 import { builtinCliProfiles } from './builtin-backends.js';
 import { currentCaller } from './common/request/context.js';
 import { createArgsGuard, type ArgsGuard } from './services/policy/args/guard.js';
@@ -47,7 +46,6 @@ export interface ToolHooksDeps {
   readonly shadow: ShadowObserver;
   readonly breaker: CircuitBreaker;
   readonly approvalService: ApprovalService;
-  readonly profileEnvFor: (tool: string, profile: string) => CliPassthroughToolConfig['env'] | undefined;
 }
 
 /** Everything the CLI passthrough consults per call: the policy override
@@ -64,7 +62,6 @@ export function createToolHooks(deps: ToolHooksDeps): ToolHooks {
     approvalHookFactory: (tool, { cwd, requireStrong, approvalContext }) =>
       approvalService.makeHook(tool, cwd, undefined, requireStrong, approvalContext),
     approvalSettler: approvalService,
-    profileEnvResolver: deps.profileEnvFor,
     cliProfiles: builtinCliProfiles,
   };
 }

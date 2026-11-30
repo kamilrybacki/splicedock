@@ -20,7 +20,7 @@ async function callEcho(agent: string | undefined, clientName = 'test-client', v
   });
   const profiles = new ProfileRegistry();
   profiles.addFileProfile('ops', { tools: ['*'] });
-  const server = buildMcpServer('ops', new ProfileService(profiles, toolReg), new Map(), toolReg, [], undefined, undefined, agent, undefined, undefined, unusedBroker());
+  const server = buildMcpServer('ops', new ProfileService(profiles, toolReg), new Map(), toolReg, [], undefined, undefined, agent, undefined, unusedBroker());
   const client = new Client({ name: clientName, version });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);

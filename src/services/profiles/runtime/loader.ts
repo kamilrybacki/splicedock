@@ -79,9 +79,12 @@ async function collectRuntimeProfiles(
       continue;
     }
     try {
-      const profile = row.manifest_yaml === null
-        ? profileSchema.parse({ tools: row.tools })
-        : parseProfileManifest(codec, row.manifest_yaml, row.name).profile;
+      let profile: ProfileConfig;
+      if (row.manifest_yaml === null) {
+        profile = profileSchema.parse({ tools: row.tools });
+      } else {
+        profile = parseProfileManifest(codec, row.manifest_yaml, row.name).profile;
+      }
       profiles.push({
         name: row.name,
         source: row.origin,

@@ -105,7 +105,7 @@ export const HOWTO = {
     when: 'Use it for actions where a swipe is not enough. A person must confirm with a hardware key or passkey (WebAuthn). Use it for deletes, or for every approval of a sensitive tool.',
     yaml: ['YAML', 'server:\n  consent:\n    rp_id: example.com\n    origin: https://splicedock.example.com\n\npolicy_defaults:\n  terraform:\n    require_strong: true'],
     sees: '<p>The same ' + c('Approval required: ...') + ' result as any approval. The phone swipe is not enough. A browser must complete the WebAuthn check.</p>',
-    verify: '<p>Call a tool that needs strong approval. Approve it in the admin page with your key. Call ' + c('approvals__wait') + ', then retry the same call.</p>',
+    verify: '<p>Call a tool that needs strong approval. Open the approval in the admin page, press <em>get consent link</em>, open that URL and touch your key. Call ' + c('approvals__wait') + ', then retry the same call.</p>',
     mistakes: [
       'The origin must be HTTPS and its host must be ' + c('rp_id') + ' or a subdomain of it. Otherwise the load fails with ' + c('consent origin must be HTTPS and bound to rp_id') + '.',
       c('rp_id') + ' needs ' + c('origin') + '. Otherwise: ' + c('consent rp_id requires origin') + '.',

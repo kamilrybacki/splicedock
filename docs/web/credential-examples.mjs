@@ -15,15 +15,15 @@ export const credentialExamples = [
     output:
       format: json
       expires_in_field: expires_in`,
-    binding: `profiles:
-  repo-reader:
-    tools: ["gh__*"]
-    credentials:
-      gh:
-        env:
-          - name: GH_TOKEN
-            mint: github-app`,
-    detail: 'The helper issues an installation token. Splicedock passes it to the gh process as GH_TOKEN. The token carries the GitHub App installation’s permissions.',
+    binding: `tools:
+  - type: cli_passthrough
+    name: gh
+    description: GitHub CLI
+    command: gh
+    env:
+      - name: GH_TOKEN
+        mint: github-app`,
+    detail: 'The helper issues an installation token for the calling profile. Splicedock passes it to the gh process as GH_TOKEN. The token carries the GitHub App installation’s permissions.',
   },
   {
     id: 'mint-vault',
@@ -39,15 +39,14 @@ export const credentialExamples = [
     output:
       format: json
       expires_in_field: expires_in`,
-    binding: `profiles:
-  worker:
-    tools: ["vault__*"]
-    credentials:
-      vault:
-        auth:
-          type: header
-          name: X-Mcp-Env-VAULT_TOKEN
-          value: { mint: vault-token }`,
+    binding: `tools:
+  - type: mcp_proxy
+    name: vault
+    service_dns: vault-mcp.example.internal
+    auth:
+      type: header
+      name: X-Mcp-Env-VAULT_TOKEN
+      value: { mint: vault-token }`,
     detail: 'The helper issues a Vault child token with a profile policy. mcp-bridge needs per-session mode and VAULT_TOKEN in MCP_ALLOWED_ENV.',
   },
   {
@@ -62,14 +61,16 @@ export const credentialExamples = [
     output:
       format: json
       expires_in_field: expires_in`,
-    binding: `profiles:
-  analyst:
-    tools: ["reports__*"]
-    credentials:
-      reports:
-        auth:
-          type: bearer
-          token: { mint: reports-token }`,
+    binding: `tools:
+  - type: http
+    name: reports_list
+    namespace: reports
+    description: List reports
+    method: GET
+    url: https://reports.example.internal/api/reports
+    auth:
+      type: bearer
+      token: { mint: reports-token }`,
     detail: 'This example assumes a reports HTTP backend and a helper supplied by your deployment. The helper prints JSON with token and expires_in. Splicedock sends the token in the Authorization header.',
   },
 ];

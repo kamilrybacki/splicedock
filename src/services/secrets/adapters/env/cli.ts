@@ -18,8 +18,8 @@ export async function resolveAndInjectCliPassthroughEnv(
         stats.skipped++;
         continue;
       }
-      // Tool-level env is resolved at startup, without a profile identity, so a
-      // mint binding cannot be honoured here. The loader rejects it; skip defensively.
+      // A mint binding needs the calling profile, which does not exist at startup.
+      // It is resolved on each call in the CLI driver, so the injector skips it.
       if (!('from' in ref)) {
         stats.skipped++;
         continue;

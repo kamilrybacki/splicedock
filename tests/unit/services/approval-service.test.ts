@@ -1,3 +1,4 @@
+import { ConsentStore } from '../../../src/services/approvals/consent/store.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { SplicedockStore } from '../../../src/services/database/adapters/store.js';
 import { ApprovalService, argvHash } from '../../../src/services/approvals/base.js';
@@ -104,6 +105,24 @@ it('consent metrics include admin refusal and exactly one expiry per transition'
  const out=await svc.makeHook('repo_delete',CWD,CALLER,true)({tool:'repo_delete',argv:['delete','fixture'],rule:'approval_subcommands',matched:'delete'});
  expect(await svc.approve(out.id,'admin')).toBe(false);expect(events).toEqual(['strong:webauthn_required_refused']);
  now+=600001;await svc.sweep();await svc.sweep();expect(events).toEqual(['strong:webauthn_required_refused','strong:expired']);svc.stop();await store.close();
+});
+
+it('issueConsentLink returns a working one-time link only for pending strong approvals, and replaces the previous link', async () => {
+  const store = await SplicedockStore.open(':memory:');
+  const svc = new ApprovalService({ store, sweepIntervalMs: 0 });
+  const consent = new ConsentStore(store.consentDatabase());
+  const strong = await svc.makeHook('repo_delete', CWD, CALLER, true)({ tool: 'repo_delete', argv: ['delete', 'fixture'], rule: 'approval_subcommands', matched: 'delete' });
+  const first = await svc.issueConsentLink(strong.id);
+  expect(first).not.toBeNull();
+  expect((await consent.lookup(first!.link, Date.now()))?.id).toBe(strong.id);
+  const second = await svc.issueConsentLink(strong.id);
+  expect(await consent.lookup(first!.link, Date.now())).toBeUndefined();
+  expect((await consent.lookup(second!.link, Date.now()))?.id).toBe(strong.id);
+  const weak = await svc.makeHook('kubectl', CWD, CALLER, false)({ tool: 'kubectl', argv: ['x'], rule: 'approval_subcommands', matched: 'x' });
+  expect(await svc.issueConsentLink(weak.id)).toBeNull();
+  expect(await svc.issueConsentLink('00000000-0000-0000-0000-000000000000')).toBeNull();
+  svc.stop();
+  await store.close();
 });
 
 describe('ApprovalService onRequested', () => {

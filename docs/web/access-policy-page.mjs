@@ -36,7 +36,7 @@ policy_defaults:
           action: approval`) + paragraph('A denial reads <code>Denied by policy.args_policy.&lt;rule&gt;</code>.')],
     ['strong', 'Strong approval', terminal('Example', `policy_defaults:
   gh:
-    require_strong: true`) + paragraph('<code>server.consent</code> holds the WebAuthn settings.')],
+    require_strong: true`) + paragraph('<code>server.consent</code> holds the WebAuthn settings (<code>rp_id</code> and an HTTPS <code>origin</code>; a restart applies changes). A pending strong approval is confirmed on a consent link: the approvals page has a <strong>get consent link</strong> button on each strong card.')],
     ['profile', 'A profile entry replaces the default whole', paragraph('Resolution, most specific first: the stored override for the tool and profile, the stored override for all profiles, <code>profiles.&lt;p&gt;.policy.&lt;tool&gt;</code>, then <code>policy_defaults.&lt;tool&gt;</code>. The first one found wins and <strong>nothing is merged</strong>. A profile entry that only sets <code>args</code> drops the default <code>cli</code> rules and <code>require_strong</code>. Repeat every part the profile should keep.') +
       terminal('Per-profile entry', `policy_defaults:
   gh:

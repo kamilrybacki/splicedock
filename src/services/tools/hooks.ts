@@ -50,10 +50,6 @@ export interface ApprovalSettler {
   executionResult?(id: string, success: boolean): Promise<void>;
 }
 
-/** Profile-scoped env refs (config: profiles.<name>.credentials.<tool>.env).
- *  Absent means every profile uses the tool's own `env`. */
-export type ProfileEnvResolver = (tool: string, profile: string) => CliPassthroughToolConfig['env'] | undefined;
-
 /** Everything the CLI passthrough needs from the outside. Every field is
  *  optional: an absent hook means the built-in default (no override, no sink). */
 export interface ToolHooks {
@@ -65,7 +61,6 @@ export interface ToolHooks {
   readonly circuitBreaker?: CircuitBreaker;
   readonly approvalHookFactory?: ApprovalHookFactory;
   readonly approvalSettler?: ApprovalSettler;
-  readonly profileEnvResolver?: ProfileEnvResolver;
   /** Per-CLI rules (gh, kubectl, ...). Absent: no CLI gets profile rules. */
   readonly cliProfiles?: CliProfileRegistry;
 }

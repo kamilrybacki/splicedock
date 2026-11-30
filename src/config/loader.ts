@@ -1,5 +1,5 @@
 import { splicedockConfigSchema, type SplicedockConfig } from './schema.js';
-import { authMintSources, toolLevelMintIssues } from './tool-credentials.js';
+import { authMintSources } from './tool-credentials.js';
 import { AccessPolicyError, createAccessPolicyValidator } from '../services/policy/access.js';
 import type { ToolAccessPolicy } from './types.js';
 import type { CliProfileRegistry } from '../services/policy/cli/profiles/index.js';
@@ -57,16 +57,10 @@ function validateAccessPolicies(
 }
 
 /**
- * Reject credential bindings that cannot be honoured. A typo in the tool or
- * provider name would otherwise fail open: the profile keeps the shared
- * tool-level credential, or a mint silently never happens.
- *
- * `mint:` needs a caller identity, so it is refused everywhere credentials are
- * resolved without one: tool-level `auth`, tool-level `env` (resolved at
- * startup) and startup tool discovery.
+ * Reject mint bindings that name a provider which is not declared. A typo
+ * would otherwise only surface at call time as `unknown_credential_provider`.
  */
 function validateCredentialBindings(config: SplicedockConfig): SplicedockConfig {
-  const tools = new Map(config.tools.map(t => [t.name, t]));
   const providers = new Set(Object.keys(config.credential_providers));
   const requireProvider = (where: string, name: string): void => {
     if (!providers.has(name)) {
@@ -75,35 +69,15 @@ function validateCredentialBindings(config: SplicedockConfig): SplicedockConfig 
   };
 
   for (const tool of config.tools) {
-    const [mintIssue] = toolLevelMintIssues(tool);
-    if (mintIssue) throw new Error(mintIssue.message);
-  }
-
-  const validateMap = (prefix: string, credentials: SplicedockConfig['profiles'][string]['credentials']): void => {
-    for (const [toolName, credential] of Object.entries(credentials)) {
-      const where = `${prefix}.${toolName}`;
-      const tool = tools.get(toolName);
-      if (!tool) {
-        throw new Error(`${where}: no tool named '${toolName}'`);
+    if (tool.type === 'mcp_proxy' || tool.type === 'http') {
+      for (const { field, mint } of authMintSources(tool.auth)) {
+        requireProvider(`tools.${tool.name}.auth.${field}`, mint);
       }
-      if (credential.auth !== undefined && tool.type !== 'mcp_proxy' && tool.type !== 'http') {
-        throw new Error(`${where}: 'auth' is only valid for mcp_proxy and http tools (this one is ${tool.type})`);
-      }
-      if (credential.env !== undefined && tool.type !== 'cli_passthrough') {
-        throw new Error(`${where}: 'env' is only valid for cli_passthrough tools (this one is ${tool.type})`);
-      }
-      for (const { field, mint } of credential.auth ? authMintSources(credential.auth) : []) {
-        requireProvider(`${where}.auth.${field}`, mint);
-      }
-      for (const ref of credential.env ?? []) {
-        if (typeof ref !== 'string' && 'mint' in ref) requireProvider(`${where}.env`, ref.mint);
+    } else if (tool.type === 'cli_passthrough') {
+      for (const ref of tool.env) {
+        if (typeof ref !== 'string' && 'mint' in ref) requireProvider(`tools.${tool.name}.env`, ref.mint);
       }
     }
-  };
-
-  validateMap('credential_defaults', config.credential_defaults);
-  for (const [profileName, profile] of Object.entries(config.profiles)) {
-    validateMap(`profiles.${profileName}.credentials`, profile.credentials);
   }
   return config;
 }

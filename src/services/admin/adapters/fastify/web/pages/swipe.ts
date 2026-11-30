@@ -47,6 +47,7 @@ html, body { overflow-x: hidden; overflow-x: clip; overscroll-behavior-x: none; 
 .swipe-card .swipe-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--gap-sm); touch-action: pan-y; }
 .swipe-card .swipe-body > * { flex: none; }
 .swipe-card .details-link { font-size: var(--fz-sm); align-self: flex-start; }
+.swipe-card button.details-link { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font-family: inherit; }
 .swipe-card .strong-note { color: var(--warn); font-size: var(--fz-sm); }
 .stamp {
   position: absolute; top: 18px; padding: 4px 10px; border: 3px solid; border-radius: 8px;
@@ -151,6 +152,16 @@ const SCRIPT = `
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 2500);
   }
+  async function openConsentLink(row, btn) {
+    btn.disabled = true;
+    try {
+      var res = await fetch('/api/v1/approvals/' + encodeURIComponent(row.id) + '/consent-link', { method: 'POST' });
+      var json = await res.json().catch(function () { return {}; });
+      if (!res.ok) { toast((json.error && json.error.message) || 'Could not issue a consent link'); return; }
+      try { await navigator.clipboard.writeText(json.data.url); toast('Consent link copied; it replaces any earlier link'); }
+      catch (_) { window.prompt('Consent link (one-time, replaces any earlier link)', json.data.url); }
+    } finally { btn.disabled = false; }
+  }
   function buzz(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) {} }
   function fmtArgv(argv) {
     return (argv || []).map(function (a) { return /[\\s"']/.test(a) ? JSON.stringify(a) : a; }).join(' ');
@@ -176,7 +187,13 @@ const SCRIPT = `
     // One scroll area for all review content; stamps and the footer stay put.
     var body = el('div', 'swipe-body');
     body.appendChild(el('div', 'tool', row.tool));
-    if (strong[row.id]) body.appendChild(el('div', 'strong-note', 'strong approval: needs the WebAuthn consent link'));
+    if (strong[row.id]) {
+      body.appendChild(el('div', 'strong-note', 'strong approval: decide it on the WebAuthn consent page'));
+      var linkBtn = el('button', 'details-link', 'get consent link \u2192');
+      linkBtn.type = 'button';
+      linkBtn.addEventListener('click', function () { openConsentLink(row, linkBtn); });
+      body.appendChild(linkBtn);
+    }
     body.appendChild(el('pre', 'argv', fmtArgv(row.argv)));
     if (row.approval_context) body.appendChild(metaLine('why', row.approval_context));
     if (row.cwd) body.appendChild(metaLine('cwd', row.cwd));

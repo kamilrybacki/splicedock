@@ -35,7 +35,6 @@ import { yaml } from '@codemirror/legacy-modes/mode/yaml';
 interface ProfileSummary {
   name: string;
   tools: string[];
-  credentials: unknown;
   enable_code_mode: boolean;
   source: string;
   revision?: number;
@@ -137,7 +136,6 @@ function parseProfileSummary(value: unknown): ProfileSummary {
   return {
     name: value['name'],
     tools: Array.isArray(tools) ? tools.filter((tool): tool is string => typeof tool === 'string') : [],
-    credentials: value['credentials'],
     enable_code_mode: value['enable_code_mode'] === true,
     source: typeof value['source'] === 'string' ? value['source'] : 'unknown',
     revision: finiteNumber(revision) ? revision : undefined,
@@ -241,7 +239,7 @@ function promptForName(action: string, suggestion = ''): string | null {
 function newProfileManifest(name: string): string {
   // This placeholder deliberately matches no installed tool. It satisfies the
   // non-empty tools schema without granting access before the operator edits it.
-  return `name: ${name}\nenable_code_mode: false\ntools:\n  # Replace this inert placeholder with the tool globs this profile may use.\n  - replace_with_tool_glob\ncredentials: {}\n`;
+  return `name: ${name}\nenable_code_mode: false\ntools:\n  # Replace this inert placeholder with the tool globs this profile may use.\n  - replace_with_tool_glob\npolicy: {}\n`;
 }
 
 function manifestWithName(manifest: string, name: string): string {

@@ -48,14 +48,14 @@ describe('buildMcpServer', () => {
   afterEach(() => vi.clearAllMocks());
 
   it('creates a Server and registers ListTools and CallTool handlers', () => {
-    buildMcpServer('coding', profileService, new Map(), undefined, undefined, undefined, undefined, undefined, undefined, undefined, unusedBroker());
+    buildMcpServer('coding', profileService, new Map(), undefined, undefined, undefined, undefined, undefined, undefined, unusedBroker());
     const MockedServer = vi.mocked(Server);
     const instance = MockedServer.mock.results[0].value;
     expect(instance.setRequestHandler).toHaveBeenCalledTimes(2);
   });
 
   it('returns a Server instance', () => {
-    const server = buildMcpServer('coding', profileService, new Map(), undefined, undefined, undefined, undefined, undefined, undefined, undefined, unusedBroker());
+    const server = buildMcpServer('coding', profileService, new Map(), undefined, undefined, undefined, undefined, undefined, undefined, unusedBroker());
     expect(server).toBeDefined();
   });
 });

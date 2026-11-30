@@ -12,13 +12,13 @@ it('preserves YAML comments, rejects stale revisions, persists flags and deletio
  const store = await SplicedockStore.open(':memory:');
  const app = Fastify(); const registry = new ProfileRegistry();
  const log = { info() {}, warn() {} };
- const configured = { workspace: { tools:['*'], enable_code_mode:false, credentials:{} } };
+ const configured = { workspace: { tools:['*'], enable_code_mode:false } };
  try {
   await seedProfilesFromConfig(store, configured, log, yamlManifestCodec);
   await loadRuntimeProfiles(store, registry, log, yamlManifestCodec);
   registerProfileRoutes(app, registry, new ProfileService(registry, new ToolRegistry()), store);
   const current = (await app.inject('/api/v1/profiles/workspace/manifest')).json().data;
-  const manifest = '# operator comment\ntools:\n  - "*"\nenable_code_mode: true\ncredentials: {}\n';
+  const manifest = '# operator comment\ntools:\n  - "*"\nenable_code_mode: true\n';
   const save = () => app.inject({ method:'PUT', url:'/api/v1/profiles/workspace/manifest', payload:{manifest, base_revision:current.revision} });
   expect((await save()).statusCode).toBe(200);
   expect((await save()).statusCode).toBe(409);
@@ -29,5 +29,16 @@ it('preserves YAML comments, rejects stale revisions, persists flags and deletio
   expect((await app.inject({method:'DELETE',url:'/api/v1/profiles/workspace'})).statusCode).toBe(204);
   await seedProfilesFromConfig(store,configured,log, yamlManifestCodec);
   expect(await store.getRuntimeProfile('workspace')).toBeNull();
+ } finally { await app.close(); await store.close(); }
+});
+
+it('treats a credentials key in a profile manifest as an ordinary unknown key', async () => {
+ const store = await SplicedockStore.open(':memory:');
+ const app = Fastify(); const registry = new ProfileRegistry();
+ try {
+  registerProfileRoutes(app, registry, new ProfileService(registry, new ToolRegistry()), store);
+  const manifest = 'name: old\ntools:\n  - "*"\ncredentials: {}\n';
+  expect((await app.inject({ method: 'POST', url: '/api/v1/profiles/manifest', payload: { manifest } })).statusCode).toBe(422);
+  expect((await app.inject({ method: 'POST', url: '/api/v1/profiles/validate', payload: { manifest } })).statusCode).toBe(422);
  } finally { await app.close(); await store.close(); }
 });
