@@ -6,6 +6,11 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-11-30
+
+Release from the `splicedock` repository to publish the npm package through its
+new trusted publisher. No code changes since 1.0.0.
+
 ## [1.0.0] - 2026-11-30
 
 First release from the `splicedock` repository. It continues the code of the
@@ -27,5 +32,6 @@ under the simpler name. The earlier release history stays in that repository.
   and logged as not migrated. Comments in a migrated manifest are lost and the
   profile revision goes up by one.
 
-[Unreleased]: https://github.com/kamilrybacki/splicedock/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/kamilrybacki/splicedock/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/kamilrybacki/splicedock/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/kamilrybacki/splicedock/releases/tag/v1.0.0
