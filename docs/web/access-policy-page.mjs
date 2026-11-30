@@ -1,0 +1,58 @@
+/** Sections of the "Access policy" page. Helpers come from pages.mjs to avoid a circular import. */
+export function accessPolicySections({ terminal, table, paragraph }) {
+  return [
+    ['what', 'Where a policy goes', paragraph('Access policy lives on the profile side. A tool under <code>tools:</code> holds only its usage and its authentication. Rules that allow, deny or hold a call live in <code>policy_defaults</code> and <code>profiles.&lt;profile&gt;.policy</code>. The gateway refuses to start on a policy key on a tool, and the error names the place to put it.') +
+      table(['What', 'Where'], [
+        ['CLI rules', '<code>policy_defaults.&lt;tool&gt;.cli</code> or <code>profiles.&lt;p&gt;.policy.&lt;tool&gt;.cli</code>'],
+        ['Argument rules', '<code>policy_defaults.&lt;tool&gt;.args</code> or the profile equivalent'],
+        ['Strong approval', '<code>require_strong: true</code> on the policy entry'],
+      ]) +
+      paragraph('An entry has the shape <code>{cli, args, require_strong}</code> and works for any tool type. The key is the <code>name</code> from the tool config, such as <code>gh</code> or <code>send</code>, not the exposed name with its namespace. Flag arity (<code>value_flags</code>, <code>boolean_flags</code>) is set on the <code>cli_passthrough</code> tool.')],
+    ['cli', 'CLI policy', terminal('Example', `tools:
+  - type: cli_passthrough
+    name: kubectl
+    description: kubectl for dev only
+    command: kubectl
+
+policy_defaults:
+  kubectl:
+    cli:
+      allow_subcommands: [get, describe, logs]
+      require_args: ["--namespace=dev"]`)],
+    ['args', 'Argument policy', terminal('Example', `tools:
+  - type: http
+    namespace: pay
+    name: send
+    description: Send a payment
+    method: POST
+    url: https://pay.example.com/send
+
+policy_defaults:
+  send:
+    args:
+      rules:
+        - name: big-payment
+          when: { path: amount, gt: 100 }
+          action: approval`) + paragraph('A denial reads <code>Denied by policy.args_policy.&lt;rule&gt;</code>.')],
+    ['strong', 'Strong approval', terminal('Example', `policy_defaults:
+  gh:
+    require_strong: true`) + paragraph('<code>server.consent</code> holds the WebAuthn settings.')],
+    ['profile', 'A profile entry replaces the default whole', paragraph('Resolution, most specific first: the stored override for the tool and profile, the stored override for all profiles, <code>profiles.&lt;p&gt;.policy.&lt;tool&gt;</code>, then <code>policy_defaults.&lt;tool&gt;</code>. The first one found wins and <strong>nothing is merged</strong>. A profile entry that only sets <code>args</code> drops the default <code>cli</code> rules and <code>require_strong</code>. Repeat every part the profile should keep.') +
+      terminal('Per-profile entry', `policy_defaults:
+  gh:
+    cli:
+      deny_subcommands: [repo]
+    require_strong: true
+
+profiles:
+  reader:
+    tools: ["gh__*"]
+    policy:
+      gh:
+        cli:
+          deny_subcommands: [repo]
+        require_strong: true`)],
+    ['api', 'Admin API', paragraph('<code>GET</code>, <code>PUT</code> and <code>DELETE /api/v1/policies/:name</code> (with <code>?profile=</code>) take and return the access policy shape. The <code>PUT</code> body is <code>{"policy": {"cli": {...}}}</code>. Dry-run accepts a full entry or a bare <code>cli</code> policy.') +
+      paragraph('A stored override that holds a flat CLI policy is read as <code>{cli: ...}</code>.')],
+  ];
+}

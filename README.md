@@ -276,8 +276,8 @@ listed the available tools, and then ran the three reads in parallel.
   `profiles.<profile>.policy.<tool>`, to deny a call or hold it for phone approval based on its
   arguments, for example a spend limit or a recipient allowlist.
   [Argument policy](https://kamilrybacki.github.io/splice-dock/args-policy.html).
-- **Upgrading to 3.0.** Access policy moved from the tool to the profile side. See the
-  [3.0 migration guide](docs/migration-3.0.md).
+- **Access policy.** CLI rules, argument rules and strong approval live on the profile side, in
+  `policy_defaults` and `profiles.<profile>.policy`. See [Access policy](docs/access-policy.md).
 
 ## <img src="docs/assets/section-build.svg" width="30" height="24" alt="">Develop locally
 

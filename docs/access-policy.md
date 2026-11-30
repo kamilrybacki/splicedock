@@ -1,51 +1,35 @@
-# Migrating to 3.0
+# Access policy
 
-Version 3.0 moves access policy from the tool to the profile side. A tool under `tools:` now
-holds only its usage and its authentication. Rules that allow, deny or hold a call for approval
-live in `policy_defaults` and in `profiles.<profile>.policy`.
+Access policy decides which calls run, which are denied and which wait for approval. It lives on
+the profile side. A tool under `tools:` holds only its usage and its authentication. Rules that
+allow, deny or hold a call for approval live in `policy_defaults` and in `profiles.<profile>.policy`.
 
-The gateway refuses to start when it finds an old key, and the error names the new place. Nothing
-is silently ignored.
+The gateway refuses to start when a tool carries a policy key such as `policy` or `args_policy`,
+and the error names the place to put it. Nothing is silently ignored.
 
-## What changed
+## Where a policy goes
 
-| Before 3.0 | From 3.0 |
+| What | Where |
 |---|---|
-| `tools[].policy` (CLI rules) | `policy_defaults.<tool>.cli` or `profiles.<profile>.policy.<tool>.cli` |
-| `tools[].args_policy` | `policy_defaults.<tool>.args` or `profiles.<profile>.policy.<tool>.args` |
-| `server.consent.strong_default_tools` | `require_strong: true` on the policy entry |
-| Overrides were CLI only | Any tool type, with the shape `{cli, args, require_strong}` |
+| CLI rules | `policy_defaults.<tool>.cli` or `profiles.<profile>.policy.<tool>.cli` |
+| Argument rules | `policy_defaults.<tool>.args` or `profiles.<profile>.policy.<tool>.args` |
+| Strong approval | `require_strong: true` on the policy entry |
 
 Each entry is `{cli?, args?, require_strong?}`:
 
-- `cli` holds the former CLI passthrough rules. It applies to `cli_passthrough` tools only.
-- `args` holds the former `args_policy`. It applies to every tool type. A `tool` glob in an args
-  rule is for `mcp_proxy` tools only.
+- `cli` holds the CLI passthrough rules. It applies to `cli_passthrough` tools only.
+- `args` holds the argument rules. It applies to every tool type. A `tool` glob in an args rule is
+  for `mcp_proxy` tools only.
 - `require_strong: true` makes every approval for the tool a strong one, for both `cli` and `args`.
 
 The key is the `name` from the tool config, such as `gh` or `crm`, not the exposed name with its
 namespace. For an `http` tool that means `send`, not `pay__send`. An unknown key stops the gateway
 at startup with `no tool named ...`.
 
-Flag arity (`value_flags` and `boolean_flags`) stays on the `cli_passthrough` tool. It is not part
-of the `cli` policy. `on_violation` is gone, and a violation is always denied.
+Flag arity (`value_flags` and `boolean_flags`) is set on the `cli_passthrough` tool. It is not part
+of the `cli` policy. A violation is always denied.
 
 ## CLI policy
-
-Before:
-
-```yaml legacy
-tools:
-  - type: cli_passthrough
-    name: kubectl
-    description: kubectl for dev only
-    command: kubectl
-    policy:
-      allow_subcommands: [get, describe, logs]
-      require_args: ["--namespace=dev"]
-```
-
-After:
 
 ```yaml
 tools:
@@ -62,25 +46,6 @@ policy_defaults:
 ```
 
 ## Argument policy
-
-Before:
-
-```yaml legacy
-tools:
-  - type: http
-    namespace: pay
-    name: send
-    description: Send a payment
-    method: POST
-    url: https://pay.example.com/send
-    args_policy:
-      rules:
-        - name: big-payment
-          when: { path: amount, gt: 100 }
-          action: approval
-```
-
-After:
 
 ```yaml
 tools:
@@ -100,20 +65,10 @@ policy_defaults:
           action: approval
 ```
 
-Rule ids, the denial text `Denied by policy.args_policy.<rule>` and the metric
-`splicedock_policy_decisions_total{rule}` are unchanged.
+A denial reads `Denied by policy.args_policy.<rule>`. Decisions are counted in the metric
+`splicedock_policy_decisions_total{rule}`.
 
 ## Strong approval
-
-Before:
-
-```yaml legacy
-server:
-  consent:
-    strong_default_tools: [gh]
-```
-
-After:
 
 ```yaml
 policy_defaults:
@@ -121,12 +76,11 @@ policy_defaults:
     require_strong: true
 ```
 
-`server.consent` still holds the WebAuthn settings such as `rp_id` and `origin`.
+`server.consent` holds the WebAuthn settings such as `rp_id` and `origin`.
 
-## A per-profile override
+## A per-profile entry
 
-A profile can carry its own entry for a tool. Before 3.0 this was possible for CLI tools only, and
-only through the admin API. Now it is part of the file.
+A profile can carry its own entry for a tool, for any tool type.
 
 ```yaml
 profiles:
@@ -178,14 +132,7 @@ profiles:
 `GET`, `PUT` and `DELETE /api/v1/policies/:name` (with `?profile=<name>`) take and return the
 `ToolAccessPolicy` shape. The key is the config tool name.
 
-Before:
-
-```
-PUT /api/v1/policies/kubectl?profile=reader
-{ "policy": { "allow_subcommands": ["get"] } }
-```
-
-After:
+Example:
 
 ```
 PUT /api/v1/policies/kubectl?profile=reader
@@ -196,19 +143,12 @@ PUT /api/v1/policies/kubectl?profile=reader
 bare `cli` policy. It works on `cli_passthrough` tools and checks the `cli` part. `DELETE` returns
 `{cleared, ...}` with the policy that now applies. An unknown profile returns 404.
 
-## Stored overrides are normalised
+## Stored overrides
 
-You do not need to rewrite overrides saved before 3.0. A stored row that holds a flat CLI policy
-is read as `{cli: <row>}`. Rows written in the new shape are used as they are. Inside a legacy row,
-`value_flags`, `boolean_flags` and `on_violation` are dropped with a warning in the log. Set flag
-arity on the tool instead.
-
-## Upgrade steps
-
-1. Move each `policy:` block to `policy_defaults.<tool>.cli`.
-2. Move each `args_policy:` block to `policy_defaults.<tool>.args`.
-3. Replace each name in `strong_default_tools` with `require_strong: true` on its entry.
-4. Start the gateway. Fix each error it names, then check the denials you rely on with the dry-run.
+An override saved through the admin API or the WebUI is stored as `{cli, args, require_strong}`. A
+stored row that holds a flat CLI policy is read as `{cli: <row>}`. In such a row `value_flags`,
+`boolean_flags` and `on_violation` are dropped with a warning in the log. Set flag arity on the
+tool instead.
 
 ## Existing profiles and `profiles.<profile>.policy`
 
@@ -223,6 +163,6 @@ the new `policy` block.
 
 ## Runtime tools
 
-3.0 stores no policy on the tool. A runtime tool (admin API or WebUI) that still carries a `policy`,
-`args_policy` or `deny_subcommands` key fails validation on load and is skipped. Re-create it
-without those keys and set the rules through `/api/v1/policies/:name`.
+A tool carries no policy. A runtime tool (admin API or WebUI) with a `policy`, `args_policy` or
+`deny_subcommands` key fails validation on load and is skipped. Create it without those keys and
+set the rules through `/api/v1/policies/:name`.

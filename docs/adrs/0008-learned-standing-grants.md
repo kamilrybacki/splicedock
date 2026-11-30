@@ -3,8 +3,8 @@
 **Date:** 2026-11-01
 **Status:** Accepted (2026-11-01); sections 3, 5 and 6 superseded by [ADR 0009](0009-shape-only-standing-grants.md) (2026-11-26)
 
-> Note: since 3.0 the `approval_subcommand_paths` rules named here live in `policy_defaults.<tool>.cli`
-> and `profiles.<profile>.policy.<tool>.cli`, not on the tool. See [migration-3.0.md](../migration-3.0.md).
+> Note: the `approval_subcommand_paths` rules named here live in `policy_defaults.<tool>.cli`
+> and `profiles.<profile>.policy.<tool>.cli`, not on the tool. See [access-policy.md](../access-policy.md).
 
 ## Context
 

@@ -84,8 +84,8 @@ override that only sets `args` drops the `cli` rules of the default.
 "require_strong": true}}`; `/dry-run` takes `{"argv": [...], "policy": ...}` with either a full entry
 or a bare `cli` policy, works on `cli_passthrough` tools only, and checks the `cli` part. An unknown
 profile returns 404. Overrides are persisted in `profile_policy_overrides` and propagate to other
-replicas through the policy invalidation channel and the reconcile poll. Rows stored before 3.0 as
-a flat CLI policy are read as `{cli: ...}` automatically. See [migration-3.0.md](migration-3.0.md).
+replicas through the policy invalidation channel and the reconcile poll. A stored
+flat CLI policy is read as `{cli: ...}`. See [access-policy.md](access-policy.md).
 
 ## Phone approvals
 
