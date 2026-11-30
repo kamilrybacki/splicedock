@@ -319,7 +319,7 @@ export function buildMcpServer(
         allowLive: mode === 'enforce',
       });
     }
-    return executeCode(code, () => profileService.getToolsForProfile(profile), (tool, input) => dispatch(tool, input, signal), signal);
+    return executeCode(code, () => profileService.getToolsForProfile(profile), (tool, input, runSignal) => dispatch(tool, input, runSignal ?? signal), signal);
   }
 
   return server;
