@@ -34,9 +34,22 @@ policy_defaults:
         - name: big-payment
           when: { path: amount, gt: 100 }
           action: approval`) + paragraph('A denial reads <code>Denied by policy.args_policy.&lt;rule&gt;</code>.')],
-    ['strong', 'Strong approval', terminal('Example', `policy_defaults:
+    ['strong', 'Strong approval', terminal('Example', `server:
+  consent:
+    rp_id: example.com
+    origin: https://splicedock.example.com
+    hardware_roots:
+      - |
+        -----BEGIN CERTIFICATE-----
+        ...vendor attestation root for your key model...
+        -----END CERTIFICATE-----
+
+policy_defaults:
   gh:
-    require_strong: true`) + paragraph('<code>server.consent</code> holds the WebAuthn settings (<code>rp_id</code> and an HTTPS <code>origin</code>; a restart applies changes). A pending strong approval is confirmed on a consent link: the approvals page has a <strong>get consent link</strong> button on each strong card.')],
+    cli:
+      allow_subcommand_paths: [[repo, delete]]
+      approval_subcommand_paths: [[repo, delete]]
+    require_strong: true`) + paragraph('<code>server.consent</code> holds the WebAuthn settings (<code>rp_id</code>, an HTTPS <code>origin</code> and the <code>hardware_roots</code> of your key model; a restart applies changes). The policy must also route the call to approval, here with <code>approval_subcommand_paths</code>. Enrol a key once at <code>/api/v1/webauthn/enroll</code>. A pending strong approval is confirmed on a consent link: the approvals page has a <strong>get consent link</strong> button on each strong card.')],
     ['profile', 'A profile entry replaces the default whole', paragraph('Resolution, most specific first: the stored override for the tool and profile, the stored override for all profiles, <code>profiles.&lt;p&gt;.policy.&lt;tool&gt;</code>, then <code>policy_defaults.&lt;tool&gt;</code>. The first one found wins and <strong>nothing is merged</strong>. A profile entry that only sets <code>args</code> drops the default <code>cli</code> rules and <code>require_strong</code>. Repeat every part the profile should keep.') +
       terminal('Per-profile entry', `policy_defaults:
   gh:

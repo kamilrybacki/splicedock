@@ -34,7 +34,7 @@ export const HOWTO = {
     verify: '<p>Remove a command from the list, restart, and call the tool. It must fail. Add it back and the call is judged by the policy entry.</p>',
     mistakes: [
       'Adding a tool but forgetting its command here.',
-      'The entry is the bare program name, not a path.',
+      'The entry must equal the tool ' + c('command') + ' exactly. If the tool uses ' + c('command: /usr/bin/git') + ', list ' + c('/usr/bin/git') + ', not ' + c('git') + '.',
     ],
   },
   'limits-args': {
@@ -103,11 +103,12 @@ export const HOWTO = {
   },
   strong: {
     when: 'Use it for actions where a swipe is not enough. A person must confirm with a hardware key or passkey (WebAuthn). Use it for deletes, or for every approval of a sensitive tool.',
-    yaml: ['YAML', 'server:\n  consent:\n    rp_id: example.com\n    origin: https://splicedock.example.com\n\npolicy_defaults:\n  terraform:\n    require_strong: true'],
+    yaml: ['YAML', 'server:\n  consent:\n    rp_id: example.com\n    origin: https://splicedock.example.com\n    hardware_roots:\n      - |\n        -----BEGIN CERTIFICATE-----\n        ...vendor attestation root for your key model...\n        -----END CERTIFICATE-----\n\npolicy_defaults:\n  gh:\n    cli:\n      allow_subcommand_paths: [[repo, delete]]\n      approval_subcommand_paths: [[repo, delete]]\n    require_strong: true'],
     sees: '<p>The same ' + c('Approval required: ...') + ' result as any approval. The phone swipe is not enough. A browser must complete the WebAuthn check.</p>',
-    verify: '<p>Call a tool that needs strong approval. Open the approval in the admin page, press <em>get consent link</em>, open that URL and touch your key. Call ' + c('approvals__wait') + ', then retry the same call.</p>',
+    verify: '<p>Enrol a hardware key once: log in to the admin UI on the HTTPS origin and open ' + c('/api/v1/webauthn/enroll') + '. Then call a tool that needs strong approval. Open the approval in the admin page, press <em>get consent link</em>, open that URL and touch your key. Call ' + c('approvals__wait') + ', then retry the same call. The full walkthrough is in the Access policy page, section Strong approval.</p>',
     mistakes: [
       'The origin must be HTTPS and its host must be ' + c('rp_id') + ' or a subdomain of it. Otherwise the load fails with ' + c('consent origin must be HTTPS and bound to rp_id') + '.',
+      c('hardware_roots') + ' must list the PEM CA certificates of your key model. Without them enrolment fails with ' + c('hardware_trust_unconfigured') + '. Synced passkeys are refused.',
       c('rp_id') + ' needs ' + c('origin') + '. Otherwise: ' + c('consent rp_id requires origin') + '.',
       'A built-in strong path such as ' + c('gh repo delete') + ' is denied unless the policy entry routes it to approval. Add ' + c('approval_subcommand_paths: [[repo, delete]]') + ' under ' + c('cli') + '. Set ' + c('require_strong: true') + ' on the same entry to make the confirmation a strong one.',
     ],

@@ -248,9 +248,9 @@ tools:
 
 profiles:
   release-bot:
-    tools: ["gh_release"]
+    tools: ["gh_release__*"]
   analyst:
-    tools: ["gh"]
+    tools: ["gh__*"]
 ```
 
 ## isolate_config and CLI auth

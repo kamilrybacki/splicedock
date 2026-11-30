@@ -114,7 +114,7 @@ Log in to the admin UI on the HTTPS origin and open `/api/v1/webauthn/enroll`. P
 
 ### 4. What happens on a call
 
-1. The agent calls `gh__run` with `repo delete owner/name`. The result is `Approval required: {...}` with an `approval_id`. The command did not run.
+1. The agent calls `gh__run` with `repo delete owner/name --yes` (the gateway runs the command without a terminal, so `gh` needs `--yes` to skip its prompt). The result is `Approval required: {...}` with an `approval_id`. The command did not run.
 2. A person opens the pending approval in the admin UI. The card says `strong approval: decide it on the WebAuthn consent page`, and a swipe is refused. Press **get consent link** (or `POST /api/v1/approvals/<id>/consent-link` with the admin token): it returns a one-time URL, valid for the link TTL, and a new link invalidates the previous one. The consent page shows the tool, the full argv, the profile and the cwd.
 3. The person opens that URL and touches the key (with PIN). That approves exactly that operation.
 4. The agent calls `approvals__wait` with the `approval_id`, then repeats the **same** call. It runs once.
@@ -162,11 +162,7 @@ profiles:
       gh:
         cli:
           deny_subcommands: [repo]
-        args:
-          rules:
-            - name: no-secrets
-              when: { path: args, regex: "token", flags: i }
-              action: deny
+          deny_args_regex: ["token"]
         require_strong: true
 ```
 

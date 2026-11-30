@@ -64,7 +64,7 @@ issues a credential for it.
 
 - `mcp_proxy`: a static credential is shared by every profile through one
   upstream connection. A minted credential gives each profile and agent its own
-  connection, keyed `backend\0profile`. A driver carries exactly one credential,
+  connection, keyed by backend, profile and agent. A driver carries exactly one credential,
   so a profile never reuses a connection opened for another.
 - `cli_passthrough`: refs are resolved on every call, so a rotation needs no
   restart.
