@@ -6,6 +6,29 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [4.0.1] - 2026-11-30
+
+### Fixed
+
+- Profiles stored before 4.0 no longer disappear after the upgrade. Their stored
+  manifests still carried `credentials`, which the strict profile schema rejects,
+  so the catalog loaded none of them (`skipped_invalid` in the start-up log). A
+  one-time data migration now removes the `credentials` key from every stored
+  manifest at start-up, before the catalog loads. It is idempotent, touches no
+  other key, and logs each profile it rewrites. A manifest that stays invalid
+  for another reason is left unchanged and reported as not migrated.
+
+### Upgrade notes
+
+- The rewrite re-serialises the manifest, so comments and formatting in a
+  migrated manifest are lost. The profile revision increases by one and
+  `updated_by` reads `migration:strip-legacy-credentials`.
+- A stale top-level `credential_defaults` in the config file is silently
+  ignored (the top-level schema is not strict). A stale
+  `profiles.<profile>.credentials` in the file or in a manifest submitted
+  through the API is an ordinary unknown-key validation error. Move the
+  credential to the tool (`auth` or `env`).
+
 ## [4.0.0] - 2026-11-30
 
 ### Changed
