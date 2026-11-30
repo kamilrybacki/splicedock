@@ -136,7 +136,7 @@ policy_defaults:
           tool: "crm__create_*"
           when: { path: email, exists: true }
           action: approval`) +
-      terminal('Profile manifest', 'tools:\n  - "crm__*"\nenable_code_mode: false\ncredentials: {}') +
+      terminal('Profile manifest', 'tools:\n  - "crm__*"\nenable_code_mode: false\npolicy: {}') +
       paragraph('A rule needs a condition, so each write rule tests a field that the write always sends (<code>id</code> or <code>email</code> here). If a write tool does not send that field, the rule does not match and the call runs. Check each write tool, and add one rule per tool you care about.') +
       '<h3>5. Stricter rules for one profile</h3>' +
       paragraph('Give the profile <code>ops</code> a different policy for the payment tool. A profile entry <strong>replaces</strong> the default whole, so repeat every rule that profile should keep. An entry that only sets <code>args</code> also drops the default <code>cli</code> part, which matters only for CLI tools. Add <code>require_strong: true</code> to ask for a hardware-key approval whenever a rule holds the call.') +

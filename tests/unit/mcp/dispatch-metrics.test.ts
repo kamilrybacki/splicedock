@@ -44,7 +44,7 @@ describe('tool call metrics', () => {
     profiles.addFileProfile('p', { tools: ['alpha__*'] });
     metrics = createPrometheusMetrics();
     buildMcpServer('p', new ProfileService(profiles, tools), new Map([['alpha', driver]]) as never, tools,
-      undefined, undefined, undefined, undefined, undefined, undefined, unusedBroker(), undefined, metrics);
+      undefined, undefined, undefined, undefined, undefined, unusedBroker(), undefined, metrics);
     call = handlers.get('CallToolRequestSchema') as typeof call;
   });
 

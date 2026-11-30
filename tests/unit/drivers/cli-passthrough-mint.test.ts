@@ -12,14 +12,14 @@ let dir: string;
 let counter: string;
 let broker: CredentialBroker;
 
-function makeConfig(): CliPassthroughToolConfig {
+function makeConfig(env: CliPassthroughToolConfig['env'] = [{ name: 'GH_TOKEN', mint: 'gh' }]): CliPassthroughToolConfig {
   return {
     type: 'cli_passthrough',
     name: 'gh',
     description: 'prints the forwarded credential',
     command: 'sh',
     deny_subcommands: [],
-    env: [],
+    env,
     timeout_ms: 5000,
     known_subcommands: 'off',
     isolate_config: false,
@@ -46,9 +46,10 @@ function configure(providers = {
 // tests that check it print a transformed copy instead.
 function printToken(
   script = 'printf %s "${GH_TOKEN:-}"',
+  config: CliPassthroughToolConfig = makeConfig(),
 ): Promise<{ content: Array<{ text: string }>; isError?: boolean }> {
   return runWithCaller({ profile: 'worker', tokenId: 'tok-worker', authenticated: true, agent: 'bot' }, () =>
-    callCliPassthrough(makeConfig(), 'run', { args: ['-c', script] }, ['sh'], broker),
+    callCliPassthrough(config, 'run', { args: ['-c', script] }, ['sh'], broker),
   );
 }
 
@@ -65,17 +66,14 @@ afterEach(() => {
 });
 
 describe('cli_passthrough minted env', () => {
-  it('mints a credential for the calling profile', async () => {
+  it("mints the tool's own env credential for the calling profile", async () => {
     configure();
-    configurePassthrough({profileEnvResolver: (tool, profile) =>
-      tool === 'gh' && profile === 'worker' ? [{ name: 'GH_TOKEN', mint: 'gh' }] : undefined,});
 
     expect((await printToken()).content[0]!.text).toBe('tok-1');
   });
 
   it('refuses to mint for an unauthenticated caller', async () => {
     configure();
-    configurePassthrough({profileEnvResolver: () => [{ name: 'GH_TOKEN', mint: 'gh' }]});
 
     const result = await runWithCaller({ profile: 'worker', tokenId: 'legacy-query', authenticated: false, agent: null }, () =>
       callCliPassthrough(makeConfig(), 'run', { args: ['-c', 'printf %s "${GH_TOKEN:-}"'] }, ['sh'], broker),
@@ -87,7 +85,6 @@ describe('cli_passthrough minted env', () => {
 
   it('reuses the minted value on the next call', async () => {
     configure();
-    configurePassthrough({profileEnvResolver: () => [{ name: 'GH_TOKEN', mint: 'gh' }]});
 
     expect((await printToken()).content[0]!.text).toBe('tok-1');
     expect((await printToken()).content[0]!.text).toBe('tok-1');
@@ -106,7 +103,6 @@ describe('cli_passthrough minted env', () => {
         output: { format: 'text', secret_field: 'token' },
       },
     });
-    configurePassthrough({profileEnvResolver: () => [{ name: 'GH_TOKEN', mint: 'gh' }]});
 
     const result = await printToken();
     expect(result.isError).toBe(true);
@@ -124,7 +120,6 @@ describe('cli_passthrough minted env', () => {
         output: { format: 'text', secret_field: 'token' },
       },
     });
-    configurePassthrough({profileEnvResolver: () => [{ name: 'GH_TOKEN', mint: 'gh' }]});
 
     expect((await printToken()).content[0]!.text).toBe('credential_unavailable');
     const second = await printToken();
@@ -135,8 +130,7 @@ describe('cli_passthrough minted env', () => {
   it('still resolves a static reference unchanged', async () => {
     process.env['CLI_TEST_TOKEN'] = 'static-value';
     try {
-      configurePassthrough({profileEnvResolver: () => [{ name: 'GH_TOKEN', from: 'env:CLI_TEST_TOKEN' }]});
-      const out = await printToken('printf %s "${GH_TOKEN:-}" | tr a-z A-Z');
+      const out = await printToken('printf %s "${GH_TOKEN:-}" | tr a-z A-Z', makeConfig([{ name: 'GH_TOKEN', from: 'env:CLI_TEST_TOKEN' }]));
       expect(out.content[0]!.text).toBe('STATIC-VALUE');
     } finally {
       delete process.env['CLI_TEST_TOKEN'];

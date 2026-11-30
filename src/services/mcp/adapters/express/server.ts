@@ -13,7 +13,7 @@ import type { ToolResult } from '../../../../contracts/outbound/tool-result.js';
 import type { ProfileAccess } from '../../../profiles/base.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
 import type { ToolRegistry } from '../../../tools/registry.js';
-import { McpProxyDriver, proxyDriverKey } from '../../../upstreams/adapters/mcp/driver.js';
+import { McpProxyDriver, proxyDriverKey, usesMintedCredential } from '../../../upstreams/adapters/mcp/driver.js';
 import { executeWithPreflight } from '../../../code-mode/preflight.js';
 import { localPreflightServices } from '../../../code-mode/adapters/http/preflight.js';
 import { callHttpTool, type HttpExchange } from '../../../tools/adapters/http/driver.js';
@@ -59,9 +59,6 @@ export function buildMcpServer(
   resolver?: PodResolver,
   agent?: string | null,
   userAgent?: string,
-  /** Per-profile credential override for an mcp_proxy backend. undefined → use
-   *  the tool-level credential every profile shares. */
-  profileAuth?: (profile: string, backend: string) => McpProxyToolConfig['auth'] | undefined,
   /** Hands out minted credentials. Required: every driver resolves credentials through it. */
   credentials?: CredentialBroker,
   /** Enforces the caller's `policy.<tool>.args` before every tool call. */
@@ -177,14 +174,14 @@ export function buildMcpServer(
     async function route(): Promise<ToolResult> {
       if (entry.driver === 'mcp_proxy') {
         const namespace = toolName.split('__')[0];
-        // A profile bound to its own credential cannot reuse the shared
-        // connection: a driver carries one credential set, so mixing would send
-        // this profile's calls under another identity. Key the cache by profile
-        // for overrides; everyone else keeps the bare backend name.
-        const overrideAuth = profileAuth?.(profile, namespace);
+        // A minted credential is per caller: a driver carries one credential
+        // set, so mixing callers would send one's calls under another's
+        // identity. Key the cache by profile/agent for minted auth; every
+        // other backend keeps the bare name.
+        const backendConfig = proxyConfigs?.find(c => c.name === namespace);
         const driverKey = proxyDriverKey(
           namespace,
-          overrideAuth === undefined ? undefined : { profile, agent: agent ?? null },
+          usesMintedCredential(backendConfig?.auth) ? { profile, agent: agent ?? null } : undefined,
         );
         let driver = proxyDrivers.get(driverKey);
         if (operation) {
@@ -204,7 +201,7 @@ export function buildMcpServer(
                 // this shared, long-lived driver wedged after a redeploy/drain —
                 // reconnect kept dialing the dead IP → "Proxy not connected".
                 const newDriver = new McpProxyDriver(
-                  overrideAuth === undefined ? cfg : { ...cfg, auth: overrideAuth },
+                  cfg,
                   broker,
                   undefined,
                   // Minted credentials are per profile/agent: the driver re-resolves
@@ -226,7 +223,7 @@ export function buildMcpServer(
                 metrics?.upstreamConnectDuration.observe({ upstream: namespace }, (Date.now() - connectStart) / 1000);
                 proxyDrivers.set(driverKey, newDriver);
                 driver = newDriver;
-                logger.info('lazy upstream connect succeeded', { upstream: namespace, profile_scoped: overrideAuth !== undefined });
+                logger.info('lazy upstream connect succeeded', { upstream: namespace, profile_scoped: usesMintedCredential(cfg.auth) });
               }
             } catch (err) {
               const message = err instanceof Error ? err.message : String(err);
@@ -243,12 +240,8 @@ export function buildMcpServer(
 
       if (entry.driver === 'http') {
         const httpConfig = entry.config as HttpToolConfig;
-        const override = profileAuth?.(profile, httpConfig.name);
         await markSent();
-        return await callHttpTool(
-          override === undefined ? httpConfig : { ...httpConfig, auth: override },
-          stringArgs, broker, exchange,
-        ) as ToolResult;
+        return await callHttpTool(httpConfig, stringArgs, broker, exchange) as ToolResult;
       }
 
       if (entry.driver === 'cli') {
@@ -321,12 +314,6 @@ export interface McpExpressAppOptions {
    * opt-out that allows the legacy ?profile= path.
    */
   requireProfileToken?: boolean;
-  /**
-   * Per-profile credential override for mcp_proxy backends, from the profile's
-   * `credentials.<backend>.auth`. undefined → the backend's tool-level
-   * credential, shared by every profile.
-   */
-  profileAuth?: (profile: string, backend: string) => McpProxyToolConfig['auth'] | undefined;
   /** The credential broker shared by every connection this app serves. */
   credentials: CredentialBroker;
   /** Enforces the caller's `policy.<tool>.args` on every tool type. */
@@ -349,7 +336,7 @@ export function createMcpExpressApp(
   cliWhitelist: string[],
   options: McpExpressAppOptions,
 ): express.Application {
-  const { proxyConfigs, resolver, lookupProfileByToken, requireProfileToken = true, profileAuth, credentials } = options;
+  const { proxyConfigs, resolver, lookupProfileByToken, requireProfileToken = true, credentials } = options;
   const warnQueryFallback = createQueryFallbackWarner(profile =>
     logger.warn('profile selected via ?profile= query (server.require_profile_token is false); use a profile token', { profile }),
   );
@@ -413,7 +400,6 @@ export function createMcpExpressApp(
       resolver,
       agent,
       req.headers['user-agent'],
-      profileAuth,
       credentials,
       options.argsGuard,
       options.metrics,

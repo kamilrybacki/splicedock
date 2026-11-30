@@ -7,19 +7,20 @@ import type { ApprovalService } from '../../../src/services/approvals/base.js';
 const ID = '11111111-2222-3333-4444-555555555555';
 let app: ReturnType<typeof Fastify> | undefined;
 
-async function build() {
+async function build(origin?: string) {
   const service = {
     isStrong: vi.fn().mockReturnValue(false),
     approve: vi.fn().mockReturnValue(true),
     reject: vi.fn().mockReturnValue(true),
     get: vi.fn().mockReturnValue({ id: ID }),
     list: vi.fn().mockReturnValue([]),
+    issueConsentLink: vi.fn().mockResolvedValue({ link: 'LINK123', expires_at: 1234 }),
   };
   app = Fastify({ logger: false });
   app.decorateRequest('adminIdentity', undefined);
   await app.register(async authed => {
     authed.addHook('preHandler', buildAdminAuthHook('legacy-placeholder', [{ name: 'alice', token: 'alice-placeholder' }]));
-    registerApprovalRoutes(authed, service as unknown as ApprovalService);
+    registerApprovalRoutes(authed, service as unknown as ApprovalService, origin);
   });
   return service;
 }
@@ -71,5 +72,32 @@ describe('approval approver identity', () => {
     const ok = await app!.inject({ method: 'POST', url: `/api/v1/approvals/${ID}/approve`, headers: { cookie, [CSRF_HEADER]: '1' }, payload: {} });
     expect(ok.statusCode).toBe(200);
     expect(svc.approve).toHaveBeenCalledWith(ID, 'alice');
+  });
+
+  it('issues a consent link for a pending strong approval', async () => {
+    const svc = await build('https://splicedock.example.com');
+    const res = await app!.inject({ method: 'POST', url: `/api/v1/approvals/${ID}/consent-link`, headers: bearer('alice-placeholder') });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data).toEqual({ url: 'https://splicedock.example.com/consent/LINK123', expires_at: 1234 });
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(svc.issueConsentLink).toHaveBeenCalledWith(ID);
+  });
+
+  it('refuses a consent link when the approval is not a pending strong one', async () => {
+    const svc = await build('https://splicedock.example.com');
+    svc.issueConsentLink.mockResolvedValue(null);
+    const res = await app!.inject({ method: 'POST', url: `/api/v1/approvals/${ID}/consent-link`, headers: bearer('alice-placeholder') });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe('not_strong_pending');
+  });
+
+  it('refuses a consent link when strong consent is not configured, and without auth', async () => {
+    const svc = await build();
+    const off = await app!.inject({ method: 'POST', url: `/api/v1/approvals/${ID}/consent-link`, headers: bearer('alice-placeholder') });
+    expect(off.statusCode).toBe(409);
+    expect(off.json().error.code).toBe('consent_disabled');
+    const anon = await app!.inject({ method: 'POST', url: `/api/v1/approvals/${ID}/consent-link` });
+    expect(anon.statusCode).toBe(401);
+    expect(svc.issueConsentLink).not.toHaveBeenCalled();
   });
 });

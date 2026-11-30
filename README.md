@@ -185,9 +185,9 @@ A rule can allow the call, deny it, or require an
 
 ![CLI policy decisions after checking the argument array: allow, require approval, or deny](docs/assets/cli-policy.svg)
 
-For backends that need credentials, configure a
-[gateway credential binding](https://kamilrybacki.github.io/splice-dock/credentials.html)
-separately from the client’s profile token. The full
+For backends that need credentials, set the
+[backend credential](https://kamilrybacki.github.io/splice-dock/credentials.html)
+on the tool definition, separately from the client’s profile token. The full
 [backend authentication guide](docs/authentication.md) covers every tool type.
 
 ## <img src="docs/assets/section-code.svg" width="30" height="24" alt="">Run a Code Mode workflow

@@ -7,16 +7,15 @@ import type { SplicedockConfig } from '../../../../../config/types.js';
 const DUMP_OPTS: yaml.DumpOptions = { indent: 2, lineWidth: 120, noRefs: true };
 
 /** Serialise complete profile manifests, never catalog metadata such as source
- * or revision. Credential values are references; no secret is resolved here. */
+ * or revision. */
 function profilesToObject(
-  profiles: Array<{ name: string; tools: string[]; enable_code_mode?: boolean; credentials?: object }>,
-): Record<string, { tools: string[]; enable_code_mode: boolean; credentials: object }> {
-  const obj = Object.create(null) as Record<string, { tools: string[]; enable_code_mode: boolean; credentials: object }>;
+  profiles: Array<{ name: string; tools: string[]; enable_code_mode?: boolean }>,
+): Record<string, { tools: string[]; enable_code_mode: boolean }> {
+  const obj = Object.create(null) as Record<string, { tools: string[]; enable_code_mode: boolean }>;
   for (const profile of profiles) {
     obj[profile.name] = {
       tools: profile.tools,
       enable_code_mode: profile.enable_code_mode === true,
-      credentials: profile.credentials ?? {},
     };
   }
   return obj;

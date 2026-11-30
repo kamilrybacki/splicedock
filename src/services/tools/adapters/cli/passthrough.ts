@@ -34,7 +34,6 @@ export type {
   MetricsSink,
   ObservationSink,
   PolicyDecisionEvent,
-  ProfileEnvResolver,
   ToolHooks,
 } from '../../hooks.js';
 
@@ -67,18 +66,6 @@ export function invalidatePolicyForTool(toolName: string): void {
 /** Extract the concrete env var name from either form (bare string or { name, from }). */
 function envRefName(ref: CliPassthroughToolConfig['env'][number]): string {
   return typeof ref === 'string' ? ref : ref.name;
-}
-
-/**
- * Env refs for one call. A profile override replaces same-named entries of the
- * tool's own list and may add new ones, so one profile's credential (GH_TOKEN,
- * a kubeconfig) is never handed to another profile's child process.
- */
-function effectiveEnvRefs(config: CliPassthroughToolConfig, profile: string): CliPassthroughToolConfig['env'] {
-  const override = injected.profileEnvResolver?.(config.name, profile);
-  if (!override || override.length === 0) return config.env;
-  const replaced = new Set(override.map(envRefName));
-  return [...config.env.filter(ref => !replaced.has(envRefName(ref))), ...override];
 }
 
 export type CliPassthroughKind = 'help' | 'run';
@@ -188,7 +175,7 @@ export async function callCliPassthrough(
   let runEnv: NodeJS.ProcessEnv | undefined;
   let reservedId: string | undefined;
   const caller = currentCaller();
-  const envRefs = effectiveEnvRefs(config, caller?.profile ?? '');
+  const envRefs = config.env;
   if (kind === 'help') {
     const raw = typeof args['subcommand'] === 'string' ? args['subcommand'] : '';
     const parts = raw.trim().split(/\s+/).filter(s => s.length > 0);

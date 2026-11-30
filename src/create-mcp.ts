@@ -20,7 +20,6 @@ export interface McpDeps {
   readonly store: SplicedockStore;
   readonly credentials: CredentialBroker;
   readonly argsGuard: ArgsGuard;
-  readonly authFor: (profile: string, backend: string) => McpProxyToolConfig['auth'] | undefined;
 }
 
 /** The MCP SSE entry adapter. Not listening yet: the caller starts it once
@@ -40,7 +39,6 @@ export function createMcpServer(deps: McpDeps): Server {
       // A `Authorization: Bearer <profile-token>` binds the session to that
       // token's profile; `?profile=` is then ignored. Unknown bearer -> 401.
       lookupProfileByToken: rawToken => store.findProfileByToken(hashProfileToken(rawToken), Date.now()),
-      profileAuth: deps.authFor,
       credentials: deps.credentials,
       argsGuard: deps.argsGuard,
     },

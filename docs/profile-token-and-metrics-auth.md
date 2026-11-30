@@ -53,51 +53,30 @@ Prometheus scrape config with `authorization.credentials` before setting it.
 
 To label an existing token without changing its secret (running agents keep working), `PATCH /api/v1/profile-tokens/:id` with `{"agent": "<label>"}` or `{"agent": null}` to clear it. Returns 200 with `{id, profile, agent}`, 400 when `agent` is missing, 422 for an invalid label, 404 for an unknown, revoked or expired token. Logged as a `token lifecycle` event `relabelled`.
 
-## Per-profile credentials
+## Backend credentials
 
-By default a backend credential is declared once on the tool
-(`tools[].auth` for `mcp_proxy`, `tools[].env` for `cli_passthrough`) and is
-therefore shared by every profile — one upstream identity, one CLI identity.
-`profiles.<name>.credentials.<tool>` binds a different credential to one
-profile:
+A backend credential is declared once, on the tool: `tools[].auth` for
+`mcp_proxy` and `http`, `tools[].env` for `cli_passthrough`. There is no
+per-profile credential block; which profiles may call a tool is
+[access policy](access-policy.md). To give each profile its own identity,
+use a `mint:` credential (below): the provider receives the calling profile and
+issues a credential for it.
 
-```yaml
-profiles:
-  worker:
-    tools: ["vault__*", "gh__*"]
-    credentials:
-      vault:                       # mcp_proxy: same shape as tools[].auth
-        auth:
-          type: bearer
-          token: { from: vault:secret/data/splicedock#worker_vault_token }
-      gh:                          # cli_passthrough: replaces same-named env refs
-        env:
-          - name: GH_TOKEN
-            from: vault:secret/data/github#worker_pat
-```
-
-Each entry sets exactly one of `auth` or `env`, matching the tool's type.
-
-- `mcp_proxy` and `http`: a profile with `auth` gets its **own credential**;
-  for `mcp_proxy` that means its own upstream connection,
-  keyed `backend\0profile` in the shared driver map. Without `auth` the driver
-  is shared under the bare backend name. A driver carries exactly one
-  credential, so a profile never reuses a connection opened for another.
-  Fail-closed: if the override cannot be honoured (no `proxyConfigs`/resolver),
-  the call errors instead of falling back to the shared driver.
-- `cli_passthrough`: the profile's `env` entries replace same-named entries of
-  the tool's `env` and may add new ones. Ref resolution already happens per
-  call, so no restart is needed after a rotation.
-- Tool discovery at startup (`ToolRefreshService.probeOnce`) still uses the
-  tool-level credential, so it must be valid enough to list tools.
-- A credential key that names no tool, or uses the wrong shape, fails startup —
-  a typo must not silently keep the shared credential.
+- `mcp_proxy`: a static credential is shared by every profile through one
+  upstream connection. A minted credential gives each profile and agent its own
+  connection, keyed by backend, profile and agent. A driver carries exactly one credential,
+  so a profile never reuses a connection opened for another.
+- `cli_passthrough`: refs are resolved on every call, so a rotation needs no
+  restart.
+- Tool discovery at startup (`ToolRefreshService.probeOnce`) runs without a
+  caller. It uses the tool's static credential, and without any credential
+  when `auth` is minted, so the upstream must answer `tools/list` unauthenticated.
 
 ## Minted credentials
 
-A `from:` binding points at a value that already exists. A `mint:` binding asks
-a provider for a fresh credential for the calling identity, so a new service or
-a new profile needs no pre-created secret. Both forms live in the same places:
+A `from:` ref points at a value that already exists. A `mint:` ref asks a
+provider for a fresh credential for the calling identity, so a new profile needs
+no pre-created secret. Both forms are written in the tool's own `auth` / `env`:
 
 ```yaml
 credential_providers:
@@ -114,20 +93,20 @@ credential_storage:
   type: vault                          # default
   prefix: secret/data/splicedock/minted
 
-credential_defaults:                   # applies to ANY profile without its own entry
-  gh:
+tools:
+  - type: cli_passthrough
+    name: gh
+    description: GitHub CLI
+    command: gh
     env:
       - name: GH_TOKEN
-        mint: gh
-
-profiles:
-  worker:
-    tools: ["gh__*", "vault__*"]
-    credentials:
-      vault:
-        auth:
-          type: bearer
-          token: { mint: gh }          # same provider, different backend
+        mint: gh                       # every call mints for the calling profile
+  - type: mcp_proxy
+    name: vault
+    service_dns: vault-mcp.example.internal
+    auth:
+      type: bearer
+      token: { mint: gh }              # same provider, different backend
 ```
 
 ### How a mint resolves
@@ -163,7 +142,7 @@ profiles:
 - Every failure is **fail-closed**: `unknown_credential_provider`,
   `credential_unavailable`, `credential_mint_backoff`,
   `credential_identity_missing` or `credential_identity_unauthenticated` —
-  never a fallback to the shared tool-level credential.
+  never a fallback to another credential.
 - If the store is unreachable the credential still works from L1; the write and
   read failures are logged and the value is simply not reused across restarts.
 - Deleting a profile revokes at the provider (when it implements `revoke`) and
@@ -214,8 +193,9 @@ credential_providers:
 A command that needs a proxy or a private CA bundle must list those names too
 (`HTTPS_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, ...).
 
-`mint:` is refused on tool-level `auth` and tool-level `env` — both are
-resolved without a profile identity (startup install, tool discovery).
+A `mint:` credential needs a caller identity, so it is not available where
+there is none: the start-up install of `cli_passthrough` env and start-up tool
+discovery skip it. Calls carry it.
 
 ### Backends behind `mcp-bridge`
 
@@ -226,7 +206,7 @@ per-session credential: on the `initialize` request the bridge honours
 session, so values never cross callers). `SHARED_UPSTREAM` bridges refuse the
 header outright.
 
-That makes a backend credential a normal `mint:` binding:
+That makes a backend credential a normal `mint:` credential on the tool:
 
 ```yaml
 credential_providers:
@@ -244,8 +224,10 @@ credential_providers:
       - SPLICEDOCK_VAULT_K8S_ROLE
     output: { format: json, secret_field: token, expires_in_field: expires_in }
 
-credential_defaults:
-  vault:
+tools:
+  - type: mcp_proxy
+    name: vault
+    service_dns: vault-mcp.example.internal
     auth:
       type: header
       name: X-Mcp-Env-VAULT_TOKEN
@@ -298,14 +280,18 @@ credential_providers:
     max_ttl_seconds: 86400
     output: { format: json, secret_field: token, expires_in_field: expires_in }
 
-credential_defaults:
-  gh:
+tools:
+  - type: cli_passthrough
+    name: gh
+    description: GitHub CLI
+    command: gh
     env:
       - name: GH_TOKEN
         mint: github_app
 ```
 
-Keep the static `GH_TOKEN` in `extraEnv`: startup install scripts still use it
-for rate-limited downloads, while every tool invocation gets the minted,
-1-hour installation token. Installation tokens carry the App's identity, not the
+Install scripts run at start-up, before any caller exists, so they cannot use
+the minted variable. If they need a token (for rate-limited downloads), keep a
+static `GH_TOKEN` in the pod environment; every tool invocation still gets the
+minted, 1-hour installation token. Installation tokens carry the App's identity, not the
 profile's — per-agent GitHub identities would need one App per agent.

@@ -13,7 +13,7 @@ it('gates the builtin independently of tool patterns and checks each nested call
   const profiles = new ProfileRegistry();
   profiles.addRuntimeProfile('ops', { tools: ['*'], enable_code_mode: false });
   const tools = new ToolRegistry();
-  const server = buildMcpServer('ops', new ProfileService(profiles, tools), new Map(), tools, undefined, undefined, undefined, undefined, undefined, undefined, unusedBroker());
+  const server = buildMcpServer('ops', new ProfileService(profiles, tools), new Map(), tools, undefined, undefined, undefined, undefined, undefined, unusedBroker());
   const client = new Client({ name: 'test', version: '1' });
   const [a,b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -53,7 +53,7 @@ it('uses the materialized HTTP request at the real MCP entry point and refuses u
       auth: { type: 'none' } },
     mcpDef: { name: 'demo__write', inputSchema: { type: 'object' } },
   });
-  const server = buildMcpServer('ops', new ProfileService(profiles, tools), new Map(), tools, undefined, undefined, undefined, undefined, undefined, undefined, unusedBroker());
+  const server = buildMcpServer('ops', new ProfileService(profiles, tools), new Map(), tools, undefined, undefined, undefined, undefined, undefined, unusedBroker());
   const client = new Client({ name: 'test', version: '1' });
   const [a, b] = InMemoryTransport.createLinkedPair();
   try {

@@ -35,6 +35,8 @@ vi.mock('../../../src/services/upstreams/adapters/mcp/driver.js', () => ({
     identity === undefined
       ? namespace
       : `${namespace}\u0000${identity.profile}\u0000${identity.agent === null ? '0' : `1${identity.agent}`}`,
+  usesMintedCredential: (auth?: { value?: unknown; token?: unknown }) =>
+    auth !== undefined && JSON.stringify(auth).includes('"mint"'),
   proxyDriverNamespace: (key: string) => key.split('\u0000')[0],
   McpProxyDriver: class {
     constructor(public readonly config: { name: string; auth?: unknown }) {
@@ -52,9 +54,9 @@ vi.mock('../../../src/services/upstreams/adapters/mcp/driver.js', () => ({
 const { buildMcpServer } = await import('../../../src/services/mcp/adapters/express/server.js');
 
 const BASE_AUTH = { type: 'bearer' as const, token: { from: 'env:BASE_TOKEN' } };
-const WORKER_AUTH = { type: 'bearer' as const, token: { from: 'env:WORKER_TOKEN' } };
+const MINT_AUTH = { type: 'bearer' as const, token: { mint: 'vault_token' } };
 
-function makeProxyConfig(): McpProxyToolConfig {
+function makeProxyConfig(auth: unknown = BASE_AUTH): McpProxyToolConfig {
   return {
     type: 'mcp_proxy',
     name: 'vault',
@@ -62,13 +64,13 @@ function makeProxyConfig(): McpProxyToolConfig {
     port: 8000,
     transport: 'streamable_http',
     refresh_interval_ms: 600_000,
-    auth: BASE_AUTH,
-  };
+    auth,
+  } as McpProxyToolConfig;
 }
 
-function makeRegistry(): { profileService: ProfileService; toolRegistry: ToolRegistry } {
+function makeRegistry(auth: unknown = BASE_AUTH): { profileService: ProfileService; toolRegistry: ToolRegistry } {
   const toolRegistry = new ToolRegistry();
-  const proxyConfig = makeProxyConfig();
+  const proxyConfig = makeProxyConfig(auth);
   toolRegistry.addFileTool({
     id: 'vault__read_secret',
     driver: 'mcp_proxy',
@@ -92,68 +94,57 @@ function callHandler(): Promise<{ content: Array<{ text: string }>; isError?: bo
 
 const resolver = { resolve: async () => ['10.0.0.1'] } as never;
 
-function build(profile: string, drivers: Map<string, McpProxyDriver>, profileAuth = (p: string, backend: string) =>
-  p === 'worker' && backend === 'vault' ? WORKER_AUTH : undefined, agent: string | null = null) {
-  const { profileService, toolRegistry } = makeRegistry();
+function build(profile: string, drivers: Map<string, McpProxyDriver>, auth: unknown = MINT_AUTH, agent: string | null = null) {
+  const { profileService, toolRegistry } = makeRegistry(auth);
   buildMcpServer(
     profile,
     profileService,
     drivers,
     toolRegistry,
     [],
-    [makeProxyConfig()],
+    [makeProxyConfig(auth)],
     resolver,
     agent,
     undefined,
-    profileAuth, unusedBroker());
+    unusedBroker());
 }
 
-describe('per-profile mcp_proxy credentials', () => {
+describe('tool-level minted mcp_proxy credentials', () => {
   beforeEach(() => {
     handlers.clear();
     built.configs.length = 0;
     built.connectError = null;
   });
 
-  it('gives a profile with an override its own driver and credential', async () => {
+  it('gives each profile its own driver when the tool auth is minted', async () => {
     const drivers = new Map<string, McpProxyDriver>();
     build('worker', drivers);
-
+    await callHandler();
+    build('plain', drivers);
     await callHandler();
 
     expect(drivers.has('vault\u0000worker\u00000')).toBe(true);
+    expect(drivers.has('vault\u0000plain\u00000')).toBe(true);
     expect(drivers.has('vault')).toBe(false);
-    expect(built.configs).toHaveLength(1);
-    expect(built.configs[0]!.auth).toEqual(WORKER_AUTH);
+    expect(built.configs).toHaveLength(2);
   });
 
-  it('keeps the shared tool-level credential for profiles without an override', async () => {
-    const drivers = new Map<string, McpProxyDriver>();
-    build('plain', drivers);
-
+  it('shares one driver across profiles when the tool auth is static', async () => {
+    const drivers = new Map<string, McpProxyDriver>([['vault', { callTool: async () => ({ content: [] }) } as unknown as McpProxyDriver]]);
+    build('worker', drivers, BASE_AUTH);
+    await callHandler();
+    build('plain', drivers, BASE_AUTH);
     await callHandler();
 
-    expect(drivers.has('vault')).toBe(true);
-    expect(built.configs[0]!.auth).toEqual(BASE_AUTH);
-  });
-
-  it('never sends one profile\'s credential to another profile', async () => {
-    const drivers = new Map<string, McpProxyDriver>();
-    build('worker', drivers);
-    await callHandler();
-    build('plain', drivers);
-    await callHandler();
-
-    expect(built.configs.map(c => c.auth)).toEqual([WORKER_AUTH, BASE_AUTH]);
-    expect(drivers.has('vault\u0000worker\u00000')).toBe(true);
-    expect(drivers.has('vault')).toBe(true);
+    expect(built.configs).toHaveLength(0);
+    expect(drivers.size).toBe(1);
   });
 
   it('gives each agent of one profile its own driver', async () => {
     const drivers = new Map<string, McpProxyDriver>();
-    build('worker', drivers, undefined, 'builder');
+    build('worker', drivers, MINT_AUTH, 'builder');
     await callHandler();
-    build('worker', drivers, undefined, 'reviewer');
+    build('worker', drivers, MINT_AUTH, 'reviewer');
     await callHandler();
 
     expect(built.configs).toHaveLength(2);
@@ -164,9 +155,9 @@ describe('per-profile mcp_proxy credentials', () => {
 
   it('does not reuse the driver of an agent named "_" for a caller without an agent', async () => {
     const drivers = new Map<string, McpProxyDriver>();
-    build('worker', drivers, undefined, '_');
+    build('worker', drivers, MINT_AUTH, '_');
     await callHandler();
-    build('worker', drivers, undefined, null);
+    build('worker', drivers, MINT_AUTH, null);
     await callHandler();
 
     expect(built.configs).toHaveLength(2);
@@ -180,28 +171,6 @@ describe('per-profile mcp_proxy credentials', () => {
     await callHandler();
 
     expect(built.configs).toHaveLength(1);
-  });
-
-  it('fails closed instead of falling back to a shared driver when it cannot honour the override', async () => {
-    const shared = { callTool: vi.fn() } as unknown as McpProxyDriver;
-    const drivers = new Map<string, McpProxyDriver>([['vault', shared]]);
-
-    // No proxyConfigs / resolver: an override cannot open its own connection.
-    const { profileService, toolRegistry } = makeRegistry();
-    buildMcpServer(
-      'worker',
-      profileService,
-      drivers,
-      toolRegistry,
-      [],
-      undefined,
-      undefined,
-      null,
-      undefined,
-      () => WORKER_AUTH, unusedBroker());
-
-    await expect(callHandler()).rejects.toThrow(/No proxy driver/);
-    expect(shared.callTool).not.toHaveBeenCalled();
   });
 
   it('surfaces an identity refusal from the lazy connect instead of hiding it', async () => {

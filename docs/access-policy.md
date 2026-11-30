@@ -70,13 +70,56 @@ A denial reads `Denied by policy.args_policy.<rule>`. Decisions are counted in t
 
 ## Strong approval
 
+A weak approval is a swipe in the admin UI. A strong approval needs a hardware security key (WebAuthn), so it proves a person is physically present. Use it for actions that cannot be undone, such as deleting a repository. It is off unless you turn it on for a tool.
+
+### 1. Configure the consent origin
+
+```yaml
+server:
+  consent:
+    rp_id: example.com
+    origin: https://splicedock.example.com
+    hardware_roots:
+      - |
+        -----BEGIN CERTIFICATE-----
+        ...vendor attestation root for your key model...
+        -----END CERTIFICATE-----
+```
+
+- `origin` must be HTTPS, exactly the URL origin (no trailing slash), and its host must equal `rp_id` or be a subdomain of it. Otherwise the load fails with `consent origin must be HTTPS and bound to rp_id`.
+- `rp_id` needs `origin`, or the load fails with `consent rp_id requires origin`.
+- Serve the admin port through that HTTPS origin.
+- `hardware_roots` lists the PEM CA certificates of the key models you accept. With no roots, enrolment fails with `hardware_trust_unconfigured`. Only keys with a `packed` attestation and an increasing signature counter work. Synced passkeys are refused.
+
+### 2. Mark the tool
+
 ```yaml
 policy_defaults:
   gh:
+    cli:
+      allow_subcommand_paths: [["repo", "delete"], ["pr", "view"]]
+      approval_subcommand_paths: [["repo", "delete"]]
     require_strong: true
 ```
 
-`server.consent` holds the WebAuthn settings such as `rp_id` and `origin`.
+`require_strong: true` makes every approval of this tool strong, for both `cli` and `args`. `gh repo delete` is a built-in strong path. It is denied unless the entry routes it to approval with `approval_subcommand_paths`, as above. A path that is in `approval_subcommand_paths` must not be in a deny list: deny always wins.
+
+To make only some profiles need a key, put the entry under `profiles.<profile>.policy.<tool>` instead. It replaces the default whole (see below).
+
+SIGHUP reloads `policy_defaults`, so adding or removing `require_strong` needs no restart. `server.consent` needs a restart.
+
+### 3. Enrol two keys (once)
+
+Log in to the admin UI on the HTTPS origin and open `/api/v1/webauthn/enroll`. Plug in a key, give it a label (`primary`) and register. Repeat with the second key (`backup`) and keep it offline. A key is revoked with `DELETE /api/v1/webauthn/credentials/:id`.
+
+### 4. What happens on a call
+
+1. The agent calls `gh__run` with `repo delete owner/name --yes` (the gateway runs the command without a terminal, so `gh` needs `--yes` to skip its prompt). The result is `Approval required: {...}` with an `approval_id`. The command did not run.
+2. A person opens the pending approval in the admin UI. The card says `strong approval: decide it on the WebAuthn consent page`, and a swipe is refused. Press **get consent link** (or `POST /api/v1/approvals/<id>/consent-link` with the admin token): it returns a one-time URL, valid for the link TTL, and a new link invalidates the previous one. The consent page shows the tool, the full argv, the profile and the cwd.
+3. The person opens that URL and touches the key (with PIN). That approves exactly that operation.
+4. The agent calls `approvals__wait` with the `approval_id`, then repeats the **same** call. It runs once.
+
+The approval is bound to the caller, the profile, the cwd and the exact argv. A different argument, directory or profile needs a new approval. A used approval cannot run again, and no standing grant covers a strong approval. A link lives for `link_ttl_seconds` (default 600), allows `max_attempts` tries (default 3).
 
 ## A per-profile entry
 
@@ -119,11 +162,7 @@ profiles:
       gh:
         cli:
           deny_subcommands: [repo]
-        args:
-          rules:
-            - name: no-secrets
-              when: { path: args, regex: "token", flags: i }
-              action: deny
+          deny_args_regex: ["token"]
         require_strong: true
 ```
 

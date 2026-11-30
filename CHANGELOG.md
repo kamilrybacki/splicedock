@@ -6,6 +6,32 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** backend credentials are configured only on the tool definition:
+  `auth` for `mcp_proxy` and `http`, `env` for `cli_passthrough`. Profiles no
+  longer carry credentials; they only decide access through `policy`. A tool has
+  one credential. To vary access per profile, use `policy`; to give each profile
+  its own backend identity, use a `mint:` credential on the tool.
+- `mint:` is accepted in a tool's `auth` and `env`. It is resolved for the calling
+  profile and agent on every call. An `mcp_proxy` tool with a minted `auth` gets
+  one upstream connection per profile and agent. Start-up tool discovery and
+  start-up install scripts run without a caller, so they skip a minted
+  credential: a mint-only `mcp_proxy` upstream must answer `tools/list`
+  unauthenticated.
+
+### Removed
+
+- **Breaking:** `profiles.<profile>.credentials` and top-level `credential_defaults`.
+
+### Added
+
+- `POST /api/v1/approvals/:id/consent-link` issues a fresh consent URL for a pending
+  strong approval, and the approvals page has a "get consent link" button on strong
+  cards. A new link invalidates the previous one.
+- Access policy guide: a step-by-step walkthrough for configuring and approving
+  `require_strong`.
+
 ## [3.0.0] - 2026-11-29
 
 ### Changed

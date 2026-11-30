@@ -169,7 +169,7 @@ export async function createAdminServer(
       registerAuditRoutes(authed, extras.auditBuffer);
       registerUsageRoutes(authed, extras.toolMetrics);
       if (extras.approvalService) {
-        registerApprovalRoutes(authed, extras.approvalService);
+        registerApprovalRoutes(authed, extras.approvalService, config.server.consent.enabled ? config.server.consent.origin : undefined);
       }
       if (extras.pushStore) {
         registerPushRoutes(authed, extras.pushStore, extras.pushNotifier);

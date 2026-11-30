@@ -316,6 +316,17 @@ export class ApprovalService {
     })();
   }
 
+  /** Issues a fresh consent link for a pending strong approval. The link is stored only
+   *  as a hash, so a new one replaces (and invalidates) the previous link. */
+  async issueConsentLink(id:string):Promise<{link:string;expires_at:number}|null> {
+    const row=await this.consent.get(id);
+    if(!row || row.status!=='pending' || row.level!=='strong') return null;
+    try {
+      const link=await this.consent.bind(id,this.options.linkTtlMs);
+      const bound=await this.consent.get(id);
+      return {link,expires_at:bound?.link_expires_at ?? row.expires_at};
+    } catch { return null; }
+  }
   async isStrong(id:string):Promise<boolean> { return (await this.consent.get(id))?.level==='strong'; }
 
   async approve(id: string, by: string | null): Promise<boolean> {

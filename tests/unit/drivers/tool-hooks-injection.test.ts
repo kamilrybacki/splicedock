@@ -80,11 +80,10 @@ describe('configurePassthrough', () => {
     expect(allowed.isError).toBeFalsy();
   });
 
-  it('honours profileEnvResolver', async () => {
+  it('forwards the tool-level env', async () => {
     process.env['INJ_TOKEN'] = 'injected-value';
     try {
-      configurePassthrough({ profileEnvResolver: (tool, profile) => tool === 'env_tool' && profile === 'p' ? [{ name: 'INJ_VAR', from: 'env:INJ_TOKEN' }] : undefined });
-      const cfg = { ...mkConfig('env_tool', { audit: false }), command: 'sh', known_subcommands: 'off', isolate_config: false } as CliPassthroughToolConfig;
+      const cfg = { ...mkConfig('env_tool', { audit: false }), command: 'sh', known_subcommands: 'off', isolate_config: false, env: [{ name: 'INJ_VAR', from: 'env:INJ_TOKEN' }] } as CliPassthroughToolConfig;
       const r = await runWithCaller({ profile: 'p', tokenId: 't', authenticated: true }, () =>
         callCliPassthrough(cfg, 'run', { args: ['-c', 'printf %s "${INJ_VAR:-}" | tr a-z A-Z'] }, ['sh']));
       // Uppercased copy: the literal credential is redacted from child output.

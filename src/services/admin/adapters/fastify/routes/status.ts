@@ -17,8 +17,8 @@ export function registerStatusRoutes(
       data: {
         tool_count: tools.length,
         by_driver: counts,
-        // One entry per backend: a per-profile credential opens a second,
-        // profile-scoped connection with its own cache key.
+        // One entry per backend: a minted credential opens one connection per
+        // caller identity, each with its own cache key.
         upstreams: Array.from(new Set(Array.from(proxyDrivers.keys(), proxyDriverNamespace))),
       },
     });

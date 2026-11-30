@@ -37,7 +37,6 @@ describe('credential_providers and mint bindings', () => {
       type: 'vault',
       prefix: 'secret/data/splicedock/minted',
     });
-    expect(parsed.credential_defaults).toEqual({});
   });
 
   it('accepts a command provider with defaults filled in', () => {
@@ -100,78 +99,8 @@ ${TOOLS}`)),
     ).toThrow();
   });
 
-  it('accepts mint bindings in a profile and in credential_defaults', () => {
-    const parsed = parseConfig(config(`${PROVIDERS}profiles:
-  worker:
-    tools: ["vault__*", "gh__*"]
-    credentials:
-      vault:
-        auth:
-          type: bearer
-          token: { mint: gh }
-      gh:
-        env:
-          - name: GH_TOKEN
-            mint: gh
-credential_defaults:
-  gh:
-    env:
-      - name: GH_TOKEN
-        mint: gh
-${TOOLS}`));
-    expect(parsed.profiles['worker']!.credentials['vault']!.auth).toEqual({
-      type: 'bearer',
-      token: { mint: 'gh' },
-    });
-    expect(parsed.credential_defaults['gh']!.env).toEqual([{ name: 'GH_TOKEN', mint: 'gh' }]);
-  });
-
-  it('keeps the static from: form working next to mint:', () => {
-    const parsed = parseConfig(config(`${PROVIDERS}profiles:
-  worker:
-    tools: ["vault__*"]
-    credentials:
-      vault:
-        auth:
-          type: header
-          name: X-Api-Key
-          value: { from: "vault:secret/data/vault#api_key" }
-${TOOLS}`));
-    expect(parsed.profiles['worker']!.credentials['vault']!.auth).toEqual({
-      type: 'header',
-      name: 'X-Api-Key',
-      value: { from: 'vault:secret/data/vault#api_key' },
-    });
-  });
-
-  it('rejects a mint naming an undeclared provider', () => {
-    expect(() =>
-      parseConfig(config(`profiles:
-  worker:
-    tools: ["vault__*"]
-    credentials:
-      vault:
-        auth:
-          type: bearer
-          token: { mint: nope }
-${TOOLS}`)),
-    ).toThrow(/no credential_providers entry named 'nope'/);
-  });
-
-  it('rejects an undeclared provider in credential_defaults', () => {
-    expect(() =>
-      parseConfig(config(`credential_defaults:
-  gh:
-    env:
-      - name: GH_TOKEN
-        mint: nope
-${TOOLS}`)),
-    ).toThrow(/credential_defaults\.gh\.env: no credential_providers entry named 'nope'/);
-  });
-
-  it('rejects mint on a tool-level auth, which has no profile identity', () => {
-    expect(() =>
-      parseConfig(config(`${PROVIDERS}tools:
+  it('accepts mint bindings in tool-level auth and env', () => {
+    const parsed = parseConfig(config(`${PROVIDERS}tools:
   - type: mcp_proxy
     name: vault
     service_dns: vault-mcp-svc.default.svc.cluster.local
@@ -179,13 +108,6 @@ ${TOOLS}`)),
     auth:
       type: bearer
       token: { mint: gh }
-`)),
-    ).toThrow(/is only valid in profiles\.<name>\.credentials/);
-  });
-
-  it('rejects mint on tool-level cli env, resolved at startup', () => {
-    expect(() =>
-      parseConfig(config(`${PROVIDERS}tools:
   - type: cli_passthrough
     name: gh
     description: GitHub CLI
@@ -193,8 +115,66 @@ ${TOOLS}`)),
     env:
       - name: GH_TOKEN
         mint: gh
+`));
+    const [vault, gh] = parsed.tools as Array<{ auth?: unknown; env?: unknown }>;
+    expect(vault!.auth).toEqual({ type: 'bearer', token: { mint: 'gh' } });
+    expect(gh!.env).toEqual([{ name: 'GH_TOKEN', mint: 'gh' }]);
+  });
+
+  it('keeps the static from: form working next to mint:', () => {
+    const parsed = parseConfig(config(`${PROVIDERS}tools:
+  - type: mcp_proxy
+    name: vault
+    service_dns: vault-mcp-svc.default.svc.cluster.local
+    port: 8000
+    auth:
+      type: header
+      name: X-Api-Key
+      value: { from: "vault:secret/data/vault#api_key" }
+`));
+    expect((parsed.tools[0] as { auth?: unknown }).auth).toEqual({
+      type: 'header',
+      name: 'X-Api-Key',
+      value: { from: 'vault:secret/data/vault#api_key' },
+    });
+  });
+
+  it('rejects a tool-level auth mint naming an undeclared provider', () => {
+    expect(() =>
+      parseConfig(config(`tools:
+  - type: mcp_proxy
+    name: vault
+    service_dns: vault-mcp-svc.default.svc.cluster.local
+    port: 8000
+    auth:
+      type: bearer
+      token: { mint: nope }
 `)),
-    ).toThrow(/is only valid in profiles\.<name>\.credentials/);
+    ).toThrow(/no credential_providers entry named 'nope'/);
+  });
+
+  it('rejects a tool-level cli env mint naming an undeclared provider', () => {
+    expect(() =>
+      parseConfig(config(`tools:
+  - type: cli_passthrough
+    name: gh
+    description: GitHub CLI
+    command: gh
+    env:
+      - name: GH_TOKEN
+        mint: nope
+`)),
+    ).toThrow(/no credential_providers entry named 'nope'/);
+  });
+
+  it('rejects profiles.<name>.credentials as an unknown key', () => {
+    expect(() =>
+      parseConfig(config(`${PROVIDERS}profiles:
+  worker:
+    tools: ["vault__*"]
+    credentials: {}
+${TOOLS}`)),
+    ).toThrow(/credentials/);
   });
 
   it('rejects an unknown provider type', () => {

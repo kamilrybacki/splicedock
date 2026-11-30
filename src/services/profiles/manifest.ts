@@ -46,7 +46,11 @@ export function dumpProfileManifest(codec: ProfileManifestCodec, profile: Profil
 
 /** Parse one profile document. Existing-profile documents omit `name`; creation
  * documents include it. The codec keeps values to plain JSON types. */
-export function parseProfileManifest(codec: ProfileManifestCodec, manifest: string, expectedName?: string): ParsedProfileManifest {
+export function parseProfileManifest(
+  codec: ProfileManifestCodec,
+  manifest: string,
+  expectedName?: string,
+): ParsedProfileManifest {
   if (Buffer.byteLength(manifest, 'utf8') > MAX_PROFILE_MANIFEST_BYTES) {
     throw new ProfileManifestError(`profile manifest exceeds ${MAX_PROFILE_MANIFEST_BYTES} bytes`);
   }

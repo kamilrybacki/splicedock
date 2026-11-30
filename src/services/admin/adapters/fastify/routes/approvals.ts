@@ -22,6 +22,7 @@ function authenticatedApprover(req: FastifyRequest, reply: FastifyReply): string
 export function registerApprovalRoutes(
   app: FastifyInstance,
   service: ApprovalService,
+  consentOrigin?: string,
 ): void {
   app.get('/api/v1/grants', async (_req,reply) => reply.send({enabled:service.grants.enabled,data:await service.listGrants(),exceptions:await service.grants.exceptions(),built_in:BUILT_IN_GRANT_EXCEPTION_LABELS}));
   app.post<{Params:{id:string}}>('/api/v1/grants/:id/revoke',async(req,reply)=>{
@@ -83,6 +84,26 @@ export function registerApprovalRoutes(
       reply.send({ data: await service.get(req.params.id) });
     },
   );
+
+  // Strong approvals are decided on the WebAuthn consent page, not here. This hands an
+  // authenticated admin the one-time link to open (or forward to whoever holds the key).
+  app.post<{ Params: { id: string } }>('/api/v1/approvals/:id/consent-link', async (req, reply) => {
+    if (!isUuid(req.params.id)) {
+      reply.code(400).send({ error: { code: 'invalid_id', message: 'id must be a UUID' } });
+      return;
+    }
+    if (!authenticatedApprover(req, reply)) return;
+    if (!consentOrigin) {
+      reply.code(409).send({ error: { code: 'consent_disabled', message: 'strong consent is not configured (server.consent.rp_id and origin)' } });
+      return;
+    }
+    const issued = await service.issueConsentLink(req.params.id);
+    if (!issued) {
+      reply.code(409).send({ error: { code: 'not_strong_pending', message: 'approval is not a pending strong approval' } });
+      return;
+    }
+    reply.header('Cache-Control', 'no-store').send({ data: { url: `${consentOrigin}/consent/${issued.link}`, expires_at: issued.expires_at } });
+  });
 
   app.post<{ Params: { id: string }; Body: { approver?: string } | undefined }>(
     '/api/v1/approvals/:id/reject',

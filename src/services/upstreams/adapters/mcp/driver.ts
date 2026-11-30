@@ -63,7 +63,7 @@ export async function buildAuthHeaders(
 
 /** True when any part of this auth comes from the credential broker. Only then
  *  can the value change under a live connection and require a fresh session. */
-function usesMintedCredential(auth: McpProxyToolConfig['auth'] | undefined): boolean {
+export function usesMintedCredential(auth: McpProxyToolConfig['auth'] | undefined): boolean {
   if (!auth) return false;
   if (auth.type === 'bearer') return 'mint' in auth.token;
   if (auth.type === 'header') return 'mint' in auth.value;

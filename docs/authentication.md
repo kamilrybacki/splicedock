@@ -2,7 +2,7 @@
 
 This page covers how Splicedock authenticates **to backends** (the services behind your tools). It does not cover how clients authenticate **to Splicedock**; that is [profile token and metrics authentication](profile-token-and-metrics-auth.md) and is summarised only at the end.
 
-Every host, path and secret name below is a placeholder. Tool definitions hold usage and auth. Access policy is configured separately and is not covered here.
+Every host, path and secret name below is a placeholder. Credentials are configured only in the tool definition: one authentication method per tool. Which profiles may call a tool is [access policy](access-policy.md), configured separately.
 
 ## Where credentials come from
 
@@ -12,7 +12,7 @@ A secret reference is one of:
 |------|---------|
 | `env:NAME` | Read variable `NAME` from the gateway process environment. |
 | `vault:path#field` | Read `field` from the Vault KV v2 secret at `path` (`${VAULT_ADDR}/v1/<path>`). `field` defaults to `value`. |
-| `mint: <provider>` | Ask a `credential_providers` entry for a short-lived credential for this caller. Profile-level bindings only. |
+| `mint: <provider>` | Ask a `credential_providers` entry for a short-lived credential for the calling profile. Resolved on every call, per caller. |
 
 `from:` takes `env:` or `vault:`. An unset or empty variable, or a missing or empty Vault field, is `secret_missing`.
 
@@ -20,34 +20,26 @@ A secret reference is one of:
 
 | Tool type | Auth mechanisms | Configured at | `mint` allowed |
 |-----------|-----------------|---------------|----------------|
-| `mcp_proxy` | `auth.type`: `none`, `bearer`, `basic`, `header` | tool `auth`; per profile `profiles.<p>.credentials.<tool>.auth`; `credential_defaults.<tool>.auth` | `bearer` token and `header` value, profile-level and defaults only |
-| `http` | same as `mcp_proxy` | same as `mcp_proxy` | same as `mcp_proxy` |
-| `cli` | `env: [NAME, ...]` bare names read from the gateway environment. `auth` is always `none`. | tool only | no |
-| `cli_passthrough` | `env` entries: bare `NAME`, `{name, from}`, or `{name, mint}` | tool `env`; per profile `credentials.<tool>.env`; `credential_defaults.<tool>.env` | `{name, mint}`, profile-level and defaults only |
+| `mcp_proxy` | `auth.type`: `none`, `bearer`, `basic`, `header` | tool `auth` | `bearer` token and `header` value |
+| `http` | same as `mcp_proxy` | tool `auth` | `bearer` token and `header` value |
+| `cli` | `env: [NAME, ...]` bare names read from the gateway environment. `auth` is always `none`. | tool `env` | no |
+| `cli_passthrough` | `env` entries: bare `NAME`, `{name, from}`, or `{name, mint}` | tool `env` | `{name, mint}` |
 
-`basic` takes `username.from` and `password.from` only; it cannot mint. A binding must use exactly one of `auth` or `env`, and only on a tool of the matching type (`auth` for `mcp_proxy`/`http`, `env` for `cli_passthrough`). A binding naming an unknown tool or an unknown provider is rejected at load.
+`basic` takes `username.from` and `password.from` only; it cannot mint. A tool has exactly one authentication method. When profiles need different identities, use `mint` and let the provider issue a credential per profile (the provider receives `{profile}`), or declare a second tool and grant each profile the tool it should use through [access policy](access-policy.md). A `mint:` naming an unknown provider is rejected at load.
 
-## Precedence
-
-For a call by profile `P` to tool `T`, the first match wins:
-
-1. `profiles.P.credentials.T`
-2. `credential_defaults.T`
-3. the tool's own `auth` / `env`
-
-For `cli_passthrough` the override is merged by variable name: an override entry replaces the tool entry with the same `name`, and tool entries with other names are kept.
+Credentials are never set on a profile; a profile only carries `tools`, `enable_code_mode` and `policy`.
 
 ## When secrets are read
 
 - `env:` and `vault:` values are resolved **at call time**, on every call and on every retry attempt, and are never cached by Splicedock ([ADR 0004](adrs/0004-auth-at-call-time.md)). Rotating a Vault secret takes effect on the next call. An `env:` variable changes only when the gateway process environment changes, which needs a restart.
 - Only the Vault **login token** is cached (AppRole and Kubernetes auth, refreshed shortly before expiry).
 - For `mcp_proxy`, headers are built for each upstream request, including reconnects.
-- Exception: object-form `{name, from}` entries in a **tool-level** `cli_passthrough` `env` are also resolved once at start-up and exported into the gateway process so install scripts can use them. A failure is logged as `failed to resolve cli_passthrough env var` and the variable is removed. The call-time resolution still applies.
+- Exception: object-form `{name, from}` entries in a `cli_passthrough` `env` are also resolved once at start-up and exported into the gateway process so install scripts can use them. A failure is logged as `failed to resolve cli_passthrough env var` and the variable is removed. The call-time resolution still applies. `{name, mint}` entries are never resolved at start-up (there is no caller yet), so an install script cannot use a minted variable.
 - Minted credentials are cached per provider, profile, backend and agent, refreshed before expiry (`ttl_seconds` when the helper reports none, capped by `max_ttl_seconds`), and a failed mint backs off (1 s doubling to 60 s).
 
 ### Reload (SIGHUP)
 
-SIGHUP reloads only the circuit breaker, shadow mode and strong-approval tool list. Tool definitions, `credentials`, `credential_defaults` and `credential_providers` need a restart (or, for runtime tools and profiles, the admin API). A config that fails validation is refused and nothing changes.
+SIGHUP reloads only the circuit breaker, shadow mode and `policy_defaults`. `server.consent` needs a restart. Tool definitions and `credential_providers` need a restart (or, for runtime tools and profiles, the admin API). A config that fails validation is refused and nothing changes.
 
 ### Fail closed
 
@@ -116,9 +108,7 @@ tools:
 
 ### Minted tokens
 
-`mint` needs a caller identity, so it lives in a profile binding or in `credential_defaults`, never in the tool. The caller must be authenticated with a profile token (otherwise `credential_identity_unauthenticated`).
-
-The tool (here the `reports_list` http tool above, without its own `auth`) must already be declared under `tools`. Merge these fragments into your config:
+`mint` asks a provider for a short-lived credential for the calling profile. It is set in the tool's own `auth` or `env`, next to every other credential. The caller must be authenticated with a profile token (otherwise `credential_identity_unauthenticated`).
 
 ```yaml
 credential_providers:
@@ -138,17 +128,21 @@ credential_storage:
   type: vault            # or memory
   prefix: secret/data/splicedock/minted
 
-profiles:
-  analyst:
-    tools: ["*"]
-    credentials:
-      reports_list:
-        auth:
-          type: bearer
-          token: { mint: reports-token }
+tools:
+  - type: http
+    name: reports_list
+    namespace: reports
+    description: List reports
+    method: GET
+    url: https://reports.example.internal/api/reports
+    auth:
+      type: bearer
+      token: { mint: reports-token }
 ```
 
-The helper runs with a minimal environment (PATH, HOME, locale, TZ, TMPDIR) plus `env_allowlist` and the `env` refs, resolved at each mint. For `mcp_proxy`, a profile with a minted credential gets its own upstream connection; a rotated credential forces a fresh session.
+Because the provider receives `{profile}`, one tool definition yields a different credential for each profile. The helper runs with a minimal environment (PATH, HOME, locale, TZ, TMPDIR) plus `env_allowlist` and the `env` refs, resolved at each mint.
+
+For `mcp_proxy`, a minted `auth` gives each profile and agent its own upstream connection; a rotated credential forces a fresh session. The gateway discovers the upstream's tools at start-up without the minted credential, so the upstream must answer `tools/list` unauthenticated; calls always carry the minted value.
 
 ### cli: environment variables
 
@@ -208,38 +202,56 @@ For `gcloud`, pass `CLOUDSDK_AUTH_ACCESS_TOKEN` the same way, or point `GOOGLE_A
 
 Environment variables cannot carry an SSH private key, and Splicedock has no ssh-specific credential handling. The practical options are a key file the gateway user can read, referenced from the command's own arguments, or an agent socket passed as `SSH_AUTH_SOCK` in `env`. If the command needs `~/.ssh` (config, known_hosts), set `isolate_config: false`, which makes that home shared by every profile. Keep the key scoped to the one account the tool is meant to use.
 
-### Different identities per profile
+### cli_passthrough: a minted env variable
 
 ```yaml
+credential_providers:
+  github-app:
+    type: command
+    command: /usr/local/bin/issue-gh-token
+    args: ["--profile", "{profile}"]
+    ttl_seconds: 3000
+    output: { format: text, secret_field: token }
+
 tools:
   - type: cli_passthrough
     name: gh
     description: GitHub CLI
     command: gh
     env:
+      - { name: GH_TOKEN, mint: github-app }
+```
+
+Every `gh` call receives a token minted for the calling profile.
+
+### Different identities per profile
+
+A tool carries one authentication method. Two ways to give profiles different identities:
+
+1. One tool with a `mint` credential whose provider issues per-profile tokens (above).
+2. Two tools, each with its own static credential, and access policy to decide who may call which:
+
+```yaml
+tools:
+  - type: cli_passthrough
+    name: gh
+    description: GitHub CLI, read-only token
+    command: gh
+    env:
       - { name: GH_TOKEN, from: "vault:secret/data/splicedock/gh#readonly" }
+  - type: cli_passthrough
+    name: gh_release
+    description: GitHub CLI, release token
+    command: gh
+    env:
+      - { name: GH_TOKEN, from: "vault:secret/data/splicedock/gh#release" }
 
 profiles:
   release-bot:
-    tools: ["*"]
-    credentials:
-      gh:
-        env:
-          - { name: GH_TOKEN, from: "vault:secret/data/splicedock/gh#release" }
+    tools: ["gh_release__*"]
+  analyst:
+    tools: ["gh__*"]
 ```
-
-Every other profile uses the read-only token; `release-bot` uses its own.
-
-### credential_defaults fallback
-
-```yaml
-credential_defaults:
-  gh:
-    env:
-      - { name: GH_TOKEN, from: "vault:secret/data/splicedock/gh#default" }
-```
-
-Applies to any profile without its own `gh` binding, including profiles created at runtime.
 
 ## isolate_config and CLI auth
 
@@ -265,14 +277,14 @@ Applies to any profile without its own `gh` binding, including profiles created 
 | `credential_unavailable` | The provider command failed, timed out, or its output did not match `output`. Check gateway logs. |
 | `credential_mint_backoff` | A recent mint failed; the key retries after a short backoff. |
 | `failed to resolve cli_passthrough env var` (startup log) | A tool-level `{name, from}` could not be read at start-up. |
-| Config load error `no tool named ...` / `no credential_providers entry named ...` / `'auth' is only valid for ...` | A binding refers to something that does not exist or the wrong tool type. |
-| `mint` rejected at tool level | Move it into `profiles.<p>.credentials` or `credential_defaults`. |
+| Config load error `no credential_providers entry named ...` | A tool's `mint:` names a provider that is not defined. |
+| Minted `mcp_proxy` registers no tools | The upstream rejects an unauthenticated `tools/list`; discovery runs without the minted credential. |
 | `gh`/`kubectl` unauthenticated despite local login | `isolate_config` hides the real home; use `env`. |
 
 ## Security notes
 
 - Never inline a secret in YAML; use `env:`, `vault:` or `mint`.
-- Give each profile its own least-privilege identity; prefer short-lived minted credentials for powerful backends.
+- Give each profile its own least-privilege identity (a per-profile `mint`, or separate tools); prefer short-lived minted credentials for powerful backends.
 - Limit the gateway's Vault policy to the referenced paths.
 - Provider helpers see only `env_allowlist` and `env`; keep them minimal.
 - Do not put secrets in a job bundle, tool description or `args`.

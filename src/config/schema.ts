@@ -4,13 +4,13 @@ import { argsPolicySchema } from '../services/policy/args/schema.js';
 // A key that no longer exists. Tool and top-level schemas are not strict, so
 // without this a stale key would be stripped silently and the policy it held
 // would stop applying without any error.
-function removedKey(key: string, replacement: string, verb: 'moved' | 'removed' = 'moved') {
+function removedKey(key: string, replacement: string, verb: 'moved' | 'removed' = 'moved', version = '3.0') {
   const where = verb === 'moved'
     ? `profiles.<profile>.${replacement} or policy_defaults.${replacement.replace(/^policy\./, '')}`
     : replacement;
   const message = replacement.startsWith('policy.')
-    ? `'${key}' moved in 3.0: access policy lives on the profile side, set ${where}`
-    : `'${key}' ${verb} in 3.0: use ${replacement}`;
+    ? `'${key}' moved in ${version}: access policy lives on the profile side, set ${where}`
+    : `'${key}' ${verb} in ${version}: use ${replacement}`;
   return z.never({ error: message }).optional();
 }
 
@@ -283,31 +283,11 @@ export const toolSchema = z.discriminatedUnion('type', [
   cliPassthroughToolSchema,
 ]);
 
-// Per-profile credential binding, keyed by tool name. Without it every profile
-// shares the tool-level credential (one upstream connection, one identity);
-// with it a profile gets its own. Two shapes, one per upstream kind:
-//   - `auth`: mcp_proxy backends — the same HTTP auth the tool-level `auth`
-//     accepts. The proxy opens a per-profile upstream connection with it.
-//   - `env`: cli_passthrough tools — env refs handed to the child process,
-//     replacing same-named entries of the tool's own `env` list.
-const profileCredentialSchema = z
-  .object({
-    auth: httpAuthSchema.optional(),
-    env: z.array(cliPassthroughEnvRefSchema).min(1).optional(),
-  })
-  .strict()
-  .refine(c => (c.auth === undefined) !== (c.env === undefined), {
-    message: "profile credential must set exactly one of 'auth' or 'env'",
-  });
-
 export const profileSchema = z.object({
   tools: z.array(z.string()).min(1),
   // Built-in workflow executor. Unlike ordinary tools, this is a profile flag:
   // neither '*' nor naming code_mode__execute in tools enables it.
   enable_code_mode: z.boolean().default(false),
-  // Tool name -> credential override. Tools not listed inherit the tool-level
-  // credential, which every profile then shares.
-  credentials: z.record(z.string(), profileCredentialSchema).default({}),
   // Tool name -> access policy. An entry replaces `policy_defaults.<tool>`
   // for this profile as a whole.
   policy: accessPolicyMapSchema.default({}),
@@ -525,10 +505,6 @@ export const splicedockConfigSchema = z.object({
   profiles: z.record(z.string(), profileSchema).prefault({}),
   credential_providers: z.record(providerNameSchema, credentialProviderSchema).prefault({}),
   credential_storage: credentialStorageSchema,
-  // Binding that applies to ANY profile without its own entry for that tool,
-  // including profiles created at runtime through the admin API. This is what
-  // makes a new profile credentialed without touching config.
-  credential_defaults: z.record(z.string(), profileCredentialSchema).prefault({}),
   // Access policy that applies to ANY profile without its own
   // `profiles.<p>.policy.<tool>` entry, including runtime-created profiles.
   policy_defaults: accessPolicyMapSchema.prefault({}),
@@ -544,7 +520,6 @@ export type CliPassthroughToolConfig = z.infer<typeof cliPassthroughToolSchema>;
 export type CliToolPolicy = z.infer<typeof cliToolPolicySchema>;
 export type ToolAccessPolicy = z.infer<typeof toolAccessPolicySchema>;
 export type ProfileConfig = z.infer<typeof profileSchema>;
-export type ProfileCredential = z.infer<typeof profileCredentialSchema>;
 export type CredentialSource = z.infer<typeof credentialSourceSchema>;
 export type CredentialProviderConfig = z.infer<typeof credentialProviderSchema>;
 export type CredentialStorageConfig = z.infer<typeof credentialStorageSchema>;

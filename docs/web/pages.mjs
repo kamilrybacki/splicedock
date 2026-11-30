@@ -120,7 +120,7 @@ export function makePages(config, quickstart) {
       'Connect your agents to one gateway and manage which tools each agent can use.', [
       ['flow', 'One path to your tools', paragraph('Agents connect over MCP. Splicedock routes calls to MCP servers, HTTP APIs, and CLI tools.')],
       ['features', 'Get started', '<ul class="checklist"><li><a href="start.html">Run a local example</a></li><li><a href="connect.html">Connect an MCP client</a></li><li><a href="profiles.html">Configure access profiles</a></li><li><a href="code-mode.html">Run a Code Mode workflow</a></li></ul>'],
-      ['name', 'Version 1.1', paragraph('This guide describes Splicedock 1.1 and its MCP, HTTP, and CLI integrations.')],
+      ['name', 'What this guide covers', paragraph('This guide describes the current Splicedock release and its MCP, HTTP, and CLI integrations. Backend credentials live on the tool definition; access policy lives on the profile.')],
       ['boundary', 'Where policy applies', paragraph('Gateway policies apply to calls routed through Splicedock. Local files, a client shell, and permissions within backend services need their own controls.')],
     ]),
     page('start', 'Quickstart', 'Start Splicedock locally, authenticate, and verify your first tool result.', 'From configuration to your first call.', 'terminal-80.svg',
@@ -160,9 +160,9 @@ export function makePages(config, quickstart) {
         ['Revoke', '<code>POST /api/v1/profile-tokens/:id/revoke</code> with reason <code>manual</code> or <code>compromised</code>'],
       ]) + paragraph('Rotation returns HTTP 201. Save the new <code>data.token</code> in your client’s secret store and reconnect. Keep <code>data.id</code> for the next rotation or revocation. Send <code>{"reason":"manual"}</code> to revoke a token. HTTP 204 confirms revocation. Admin UI mutations using a session cookie require <code>X-Splicedock-CSRF</code>.')],
     ]),
-    page('profiles', 'Profiles and YAML', 'Configure the tool catalog, Code Mode, and credential bindings.', 'Give each agent a tool catalog.', 'filter-40.svg',
+    page('profiles', 'Profiles and YAML', 'Configure the tool catalog, Code Mode, and access policy.', 'Give each agent a tool catalog.', 'filter-40.svg',
       'A profile limits the names a client can discover and call. Tool policies still apply to individual calls.', [
-      ['manifest', 'Profile manifest', terminal('Existing profile', 'tools:\n  - "demo__version"\nenable_code_mode: true\ncredentials: {}') + paragraph('Use exact tool names or globs. A new manifest includes <code>name</code>. Code Mode has an explicit flag and is disabled by default.')],
+      ['manifest', 'Profile manifest', terminal('Existing profile', 'tools:\n  - "demo__version"\nenable_code_mode: true\npolicy: {}') + paragraph('Use exact tool names or globs. A new manifest includes <code>name</code>. Code Mode has an explicit flag and is disabled by default.')],
       ['editor', 'Edit in the browser', paragraph('Open <code>/admin/profiles</code>, select a profile, edit the YAML, and save. The editor validates the document and retains its comments.')],
       ['conflicts', 'Revisions and conflicts', paragraph('Saves include <code>base_revision</code>. If somebody else has saved since you opened the editor, HTTP 409 asks you to reload and reconcile the changes.')],
       ['storage', 'Storage and restart', paragraph('YAML configuration seeds missing profiles at startup. The catalog keeps committed manifests in the database. A deleted configuration profile stays deleted across restarts.')],
@@ -195,23 +195,23 @@ export function makePages(config, quickstart) {
       accessPolicySections({ terminal, table, paragraph })),
     page('credentials', 'Backend credentials', 'Use stored or short-lived credentials to reach a backend.', 'Keep backend credentials in the gateway.', 'key-56.svg',
       'The agent uses a profile token. Splicedock selects the backend credential for the call.', [
-      ['resolution', 'Credential selection', paragraph('Splicedock checks the profile binding, the deployment defaults, and the backend configuration in that order.')],
+      ['resolution', 'Credential selection', paragraph('A credential is set once, on the backend’s tool definition: <code>auth</code> for HTTP and MCP backends, <code>env</code> for CLI tools. Profiles do not carry credentials; they only decide which tools a caller may use (see Access policy). A <code>mint</code> credential is issued for the calling profile, so each profile gets its own.')],
       ['isolate', 'CLI tools and private HOME', paragraph('A <code>cli_passthrough</code> tool runs with a private temporary <code>HOME</code> by default, so a local <code>gh auth login</code> or <code>~/.kube/config</code> is invisible to it. Supply the credential with <code>env</code> (<code>GH_TOKEN</code>, an absolute <code>KUBECONFIG</code>, <code>AWS_*</code>) or set <code>isolate_config: false</code>. <code>env</code> and Vault references are read on every call, so a rotated Vault value applies on the next call; changing the configuration needs a restart. The repository guide <code>docs/authentication.md</code> lists every tool type, example and error code.')],
-      ['env', 'Existing secret', terminal('Profile fragment', 'credentials:\n  gh:\n    env:\n      - name: GH_TOKEN\n        from: env:GH_TOKEN_DEMO') + paragraph('Declare <code>gh</code> first and set the referenced variable on the gateway. Use an environment or Vault reference to keep the raw secret out of the YAML.')],
+      ['env', 'Existing secret', terminal('Tool definition', 'tools:\n  - type: cli_passthrough\n    name: gh\n    description: GitHub CLI\n    command: gh\n    env:\n      - name: GH_TOKEN\n        from: env:GH_TOKEN_DEMO') + paragraph('Declare <code>gh</code> first and set the referenced variable on the gateway. Use an environment or Vault reference to keep the raw secret out of the YAML.')],
       ['mint', 'Issue credentials on demand',
-        paragraph('Register a named command under <code>credential_providers</code> in gateway YAML. Reference that name with <code>mint</code> in a profile’s <code>credentials</code> or in <code>credential_defaults</code>. Declare the backend under <code>tools</code> before adding the binding. The examples below show gateway YAML fragments to merge into your configuration.') +
+        paragraph('Register a named command under <code>credential_providers</code> in gateway YAML. Reference that name with <code>mint</code> in the backend’s <code>auth</code> or <code>env</code>, inside its <code>tools</code> entry. The examples below show gateway YAML fragments to merge into your configuration.') +
         paragraph('On first use, the broker runs the helper and caches the result for the profile, agent, backend and provider. Concurrent calls for that key share one mint. The broker refreshes before expiry and uses <code>ttl_seconds</code> when the helper supplies no expiry. A minting error fails the call. Scope the issued credential to the permissions the backend needs.') +
         paragraph('The examples use JSON output with a <code>token</code> and an <code>expires_in</code> value in seconds. Entries in <code>env_allowlist</code> pass named gateway environment variables to the helper. For other secret references, use the provider’s <code>env</code> list with <code>from</code>.')],
       ...credentialExamples.map(example => [
         example.id, example.title,
         paragraph(example.detail) +
         terminal('Gateway provider', example.provider) +
-        terminal('Profile binding', example.binding),
+        terminal('Tool definition', example.binding),
       ]),
     ]),
     page('code-mode', 'Code Mode', 'Run several tool calls in one JavaScript workflow.', 'Compose tools in a sandbox.', 'terminal-80.svg',
       'Give the gateway an async JavaScript function body. It runs the workflow and returns the result and a call summary.', [
-      ['enable', 'Enable the tool', terminal('Profile manifest', 'tools:\n  - "demo__version"\nenable_code_mode: true\ncredentials: {}') + paragraph('The Quickstart enables Code Mode on <code>demo</code>. For another profile, set <code>enable_code_mode: true</code>, save, then refresh the client’s MCP catalog.')],
+      ['enable', 'Enable the tool', terminal('Profile manifest', 'tools:\n  - "demo__version"\nenable_code_mode: true\npolicy: {}') + paragraph('The Quickstart enables Code Mode on <code>demo</code>. For another profile, set <code>enable_code_mode: true</code>, save, then refresh the client’s MCP catalog.')],
       ['first-workflow', 'Run a workflow', paragraph('Set the <code>code</code> argument on <code>code_mode__execute</code>. This example uses the <a href="start.html">quickstart</a>.') + terminal('JavaScript', 'const response = await tools.call("demo__version", {});\nreturn { ok: !response.isError, output: response.content };')],
       ['discovery', 'Discover and call tools', table(['API', 'Returns'], [['<code>tools.list()</code>', 'Names and descriptions.'], ['<code>tools.search(query)</code>', 'Matching tools and schemas.'], ['<code>await tools.call(name, args)</code>', 'An MCP tool result.']]) + paragraph('Use <code>Promise.all</code> to run independent reads concurrently. Check <code>isError</code> and use the backend’s actual response shape.')],
       ['limits', 'Sandbox and limits', table(['Resource', 'Limit'], [['Input and final result', '64 KiB each'], ['VM memory / stack', '16 MiB / 512 KiB'], ['JS execution turn / workflow', '1 s / 30 s'], ['Tool calls / concurrent calls', '50 / 4'], ['Tool response', '4 MiB']]) + paragraph('The QuickJS runtime has no direct filesystem, network, process, module loader, or timers. Code Mode cannot invoke itself.')],

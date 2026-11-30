@@ -21,7 +21,7 @@ import { ProfileRegistry } from './services/profiles/registry.js';
 import { ProfileService } from './services/profiles/base.js';
 import { loadRuntimeProfiles, seedProfilesFromConfig } from './services/profiles/runtime/loader.js';
 import { yamlManifestCodec } from './services/profiles/adapters/yaml.js';
-import { McpProxyDriver } from './services/upstreams/adapters/mcp/driver.js';
+import { McpProxyDriver, usesMintedCredential } from './services/upstreams/adapters/mcp/driver.js';
 import { PodResolver } from './services/upstreams/adapters/dns/pods.js';
 import { McpUpstreamManager } from './services/upstreams/base.js';
 import { AuditBuffer } from './services/audit/base.js';
@@ -48,7 +48,6 @@ if (logLevelFromEnv(process.env)) setLogLevel(logLevelFromEnv(process.env) ?? 'i
 if (logFormatFromEnv(process.env)) setLogFormat(logFormatFromEnv(process.env) ?? 'json');
 
 type Config = ReturnType<typeof loadConfig>;
-type CredentialFor = (profileName: string, tool: string) => Config['credential_defaults'][string] | undefined;
 
 interface Registries {
   readonly metrics: ReturnType<typeof createPrometheusMetrics>;
@@ -57,7 +56,6 @@ interface Registries {
   readonly profileRegistry: ProfileRegistry;
   readonly toolService: ToolService;
   readonly profileService: ProfileService;
-  readonly credentialFor: CredentialFor;
   readonly credentials: CredentialBroker;
 }
 
@@ -69,7 +67,7 @@ function loadRuntimeConfig(): Config {
   return config;
 }
 
-/** Secrets, metrics, tool/profile registries and per-profile credential lookup. */
+/** Secrets, metrics and tool/profile registries. */
 async function buildRegistries(config: Config): Promise<Registries> {
   configureSecretGuard(config.server.vault);
   const credentials = createCredentialBroker({ providers: config.credential_providers, storage: config.credential_storage }, credentialAdapters);
@@ -82,12 +80,7 @@ async function buildRegistries(config: Config): Promise<Registries> {
   const toolService = new ToolService(toolRegistry);
   const profileService = new ProfileService(profileRegistry, toolRegistry);
 
-  // Per-profile credentials, in order: the profile's own entry, then
-  // credential_defaults (how a profile created at runtime gets credentialed),
-  // then the tool-level credential. Unknown profiles resolve to undefined.
-  const credentialFor: CredentialFor = (profileName, tool) =>
-    profileRegistry.getProfile(profileName)?.credentials?.[tool] ?? config.credential_defaults[tool];
-  return { metrics, availablePassthroughs, toolRegistry, profileRegistry, toolService, profileService, credentialFor, credentials };
+  return { metrics, availablePassthroughs, toolRegistry, profileRegistry, toolService, profileService, credentials };
 }
 
 /** Upstream discovery: probe once, start the refresh loop, register file tools. */
@@ -101,7 +94,9 @@ async function discoverUpstreams(config: Config, reg: Registries) {
   const refreshService = new ToolRefreshService(
     proxyConfigs, toolRegistry, podResolver, metrics, logger,
     proxyConfigs.length > 0 ? Math.min(...proxyConfigs.map(c => c.refresh_interval_ms)) : 600_000,
-    cfg => new McpProxyDriver(cfg, reg.credentials),
+    // Discovery has no caller, so a minted auth cannot be resolved: probe the
+    // upstream without it. Calls mint per caller through the proxy driver.
+    cfg => new McpProxyDriver(usesMintedCredential(cfg.auth) ? { ...cfg, auth: { type: 'none' } } : cfg, reg.credentials),
   );
   await refreshService.probeOnce();
   refreshService.start();
@@ -113,7 +108,7 @@ type Upstream = Awaited<ReturnType<typeof discoverUpstreams>>;
 
 /** Persistence (policy overrides, metrics, runtime tools/profiles, approvals, tokens) and the MCP server. */
 async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Registries, up: Upstream) {
-  const { toolRegistry, toolService, profileRegistry, profileService, metrics, credentialFor } = reg;
+  const { toolRegistry, toolService, profileRegistry, profileService, metrics } = reg;
   const { proxyConfigs, podResolver, refreshService } = up;
   const dbTarget = resolveDbTarget(env);
   const store = await SplicedockStore.open(dbTarget);
@@ -124,7 +119,6 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const mcpServer = createMcpServer({
     argsGuard: argsGuardSlot.guard,
     config, profileService, toolRegistry, proxyConfigs, podResolver, metrics, store, credentials: reg.credentials,
-    authFor: (profileName, backend) => credentialFor(profileName, backend)?.auth,
   });
 
   const { invalidationBus, cacheSync } = await createCacheSync({ store, dbTarget, config, toolRegistry, toolService, profileRegistry, upstreams, credentials: reg.credentials });
@@ -140,7 +134,7 @@ type Persistence = Awaited<ReturnType<typeof openPersistence>>;
 /** Audit, policy, shadow, breaker, approvals; installs the passthrough hooks and the SIGHUP reload. */
 async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: Registries, db: Persistence) {
   const { store, invalidationBus, cacheSync } = db;
-  const { metrics, credentialFor } = reg;
+  const { metrics } = reg;
   const auditBuffer = new AuditBuffer(2000); // in-memory only; Loki has the long-term log
   const toolMetrics = new ToolMetrics(store);
   await toolMetrics.start();
@@ -162,7 +156,6 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
   setApprovalWaitHandler(async (id, timeout, caller, signal) => await approvalService.wait(id, timeout, caller, signal));
   const hookDeps = {
     policyStore, auditBuffer, toolMetrics, metrics, shadow, breaker, approvalService,
-    profileEnvFor: (tool: string, profileName: string) => credentialFor(profileName, tool)?.env,
   };
   configurePassthrough(createToolHooks(hookDeps));
   db.argsGuardSlot.bind(createToolArgsGuard(hookDeps));
