@@ -196,6 +196,12 @@ with a stored manifest is not re-seeded on restart, so a new `profiles.<profile>
 the file does not reach it. `policy_defaults` is different: it is reloaded from the file on every
 start and on SIGHUP, so it takes effect on existing deployments straight away.
 
+Profiles stored before 4.0 carried a `credentials` block, which no longer exists on a profile.
+At start-up the gateway removes that key from every stored manifest, once, before the catalog
+loads. The rewrite drops comments from a migrated manifest, and the profile revision goes up by
+one. A manifest that is still invalid for another reason is left as it is and logged as not
+migrated.
+
 To give an existing profile its own `policy`, either use `policy_defaults` (and a DB override per
 profile through the admin API when one profile must differ), or `PUT` the profile manifest with
 the new `policy` block.

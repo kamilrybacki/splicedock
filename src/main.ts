@@ -20,6 +20,7 @@ import { configurePassthrough, invalidatePolicyForTool } from './services/tools/
 import { ProfileRegistry } from './services/profiles/registry.js';
 import { ProfileService } from './services/profiles/base.js';
 import { loadRuntimeProfiles, seedProfilesFromConfig } from './services/profiles/runtime/loader.js';
+import { stripLegacyProfileCredentials } from './services/profiles/runtime/strip-legacy-credentials.js';
 import { yamlManifestCodec } from './services/profiles/adapters/yaml.js';
 import { McpProxyDriver, usesMintedCredential } from './services/upstreams/adapters/mcp/driver.js';
 import { PodResolver } from './services/upstreams/adapters/dns/pods.js';
@@ -114,6 +115,8 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const store = await SplicedockStore.open(dbTarget);
   const upstreams = new McpUpstreamManager(proxyConfigs, toolRegistry, refreshService, store, logger);
   await seedProfilesFromConfig(store, config.profiles, logger, yamlManifestCodec);
+  // 4.0 moved backend credentials onto the tool; drop the key from manifests stored before that.
+  await stripLegacyProfileCredentials(store, logger, yamlManifestCodec);
   const stopTokenSweep = startTokenSweep(store, config.server.token_policy, metrics);
   const argsGuardSlot = createArgsGuardSlot();
   const mcpServer = createMcpServer({

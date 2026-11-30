@@ -65,6 +65,7 @@ profiles:
         cli:
           deny_subcommands: [repo]
         require_strong: true`)],
+    ['stored', 'Profiles stored before 4.0', paragraph('A stored manifest from before 4.0 may carry a <code>credentials</code> block, which a profile no longer has. At start-up the gateway removes that key from every stored manifest once, before the catalog loads. Comments in a migrated manifest are lost and the revision goes up by one. A manifest that is still invalid for another reason is left unchanged and logged as not migrated.')],
     ['api', 'Admin API', paragraph('<code>GET</code>, <code>PUT</code> and <code>DELETE /api/v1/policies/:name</code> (with <code>?profile=</code>) take and return the access policy shape. The <code>PUT</code> body is <code>{"policy": {"cli": {...}}}</code>. Dry-run accepts a full entry or a bare <code>cli</code> policy.') +
       paragraph('A stored override that holds a flat CLI policy is read as <code>{cli: ...}</code>.')],
   ];
