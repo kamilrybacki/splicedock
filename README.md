@@ -251,6 +251,23 @@ const [apps, sources] = await Promise.all([
 return { appsBytes: JSON.stringify(apps).length, sourcesBytes: JSON.stringify(sources).length };
 ```
 
+#### Optional: LLM judge for scripts
+
+An opt-in gate can read each script before it runs and either let it through
+or escalate it to a human approver. It is **off by default** and never denies
+on its own. Any error, timeout or malformed answer escalates. Point it at any
+OpenAI-compatible endpoint, including a small local model, and start in
+`observe` mode, which records verdicts but always runs the script:
+
+```sh
+SPLICEDOCK_CODE_MODE_JUDGE=observe            # off (default) | observe | enforce
+SPLICEDOCK_CODE_MODE_JUDGE_BASE_URL=http://127.0.0.1:11434/v1
+SPLICEDOCK_CODE_MODE_JUDGE_MODEL=qwen2.5:1.5b
+```
+
+Unset the variable (or set `off`) to disable it. See
+[Code Mode judge](docs/operations.md#code-mode-llm-judge) for all settings.
+
 ![One script runs two independent tool calls in parallel and returns a result with a call summary](docs/assets/code-mode-flow.svg)
 
 ### See an agent choose Code Mode

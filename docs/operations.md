@@ -148,6 +148,43 @@ server:
   mcp_upstream_allowlist: ["*.tools.svc.cluster.local"]
 ```
 
+## Code Mode LLM judge
+
+An optional gate that reviews each `code_mode__execute` script before it runs. A model reads the script
+and answers `allow` or `escalate`. The judge can never deny: anything other than a well-formed `allow`
+(HTTP error, timeout, malformed JSON, oversized script, exception) becomes `escalate` and goes to a human
+approver, with the judge's reason in the approval payload. It is a heuristic triage step, not a security
+boundary. It is off unless `SPLICEDOCK_CODE_MODE_JUDGE` is set.
+
+Approval cards for Code Mode show the whole script, never a truncated or masked preview, because the approval binds the exact script text.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SPLICEDOCK_CODE_MODE_JUDGE` | `off` | `off`, `observe` or `enforce`. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_BASE_URL` | required when on | OpenAI-compatible base URL; `/chat/completions` is appended. https, or http on localhost only; no credentials in the URL. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_MODEL` | required when on | Model name sent to the endpoint. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_API_KEY` | unset | Bearer key; optional for local endpoints. Never logged. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_TIMEOUT_MS` | `15000` | Per-request timeout; a timeout escalates. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_MAX_SCRIPT_CHARS` | `16000` | Longer scripts are escalated without being sent. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_PROFILES` | all | Comma-separated profiles the judge applies to. |
+
+Modes:
+
+- `observe`: runs the judge and records the decision (audit rule `llm_judge_observed` for escalations,
+  `llm_judge` for allows) and metrics, but always executes the script. Start here.
+- `enforce`: an `escalate` verdict creates a normal approval. Retry the same script after it is approved.
+  An `allow` verdict runs the script without that approval, so a weak model can wave a bad script
+  through. Use `enforce` only after `observe` shows the model agrees with your own judgement on your
+  real scripts. Requires a profile token so the approval can be bound to the caller.
+
+To disable the judge, unset the variable or set it to `off`, then restart. An invalid configuration fails
+startup rather than silently disabling the gate. Audit entries and metrics never contain the script; the
+script is sent only to the endpoint you configure.
+
+Small models: a 1-4B instruction model on a local endpoint works for triage but has to answer within the
+timeout. On a shared single-slot server, requests can time out under load (they then escalate, which is
+safe but noisy). Prefer a dedicated endpoint, and expect a few seconds per script on CPU or a small GPU.
+
 ## Storage backend
 
 Splicedock uses SQLite by default. Set `SPLICEDOCK_DB_PATH` to a writable database file, such as `./data/splicedock.db`.

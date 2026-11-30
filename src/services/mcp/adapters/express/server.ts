@@ -20,7 +20,7 @@ import { callHttpTool, type HttpExchange } from '../../../tools/adapters/http/dr
 import { callCliTool } from '../../../tools/adapters/cli/static.js';
 import { callCliPassthrough, callReviewedCliPassthrough } from '../../../tools/adapters/cli/passthrough.js';
 import { logger } from '../../../../common/logger.js';
-import type { ArgsGuard, ArgsSettle } from '../../../policy/args/guard.js';
+import type { ArgsGuard, ArgsGuardOutcome, ArgsSettle } from '../../../policy/args/guard.js';
 import { PACKAGE_VERSION } from '../../../../version.js';
 import { createQueryFallbackWarner, type ProfileSelectionSource } from './profiles/selection.js';
 import { randomUUID } from 'node:crypto';
@@ -65,6 +65,8 @@ export function buildMcpServer(
   argsGuard?: ArgsGuard,
   /** Records call latency and errors. Optional: absent in tests that don't care. */
   metrics?: MetricsPort,
+  /** Runs before a Code Mode script executes (LLM-as-judge); absent when the judge is off. */
+  codeModeGate?: (code: string) => Promise<ArgsGuardOutcome>,
 ): Server {
   if (!credentials) throw new Error('buildMcpServer requires a credential broker');
   const broker: CredentialBroker = credentials;
@@ -267,30 +269,52 @@ export function buildMcpServer(
     const args = request.params.arguments ?? {};
     if (name === codeModeDef.name) {
       if (!profileService.isCodeModeEnabled(profile)) return { content: [{ type: 'text', text: 'Code Mode is disabled for this profile' }], isError: true };
-      const mode = process.env.SPLICEDOCK_CODE_MODE_PREFLIGHT;
-      const preflightProfiles = process.env.SPLICEDOCK_CODE_MODE_PREFLIGHT_PROFILES?.split(',').map(name => name.trim()) ?? [];
-      if (mode !== undefined && preflightProfiles.includes(profile)) {
-        const mock = process.env.SPLICEDOCK_CODE_MODE_MOCK_URL;
-        const review = process.env.SPLICEDOCK_CODE_MODE_REVIEW_URL;
-        const caller = currentCaller();
-        if (!mock || !review || !caller?.authenticated || !['observe', 'enforce'].includes(mode)) {
-          return { content: [{ type: 'text', text: 'Code Mode preflight requires an authenticated profile and configured local sidecars' }], isError: true };
-        }
-        return executeWithPreflight({
-          executeCode,
-          code: args.code as string,
-          profile,
-          catalog: () => profileService.getToolsForProfile(profile).filter(tool => ['http', 'mcp_proxy', 'cli', 'cli_passthrough'].includes(toolRegistry?.getTool(tool.name)?.driver ?? '')),
-          dispatch: (tool, input, _phase, exchange, signal, operation) => dispatch(tool, input, signal, exchange, operation),
-          services: localPreflightServices(mock, review),
-          signal: extra?.signal,
-          allowLive: mode === 'enforce',
-        });
+      const code = args.code as string;
+      let settle: ArgsSettle | undefined;
+      if (codeModeGate) {
+        const gate = await codeModeGate(code);
+        if (gate.kind === 'blocked') return { content: [{ type: 'text', text: gate.message }], isError: true };
+        settle = gate.settle;
       }
-      return executeCode(args.code as string, () => profileService.getToolsForProfile(profile), (tool, input) => dispatch(tool, input, extra?.signal), extra?.signal);
+      if (settle) {
+        await settle.dispatched();
+        try {
+          const result = await runCodeMode(code, extra?.signal);
+          await settle.result(!result.isError);
+          return result;
+        } catch (err) {
+          await settle.result(false);
+          throw err;
+        }
+      }
+      return runCodeMode(code, extra?.signal);
     }
     return dispatch(name, args, extra?.signal);
   });
+
+  async function runCodeMode(code: string, signal: AbortSignal | undefined): Promise<ToolResult> {
+    const mode = process.env.SPLICEDOCK_CODE_MODE_PREFLIGHT;
+    const preflightProfiles = process.env.SPLICEDOCK_CODE_MODE_PREFLIGHT_PROFILES?.split(',').map(name => name.trim()) ?? [];
+    if (mode !== undefined && preflightProfiles.includes(profile)) {
+      const mock = process.env.SPLICEDOCK_CODE_MODE_MOCK_URL;
+      const review = process.env.SPLICEDOCK_CODE_MODE_REVIEW_URL;
+      const caller = currentCaller();
+      if (!mock || !review || !caller?.authenticated || !['observe', 'enforce'].includes(mode)) {
+        return { content: [{ type: 'text', text: 'Code Mode preflight requires an authenticated profile and configured local sidecars' }], isError: true };
+      }
+      return executeWithPreflight({
+        executeCode,
+        code,
+        profile,
+        catalog: () => profileService.getToolsForProfile(profile).filter(tool => ['http', 'mcp_proxy', 'cli', 'cli_passthrough'].includes(toolRegistry?.getTool(tool.name)?.driver ?? '')),
+        dispatch: (tool, input, _phase, exchange, sig, operation) => dispatch(tool, input, sig, exchange, operation),
+        services: localPreflightServices(mock, review),
+        signal,
+        allowLive: mode === 'enforce',
+      });
+    }
+    return executeCode(code, () => profileService.getToolsForProfile(profile), (tool, input) => dispatch(tool, input, signal), signal);
+  }
 
   return server;
 }
@@ -318,6 +342,8 @@ export interface McpExpressAppOptions {
   credentials: CredentialBroker;
   /** Enforces the caller's `policy.<tool>.args` on every tool type. */
   argsGuard?: ArgsGuard;
+  /** LLM-as-judge gate for Code Mode scripts; absent when the judge is off. */
+  codeModeGate?: (code: string) => Promise<ArgsGuardOutcome>;
 }
 
 /**
@@ -403,6 +429,7 @@ export function createMcpExpressApp(
       credentials,
       options.argsGuard,
       options.metrics,
+      options.codeModeGate,
     );
     // Closing the HTTP response must abort SDK request handlers, including waits.
     const onDisconnect = () => { void server.close().catch(logCloseFailure); };
