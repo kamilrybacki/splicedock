@@ -1,0 +1,212 @@
+/** Sections of the "Self-hosting" page. Helpers come from pages.mjs to avoid a circular import. */
+const CADDY = `splicedock.example.com {
+    reverse_proxy 127.0.0.1:8789
+}
+
+mcp.example.com {
+    reverse_proxy 127.0.0.1:8788 {
+        flush_interval -1
+    }
+}`;
+
+const NGINX = `server {
+    listen 443 ssl;
+    server_name splicedock.example.com;
+    ssl_certificate     /etc/ssl/splicedock/fullchain.pem;
+    ssl_certificate_key /etc/ssl/splicedock/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:8789;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}
+
+server {
+    listen 443 ssl;
+    server_name mcp.example.com;
+    ssl_certificate     /etc/ssl/splicedock/fullchain.pem;
+    ssl_certificate_key /etc/ssl/splicedock/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:8788;
+        proxy_set_header Host $host;
+        proxy_http_version 1.1;
+        proxy_buffering off;          # keep streamed MCP responses flowing
+        proxy_read_timeout 3600s;
+    }
+}`;
+
+const K8S = `apiVersion: v1
+kind: Secret
+metadata:
+  name: splicedock
+type: Opaque
+stringData:
+  SPLICEDOCK_ADMIN_TOKEN: "replace-with-openssl-rand-hex-32"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: splicedock-config
+data:
+  splicedock.yaml: |
+    server:
+      port: 8788
+      admin_port: 8789
+      admin_token_env: SPLICEDOCK_ADMIN_TOKEN
+      require_profile_token: true
+    profiles:
+      default:
+        tools: ["__no_tools__"]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: splicedock-data
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: splicedock
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate          # SQLite: never two pods on the same volume
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: splicedock
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: splicedock
+    spec:
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: splicedock
+          image: ghcr.io/kamilrybacki/splicedock:v4.0.2
+          ports:
+            - { name: mcp, containerPort: 8788 }
+            - { name: admin, containerPort: 8789 }
+          envFrom:
+            - secretRef: { name: splicedock }
+          volumeMounts:
+            - { name: config, mountPath: /etc/splicedock, readOnly: true }
+            - { name: data, mountPath: /var/splicedock/data }
+          readinessProbe:
+            httpGet: { path: /api/v1/health, port: admin }
+          livenessProbe:
+            httpGet: { path: /api/v1/health, port: admin }
+            initialDelaySeconds: 10
+      volumes:
+        - name: config
+          configMap: { name: splicedock-config }
+        - name: data
+          persistentVolumeClaim: { claimName: splicedock-data }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: splicedock
+spec:
+  selector:
+    app.kubernetes.io/name: splicedock
+  ports:
+    - { name: mcp, port: 8788, targetPort: mcp }
+    - { name: admin, port: 8789, targetPort: admin }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: splicedock
+spec:
+  tls:
+    - hosts: [splicedock.example.com, mcp.example.com]
+      secretName: splicedock-tls
+  rules:
+    - host: splicedock.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: splicedock, port: { name: admin } } }
+    - host: mcp.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: splicedock, port: { name: mcp } } }`;
+
+const SQLITE_BACKUP = `docker stop splicedock
+docker run --rm -v splicedock-data:/data:ro -v "$PWD":/backup alpine \\
+  tar czf /backup/splicedock-data-$(date +%F).tgz -C /data .
+docker start splicedock`;
+
+const SQLITE_RESTORE = `docker stop splicedock
+docker run --rm -v splicedock-data:/data -v "$PWD":/backup alpine \\
+  sh -c 'rm -rf /data/* && tar xzf /backup/splicedock-data-2026-11-30.tgz -C /data && chown -R 1000:1000 /data'
+docker start splicedock`;
+
+const PG_BACKUP = `pg_dump --format=custom --file splicedock-$(date +%F).dump "$SPLICEDOCK_DB_DSN"
+pg_restore --clean --if-exists --dbname "$SPLICEDOCK_DB_DSN" splicedock-2026-11-30.dump`;
+
+const MIGRATE = `export SPLICEDOCK_DB_DSN='postgres://USER:PASSWORD@HOST:5432/DBNAME'
+docker run --rm \\
+  -e SPLICEDOCK_DB_DSN \\
+  -v splicedock-data:/var/splicedock/data \\
+  --user 1000:1000 \\
+  --entrypoint node \\
+  ghcr.io/kamilrybacki/splicedock:v4.0.2 \\
+  /app/dist/main.js db migrate-sqlite-to-pg --sqlite /var/splicedock/data/splicedock.db`;
+
+export function selfHostingSections({ terminal, table, paragraph }) {
+  return [
+    ['what', 'What you run', table(['Port', 'Serves', 'Who connects'], [
+      ['<code>8788</code>', 'MCP endpoint', 'Agents and MCP clients'],
+      ['<code>8789</code>', 'Admin UI, admin API, <code>/metrics</code>, <code>/api/v1/health</code>', 'You, Prometheus, probes'],
+    ]) +
+      paragraph('State lives in one database. SQLite (the default, <code>/var/splicedock/data/splicedock.db</code>) means a <strong>single replica</strong>. Postgres (<code>SPLICEDOCK_DB_DSN</code>) allows several. Profiles, tokens, approvals, grants, stored credentials and enrolled WebAuthn keys are all in that database, so it is the thing to back up.') +
+      paragraph('Secrets stay out of the configuration file. Pass <code>SPLICEDOCK_ADMIN_TOKEN</code> (and, when you use them, <code>SPLICEDOCK_METRICS_TOKEN</code> and <code>SPLICEDOCK_DB_DSN</code>) as environment variables or a Kubernetes Secret.')],
+    ['https', 'HTTPS and a reverse proxy',
+      paragraph('Serve the admin port over HTTPS before you open it to anything other than <code>localhost</code>. The admin session cookie is always <code>Secure</code>, so a browser does not send it back over plain HTTP and logging in to a remote admin UI over <code>http://</code> does not work. WebAuthn (strong approval, key enrolment) also needs an HTTPS origin, and <code>server.consent.origin</code> must be exactly that origin.') +
+      paragraph('Publish only the proxy. Bind the container ports to loopback (<code>-p 127.0.0.1:8789:8789</code>) or keep them inside the cluster, and let the proxy terminate TLS.') +
+      terminal('Caddy (obtains and renews certificates itself)', CADDY) +
+      terminal('nginx', NGINX) +
+      terminal('Check it', 'curl -fsS https://splicedock.example.com/api/v1/health\n# {"data":{"status":"ok"}}') +
+      paragraph('<code>/api/v1/health</code> needs no token and suits load balancer and Kubernetes probes. <code>/metrics</code> is open unless you set <code>SPLICEDOCK_METRICS_TOKEN</code>; set it, or do not route <code>/metrics</code> through the public proxy.')],
+    ['kubernetes', 'Kubernetes',
+      paragraph('A minimal single-replica deployment with SQLite on a volume. Replace the image tag, hostnames and storage class, and replace the placeholder configuration with your own. Do not commit the Secret with a real token; create it with <code>kubectl create secret generic</code> or your secret manager.') +
+      terminal('Manifest', K8S) +
+      table(['Note', 'Why'], [
+        ['<code>fsGroup: 1000</code> with <code>runAsUser: 1000</code>', 'Makes the volume writable. When the pod does not start as root, the image does not change ownership itself.'],
+        ['<code>replicas: 1</code>, <code>strategy: Recreate</code>', 'SQLite allows one writer. For several replicas set <code>SPLICEDOCK_DB_DSN</code> in the Secret and drop the data volume.'],
+        ['Files the tools need (SSH keys, a kubeconfig)', 'Mount them readable by UID 1000.'],
+        ['TLS annotations', 'Add the ones your ingress controller or cert-manager expects.'],
+      ])],
+    ['backup', 'Back up and restore',
+      table(['Item', 'Where it lives'], [
+        ['Database', '<code>/var/splicedock/data/splicedock.db</code> (SQLite) or your Postgres database'],
+        ['Configuration', '<code>splicedock.yaml</code> (keep it in version control)'],
+        ['Secrets', '<code>SPLICEDOCK_ADMIN_TOKEN</code> and the other variables you pass in (keep them in your secret manager)'],
+      ]) +
+      paragraph('Profile tokens are stored as hashes. After a restore the existing tokens keep working, and the admin token comes from the environment.') +
+      paragraph('For SQLite, stop the gateway first so the database is not changing, then copy the volume. The <code>.db</code> file and any <code>-wal</code> / <code>-shm</code> companions must stay together.') +
+      terminal('SQLite backup', SQLITE_BACKUP) +
+      terminal('SQLite restore', SQLITE_RESTORE) +
+      paragraph('In Kubernetes, scale the Deployment to 0, copy the volume contents with a short-lived pod that mounts the claim, then scale back to 1.') +
+      terminal('Postgres', PG_BACKUP) +
+      paragraph('Stop the gateway replicas before a Postgres restore. After any restore, check <code>/api/v1/health</code>, sign in to the admin UI and confirm that your profiles, tools and a pending approval are there and that one existing profile token still connects. Run a restore into a scratch environment now and then, so you know the backup works before you need it.')],
+    ['migrate', 'Move SQLite to Postgres from the container',
+      paragraph('The image entrypoint always starts the gateway and does not pass arguments on, so run the one-shot command with <code>--entrypoint</code>. Stop the gateway first and back up the database.') +
+      terminal('Migrate', MIGRATE) +
+      paragraph('Exporting the DSN and passing <code>-e SPLICEDOCK_DB_DSN</code> keeps the password out of the command line. The command runs in one transaction and verifies row counts. It refuses a target that already holds data unless you add <code>--force</code>. Exit code <code>0</code> means success. Start the gateway with <code>SPLICEDOCK_DB_DSN</code> set; profile tokens keep working.')],
+  ];
+}

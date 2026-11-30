@@ -179,6 +179,10 @@ SPLICEDOCK_DB_DSN='postgres://USER:PASSWORD@HOST:5432/DBNAME' \
 #    hashes are stored, and they are copied unchanged.
 ```
 
+Running from the container image? The entrypoint always starts the gateway and passes no arguments on,
+so run the migrator with `--entrypoint node` against the data volume. The full command is in
+[self-hosting](self-hosting.md#move-sqlite-to-postgres-from-the-container).
+
 - The target schema is created automatically. If it already contains data, the
   command refuses to proceed. `--force` replaces the target data with the SQLite
   snapshot.
@@ -186,3 +190,18 @@ SPLICEDOCK_DB_DSN='postgres://USER:PASSWORD@HOST:5432/DBNAME' \
   stop writers and reconcile any changes accepted by PostgreSQL since cutover.
 - Exit codes: `0` success, `1` refused or verification failed (nothing committed), `2` usage error,
   `3` unexpected failure (nothing committed; the message has the DSN password redacted).
+
+### Backup and restore
+
+All state (profiles, token hashes, approvals, grants, stored credentials, enrolled WebAuthn keys) is in
+the database. The configuration file and the secrets you pass as environment variables live outside it,
+so keep them in version control and in your secret manager.
+
+- **SQLite:** stop the gateway, then copy the `.db` file together with its `-wal` / `-shm` companions.
+  Restore them into an empty data directory owned by UID 1000 and start the gateway again.
+- **Postgres:** `pg_dump --format=custom` to back up, `pg_restore --clean --if-exists` to restore, with
+  the gateway replicas stopped.
+- After a restore, check `/api/v1/health` and that an existing profile token still connects.
+
+Copy-paste commands for Docker and Kubernetes are in
+[self-hosting](self-hosting.md#back-up-and-restore).

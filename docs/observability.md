@@ -236,8 +236,25 @@ discovery.kubernetes "pods" {
   namespaces { names = ["splicedock"] }
 }
 
+discovery.relabel "splicedock" {
+  targets = discovery.kubernetes.pods.targets
+
+  // Keep only the Splicedock pods (adjust the label to match your manifest).
+  rule {
+    source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+    regex         = "splicedock"
+    action        = "keep"
+  }
+
+  // The queries below filter on app="splicedock", so create that label.
+  rule {
+    target_label = "app"
+    replacement  = "splicedock"
+  }
+}
+
 loki.source.kubernetes "splicedock" {
-  targets    = discovery.kubernetes.pods.targets
+  targets    = discovery.relabel.splicedock.output
   forward_to = [loki.process.splicedock.receiver]
 }
 

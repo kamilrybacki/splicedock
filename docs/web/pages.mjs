@@ -3,6 +3,7 @@ import { grantsSections } from './grants-page.mjs';
 import { policyMechanismsSections } from './policy-page.mjs';
 import { argsPolicySections } from './args-policy-page.mjs';
 import { accessPolicySections } from './access-policy-page.mjs';
+import { selfHostingSections } from './self-hosting-page.mjs';
 export const escape = value => String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 export const terminal = (label, value) => `<figure class="terminal"><figcaption><span>${escape(label)}</span><span aria-hidden="true">[ _ ] [ + ] [ x ]</span></figcaption><pre><code>${escape(value)}</code></pre><button class="copy" type="button" aria-label="Copy code">Copy</button></figure>`;
 const section=(id,title,body)=>`<section id="${id}" class="doc-section"><h2><a href="#${id}">${title}</a></h2>${body}</section>`;
@@ -237,6 +238,9 @@ export function makePages(config, quickstart) {
       ['metrics', 'Tool-call metrics', table(['Metric', 'Type', 'Labels'], [['<code>splicedock_tool_call_duration_seconds</code>', 'histogram', '<code>upstream</code>, <code>tool</code>'], ['<code>splicedock_tool_call_errors_total</code>', 'counter', '<code>upstream</code>, <code>tool</code>, <code>kind</code>'], ['<code>splicedock_upstream_connect_duration_seconds</code>', 'histogram', '<code>upstream</code>'], ['<code>splicedock_upstream_connect_failures_total</code>', 'counter', '<code>upstream</code>']]) + paragraph('Set <code>server.metrics_token_env</code> (default <code>SPLICEDOCK_METRICS_TOKEN</code>) and scrape with <code>Authorization: Bearer</code>. The repository file <code>docs/observability.md</code> lists every metric, a ServiceMonitor, Grafana Alloy for Loki, and sample queries.')],
       ['otlp', 'OpenTelemetry traces', paragraph('Off by default. Set <code>observability.otlp.enabled: true</code> and provide the collector URL in <code>OTEL_EXPORTER_OTLP_ENDPOINT</code>. Header values come only from <code>OTEL_EXPORTER_OTLP_HEADERS</code>, never from the config file. Only traces are exported; metrics stay on Prometheus.')],
     ]),
+    page('self-hosting', 'Self-hosting', 'Run Splicedock behind HTTPS, on Kubernetes, with backups and a container-based Postgres migration.', 'Leave the gateway running.', 'toolbox-80.svg',
+      'From docker run to a deployment you can keep: HTTPS in front of the admin UI, a minimal Kubernetes manifest, backup and restore, and the SQLite to Postgres move.',
+      selfHostingSections({ terminal, table, paragraph })),
     page('troubleshooting', 'Troubleshooting', 'Diagnose common connection, catalog, policy, YAML, and runtime errors.', 'Trace a problem to its source.', 'terminal-80.svg',
       'Start with the HTTP status or tool error and check the active profile.', [
       ['401', 'MCP returns HTTP 401', paragraph('Check the profile bearer token, expiry, and revocation status. Use the MCP endpoint and a Streamable HTTP client.')],

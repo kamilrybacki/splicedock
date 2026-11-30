@@ -165,6 +165,15 @@ as SSH keys or a kubeconfig, must be readable by UID 1000. With `--user` or a
 Kubernetes `runAsUser`, the image runs as that user and leaves ownership to
 you.
 
+The admin UI on port 8789 needs HTTPS as soon as you open it from another
+machine: the session cookie is always `Secure`, so a browser does not send it
+back over plain `http://`, and WebAuthn needs an HTTPS origin. Put a reverse
+proxy in front (Caddy and nginx examples are in the
+[self-hosting guide](docs/self-hosting.md#https-and-a-reverse-proxy)). The same
+guide has a minimal [Kubernetes manifest](docs/self-hosting.md#kubernetes),
+[backup and restore](docs/self-hosting.md#back-up-and-restore), and the
+[SQLite to Postgres move from the container](docs/self-hosting.md#move-sqlite-to-postgres-from-the-container).
+
 ## <img src="docs/assets/section-plug.svg" width="30" height="24" alt="">Connect your tools
 
 Start with the [annotated configuration](splicedock.example.yaml). Add the tool
