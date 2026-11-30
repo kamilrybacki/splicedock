@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [4.0.3] - 2026-11-30
+
+Documentation only. No code changes since 4.0.2.
+
 ### Documentation
 
 - Added a self-hosting guide (`docs/self-hosting.md`) and a matching Self-hosting page on the docs site:
@@ -49,7 +53,8 @@ under the simpler name. The earlier release history stays in that repository.
   and logged as not migrated. Comments in a migrated manifest are lost and the
   profile revision goes up by one.
 
-[Unreleased]: https://github.com/kamilrybacki/splicedock/compare/v4.0.2...HEAD
+[Unreleased]: https://github.com/kamilrybacki/splicedock/compare/v4.0.3...HEAD
+[4.0.3]: https://github.com/kamilrybacki/splicedock/compare/v4.0.2...v4.0.3
 [4.0.2]: https://github.com/kamilrybacki/splicedock/compare/v1.0.1...v4.0.2
 [1.0.1]: https://github.com/kamilrybacki/splicedock/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/kamilrybacki/splicedock/releases/tag/v1.0.0
