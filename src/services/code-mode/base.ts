@@ -7,11 +7,15 @@ export const codeModeDef: McpToolDef = {
   inputSchema: { type: 'object', properties: { code: { type: 'string', maxLength: 65536 } }, required: ['code'], additionalProperties: false },
 };
 
+/** `signal` is scoped to one run: it aborts on a timeout, a cancellation and
+ *  when the run ends, so in-flight tool calls stop once the script is gone. */
+export type CodeDispatch = (name: string, args: Record<string, unknown>, signal?: AbortSignal) => Promise<ToolResult>;
+
 export interface CodeExecutor {
   (
     code: string,
     catalog: () => McpToolDef[],
-    dispatch: (name: string, args: Record<string, unknown>) => Promise<ToolResult>,
+    dispatch: CodeDispatch,
     signal?: AbortSignal,
   ): Promise<ToolResult>;
 }

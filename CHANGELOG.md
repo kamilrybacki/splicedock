@@ -14,6 +14,23 @@ All notable changes to this project are recorded here. The format follows
   oversized scripts all escalate. Off by default; `observe` records decisions without blocking. Settings:
   `_BASE_URL`, `_MODEL`, `_API_KEY`, `_TIMEOUT_MS`, `_MAX_SCRIPT_CHARS`, `_PROFILES`.
 - Approval cards for `code_mode__execute` now show the full script instead of a truncated, redacted preview.
+- Code Mode sandbox limits on the host boundary: tool name up to 256 bytes, arguments up to 1 MiB, tool
+  response up to 4 MiB and error text up to 1024 characters. Oversized calls are refused before dispatch.
+- Cumulative guest CPU budget per script (5 s in total, 1 s per burst). It runs on a monotonic clock and
+  does not count time spent waiting for tools, so a script cannot burn CPU in many short bursts between
+  awaited calls.
+- Concurrency cap of 8 Code Mode runs per gateway. Extra runs are refused as busy instead of queueing.
+
+### Changed
+
+- Code Mode now passes a run-scoped `AbortSignal` to tool dispatch. It aborts on a timeout, a cancellation
+  and when the run ends, so in-flight tool calls stop once the script is gone.
+
+### Security
+
+- Code Mode arguments and results cross the sandbox boundary through a JSON codec captured before guest
+  code runs. Guest code that patches `JSON` is ignored, and a `__proto__` key stays an own property
+  instead of changing the prototype.
 
 ## [4.0.3] - 2026-11-30
 
