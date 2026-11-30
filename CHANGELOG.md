@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [4.0.2] - 2026-11-30
+
+Version number continues the npm history of the package (4.0.1 was the last
+release before the move to the `splicedock` repository), so that the newest
+version on npm is not a deprecated one. No code changes since 1.0.1.
+
 ## [1.0.1] - 2026-11-30
 
 Release from the `splicedock` repository to publish the npm package through its
@@ -32,6 +38,7 @@ under the simpler name. The earlier release history stays in that repository.
   and logged as not migrated. Comments in a migrated manifest are lost and the
   profile revision goes up by one.
 
-[Unreleased]: https://github.com/kamilrybacki/splicedock/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/kamilrybacki/splicedock/compare/v4.0.2...HEAD
+[4.0.2]: https://github.com/kamilrybacki/splicedock/compare/v1.0.1...v4.0.2
 [1.0.1]: https://github.com/kamilrybacki/splicedock/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/kamilrybacki/splicedock/releases/tag/v1.0.0
