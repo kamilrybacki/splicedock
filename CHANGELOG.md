@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-11-30
+
 ### Added
 
 - Opt-in LLM-as-judge gate for Code Mode (`SPLICEDOCK_CODE_MODE_JUDGE=off|observe|enforce`). It reads each
