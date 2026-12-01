@@ -78,6 +78,14 @@ const mcpProxyToolSchema = z.object({
   description: z.string().min(1).optional(),
   refresh_interval_ms: z.number().int().min(60_000).default(600_000),
   retry: retrySchema.optional(),
+  // Binary results (embedded resource blobs, image, audio) are written to files
+  // under `dir` and replaced by a JSON reference (path, size, sha256), so large
+  // artifacts do not enter model context. `dir` must be visible to the agent.
+  result_files: z.object({
+    dir: z.string().min(1).refine(d => d.startsWith('/'), 'dir must be an absolute path'),
+    max_bytes: z.number().int().min(1).max(1_073_741_824).default(26_214_400),
+    max_total_bytes: z.number().int().min(1).max(1_073_741_824).default(104_857_600),
+  }).optional(),
   // Auth to send to the upstream. Most backends are unauthenticated MCP proxies
   // (netpol-protected), but some require a credential the proxy must attach itself —
   // e.g. a service reached directly instead of via a Bearer-injecting sidecar.

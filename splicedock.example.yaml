@@ -110,6 +110,14 @@ tools:
     service_dns: vault-mcp.example.internal
     port: 8000
     transport: sse
+    # Optional: write binary results (embedded resource blobs, image, audio) to
+    # files under `dir` and return a JSON reference (path, size_bytes, sha256)
+    # instead of the bytes. `dir` must be a path the agent can read. A sha256 the
+    # upstream declares in the resource `_meta` is verified; limits default to
+    # 25 MiB per file and 100 MiB per result.
+    # result_files:
+    #   dir: /workspace/splicedock-results
+    #   max_bytes: 26214400
 
   - type: mcp_proxy
     name: grafana

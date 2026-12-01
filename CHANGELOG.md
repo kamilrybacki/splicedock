@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `result_files` on `mcp_proxy` tools: binary results (embedded resource blobs, image, audio) are written to files in a configured directory and replaced by a JSON reference with path, size and SHA-256. Blobs are size-capped before decoding and a SHA-256 declared by the upstream is verified. This is the Splicedock half of fetching Compool artifacts; the upstream needs a download tool that returns the bytes.
+
 ## [4.1.0] - 2026-11-30
 
 ### Added
