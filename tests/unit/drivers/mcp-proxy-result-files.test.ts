@@ -29,6 +29,19 @@ describe('spillResultFiles', () => {
     expect(JSON.stringify(r)).not.toContain(bytes.toString('base64'));
   });
 
+  it('drops structuredContent that duplicates the spilled blob (FastMCP typed returns)', async () => {
+    const block = blobBlock({ name: 'metrics.json', sha256: sha });
+    const r = await spillResultFiles({ content: [block], structuredContent: block }, cfg());
+    expect(r.isError).toBeUndefined();
+    expect(r.structuredContent).toBeUndefined();
+    expect(JSON.stringify(r)).not.toContain(bytes.toString('base64'));
+  });
+
+  it('keeps structuredContent that does not carry the blob', async () => {
+    const r = await spillResultFiles({ content: [blobBlock()], structuredContent: { note: 'small' } }, cfg());
+    expect(r.structuredContent).toEqual({ note: 'small' });
+  });
+
   it('reports sha256_verified false when upstream declares none', async () => {
     const r = await spillResultFiles({ content: [blobBlock()] }, cfg());
     const ref = JSON.parse((r.content![0] as { text: string }).text);

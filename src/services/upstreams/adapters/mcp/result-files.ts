@@ -76,6 +76,7 @@ export async function spillResultFiles(result: ToolResult, cfg: ResultFilesConfi
   if (!blocks.some(b => payloadOf(b) !== null)) return result;
 
   let total = 0;
+  const spilled: string[] = [];
   const written: string[] = [];
   const content: ToolContentBlock[] = [];
   try {
@@ -88,6 +89,7 @@ export async function spillResultFiles(result: ToolResult, cfg: ResultFilesConfi
       if (size > cfg.max_bytes) throw new Error(`result_files: blob of ${size} bytes exceeds max_bytes ${cfg.max_bytes}`);
       total += size;
       if (total > cfg.max_total_bytes) throw new Error(`result_files: result exceeds max_total_bytes ${cfg.max_total_bytes}`);
+      spilled.push(p.b64);
       const bytes = Buffer.from(p.b64, 'base64');
       const sha256 = createHash('sha256').update(bytes).digest('hex');
       if (p.declaredSha !== undefined) {
@@ -109,5 +111,10 @@ export async function spillResultFiles(result: ToolResult, cfg: ResultFilesConfi
     await Promise.all(written.map(f => rm(f, { force: true })));
     return fail(err instanceof Error ? err.message : 'result_files: could not store result');
   }
-  return { ...result, content };
+  // Typed upstream returns (e.g. FastMCP `-> EmbeddedResource`) mirror the
+  // content into structuredContent; leaving that copy would re-inline the blob.
+  const { structuredContent, ...rest } = result;
+  const serialized = structuredContent === undefined ? '' : JSON.stringify(structuredContent);
+  const keepStructured = structuredContent !== undefined && !spilled.some(b64 => serialized.includes(b64));
+  return keepStructured ? { ...rest, content, structuredContent } : { ...rest, content };
 }
