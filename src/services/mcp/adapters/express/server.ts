@@ -13,6 +13,7 @@ import type { ToolResult } from '../../../../contracts/outbound/tool-result.js';
 import type { ProfileAccess } from '../../../profiles/base.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
 import type { ToolRegistry } from '../../../tools/registry.js';
+import { spillResultFiles } from '../../../upstreams/adapters/mcp/result-files.js';
 import { McpProxyDriver, proxyDriverKey, usesMintedCredential } from '../../../upstreams/adapters/mcp/driver.js';
 import { executeWithPreflight } from '../../../code-mode/preflight.js';
 import { localPreflightServices } from '../../../code-mode/adapters/http/preflight.js';
@@ -176,6 +177,10 @@ export function buildMcpServer(
       });
     }
 
+    function spillFor(cfg: McpProxyToolConfig | undefined, r: ToolResult): Promise<ToolResult> | ToolResult {
+      return cfg?.result_files ? spillResultFiles(r, cfg.result_files) : r;
+    }
+
     async function route(): Promise<ToolResult> {
       if (entry.driver === 'mcp_proxy') {
         const namespace = toolName.split('__')[0];
@@ -192,7 +197,7 @@ export function buildMcpServer(
         if (operation) {
           if (!driver || !signal) throw Error('No connected MCP upstream for guarded Code Mode');
           await markSent();
-          return driver.callReviewedTool(toolName, rawArgs, operation, signal);
+          return await spillFor(backendConfig ?? entry.config as McpProxyToolConfig, await driver.callReviewedTool(toolName, rawArgs, operation, signal));
         }
         if (!driver && proxyConfigs && resolver) {
           const cfg = proxyConfigs.find(c => c.name === namespace);
@@ -240,7 +245,7 @@ export function buildMcpServer(
         }
         if (!driver) throw new Error(`No proxy driver for namespace '${namespace}'`);
         await markSent();
-        return await driver.callTool(toolName, rawArgs) as ToolResult;
+        return await spillFor(backendConfig ?? entry.config as McpProxyToolConfig, await driver.callTool(toolName, rawArgs) as ToolResult);
       }
 
       if (entry.driver === 'http') {
