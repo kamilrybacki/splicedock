@@ -118,6 +118,7 @@ tools:
     # result_files:
     #   dir: /workspace/splicedock-results
     #   max_bytes: 26214400
+    #   max_total_bytes: 104857600
 
   - type: mcp_proxy
     name: grafana

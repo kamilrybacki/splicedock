@@ -9,6 +9,7 @@ export const terminal = (label, value) => `<figure class="terminal"><figcaption>
 const section=(id,title,body)=>`<section id="${id}" class="doc-section"><h2><a href="#${id}">${title}</a></h2>${body}</section>`;
 const table=(heads,rows)=>`<div class="table-scroll"><table><thead><tr>${heads.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(x=>`<td>${x}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 const paragraph = text => '<p>' + text + '</p>';
+const c = text => `<code>${text}</code>`;
 
 function page(slug, title, description, heading, art, intro, sections) {
   return {
@@ -172,6 +173,15 @@ export function makePages(config, quickstart) {
     page('tools', 'Backends and tools', 'Connect MCP, HTTP and CLI backends.', 'Bring your tools to one endpoint.', 'toolbox-80.svg',
       'Choose a driver for the system you are integrating and add its exposed names to the appropriate profiles.', [
       ['drivers', 'Choose a driver', driverExamples()],
+      ['result-files', 'Binary results as files', paragraph('Set ' + c('result_files') + ' on an ' + c('mcp_proxy') + ' tool to write binary results (embedded resource blobs, image, audio) to files instead of returning the bytes. The model receives a JSON reference with the in-pod path, size and SHA-256, so large artifacts such as Compool ' + c('download_artifact') + ' output never enter its context.') +
+        terminal('Gateway configuration', 'tools:\n  - type: mcp_proxy\n    name: compool\n    service_dns: compool.example.internal\n    port: 8000\n    result_files:\n      dir: /workspace/splicedock-results   # absolute path\n      max_bytes: 26214400                  # 25 MiB per file (default)\n      max_total_bytes: 104857600           # 100 MiB per result (default)') +
+        table(['Property', 'Behavior'], [
+          ['Size limits', 'Checked on the base64 length before decoding. A result over ' + c('max_bytes') + ' per file or ' + c('max_total_bytes') + ' in total is an error and nothing is kept.'],
+          ['Integrity', 'A SHA-256 the upstream declares in the resource ' + c('_meta') + ' must match the received bytes, otherwise the whole result is an error.'],
+          ['File name and mode', 'Files are named ' + c('<sha256>-<name>') + ' (the upstream name is sanitized to a flat basename) and written with mode 0600 through a temp file and rename.'],
+          ['Storage', 'The directory must be writable by the gateway and readable where you fetch files. With several replicas it must be shared (ReadWriteMany), and it is not cleaned up automatically: add your own retention.'],
+          ['Access', 'Read files with ' + c('kubectl exec') + ' into a gateway pod (there is no host mount) and compare the SHA-256 with the one in the reference.'],
+        ])],
     ]),
     page('policies', 'Policies and approvals', 'Configure CLI rules and request approval for individual operations.', 'Check the operation before it runs.', 'shield-56.svg',
       'CLI passthrough checks the argument array before starting a process.', [
