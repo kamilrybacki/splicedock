@@ -148,6 +148,32 @@ server:
   mcp_upstream_allowlist: ["*.tools.svc.cluster.local"]
 ```
 
+## Result files
+
+`result_files` on an `mcp_proxy` tool writes binary results (embedded resource blobs,
+image, audio) to files and returns a JSON reference (`path`, `size_bytes`, `sha256`)
+instead of the bytes, so artifacts such as Compool `download_artifact` output stay out
+of model context.
+
+```yaml
+result_files:
+  dir: /workspace/splicedock-results   # absolute path
+  max_bytes: 26214400                  # 25 MiB per file (default)
+  max_total_bytes: 104857600           # 100 MiB per result (default)
+```
+
+- Size is checked on the base64 length before decoding; going over either cap fails the
+  whole result and keeps nothing.
+- A SHA-256 declared by the upstream in the resource `_meta` must match, otherwise the
+  result is an error.
+- Files are named `<sha256>-<name>` (name sanitized), mode `0600`, written via temp file
+  and rename.
+- `dir` must be writable by the gateway. With multiple replicas use a shared
+  (ReadWriteMany) volume. Nothing is cleaned up automatically, so set your own retention
+  (for example a periodic `find <dir> -type f -mtime +7 -delete`).
+- There is no host mount: read files with `kubectl exec` into a gateway pod and compare
+  the SHA-256 with the reference.
+
 ## Code Mode LLM judge
 
 An optional gate that reviews each `code_mode__execute` script before it runs. A model reads the script
