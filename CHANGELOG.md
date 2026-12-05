@@ -6,6 +6,13 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-05
+
+### Changed
+
+- **Breaking (admin UI):** the admin panel is redesigned (Lovable "splice-gateway-watchtower" design): new theme on Tailwind v4, a gateway overview at `/admin/`, a combined Monitor page for live traffic and the audit log, and a Config page for profiles. The swipe deck and approvals keep the consent link and WebAuthn flow.
+- `/admin/audit` redirects to `/admin/monitor`, keeping a valid `decision` filter. Profiles live on the Config page. Bookmarks to the old pages land on their replacements.
+
 ## [4.2.0] - 2026-12-01
 
 ### Added

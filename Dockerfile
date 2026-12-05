@@ -68,7 +68,7 @@ WORKDIR /app
 COPY --from=build-node /app/node_modules ./node_modules
 COPY --from=build-node /app/package.json ./package.json
 COPY --from=build-node /app/dist ./dist
-COPY docs/web/assets/splicedock-mark.svg docs/web/assets/space-grotesk-latin-500.woff2 docs/web/assets/space-grotesk-latin-700.woff2 docs/web/assets/space-mono-latin-400.woff2 docs/web/assets/space-mono-latin-700.woff2 docs/web/assets/OFL-SpaceGrotesk.txt docs/web/assets/OFL-SpaceMono.txt ./docs/web/assets/
+COPY docs/web/assets/splicedock-mark.svg docs/web/assets/space-grotesk-latin-*.woff2 docs/web/assets/space-mono-latin-*.woff2 docs/web/assets/OFL-SpaceGrotesk.txt docs/web/assets/OFL-SpaceMono.txt ./docs/web/assets/
 
 # Credential minting adapters used by `credential_providers` entries (type: command).
 # Plain .mjs: run by the image's node, no build step, no extra dependency.

@@ -3,8 +3,7 @@ import {
   renderMetricsPage,
   type MetricsEntry,
 } from '../../../src/services/admin/adapters/fastify/web/pages/metrics.js';
-import { renderToolsPage } from '../../../src/services/admin/adapters/fastify/web/pages/tools.js';
-import { parseDecisionFilter } from '../../../src/services/admin/adapters/fastify/web/pages/audit.js';
+import { parseDecisionFilter } from '../../../src/services/admin/adapters/fastify/web/pages/monitor.js';
 
 const NOW = Date.UTC(2026, 0, 1, 12, 0, 0);
 
@@ -81,23 +80,6 @@ describe('renderMetricsPage', () => {
     const noDenies = renderMetricsPage({ metrics: [entry('gh', { total: 1500, allow: 1500 })], now: NOW });
     expect(noDenies).toContain('No policy denials');
     expect(noDenies).toContain('among 1,500 recorded calls');
-  });
-});
-
-describe('renderToolsPage', () => {
-  it('labels the top deny rule as covering the last 50 denies', () => {
-    const html = renderToolsPage({ policies: [], recent_denies: [], metrics: [], now: NOW });
-    expect(html).toContain('Most frequent rule in the last 50 denies');
-  });
-  it('scopes the calls KPI to hourly buckets when they exist', () => {
-    const html = renderToolsPage({
-      policies: [],
-      recent_denies: [],
-      metrics: [{ tool: 'gh', total: 900, allow: 898, deny: 2, buckets_24h: [4, 6] }],
-      now: NOW,
-    } as Parameters<typeof renderToolsPage>[0]);
-    expect(html).toContain('calls from the last 24 hourly buckets; denies cumulative since process start');
-    expect(html).not.toContain('CLI calls · cumulative counters since process start');
   });
 });
 

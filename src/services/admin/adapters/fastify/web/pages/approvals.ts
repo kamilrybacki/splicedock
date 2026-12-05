@@ -1,24 +1,22 @@
-// Approvals page — tabbed view (pending/approved/rejected/expired/reserved/consumed/all)
-// with two layouts: cards for pending (with live countdown + approve/reject
-// buttons) and a compact table for terminal statuses.
+// Approvals page: port of the redesign's routes/approvals.tsx.
 //
-// Returns the inner body for /admin/approvals and /admin/approvals/:id
-// (between <main>...</main>); the caller wraps it in HEAD, NAV, and FOOT.
+// Status chips, then a master-detail grid (list of rows + detail panel for the
+// selected one, chosen with ?id=). On the pending tab, small screens get the
+// swipe deck instead of the grid; /admin/swipe redirects here.
 //
 // Security:
-//   - Every user-controlled value (id, tool, rule, matched, argv) is
+//   - Every user-controlled value (id, tool, rule, matched, argv, cwd) is
 //     HTML-escaped server-side via escapeHtml().
-//   - The approval id is also encodeURIComponent'd on the client before being
-//     embedded into the API path.
-//   - Buttons read the id from a data-* attribute via element.dataset, never
-//     from a string-interpolated JS literal.
-//   - No x-html / innerHTML with user data.
+//   - The approval id is encodeURIComponent'd on the client before being
+//     embedded into the API path, and read from data-* attributes only.
 //
 // Endpoints used by client JS:
 //   POST /api/v1/approvals/:id/approve
 //   POST /api/v1/approvals/:id/reject
 
-import { escapeHtml, pill } from '../components.js';
+import { escapeHtml } from '../components.js';
+import { icon, pageHead, panel, strongConsentHint, tag } from '../ui.js';
+import { renderSwipePage } from './swipe.js';
 
 export type ApprovalStatus =
   | 'pending'
@@ -53,48 +51,13 @@ export interface ApprovalRowDetail extends ApprovalRowSummary {
 export interface ApprovalsPageInput {
   rows: ApprovalRowSummary[];
   activeTab: string;
+  /** Row shown in the detail panel; defaults to the first row. */
+  selectedId?: string;
 }
 
 export interface ApprovalDetailInput {
   row: ApprovalRowDetail;
 }
-
-const TABS: ReadonlyArray<string> = [
-  'pending',
-  'approved',
-  'rejected',
-  'expired',
-  'reserved',
-  'consumed',
-  'failed',
-  'all',
-  'grant',
-  'automatic',
-];
-
-const STYLES = `
-.tabs { display: flex; gap: 0; border-bottom: 1px solid var(--border); margin-bottom: var(--gap); overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
-.tabs::-webkit-scrollbar { display: none; }
-.tab-link { padding: 0.5rem var(--gap); color: var(--fg-muted); text-decoration: none; border-bottom: 2px solid transparent; }
-.tab-link:hover { color: var(--fg); text-decoration: none; }
-.tab-link.active { color: var(--accent); border-bottom-color: var(--accent); }
-.approval-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--gap); margin-bottom: var(--gap); }
-.approval-card pre { background: var(--surface-2); padding: 0.5rem; border-radius: var(--radius); margin: var(--gap-sm) 0; font-size: var(--fz-sm); white-space: pre-wrap; word-break: break-all; }
-.approval-meta { color: var(--fg-muted); font-size: var(--fz-sm); margin: var(--gap-sm) 0; }
-.approval-card .pill, .approval-card .row > *, .approval-meta { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
-.approval-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-top: var(--gap); }
-.btn-allow { background: var(--success); color: #000; border: none; padding: 0.4rem 1rem; border-radius: var(--radius); cursor: pointer; font: inherit; }
-.btn-allow:hover { filter: brightness(1.1); }
-.btn-allow:disabled { opacity: 0.6; cursor: not-allowed; }
-.btn-deny { background: var(--danger); color: #000; border: none; padding: 0.4rem 1rem; border-radius: var(--radius); cursor: pointer; font: inherit; }
-.btn-deny:hover { filter: brightness(1.1); }
-.btn-deny:disabled { opacity: 0.6; cursor: not-allowed; }
-.countdown { color: var(--warn); }
-.approval-table { width: 100%; border-collapse: collapse; font-size: var(--fz-sm); }
-.approval-table th { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border-strong); color: var(--fg-muted); font-weight: normal; }
-.approval-table td { padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border); vertical-align: top; }
-.approval-table code { background: var(--surface-2); }
-`;
 
 const ACTION_SCRIPT = `
 (function () {
@@ -141,170 +104,145 @@ const ACTION_SCRIPT = `
 })();
 `;
 
-function approvalStatusVariant(status: ApprovalStatus): string {
-  if (status === 'pending') return 'warn';
-  if (status === 'approved') return 'allow';
-  if (status === 'rejected') return 'deny';
-  if (status === 'expired') return 'muted';
-  return 'info';
+const TABS: ReadonlyArray<string> = [
+  'pending', 'approved', 'rejected', 'expired', 'reserved', 'consumed', 'failed', 'all', 'grant', 'automatic',
+];
+
+const TAB_LABEL: Readonly<Record<string, string>> = { grant: 'Grant history', automatic: 'Automatic approvals' };
+
+function tabLabel(t: string): string {
+  return TAB_LABEL[t] ?? t;
 }
 
-function renderTabs(activeTab: string): string {
-  const items = TABS.map((t) => {
-    const href = `/admin/approvals?status=${encodeURIComponent(t)}`;
-    const cls = t === activeTab ? 'tab-link active' : 'tab-link';
-    return `<a href="${escapeHtml(href)}" class="${cls}">${t==='automatic'?'Automatic approvals':t==='grant'?'Grant history':escapeHtml(t)}</a>`;
+function iso(ts: number | null | undefined): string {
+  if (ts === null || ts === undefined || !Number.isFinite(ts)) return '—';
+  return new Date(ts).toISOString().replace('T', ' ').slice(0, 19);
+}
+
+function renderChips(activeTab: string, count: number): string {
+  const chips = TABS.filter((t) => t !== 'automatic').map((t) => {
+    const active = t === activeTab;
+    const cls = active
+      ? 'border-primary bg-primary text-primary-foreground'
+      : 'border-border text-muted-foreground hover:bg-secondary';
+    const n = active ? ` <span class="opacity-70">${count}</span>` : '';
+    const current = active ? ' aria-current="page"' : '';
+    return `<a href="/admin/approvals?status=${encodeURIComponent(t)}"${current} class="border px-2.5 py-1 font-mono text-xs uppercase ${cls}">${escapeHtml(tabLabel(t))}${n}</a>`;
   }).join('');
-  return `<nav class="tabs" aria-label="approval status tabs">${items}</nav>`;
+  return `<nav aria-label="Status" class="mb-4 flex flex-wrap gap-1">${chips}
+<a href="/admin/approvals?status=automatic" class="ml-auto self-center font-mono text-[11px] uppercase text-faint hover:text-primary">Automatic approvals →</a>
+</nav>`;
 }
 
-function renderArgvBlock(argv: string[]): string {
-  // Render argv as `$ arg0 arg1 ...` on the first line, then any additional
-  // groupings preserved. We escape every element individually before joining.
-  const safe = argv.map((a) => escapeHtml(a)).join(' ');
-  return `<pre>$ ${safe}</pre>`;
+function listItem(row: ApprovalRowSummary, activeTab: string, selected: boolean): string {
+  const href = `/admin/approvals?status=${encodeURIComponent(activeTab)}&id=${encodeURIComponent(row.id)}`;
+  const cls = selected ? 'border-primary bg-accent' : 'border-border hover:bg-secondary';
+  return `<li id="approval-${escapeHtml(row.id)}"><a href="${escapeHtml(href)}" class="block border p-2.5 ${cls}"${selected ? ' aria-current="true"' : ''}>
+<div class="flex items-center justify-between gap-2 font-mono text-sm"><span class="truncate">${escapeHtml(row.tool)}</span>${tag(row.status)}</div>
+<code class="mt-1 block truncate text-xs text-muted-foreground">${escapeHtml(row.argv.join(' '))}</code>
+</a></li>`;
 }
 
-function renderTimeInfo(row: ApprovalRowSummary): string {
-  const reqIso = escapeHtml(new Date(row.requested_at).toISOString());
-  const expIso = escapeHtml(new Date(row.expires_at).toISOString());
-  const reqTs = String(row.requested_at);
-  const expTs = String(row.expires_at);
-  const isPending = row.status === 'pending';
-  const countdown = isPending
-    ? `<span class="countdown" data-expires="${escapeHtml(expTs)}">expires in …</span>`
-    : `<span title="${expIso}">${expIso.slice(0, 10)}</span>`;
-  return `<div class="approval-meta">
-    requested <span data-ts="${escapeHtml(reqTs)}" title="${reqIso}">${reqIso}</span>
-    · ${countdown}
-  </div>`;
+function listPanel(rows: ApprovalRowSummary[], activeTab: string, selectedId: string | undefined): string {
+  const body = rows.length
+    ? `<ul class="space-y-1">${rows.map((r) => listItem(r, activeTab, r.id === selectedId)).join('')}</ul>`
+    : `<p class="py-6 text-center text-sm text-muted-foreground">No ${escapeHtml(tabLabel(activeTab))} approvals.</p>`;
+  return panel({ title: `${rows.length} ${escapeHtml(tabLabel(activeTab))}`, body });
+}
+
+function dtdd(label: string, value: string, ddCls = ''): string {
+  return `<dt class="font-mono uppercase text-faint">${escapeHtml(label)}</dt><dd class="min-w-0 break-words ${ddCls}">${value}</dd>`;
 }
 
 /** The cwd is part of what the operator approves, so it is always shown.
  *  Legacy rows (created before the cwd binding) have none and can never be
  *  consumed. */
-function renderCwd(cwd: string | null | undefined): string {
-  const value = cwd ? escapeHtml(cwd) : '(legacy: none recorded; cannot be consumed)';
-  return `<div class="approval-meta">cwd <code>${value}</code></div>`;
+function cwdValue(cwd: string | null | undefined): string {
+  return `<code class="font-mono">${cwd ? escapeHtml(cwd) : '(legacy: none recorded; cannot be consumed)'}</code>`;
 }
 
-function renderPendingCard(row: ApprovalRowSummary): string {
+function isDetail(row: ApprovalRowSummary | ApprovalRowDetail): row is ApprovalRowDetail {
+  return 'approved_at' in row;
+}
+
+function detailBody(row: ApprovalRowSummary | ApprovalRowDetail, redirect: string): string {
   const id = escapeHtml(row.id);
-  const idPath = escapeHtml(encodeURIComponent(row.id));
-  const tool = pill(row.tool, 'accent');
-  const rule = pill(row.rule, 'info');
-  const matchedPill = row.matched ? ` ${pill(row.matched, 'muted')}` : '';
-  return `<article class="approval-card" id="row-${id}">
-    <div class="row">${tool} ${rule}${matchedPill}</div>
-    ${renderArgvBlock(row.argv)}
-    ${renderCwd(row.cwd)}
-    <p>${escapeHtml(row.approval_context ?? '')}</p>
-    ${renderTimeInfo(row)}
-    <div class="approval-actions">
-      <button type="button" class="btn-allow" data-id="${id}" onclick="handleApproval(this, 'approve')">approve</button>
-      <button type="button" class="btn-deny" data-id="${id}" onclick="handleApproval(this, 'reject')">reject</button>
-      <a href="/admin/approvals/${idPath}" class="muted" style="align-self:center">details →</a>
-    </div>
-  </article>`;
-}
-
-function renderPendingList(rows: ApprovalRowSummary[]): string {
-  if (rows.length === 0) {
-    return `<p class="muted">(no pending approvals)</p>`;
+  const pending = row.status === 'pending';
+  const expires = pending
+    ? `<span class="countdown text-warning" data-expires="${escapeHtml(String(row.expires_at))}">expires in …</span>`
+    : escapeHtml(iso(row.expires_at));
+  const consent = `<span class="flex items-center gap-1.5">${escapeHtml(row.consent_method ?? '—')}${strongConsentHint()}</span>`;
+  const rows = [
+    dtdd('Tool', `<span class="font-mono">${escapeHtml(row.tool)}</span>`),
+    dtdd('Status', tag(row.status)),
+    dtdd('Requested', `<span class="font-mono">${escapeHtml(iso(row.requested_at))}</span>`),
+    dtdd('Expires', `<span class="font-mono">${expires}</span>`),
+    dtdd('Consent', consent),
+    dtdd('Rule', `<span class="font-mono">${escapeHtml(row.rule)}</span>`),
+    row.matched ? dtdd('Matched', `<span class="font-mono">${escapeHtml(row.matched)}</span>`) : '',
+    dtdd('cwd', cwdValue(row.cwd)),
+    row.approval_context ? dtdd('Context', escapeHtml(row.approval_context)) : '',
+  ];
+  if (isDetail(row)) {
+    if (row.approved_at) rows.push(dtdd('Decided', `<span class="font-mono">${escapeHtml(iso(row.approved_at))}</span>${row.approved_by ? ` by <code class="font-mono">${escapeHtml(row.approved_by)}</code>` : ''}`));
+    if (row.consumed_at) rows.push(dtdd('Consumed', `<span class="font-mono">${escapeHtml(iso(row.consumed_at))}</span>`));
   }
-  return rows.map(renderPendingCard).join('\n');
+  const json = escapeHtml(JSON.stringify({ tool: row.tool, argv: row.argv }, null, 2));
+  const data = `data-id="${id}" data-redirect="${escapeHtml(redirect)}"`;
+  const actions = pending
+    ? `<div class="mt-4 grid grid-cols-2 gap-2">
+<button type="button" class="inline-flex items-center justify-center gap-1.5 border border-destructive px-3 py-2.5 font-mono text-xs uppercase tracking-wide text-destructive transition-colors hover:bg-destructive/10 disabled:pointer-events-none disabled:opacity-40" ${data} onclick="handleApproval(this, 'reject')">${icon('x')}Reject</button>
+<button type="button" class="inline-flex items-center justify-center gap-1.5 bg-primary px-3 py-2.5 font-mono text-xs uppercase tracking-wide text-primary-foreground transition-colors hover:bg-primary/85 disabled:pointer-events-none disabled:opacity-40" ${data} onclick="handleApproval(this, 'approve')">${icon('check')}Approve</button>
+</div>`
+    : '<p class="mt-4 font-mono text-[11px] uppercase text-faint">not pending; no actions available</p>';
+  return `<dl class="grid grid-cols-[7rem_minmax(0,1fr)] gap-y-2 text-xs">${rows.join('')}</dl>
+<pre class="mt-4 overflow-x-auto border border-border bg-background p-3 font-mono text-xs">${json}</pre>
+${actions}`;
 }
 
-function truncate(s: string, max: number): string {
-  if (s.length <= max) return s;
-  return s.slice(0, max - 1) + '…';
+function detailPanel(row: ApprovalRowSummary | ApprovalRowDetail, redirect: string): string {
+  return `<article class="approval-card">${panel({
+    title: `Request <span class="text-faint">${escapeHtml(row.id)}</span>`,
+    action: `<a href="/admin/approvals/${escapeHtml(encodeURIComponent(row.id))}" class="font-mono text-[11px] uppercase text-primary hover:underline">Permalink</a>`,
+    body: detailBody(row, redirect),
+  })}</article>`;
 }
 
-function renderTableRow(row: ApprovalRowSummary): string {
-  const shortId = row.id.length > 8 ? row.id.slice(0, 8) : row.id;
-  const firstArg = row.argv.length > 0 ? row.argv[0] : '';
-  const argvShort = truncate(firstArg ?? '', 40);
-  const reqIso = new Date(row.requested_at).toISOString();
-  const expIso = new Date(row.expires_at).toISOString();
-  const idPath = escapeHtml(encodeURIComponent(row.id));
-  return `<tr>
-    <td><a href="/admin/approvals/${idPath}"><code>${escapeHtml(shortId)}</code></a></td>
-    <td>${escapeHtml(row.tool)}</td>
-    <td><code title="${escapeHtml(firstArg ?? '')}">${escapeHtml(argvShort)}</code></td>
-    <td>${escapeHtml(row.rule)}</td>
-    <td>${pill(row.status, approvalStatusVariant(row.status))}</td>
-    <td class="muted" title="${escapeHtml(reqIso)}">${escapeHtml(reqIso)}</td>
-    <td class="muted" title="${escapeHtml(expIso)}">${escapeHtml(expIso)}</td>
-  </tr>`;
-}
-
-function renderTable(rows: ApprovalRowSummary[], activeTab: string): string {
-  if (rows.length === 0) {
-    return `<p class="muted">(no ${escapeHtml(activeTab)} approvals)</p>`;
-  }
-  const body = rows.map(renderTableRow).join('\n');
-  return `<table class="approval-table">
-    <thead><tr>
-      <th>id</th><th>tool</th><th>argv</th><th>rule</th><th>status</th><th>requested</th><th>expires</th>
-    </tr></thead>
-    <tbody>${body}</tbody>
-  </table>`;
+function emptyQueue(): string {
+  return `<div class="sd-card py-16 text-center">
+<span class="mx-auto inline-flex size-10 items-center justify-center border border-success/60 text-success">${icon('check', 'size-5')}</span>
+<p class="mt-3 text-sm text-muted-foreground">Queue clear. Nothing to swipe.</p>
+</div>`;
 }
 
 export function renderApprovalsPage(view: ApprovalsPageInput): string {
   const active = TABS.includes(view.activeTab) ? view.activeTab : 'pending';
-  const body = active === 'pending'
-    ? renderPendingList(view.rows)
-    : renderTable(view.rows, active);
-  return `<style>${STYLES}</style>
-<script>${ACTION_SCRIPT}</script>
-<h2>approvals</h2>
-${renderTabs(active)}
-${body}`;
+  const rows = view.rows;
+  const selected = rows.find((r) => r.id === view.selectedId) ?? rows[0];
+  // A deep link to one request (?id=…) shows that request, not the swipe deck.
+  const swipe = active === 'pending' && !rows.some((r) => r.id === view.selectedId);
+  const redirect = `/admin/approvals?status=${encodeURIComponent(active)}`;
+  let content: string;
+  if (swipe && rows.length === 0) {
+    content = `<div class="hidden md:block">${emptyQueue()}</div><div class="md:hidden">${renderSwipePage()}</div>`;
+  } else {
+    const grid = `<div class="${swipe ? 'hidden md:grid' : 'grid'} gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+${listPanel(rows, active, selected?.id)}
+${selected ? detailPanel(selected, redirect) : ''}
+</div>`;
+    content = swipe ? `<div class="md:hidden">${renderSwipePage()}</div>${grid}` : grid;
+  }
+  return `<script>${ACTION_SCRIPT}</script>
+${pageHead('Approvals', 'Calls that wait for a human before they run.')}
+${renderChips(active, rows.length)}
+${content}`;
 }
 
 export function renderApprovalDetail(view: ApprovalDetailInput): string {
   const row = view.row;
-  const id = escapeHtml(row.id);
-  const idPath = escapeHtml(encodeURIComponent(row.id));
-  const tool = pill(row.tool, 'accent');
-  const statusPill = pill(row.status, approvalStatusVariant(row.status));
-  const matchedPill = row.matched ? ` ${pill(row.matched, 'muted')}` : '';
-  const rulePill = pill(row.rule, 'info');
-  const reqIso = escapeHtml(new Date(row.requested_at).toISOString());
-  const expIso = escapeHtml(new Date(row.expires_at).toISOString());
-  const expTs = String(row.expires_at);
-  const isPending = row.status === 'pending';
-  const countdown = isPending
-    ? `<span class="countdown" data-expires="${escapeHtml(expTs)}">expires in …</span>`
-    : `<span>${expIso}</span>`;
-  const approvedAt = row.approved_at
-    ? `<div class="approval-meta">approved at <span>${escapeHtml(new Date(row.approved_at).toISOString())}</span>${row.approved_by ? ` by <code>${escapeHtml(row.approved_by)}</code>` : ''}</div>`
-    : '';
-  const consumedAt = row.consumed_at
-    ? `<div class="approval-meta">consumed at <span>${escapeHtml(new Date(row.consumed_at).toISOString())}</span></div>`
-    : '';
-  const actions = isPending
-    ? `<div class="approval-actions">
-        <button type="button" class="btn-allow" data-id="${id}" data-redirect="/admin/approvals/${idPath}" onclick="handleApproval(this, 'approve')">approve</button>
-        <button type="button" class="btn-deny" data-id="${id}" data-redirect="/admin/approvals/${idPath}" onclick="handleApproval(this, 'reject')">reject</button>
-      </div>`
-    : `<p class="muted">not pending; no actions available</p>`;
-  return `<style>${STYLES}</style>
-<script>${ACTION_SCRIPT}</script>
-<p><a href="/admin/approvals?status=pending">← back to approvals</a></p>
-<h2>approval ${id}</h2>
-<article class="approval-card">
-  <div class="row">${statusPill} ${tool} ${rulePill}${matchedPill}</div>
-  ${renderArgvBlock(row.argv)}
-  ${renderCwd(row.cwd)}
-    <p>${escapeHtml(row.approval_context ?? '')}</p>
-  <div class="approval-meta">
-    requested <span title="${reqIso}">${reqIso}</span>
-    · ${countdown}
-  </div>
-  ${approvedAt}
-  ${consumedAt}
-  ${actions}
-</article>`;
+  const redirect = `/admin/approvals/${encodeURIComponent(row.id)}`;
+  return `<script>${ACTION_SCRIPT}</script>
+<p class="mb-4"><a href="/admin/approvals?status=pending" class="inline-flex items-center gap-1 font-mono text-[11px] uppercase text-muted-foreground hover:text-primary">← back to approvals</a></p>
+${pageHead('Approval', 'One request, in full.')}
+<div class="max-w-3xl">${detailPanel(row, redirect)}</div>`;
 }

@@ -55,47 +55,61 @@ interface ValidationIssue {
   message: string;
 }
 
+const MESSAGE_BASE = 'mt-3 whitespace-pre-wrap break-words text-sm empty:hidden';
+const MESSAGE_CLASS: Readonly<Record<'info' | 'success' | 'warning' | 'error', string>> = {
+  info: `${MESSAGE_BASE} text-muted-foreground`,
+  success: `${MESSAGE_BASE} text-success`,
+  warning: `${MESSAGE_BASE} text-warning`,
+  error: `${MESSAGE_BASE} text-destructive`,
+};
+
+const ITEM_BASE = 'block w-full border px-2.5 py-1.5 text-left whitespace-normal';
+const ITEM_CLASS = {
+  selected: `${ITEM_BASE} border-primary bg-accent`,
+  idle: `${ITEM_BASE} border-transparent hover:bg-secondary`,
+} as const;
+
 const PROFILE_NAME_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 
 const EDITOR_THEME = EditorView.theme({
   '&': {
-    backgroundColor: 'var(--bg)',
-    color: 'var(--fg)',
-    fontSize: 'var(--fz-sm)',
+    backgroundColor: 'var(--background)',
+    color: 'var(--foreground)',
+    fontSize: '0.75rem',
   },
   '.cm-content': {
-    caretColor: 'var(--fg)',
+    caretColor: 'var(--foreground)',
     padding: '0.6rem 0',
   },
   '.cm-cursor, .cm-dropCursor': {
-    borderLeftColor: 'var(--fg)',
+    borderLeftColor: 'var(--foreground)',
   },
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, ::selection': {
-    backgroundColor: 'var(--accent-soft)',
+    backgroundColor: 'var(--accent)',
   },
   '.cm-gutters': {
-    backgroundColor: 'var(--surface)',
-    color: 'var(--fg-faint)',
+    backgroundColor: 'var(--card)',
+    color: 'var(--faint)',
     borderRight: '1px solid var(--border)',
   },
   '.cm-activeLine': {
-    backgroundColor: 'rgba(96, 165, 250, 0.06)',
+    backgroundColor: 'color-mix(in oklab, var(--primary) 6%, transparent)',
   },
   '.cm-activeLineGutter': {
-    backgroundColor: 'var(--surface-2)',
-    color: 'var(--fg-muted)',
+    backgroundColor: 'var(--secondary)',
+    color: 'var(--muted-foreground)',
   },
   '.cm-foldPlaceholder': {
-    backgroundColor: 'var(--surface-2)',
+    backgroundColor: 'var(--secondary)',
     borderColor: 'var(--border-strong)',
-    color: 'var(--fg-muted)',
+    color: 'var(--muted-foreground)',
   },
   '.cm-searchMatch': {
     backgroundColor: 'rgba(250, 204, 21, 0.2)',
-    outline: '1px solid var(--warn)',
+    outline: '1px solid var(--warning)',
   },
   '.cm-searchMatch-selected': {
-    backgroundColor: 'var(--accent-soft)',
+    backgroundColor: 'var(--accent)',
   },
 }, { dark: true });
 
@@ -417,6 +431,7 @@ class ProfilesPage {
 
   private setMessage(text: string, kind: 'info' | 'success' | 'warning' | 'error' = 'info'): void {
     this.message.textContent = text;
+    this.message.className = MESSAGE_CLASS[kind];
     this.message.dataset['kind'] = kind;
     this.message.setAttribute('role', kind === 'error' ? 'alert' : 'status');
   }
@@ -500,23 +515,23 @@ class ProfilesPage {
     for (const profile of visible) {
       const button = document.createElement('button');
       button.type = 'button';
-      button.className = 'profile-list-item';
+      
       button.dataset['name'] = profile.name;
       button.setAttribute('role', 'option');
       const selected = this.current?.name === profile.name;
-      button.classList.toggle('selected', selected);
+      button.className = selected ? ITEM_CLASS.selected : ITEM_CLASS.idle;
       button.setAttribute('aria-selected', String(selected));
       button.addEventListener('click', () => { void this.openProfile(profile.name); });
 
       const name = document.createElement('span');
-      name.className = 'profile-list-name';
+      name.className = 'block break-all font-mono text-sm';
       name.textContent = profile.name;
       button.appendChild(name);
 
       const details = [`${profile.tools.length} tool pattern${profile.tools.length === 1 ? '' : 's'}`, profile.source];
       if (profile.enable_code_mode) details.push('code mode');
       const meta = document.createElement('span');
-      meta.className = 'profile-list-meta';
+      meta.className = 'mt-0.5 block break-words text-xs text-muted-foreground';
       meta.textContent = details.join(' · ');
       button.appendChild(meta);
 
@@ -524,7 +539,7 @@ class ProfilesPage {
         const date = new Date(profile.updated_at);
         if (Number.isFinite(date.getTime())) {
           const updated = document.createElement('span');
-          updated.className = 'profile-list-updated';
+          updated.className = 'mt-0.5 block break-words text-xs text-faint';
           updated.textContent = `updated ${date.toLocaleString()}`;
           updated.title = date.toISOString();
           button.appendChild(updated);
@@ -764,6 +779,7 @@ function boot(): void {
     const message = document.getElementById('profile-message');
     if (message) {
       message.textContent = `Initialization failed: ${errorMessage(error)}`;
+      message.className = MESSAGE_CLASS.error;
       message.dataset['kind'] = 'error';
       message.setAttribute('role', 'alert');
     }

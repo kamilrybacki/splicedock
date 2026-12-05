@@ -217,7 +217,7 @@ export async function createAdminServer(
       auditList: async (limit) => extras.auditBuffer.recent(limit),
       metricsList: async () => extras.toolMetrics.list().map(m => ({
         tool: m.tool, total: m.total, allow: m.allow, deny: m.deny,
-        rule_denies: m.rule_denies, last_ts: m.last_ts,
+        rule_denies: m.rule_denies, last_ts: m.last_ts, buckets_24h: m.buckets_1h,
       })),
       metricsHourly: () => extras.toolMetrics.hourlyHistory(),
       grantsEnabled: extras.approvalService?.grants.enabled,

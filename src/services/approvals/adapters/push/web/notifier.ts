@@ -97,7 +97,7 @@ export function createPushNotifier(opts: {
     async notify(info) {
       const ttl = Math.floor((info.expires_at - now()) / 1000);
       if (ttl <= 0) return;
-      const payload = JSON.stringify({ title: 'Approval needed', body: info.tool, url: '/admin/swipe' });
+      const payload = JSON.stringify({ title: 'Approval needed', body: info.tool, url: '/admin/approvals' });
       const sendOpts: PushSendOptions = { TTL: ttl, urgency: 'high', topic: TOPIC, vapidDetails: opts.vapid };
       let subs: PushSubscriptionRecord[];
       try { subs = await opts.store.list(); } catch (err) {
