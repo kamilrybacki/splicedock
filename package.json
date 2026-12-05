@@ -92,8 +92,8 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.5.17",
-    "@electric-sql/pglite-socket": "^0.2.20",
+    "@electric-sql/pglite": "^0.6.1",
+    "@electric-sql/pglite-socket": "^0.3.1",
     "@eslint/js": "^10.0.1",
     "@tailwindcss/cli": "^4.3.5",
     "@types/better-sqlite3": "^9.6.0",
