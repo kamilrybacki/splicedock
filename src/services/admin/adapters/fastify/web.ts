@@ -1,12 +1,13 @@
 import { build } from 'esbuild';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { renderProfilesPage } from './web/pages/profiles.js';
 import { renderAutomaticApprovals } from './web/pages/approvals/automatic.js';
 // Admin WebUI — routing wiring only. HTML generation lives in ./web/* modules.
 // Routes: GET/POST /admin/login, POST /admin/logout, GET /admin/,
-//         GET /admin/tools/:name, GET /admin/audit,
-//         GET /admin/approvals[/:id], GET /admin/metrics, GET /admin/swipe
+//         GET /admin/tools, GET /admin/tools/new, GET /admin/tools/:name,
+//         GET /admin/monitor, GET /admin/approvals[/:id], GET /admin/config
+// GET /admin/metrics (hourly detail). Legacy redirects: /admin/audit -> /admin/monitor;
+//         /admin/swipe -> /admin/approvals; /admin/profiles -> /admin/config
 // PWA (no session, no user data): GET /admin/manifest.webmanifest,
 //         GET /admin/sw.js, GET /admin/icon-<size>.png
 
@@ -16,21 +17,32 @@ import { AUTHELIA_HEADER, CSRF_HEADER } from './auth.js';
 import { renderPage } from './web/layout.js';
 import { renderLoginPage } from './web/pages/login.js';
 import { renderToolsPage } from './web/pages/tools.js';
+import { renderOverviewPage } from './web/pages/overview.js';
 import { renderToolDetail } from './web/pages/tools/detail/index.js';
-import { renderAuditPage, parseDecisionFilter } from './web/pages/audit.js';
-import { renderApprovalsPage, renderApprovalDetail } from './web/pages/approvals.js';
+import { renderToolNewPage } from './web/pages/tool-new.js';
+import { renderMonitorPage, parseDecisionFilter } from './web/pages/monitor.js';
 import { renderMetricsPage } from './web/pages/metrics.js';
-import { renderSwipePage } from './web/pages/swipe.js';
+import { renderConfigPage } from './web/pages/config.js';
+import { escapeHtml } from './web/components.js';
+import { pageHead, panel } from './web/ui.js';
+import { renderApprovalsPage, renderApprovalDetail } from './web/pages/approvals.js';
 import { MANIFEST, SERVICE_WORKER, ICON_SIZES, renderIconPng } from './web/pwa.js';
 import type { WebUiOptions } from './web/types.js';
 
 export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): void {
   const authCtx = buildSessionCtx(opts);
   let editorBundle: Promise<string> | undefined;
-  app.get('/admin/profiles', async (req, reply) => {
-    if (!requireSession(req, reply, authCtx)) return;
-    return reply.type('text/html').send(renderPage({ title: 'Profiles', navKey: 'profiles', body: renderProfilesPage() }));
-  });
+  // Old bookmarks: authenticate first so unauthenticated users still land on login.
+  const legacy: ReadonlyArray<[string, string]> = [
+    ['/admin/profiles', '/admin/config'],
+    ['/admin/swipe', '/admin/approvals'],
+  ];
+  for (const [from, to] of legacy) {
+    app.get(from, async (req, reply) => {
+      if (!requireSession(req, reply, authCtx)) return;
+      reply.redirect(to);
+    });
+  }
   app.get('/admin/profiles-editor.js', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
     editorBundle ??= build({ entryPoints: [fileURLToPath(new URL('./web/profiles/editor/main.' + (import.meta.url.endsWith('.ts') ? 'ts' : 'js'), import.meta.url))], bundle: true, write: false, platform: 'browser', format: 'iife', minify: true }).then(result => result.outputFiles[0].text).catch(error => { editorBundle = undefined; throw error; });
@@ -75,58 +87,109 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     reply.redirect('/admin/login');
   });
 
+  // Pending approvals feed the nav badge on every page; null = service not wired
+  // or unavailable (degraded, never fatal for page rendering).
+  async function pendingRows() {
+    if (!opts.approvalsList) return null;
+    try { return await opts.approvalsList('pending'); } catch { return null; }
+  }
+  async function pendingCount(): Promise<number> {
+    return (await pendingRows())?.length ?? 0;
+  }
+
   app.get('/admin/', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    const { policies, recent_denies, metrics } = await opts.snapshot();
-    let pending_approvals_count = 0;
-    if (opts.approvalsList) {
-      try { pending_approvals_count = (await opts.approvalsList('pending')).length; } catch { /* degraded */ }
-    }
-    reply.type('text/html').send(renderPage({ title: 'Tools', navKey: 'tools', body: renderToolsPage({ policies, recent_denies, metrics, pending_approvals_count }) }));
+    const [{ policies, recent_denies, metrics }, recent, pending] = await Promise.all([
+      opts.snapshot(), opts.auditList(8), pendingRows(),
+    ]);
+    const body = renderOverviewPage({
+      toolNames: policies.map((p) => p.tool),
+      metrics,
+      recent,
+      recentDenies: recent_denies,
+      pending,
+    });
+    reply.type('text/html').send(renderPage({ title: 'Overview', navKey: 'overview', body, pendingCount: pending?.length ?? 0 }));
+  });
+
+  app.get('/admin/tools', async (req, reply) => {
+    if (!requireSession(req, reply, authCtx)) return;
+    const [{ policies, recent_denies, metrics }, pending_approvals_count] = await Promise.all([opts.snapshot(), pendingCount()]);
+    reply.type('text/html').send(renderPage({ title: 'Tools', navKey: 'tools', body: renderToolsPage({ policies, recent_denies, metrics, pending_approvals_count }), pendingCount: pending_approvals_count }));
+  });
+
+  app.get('/admin/tools/new', async (req, reply) => {
+    if (!requireSession(req, reply, authCtx)) return;
+    reply.type('text/html').send(renderPage({ title: 'Add tool', navKey: 'tools', body: renderToolNewPage(), pendingCount: await pendingCount() }));
   });
 
   app.get<{ Params: { name: string }; Querystring: { profile?: string } }>('/admin/tools/:name', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    const d = await opts.detail(req.params.name, req.query.profile || undefined);
-    if (!d) { reply.code(404).type('text/html').send(renderPage({ title: '404', navKey: 'tools', body: '<h2>tool not found</h2>' })); return; }
-    reply.type('text/html').send(renderPage({ title: d.view.tool as string, navKey: 'tools', body: renderToolDetail({ tool: req.params.name, view: d.view, profiles: d.profiles, profile: d.profile, profile_override: d.profile_override, metric: d.metric, recent: d.recent }) }));
+    const [d, count] = await Promise.all([opts.detail(req.params.name, req.query.profile || undefined), pendingCount()]);
+    if (!d) { reply.code(404).type('text/html').send(renderPage({ title: '404', navKey: 'tools', body: notice('Tool not found', `No tool named ${escapeHtml(req.params.name)} is registered.`, '/admin/tools', 'All tools'), pendingCount: count })); return; }
+    reply.type('text/html').send(renderPage({ title: d.view.tool as string, navKey: 'tools', body: renderToolDetail({ tool: req.params.name, view: d.view, profiles: d.profiles, profile: d.profile, profile_override: d.profile_override, metric: d.metric, recent: d.recent }), pendingCount: count }));
   });
 
   app.get<{ Querystring: { decision?: string } }>('/admin/audit', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    const entries = await opts.auditList(200);
-    const tools = Array.from(new Set(entries.map((e) => e.tool)));
-    reply.type('text/html').send(renderPage({ title: 'Audit', navKey: 'audit', body: renderAuditPage({ entries, tools, initialDecision: parseDecisionFilter(req.query.decision) }) }));
+    const decision = parseDecisionFilter(req.query.decision);
+    reply.redirect(decision ? `/admin/monitor?decision=${decision}` : '/admin/monitor');
   });
 
-  app.get<{ Querystring: { status?: string } }>('/admin/approvals', async (req, reply) => {
+  app.get('/admin/metrics', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    if (!opts.approvalsList) { reply.code(503).type('text/html').send(renderPage({ title: 'Approvals', navKey: 'approvals', body: '<h2>approvals not enabled</h2><p class="muted">No approval service is wired in this splicedock instance.</p>' })); return; }
+    const [raw, count] = await Promise.all([opts.metricsList(), pendingCount()]);
+    const metrics = raw.map((m) => ({ ...m, last_ts: m.last_ts ?? 0 }));
+    const hourly = opts.metricsHourly?.() ?? null;
+    reply.type('text/html').send(renderPage({ title: 'Metrics', navKey: 'monitor', body: `<div class="legacy-ui">${renderMetricsPage({ metrics, ...(hourly ? { hourly } : {}) })}</div>`, pendingCount: count }));
+  });
+
+  app.get<{ Querystring: { tool?: string; decision?: string } }>('/admin/monitor', async (req, reply) => {
+    if (!requireSession(req, reply, authCtx)) return;
+    const [entries, raw, count] = await Promise.all([opts.auditList(200), opts.metricsList(), pendingCount()]);
+    const tools = Array.from(new Set(entries.map((e) => e.tool)));
+    const metrics = raw.map((m) => ({ ...m, last_ts: m.last_ts ?? 0 }));
+    reply.type('text/html').send(renderPage({ title: 'Monitor', navKey: 'monitor', body: renderMonitorPage({ entries, tools, metrics, initialTool: typeof req.query.tool === 'string' ? req.query.tool.slice(0, 200) : undefined, initialDecision: parseDecisionFilter(req.query.decision) }), pendingCount: count }));
+  });
+
+  app.get('/admin/config', async (req, reply) => {
+    if (!requireSession(req, reply, authCtx)) return;
+    reply.type('text/html').send(renderPage({ title: 'Config', navKey: 'config', body: renderConfigPage(), pendingCount: await pendingCount() }));
+  });
+
+  app.get<{ Querystring: { status?: string; id?: string } }>('/admin/approvals', async (req, reply) => {
+    if (!requireSession(req, reply, authCtx)) return;
+    if (!opts.approvalsList) { reply.code(503).type('text/html').send(renderPage({ title: 'Approvals', navKey: 'approvals', body: notice('Approvals not enabled', 'No approval service is wired in this splicedock instance.') })); return; }
     const activeTab = (req.query.status && ['pending','approved','rejected','expired','reserved','consumed','failed','all','grant','automatic'].includes(req.query.status)) ? req.query.status : 'pending';
-    if(activeTab==='automatic')return reply.type('text/html').send(renderPage({title:'Automatic approvals',navKey:'approvals',body:renderAutomaticApprovals()}));
-    const rows = await opts.approvalsList(activeTab === 'all' ? undefined : activeTab);
-    reply.type('text/html').send(renderPage({ title: 'Approvals', navKey: 'approvals', body: renderApprovalsPage({ rows, activeTab }) }));
+    if (activeTab === 'automatic') {
+      reply.type('text/html').send(renderPage({ title: 'Automatic approvals', navKey: 'approvals', body: renderAutomaticApprovals(), pendingCount: await pendingCount() }));
+      return;
+    }
+    const [rows, count] = await Promise.all([opts.approvalsList(activeTab === 'all' ? undefined : activeTab), pendingCount()]);
+    const selectedId = typeof req.query.id === 'string' ? req.query.id : undefined;
+    reply.type('text/html').send(renderPage({ title: 'Approvals', navKey: 'approvals', body: renderApprovalsPage({ rows, activeTab, selectedId }), pendingCount: count }));
   });
 
   app.get<{ Params: { id: string } }>('/admin/approvals/:id', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    if (!opts.approvalDetail) { reply.code(503).type('text/html').send(renderPage({ title: 'Approval', navKey: 'approvals', body: '<h2>approvals not enabled</h2>' })); return; }
-    const row = await opts.approvalDetail(req.params.id);
-    if (!row) { reply.code(404).type('text/html').send(renderPage({ title: 'Approval', navKey: 'approvals', body: '<h2>approval not found</h2>' })); return; }
-    reply.type('text/html').send(renderPage({ title: `Approval ${row.id}`, navKey: 'approvals', body: renderApprovalDetail({ row }) }));
-  });
-
-  app.get('/admin/swipe', async (req, reply) => {
-    if (!requireSession(req, reply, authCtx)) return;
-    reply.type('text/html').send(renderPage({ title: 'Swipe', navKey: 'swipe', body: renderSwipePage() }));
+    if (!opts.approvalDetail) { reply.code(503).type('text/html').send(renderPage({ title: 'Approval', navKey: 'approvals', body: notice('Approvals not enabled', 'No approval service is wired in this splicedock instance.') })); return; }
+    const [row, count] = await Promise.all([opts.approvalDetail(req.params.id), pendingCount()]);
+    if (!row) { reply.code(404).type('text/html').send(renderPage({ title: 'Approval', navKey: 'approvals', body: notice('Approval not found', 'It may have expired or been removed.', '/admin/approvals', 'All approvals'), pendingCount: count })); return; }
+    reply.type('text/html').send(renderPage({ title: `Approval ${row.id}`, navKey: 'approvals', body: renderApprovalDetail({ row }), pendingCount: count }));
   });
 
   const brandAssets = {
     'splicedock-mark.svg': 'image/svg+xml',
+    'space-grotesk-latin-400.woff2': 'font/woff2',
+    'space-grotesk-latin-ext-400.woff2': 'font/woff2',
     'space-grotesk-latin-500.woff2': 'font/woff2',
+    'space-grotesk-latin-ext-500.woff2': 'font/woff2',
     'space-grotesk-latin-700.woff2': 'font/woff2',
+    'space-grotesk-latin-ext-700.woff2': 'font/woff2',
     'space-mono-latin-400.woff2': 'font/woff2',
+    'space-mono-latin-ext-400.woff2': 'font/woff2',
     'space-mono-latin-700.woff2': 'font/woff2',
+    'space-mono-latin-ext-700.woff2': 'font/woff2',
   };
   for (const [file, type] of Object.entries(brandAssets)) {
     const path = new URL('../../../../../docs/web/assets/' + file, import.meta.url);
@@ -155,12 +218,10 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     if (!png) { png = renderIconPng(size); icons.set(size, png); }
     reply.type('image/png').header('Cache-Control', 'public, max-age=86400').send(png);
   });
+}
 
-  app.get('/admin/metrics', async (req, reply) => {
-    if (!requireSession(req, reply, authCtx)) return;
-    const raw = await opts.metricsList();
-    const metrics = raw.map((m) => ({ ...m, last_ts: m.last_ts ?? 0 }));
-    const hourly = opts.metricsHourly?.() ?? null;
-    reply.type('text/html').send(renderPage({ title: 'Metrics', navKey: 'metrics', body: renderMetricsPage({ metrics, ...(hourly ? { hourly } : {}) }) }));
-  });
+/** Error/empty-state body in the redesign style. `html` must already be escaped. */
+function notice(title: string, html: string, href?: string, linkText?: string): string {
+  const link = href && linkText ? `<a href="${href}" class="mt-3 inline-block font-mono text-xs uppercase text-primary">${escapeHtml(linkText)}</a>` : '';
+  return `${pageHead(title)}${panel({ body: `<p class="text-sm text-muted-foreground">${html}</p>${link}` })}`;
 }

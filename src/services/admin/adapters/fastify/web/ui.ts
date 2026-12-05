@@ -1,0 +1,187 @@
+// Server-rendered ports of the redesign's UI primitives (components/sd/ui.tsx).
+//
+// Every Tailwind class below is a literal string so the Tailwind CLI can see
+// it when it scans this directory (see admin.input.css). Never build class
+// names by concatenating fragments; add a lookup-map entry instead.
+
+import { escapeHtml } from './components.js';
+
+// ---------------------------------------------------------------------------
+// Icons (lucide 1.88, inlined as SVG so the admin needs no icon runtime).
+
+const ICON_PATHS = {
+  gauge: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
+  boxes:
+    '<path d="M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3z"/><path d="m7 16.5-4.74-2.85"/><path d="m7 16.5 5-3"/><path d="M7 16.5v5.17"/><path d="M12 13.5V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5z"/><path d="m17 16.5-5-3"/><path d="m17 16.5 4.74-2.85"/><path d="M17 16.5v5.17"/><path d="M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3 5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0z"/><path d="M12 8 7.26 5.15"/><path d="m12 8 4.74-2.85"/><path d="M12 13.5V8"/>',
+  activity:
+    '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>',
+  shieldCheck:
+    '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
+  slidersHorizontal:
+    '<path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/>',
+  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  search: '<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>',
+  chevronLeft: '<path d="m15 18-6-6 6-6"/>',
+  download: '<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>',
+  trash2:
+    '<path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  expand:
+    '<path d="m15 15 6 6"/><path d="m15 9 6-6"/><path d="M21 16v5h-5"/><path d="M21 8V3h-5"/><path d="M3 16v5h5"/><path d="m3 21 6-6"/><path d="M3 8V3h5"/><path d="M9 9 3 3"/>',
+  keyRound:
+    '<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/>',
+  pause: '<rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/>',
+  play: '<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>',
+  arrowRight: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+  copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+  helpCircle: '<circle cx="12" cy="12" r="10"/><path d="M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5"/><path d="M12 17h.01"/>',
+  globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+  network:
+    '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>',
+  terminal: '<path d="M12 19h8"/><path d="m4 17 6-6-6-6"/>',
+  terminalSquare: '<path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>',
+  logOut: '<path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>',
+} as const;
+
+export type IconName = keyof typeof ICON_PATHS;
+
+/** Inline lucide icon. `cls` must be a literal Tailwind class list (default size-3.5). */
+export function icon(name: IconName, cls = 'size-3.5'): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${cls}" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
+}
+
+// ---------------------------------------------------------------------------
+// Primitives
+
+export function mark(): string {
+  return '<img src="/admin/brand/splicedock-mark.svg" width="36" height="36" alt="" class="size-9 border border-border-strong">';
+}
+
+/** sd-card section with an optional mono header and the primary corner notch. `title` and `action` are raw HTML. */
+export function panel(opts: { title?: string; action?: string; body: string; cls?: string; bodyCls?: string }): string {
+  const header = opts.title
+    ? `<header class="relative flex items-center justify-between gap-2 border-b border-border-strong bg-secondary px-3.5 py-2">
+<h2 class="truncate font-mono text-xs uppercase tracking-wider text-muted-foreground">${opts.title}</h2>${opts.action ?? ''}
+<span aria-hidden="true" class="absolute right-0 top-0 size-3 bg-[linear-gradient(225deg,var(--color-primary)_50%,transparent_50%)]"></span>
+</header>`
+    : '';
+  return `<section class="sd-card min-w-0${opts.cls ? ` ${opts.cls}` : ''}">${header}<div class="${opts.bodyCls ?? 'p-3.5'}">${opts.body}</div></section>`;
+}
+
+const TAG_STYLE: Readonly<Record<string, string>> = {
+  allow: 'border-success/60 text-success',
+  deny: 'border-destructive/60 text-destructive',
+  approval: 'border-warning/60 text-warning',
+  pending: 'border-warning/60 text-warning',
+  approved: 'border-success/60 text-success',
+  consumed: 'border-success/60 text-success',
+  rejected: 'border-destructive/60 text-destructive',
+  failed: 'border-destructive/60 text-destructive',
+  reserved: 'border-warning/60 text-warning',
+  expired: 'border-border-strong text-faint',
+  healthy: 'border-success/60 text-success',
+  degraded: 'border-warning/60 text-warning',
+  down: 'border-destructive/60 text-destructive',
+};
+const TAG_DEFAULT = 'border-border-strong text-muted-foreground';
+
+/** Small uppercase mono tag. `value` selects the colour; `label` (escaped) defaults to the value. */
+export function tag(value: string, label?: string): string {
+  const style = TAG_STYLE[value] ?? TAG_DEFAULT;
+  return `<span class="inline-flex items-center gap-1 border px-1.5 py-px font-mono text-[11px] uppercase ${style}">${escapeHtml(label ?? value)}</span>`;
+}
+
+/** Same as tag() but with raw-HTML content (e.g. an icon + text). */
+export function tagHtml(value: string, inner: string): string {
+  const style = TAG_STYLE[value] ?? TAG_DEFAULT;
+  return `<span class="inline-flex items-center gap-1 border px-1.5 py-px font-mono text-[11px] uppercase ${style}">${inner}</span>`;
+}
+
+export type KpiTone = 'deny' | 'warn' | undefined;
+const KPI_TONE = { deny: ' text-destructive', warn: ' text-warning' } as const;
+
+export function kpi(opts: { label: string; value: string | number; hint?: string; tone?: KpiTone }): string {
+  const tone = opts.tone ? KPI_TONE[opts.tone] : '';
+  const hint = opts.hint ? `<div class="mt-0.5 text-xs text-muted-foreground">${escapeHtml(opts.hint)}</div>` : '';
+  return `<div class="sd-card border-t-2 border-t-primary p-3.5">
+<div class="font-mono text-[11px] uppercase tracking-wider text-faint">${escapeHtml(opts.label)}</div>
+<div class="mt-1 text-3xl font-bold tabular-nums${tone}">${escapeHtml(String(opts.value))}</div>${hint}
+</div>`;
+}
+
+export type BtnVariant = 'primary' | 'outline' | 'ghost' | 'danger';
+const BTN_BASE =
+  'inline-flex items-center justify-center gap-1.5 px-3 py-1.5 font-mono text-xs uppercase tracking-wide transition-colors disabled:pointer-events-none disabled:opacity-40';
+const BTN_VARIANT: Readonly<Record<BtnVariant, string>> = {
+  primary: 'bg-primary text-primary-foreground hover:bg-primary/85',
+  outline: 'border border-border-strong hover:bg-secondary',
+  ghost: 'hover:bg-secondary text-muted-foreground hover:text-foreground',
+  danger: 'border border-destructive text-destructive hover:bg-destructive/10',
+};
+
+/** Class list for a button or button-styled link. */
+export function btnCls(variant: BtnVariant = 'primary'): string {
+  return `${BTN_BASE} ${BTN_VARIANT[variant]}`;
+}
+
+/** `<button>`; `inner` is raw HTML, `attrs` raw attribute text (escape values yourself). */
+export function btn(inner: string, opts: { variant?: BtnVariant; attrs?: string; type?: 'button' | 'submit' } = {}): string {
+  return `<button type="${opts.type ?? 'button'}" class="${btnCls(opts.variant)}"${opts.attrs ? ` ${opts.attrs}` : ''}>${inner}</button>`;
+}
+
+/** Link styled as a button. `href` is escaped, `inner` is raw HTML. */
+export function linkBtn(href: string, inner: string, variant: BtnVariant = 'primary'): string {
+  return `<a href="${escapeHtml(href)}" class="${btnCls(variant)}">${inner}</a>`;
+}
+
+export const FIELD =
+  'w-full border border-input bg-background px-2.5 py-1.5 text-sm placeholder:text-faint focus-visible:outline-2';
+
+/** Page title block. `action` is raw HTML. */
+export function pageHead(title: string, sub?: string, action?: string): string {
+  const subHtml = sub ? `<p class="mt-1 text-muted-foreground">${escapeHtml(sub)}</p>` : '';
+  return `<div class="mb-6 grid grid-cols-[minmax(0,1fr)_auto] items-end gap-3">
+<div class="min-w-0"><h1 class="text-3xl font-bold tracking-tight sm:text-4xl">${escapeHtml(title)}</h1>${subHtml}</div>${action ?? ''}
+</div>`;
+}
+
+/** Bar sparkline. Heights are inline styles (data, not classes). */
+export function sparkline(values: ReadonlyArray<number>, label?: string): string {
+  const max = Math.max(1, ...values);
+  const bars = values
+    .map((v) => `<div class="flex-1 bg-primary/70" style="height:${Math.max(4, (v / max) * 100).toFixed(1)}%"></div>`)
+    .join('');
+  const aria = label ? `role="img" aria-label="${escapeHtml(label)}"` : 'aria-hidden="true"';
+  return `<div class="flex h-16 items-end gap-px" ${aria}>${bars}</div>`;
+}
+
+/** Small help button with a hover/focus tooltip (CSS only). `content` is raw HTML. */
+export function infoHint(label: string, content: string): string {
+  return `<span class="group relative inline-flex">
+<button type="button" aria-label="${escapeHtml(label)}" class="inline-flex size-4 shrink-0 cursor-help items-center justify-center border border-border-strong text-faint transition-colors hover:border-primary hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">${icon('helpCircle', 'size-3')}</button>
+<span role="tooltip" class="pointer-events-none invisible absolute bottom-full left-1/2 z-50 mb-2 w-max max-w-[22rem] -translate-x-1/2 border border-border-strong bg-popover p-2.5 text-left font-sans text-xs normal-case leading-relaxed tracking-normal text-muted-foreground opacity-0 shadow-hard transition-opacity group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">${content}</span>
+</span>`;
+}
+
+export function strongConsentHint(): string {
+  return infoHint(
+    'What is strong consent?',
+    `<span class="block font-mono text-[11px] uppercase tracking-wider text-foreground">Strong consent</span>
+<span class="mt-1 block">The approval must be confirmed with a WebAuthn hardware security key — clicking Approve is not enough.</span>
+<span class="mt-1.5 block">Turn it on per tool with <code class="font-mono text-primary">require_strong: true</code> on that tool's policy entry, and route the call to approval (e.g. <code class="font-mono text-primary">approval_subcommand_paths</code>).</span>
+<span class="mt-1.5 block">Enrol a key once at <code class="font-mono text-primary">/api/v1/webauthn/enroll</code>; a pending request is then confirmed on its consent link.</span>`,
+  );
+}
+
+/** HH:MM:SS (UTC) for an epoch-ms or ISO timestamp; '' when unparseable. */
+export function clock(ts: number | string): string {
+  const n = typeof ts === 'number' ? ts : Date.parse(ts);
+  if (!Number.isFinite(n)) return '';
+  return new Date(n).toISOString().slice(11, 19);
+}
+
+/** Small text link used in panel headers ("Open monitor", "All approvals"). */
+export function panelLink(href: string, label: string): string {
+  return `<a href="${escapeHtml(href)}" class="font-mono text-[11px] uppercase text-primary hover:underline">${escapeHtml(label)}</a>`;
+}

@@ -1,36 +1,7 @@
-// Inline CSS + Alpine.js component body for the tool detail policy editor.
+// Alpine.js component body for the tool detail policy editor.
 //
 // Kept in a separate module so tool-detail.ts stays focused on HTML
-// composition. These strings are embedded verbatim inside <style>/<script>
-// blocks; no server-side interpolation happens here, so they are static.
-
-export const TOOL_DETAIL_STYLES: string = `
-.editor-grid { display: grid; grid-template-columns: 1fr; gap: var(--gap); }
-@media (min-width: 1024px) { .editor-grid { grid-template-columns: 1fr 1fr; } }
-.json-preview { background: var(--surface-2); border: 1px solid var(--border); padding: var(--gap); border-radius: var(--radius); overflow-x: auto; font-size: var(--fz-sm); white-space: pre; }
-.field-group { margin-bottom: var(--gap); }
-.field-label { color: var(--fg-muted); font-size: var(--fz-sm); margin-bottom: 0.25rem; display: block; }
-.action-bar { display: flex; gap: var(--gap-sm); flex-wrap: wrap; padding: var(--gap) 0; border-top: 1px solid var(--border); margin-top: var(--gap); position: sticky; bottom: 0; background: var(--bg); }
-.tag-chip { display: inline-flex; gap: 0.25rem; align-items: center; padding: 0.05rem 0.4rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); font-size: var(--fz-sm); }
-.tag-chip button { background: transparent; border: none; color: var(--fg-muted); padding: 0 0.2rem; cursor: pointer; }
-.tag-chip button:hover { color: var(--danger); }
-.tag-input-wrap { display: flex; flex-wrap: wrap; gap: 0.25rem; padding: 0.25rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); align-items: center; }
-.tag-input-wrap input { border: none; background: transparent; flex: 1 1 6rem; padding: 0.2rem; min-width: 6rem; }
-.tag-input-wrap input:focus { outline: none; }
-.group-row { display: flex; gap: var(--gap-sm); align-items: flex-start; margin-bottom: 0.4rem; }
-.group-row .grow { flex: 1 1 auto; }
-.regex-ok { color: var(--success); margin-left: 0.25rem; }
-.regex-bad { color: var(--danger); margin-left: 0.25rem; }
-.approval-toggle { font-size: var(--fz-sm); color: var(--fg-muted); display: inline-flex; gap: 0.25rem; align-items: center; }
-.approval-toggle input { transform: scale(0.85); margin: 0; }
-.diff-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap-sm); margin-top: var(--gap-sm); }
-.scope-box { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: var(--gap); margin-bottom: var(--gap); }
-.scope-chips { display: flex; flex-wrap: wrap; gap: var(--gap-sm); }
-.scope-chip { padding: 0.25rem 0.7rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); color: var(--fg); text-decoration: none; font-size: var(--fz-sm); }
-.scope-chip.active { border-color: var(--accent, var(--fg)); font-weight: 600; }
-.scope-dot { display: inline-block; width: 0.45rem; height: 0.45rem; border-radius: 50%; background: var(--accent, var(--success)); margin-left: 0.2rem; }
-.action-msg { font-size: var(--fz-sm); margin-left: var(--gap-sm); }
-`;
+// composition. The string is embedded verbatim inside a <script> block; no server-side interpolation happens here, so they are static.
 
 // Alpine component body. State + methods are documented in tool-detail.ts.
 // The component bootstraps from data-* attributes on its root element:

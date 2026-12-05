@@ -37,14 +37,20 @@ describe('swipe page', () => {
     expect(r.headers.location).toBe('/admin/login');
   });
 
-  it('renders the deck and the manifest link with a session', async () => {
+  it('redirects the legacy swipe URL to approvals with a session', async () => {
     const a = await build();
     const r = await a.inject({ method: 'GET', url: '/admin/swipe', headers: { cookie } });
+    expect(r.statusCode).toBe(302);
+    expect(r.headers.location).toBe('/admin/approvals');
+  });
+
+  it('embeds the deck and the manifest link in the approvals page', async () => {
+    const a = await build();
+    const r = await a.inject({ method: 'GET', url: '/admin/approvals', headers: { cookie } });
     expect(r.statusCode).toBe(200);
     expect(r.headers['content-type']).toMatch(/text\/html/);
     expect(r.body).toContain('id="swipe-deck"');
     expect(r.body).toContain('<link rel="manifest" href="/admin/manifest.webmanifest" crossorigin="use-credentials"');
-    expect(r.body).toContain('href="/admin/swipe"');
   });
 
   it('client script never writes user data through innerHTML and encodes the id', () => {
@@ -100,7 +106,7 @@ describe('pwa assets', () => {
     expect(r.statusCode).toBe(200);
     expect(r.headers['content-type']).toMatch(/application\/manifest\+json/);
     const m = r.json();
-    expect(m.start_url).toBe('/admin/swipe');
+    expect(m.start_url).toBe('/admin/approvals');
     expect(m.scope).toBe('/admin/');
     expect(m.display).toBe('standalone');
     const sizes = m.icons.map((i: { sizes: string }) => i.sizes);
@@ -127,7 +133,7 @@ describe('pwa assets', () => {
     expect(body).toContain("addEventListener('notificationclick'");
     expect(body).toContain("clients.matchAll({ type: 'window', includeUncontrolled: true })");
     expect(body).toContain('clients.openWindow(SWIPE_URL)');
-    expect(body).toContain("var SWIPE_URL = '/admin/swipe';");
+    expect(body).toContain("var SWIPE_URL = '/admin/approvals';");
   });
 
   it.each([192, 512, 180])('serves a valid %ipx PNG icon', async (size) => {

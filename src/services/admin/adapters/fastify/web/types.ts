@@ -50,7 +50,7 @@ export interface WebUiOptions {
   } | null>;
   auditList: (limit: number, tool?: string) => Promise<AuditEntry[]>;
   metricsList: () => Promise<
-    Array<{ tool: string; total: number; allow: number; deny: number; rule_denies: Record<string, number>; last_ts: number | null }>
+    Array<{ tool: string; total: number; allow: number; deny: number; rule_denies: Record<string, number>; last_ts: number | null; buckets_24h?: number[] }>
   >;
   /** Aggregated hourly call history (oldest first, last bucket in progress);
    *  null/absent when it is not reliable, so the UI keeps saying "unavailable". */

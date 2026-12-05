@@ -1,17 +1,73 @@
-/** Dynamic data is rendered only through textContent, including exception names. */
-export function renderAutomaticApprovals():string {
-  return `<h1>Automatic approvals</h1><a href="/admin/approvals">Approval history</a>
-  <p id="state"></p><p>Built-in exceptions (cannot be removed): requireStrong/WebAuthn tools.</p>
-  <button id="revoke-all">Revoke all</button><div id="grants"></div>
-  <h2>Exceptions</h2><div id="exceptions"></div><form id="add"><label>Tool <input name="tool" required></label><label>Verb <input name="verb_path" value="*" required></label><button>Add exception</button></form>
-  <script>(function(){
-    async function post(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','x-splicedock-csrf':'1'},body:JSON.stringify(body)});if(!r.ok)throw new Error('Update failed');location.reload();}
-    document.getElementById('revoke-all').onclick=()=>post('/api/v1/grants/all/revoke',{});
-    document.getElementById('add').onsubmit=e=>{e.preventDefault();const data=new FormData(e.target);post('/api/v1/grant-exceptions',{tool:data.get('tool'),verb_path:data.get('verb_path')});};
-    fetch('/api/v1/grants').then(r=>r.json()).then(view=>{
-      document.getElementById('state').textContent=view.enabled?'Enabled. Grants expire after seven days without renewal.':'Disabled. All operations require manual approval.';
-      for(const g of view.data){const row=document.createElement('p');const status=g.revoked_at?'revoked':g.suspended_at?'suspended':g.expires_at<=Date.now()?'expired':'active';row.textContent=[g.tool,g.verb_path,g.resource_kind,g.namespace,'prefix '+(g.name_prefix??'(none: never matches)'),g.profile,status,'uses '+g.use_count+'/'+g.use_count_max,'last use '+(g.last_used_at?new Date(g.last_used_at).toISOString():'never'),'expires '+new Date(g.expires_at).toISOString()].join(' | ');const b=document.createElement('button');b.textContent='Revoke';b.onclick=()=>post('/api/v1/grants/'+encodeURIComponent(g.id)+'/revoke',{});row.append(b);document.getElementById('grants').append(row);}
-      for(const e of view.exceptions){const row=document.createElement('p');row.textContent=e.tool+' '+e.verb_path;const b=document.createElement('button');b.textContent='Remove';b.onclick=()=>post('/api/v1/grant-exceptions',{tool:e.tool,verb_path:e.verb_path,remove:true});row.append(b);document.getElementById('exceptions').append(row);}
-    });
-  })();</script>`;
+// Automatic approvals (/admin/approvals?status=automatic): standing grants and
+// their exceptions. The redesign has no page for this (only an on/off hint), so
+// it reuses the approvals page frame and design primitives.
+//
+// Dynamic data is rendered only through textContent, including exception names.
+
+import { FIELD, btnCls, icon, pageHead, panel } from '../../ui.js';
+
+const TH = 'py-2 pr-3 font-mono text-[11px] font-normal uppercase text-faint';
+
+const SCRIPT = `(function(){
+  async function post(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','x-splicedock-csrf':'1'},body:JSON.stringify(body)});if(!r.ok)throw new Error('Update failed');location.reload();}
+  function td(text,cls){const c=document.createElement('td');c.className='py-2 pr-3 '+(cls||'');c.textContent=text;return c;}
+  function fmt(ts){return ts?new Date(ts).toISOString().slice(0,16).replace('T',' ')+' UTC':'never';}
+  function rmBtn(label,onClick){const b=document.createElement('button');b.type='button';b.className='font-mono text-[11px] uppercase text-destructive hover:underline';b.textContent=label;b.onclick=onClick;return b;}
+  document.getElementById('revoke-all').onclick=()=>post('/api/v1/grants/all/revoke',{});
+  document.getElementById('add').onsubmit=e=>{e.preventDefault();const data=new FormData(e.target);post('/api/v1/grant-exceptions',{tool:data.get('tool'),verb_path:data.get('verb_path')});};
+  fetch('/api/v1/grants').then(r=>r.json()).then(view=>{
+    const state=document.getElementById('state');
+    state.textContent=view.enabled?'on':'off';
+    state.className=view.enabled?'text-success':'text-faint';
+    document.getElementById('state-note').textContent=view.enabled?'Grants expire after seven days without renewal.':'All operations require manual approval.';
+    const grants=document.getElementById('grants');
+    for(const g of view.data){
+      const status=g.revoked_at?'revoked':g.suspended_at?'suspended':g.expires_at<=Date.now()?'expired':'active';
+      const row=document.createElement('tr');row.className='border-t border-border';
+      row.append(td(g.tool,'font-mono'),td(g.verb_path,'font-mono text-muted-foreground'),td([g.resource_kind,g.namespace,g.profile].filter(Boolean).join(' / ')||'—','text-muted-foreground'),td(status,status==='active'?'text-success':'text-faint'),td(g.use_count+'/'+g.use_count_max,'font-mono'),td(fmt(g.last_used_at),'font-mono text-faint'),td(fmt(g.expires_at),'font-mono text-faint'));
+      const act=document.createElement('td');act.className='py-2 text-right';act.append(rmBtn('Revoke',()=>post('/api/v1/grants/'+encodeURIComponent(g.id)+'/revoke',{})));row.append(act);grants.append(row);
+    }
+    if(!view.data.length){const r=document.createElement('tr');const c=td('No grants yet.','text-muted-foreground');c.colSpan=8;r.append(c);grants.append(r);}
+    const ex=document.getElementById('exceptions');
+    for(const e of view.exceptions){const li=document.createElement('li');li.className='flex items-center justify-between gap-2 border border-border px-2.5 py-1.5 font-mono text-xs';const s=document.createElement('span');s.textContent=e.tool+' '+e.verb_path;li.append(s,rmBtn('Remove',()=>post('/api/v1/grant-exceptions',{tool:e.tool,verb_path:e.verb_path,remove:true})));ex.append(li);}
+    if(!view.exceptions.length){const li=document.createElement('li');li.className='text-sm text-muted-foreground';li.textContent='No custom exceptions.';ex.append(li);}
+  }).catch(()=>{document.getElementById('state-note').textContent='Could not load grants.';});
+})();`;
+
+function grantsPanel(): string {
+  return panel({
+    title: 'Standing grants',
+    action: `<button type="button" id="revoke-all" class="${btnCls('danger')}">${icon('x')}Revoke all</button>`,
+    body: `<div class="overflow-x-auto"><table class="w-full text-left text-xs">
+<thead><tr><th class="${TH}">Tool</th><th class="${TH}">Verb</th><th class="${TH}">Scope</th><th class="${TH}">Status</th><th class="${TH}">Uses</th><th class="${TH}">Last use</th><th class="${TH}">Expires</th><th class="${TH}"><span class="sr-only">Actions</span></th></tr></thead>
+<tbody id="grants"></tbody></table></div>`,
+  });
+}
+
+function exceptionsPanel(): string {
+  return panel({
+    title: 'Exceptions',
+    body: `<p class="mb-3 text-xs text-muted-foreground">Built-in exceptions (cannot be removed): requireStrong/WebAuthn tools.</p>
+<ul id="exceptions" class="space-y-1.5"></ul>
+<form id="add" class="mt-4 grid gap-2 sm:grid-cols-[minmax(0,1fr)_8rem_auto] sm:items-end">
+  <label class="block"><span class="mb-1.5 block font-mono text-[11px] uppercase text-muted-foreground">Tool</span><input name="tool" required class="${FIELD}"></label>
+  <label class="block"><span class="mb-1.5 block font-mono text-[11px] uppercase text-muted-foreground">Verb</span><input name="verb_path" value="*" required class="${FIELD}"></label>
+  <button type="submit" class="${btnCls('outline')}">${icon('plus')}Add exception</button>
+</form>`,
+  });
+}
+
+/** Inner body for the automatic approvals tab; the caller wraps it in the layout. */
+export function renderAutomaticApprovals(): string {
+  return `${pageHead('Automatic approvals', 'Standing grants let repeat operations through without asking again.')}
+<nav aria-label="Status" class="mb-4 flex flex-wrap items-center gap-2">
+<a href="/admin/approvals" class="inline-flex items-center gap-1 font-mono text-xs uppercase text-primary">${icon('chevronLeft', 'size-3')}Approval history</a>
+<span class="ml-auto font-mono text-[11px] uppercase text-faint">automatic approvals: <span id="state" class="text-faint">…</span></span>
+</nav>
+<p id="state-note" class="mb-4 text-sm text-muted-foreground"></p>
+<div class="grid gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+${grantsPanel()}
+${exceptionsPanel()}
+</div>
+<script>${SCRIPT}</script>`;
 }

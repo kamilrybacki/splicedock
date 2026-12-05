@@ -1,4 +1,4 @@
-// Client-side assets for the "add tool" card on the tools dashboard.
+// Client-side assets for the add-tool wizard (/admin/tools/new).
 //
 // All tool data is entered by the operator into Alpine state and POSTed to the
 // existing /api/v1/tools endpoint, which zod-validates server-side. No
@@ -9,62 +9,9 @@
 // cli_passthrough must go in the gateway YAML. Added tools persist via the
 // runtime_tools table and survive restarts.
 
+// Styling is Tailwind classes in tool-new.ts; only the x-cloak rule lives here.
 export const ADD_TOOL_STYLES: string = `
 [x-cloak] { display: none !important; }
-.tool-wizard { max-width: 52rem; }
-.wizard-steps {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-  list-style: none; gap: .4rem; margin: 0 0 1.15rem; padding: 0;
-  font: 400 var(--fz-sm)/1.5 var(--font);
-}
-.wizard-steps li {
-  display: flex; align-items: center; gap: .5rem; padding: .45rem .55rem;
-  color: var(--fg-muted); border-top: 2px solid var(--border);
-}
-.wizard-steps li[aria-current="step"] { border-color: var(--accent); background: var(--accent-soft); color: var(--fg); }
-.wizard-steps li span:first-child { color: var(--accent); }
-.wizard-drivers, .add-tool-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
-.wizard-driver {
-  display: flex; align-items: flex-start; gap: .65rem; min-height: 5rem;
-  padding: .7rem; border: 1px solid var(--border-strong);
-  background: var(--surface-2); cursor: pointer; font-size: var(--fz);
-}
-.wizard-driver:has(:checked) { border-color: var(--accent); background: var(--accent-soft); }
-.wizard-driver strong, .wizard-driver small { display: block; }
-.wizard-driver strong { color: var(--fg); }
-.wizard-driver input { accent-color: var(--accent); }
-.wizard-driver small { margin-top: .2rem; }
-.add-tool-grid .full { grid-column: 1 / -1; }
-.add-tool-grid .field { min-width: 0; margin-bottom: 0; }
-.add-tool-grid .row input { flex: 1 1 10rem; width: auto; min-width: 0; }
-.wizard-chips { margin-top: .45rem; }
-.wizard-optional { margin-top: .9rem; padding: .65rem; border: 1px solid var(--border); }
-.wizard-optional summary { cursor: pointer; color: var(--accent); }
-.wizard-optional .row input { flex: 1 1 10rem; width: auto; min-width: 0; }
-.param-row {
-  display: grid; grid-template-columns: 1fr 1fr 1fr auto auto;
-  gap: var(--gap-sm); align-items: end; margin: 0 0 var(--gap-sm);
-}
-.param-row label { min-width: 0; margin: 0; }
-.param-row input:not([type=checkbox]), .param-row select { display: block; width: 100%; }
-.param-row .req-cell { display: flex; align-items: center; gap: .25rem; min-height: 2rem; }
-.wizard-review { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .45rem 1.1rem; }
-.wizard-review dt { color: var(--fg-muted); }
-.wizard-review dd { margin: 0; overflow-wrap: anywhere; }
-.wizard-actions { display: flex; justify-content: flex-end; gap: .45rem; margin-top: 1rem; }
-.wizard-error { color: var(--danger); overflow-wrap: anywhere; }
-.runtime-tools { border-top: 1px solid var(--border); margin-top: 1.2rem; padding-top: .35rem; }
-@media (max-width: 540px) {
-  .wizard-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .wizard-drivers, .add-tool-grid { grid-template-columns: minmax(0, 1fr); gap: .45rem; }
-  .param-row { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: .5rem 0; border-bottom: 1px solid var(--border); }
-}
-.rt-tools-table { width: 100%; border-collapse: collapse; }
-.rt-tools-table th { text-align: left; padding: 0.25rem 0.5rem; border-bottom: 1px solid var(--border-strong); color: var(--fg-muted); font-weight: normal; font-size: var(--fz-sm); }
-.rt-tools-table td { padding: 0.25rem 0.5rem; border-bottom: 1px solid var(--border); font-size: var(--fz-sm); }
-.add-tool-msg { font-size: var(--fz-sm); }
-.add-tool-msg:not(.wizard-error) { color: var(--success); }
-.add-tool-msg:empty { display: none; }
 `;
 
 export const ADD_TOOL_ALPINE: string = `
