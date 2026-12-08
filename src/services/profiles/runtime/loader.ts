@@ -1,6 +1,7 @@
 // Seed the persistent profile catalog from splicedock.yaml, then load and
 // resynchronize complete YAML manifests into the in-memory registry.
-// After seeding the DB is authoritative: file changes never overwrite UI edits.
+// Existing file-origin profiles receive additive tool merges from config while
+// preserving UI edits (enable_code_mode, custom policy, UI-added tools, comments).
 
 import type { RuntimeProfileRepository } from '../../../contracts/outbound/repositories.js';
 import type { ProfileRegistry, ProfileInput, ProfileSource } from '../registry.js';
@@ -32,22 +33,46 @@ interface CollectedProfiles {
   summary: RuntimeProfileLoadSummary;
 }
 
-/** Insert config profiles missing from the catalog. A NULL manifest denotes a
- * legacy tools-only row; for a config collision only that row is overwritten
- * once, preserving the pre-catalog rule that config beat shadowed runtime data. */
+/** Insert config profiles missing from the catalog, migrate legacy tools-only
+ * rows, and additively merge new config tools into existing file-origin profiles
+ * without overwriting UI edits (enable_code_mode, policy, or UI-added tools). */
 export async function seedProfilesFromConfig(
   store: RuntimeProfileRepository,
   configured: Record<string, ProfileConfig>,
   log: LoaderLog,
   codec: ProfileManifestCodec,
-): Promise<{ inserted: number; migrated_collisions: number }> {
+): Promise<{ inserted: number; migrated_collisions: number; merged: number }> {
   const current = new Map((await store.listRuntimeProfiles()).map(row => [row.name, row]));
-  const summary = { inserted: 0, migrated_collisions: 0 };
+  const summary = { inserted: 0, migrated_collisions: 0, merged: 0 };
   for (const [name, input] of Object.entries(configured)) {
     if (name === '__no_tools__' || await store.isConfigProfileDeleted(name)) continue;
     const parsed = profileSchema.parse(input);
     const existing = current.get(name);
-    if (existing && existing.manifest_yaml !== null) continue;
+    if (existing && existing.manifest_yaml !== null) {
+      if (existing.origin !== 'file') continue;
+      let existingProfile: ProfileConfig;
+      try {
+        existingProfile = parseProfileManifest(codec, existing.manifest_yaml, name).profile;
+      } catch {
+        continue;
+      }
+      const missingTools = parsed.tools.filter(tool => !existingProfile.tools.includes(tool));
+      if (missingTools.length === 0) continue;
+      const merged: ProfileConfig = {
+        ...existingProfile,
+        tools: [...existingProfile.tools, ...missingTools],
+      };
+      const mergeResult = await store.saveRuntimeProfile(
+        name,
+        merged,
+        dumpProfileManifest(codec, merged),
+        'config-merge',
+        existing.revision,
+        'file',
+      );
+      if (mergeResult.status === 'ok') summary.merged += 1;
+      continue;
+    }
     const result = await store.saveRuntimeProfile(
       name,
       parsed,

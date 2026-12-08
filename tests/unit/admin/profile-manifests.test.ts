@@ -42,3 +42,45 @@ it('treats a credentials key in a profile manifest as an ordinary unknown key', 
   expect((await app.inject({ method: 'POST', url: '/api/v1/profiles/validate', payload: { manifest } })).statusCode).toBe(422);
  } finally { await app.close(); await store.close(); }
 });
+
+it('additively merges new config tools into existing file-origin profiles while preserving UI edits', async () => {
+ const store = await SplicedockStore.open(':memory:');
+ const app = Fastify(); const registry = new ProfileRegistry();
+ const log = { info() {}, warn() {} };
+ try {
+  await seedProfilesFromConfig(store, { workspace: { tools: ['ssh__*'], enable_code_mode: false } }, log, yamlManifestCodec);
+  await loadRuntimeProfiles(store, registry, log, yamlManifestCodec);
+  registerProfileRoutes(app, registry, new ProfileService(registry, new ToolRegistry()), store);
+
+  // Operator enables code mode and adds a UI-only tool.
+  const current = (await app.inject('/api/v1/profiles/workspace/manifest')).json().data;
+  const uiManifest = 'tools:\n  - ssh__*\n  - custom_ui__*\nenable_code_mode: true\n';
+  expect((await app.inject({
+   method: 'PUT', url: '/api/v1/profiles/workspace/manifest',
+   payload: { manifest: uiManifest, base_revision: current.revision },
+  })).statusCode).toBe(200);
+
+  // Helm chart later adds herdr__* to workspace.
+  const res = await seedProfilesFromConfig(
+   store,
+   { workspace: { tools: ['ssh__*', 'herdr__*'], enable_code_mode: false } },
+   log,
+   yamlManifestCodec,
+  );
+  expect(res.merged).toBe(1);
+
+  const rebooted = new ProfileRegistry();
+  await loadRuntimeProfiles(store, rebooted, log, yamlManifestCodec);
+  expect(rebooted.isCodeModeEnabled('workspace')).toBe(true);
+  expect(rebooted.getProfile('workspace')?.tools).toEqual(['ssh__*', 'custom_ui__*', 'herdr__*']);
+
+  // Second restart with identical config is a no-op.
+  const res2 = await seedProfilesFromConfig(
+   store,
+   { workspace: { tools: ['ssh__*', 'herdr__*'], enable_code_mode: false } },
+   log,
+   yamlManifestCodec,
+  );
+  expect(res2.merged).toBe(0);
+ } finally { await app.close(); await store.close(); }
+});
