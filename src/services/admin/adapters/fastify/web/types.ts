@@ -3,14 +3,29 @@
 import type { AdminTokenSet } from '../auth.js';
 import type { AuditEntry } from '../../../../audit/base.js';
 
+/** One untrusted finding from the skill scanner. Rendered escaped and truncated. */
+export interface SkillReviewFindingView {
+  ruleId: string;
+  severity: string;
+  file: string;
+  line: number;
+  excerpt: string;
+}
+
+/** The skill path and scanner findings behind one `skill_review` approval. */
+export interface SkillReviewView {
+  skill_path: string;
+  findings: SkillReviewFindingView[];
+}
+
 /** Read-only skills catalog summary for the config page. Supplied by the
  *  composition root so the admin layer never imports the skills service. */
 export interface SkillsStatus {
   enabled: boolean;
   /** Skills that passed validation and are served. */
   count: number;
-  /** Skills refused by the last catalog scan. */
-  rejections: Array<{ path: string; reason: string }>;
+  /** Skills refused by the last catalog scan, with findings for review holds. */
+  rejections: Array<{ path: string; reason: string; findings?: SkillReviewFindingView[] }>;
 }
 
 export interface WebUiOptions {
@@ -66,7 +81,7 @@ export interface WebUiOptions {
    *  null/absent when it is not reliable, so the UI keeps saying "unavailable". */
   metricsHourly?: () => { buckets: number[]; startTs: number; lastInProgress: boolean } | null;
   /** Optional read-only skills catalog summary for the config page. */
-  skillsStatus?: () => SkillsStatus;
+  skillsStatus?: () => SkillsStatus | Promise<SkillsStatus>;
   grantsEnabled?: boolean;
   approvalsList?: (status?: string) => Promise<
     Array<{
@@ -81,6 +96,7 @@ export interface WebUiOptions {
       cwd: string | null;
       approval_context?: string | null;
       consent_method?: string | null;
+      skill_review?: SkillReviewView | null;
     }>
   >;
   approvalDetail?: (id: string) => Promise<
@@ -99,6 +115,7 @@ export interface WebUiOptions {
         cwd: string | null;
       approval_context?: string | null;
       consent_method?: string | null;
+      skill_review?: SkillReviewView | null;
       }
     | null
   >;

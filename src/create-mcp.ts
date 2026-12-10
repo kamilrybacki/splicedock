@@ -21,7 +21,10 @@ import {
   selectSkillUpstreams,
   type CompositeSkillSourceChild,
   type SkillRejection,
+  type SkillReviewNeeded,
+  type SkillScanOptions,
   type SkillSource,
+  type SkillReviewStore,
 } from './services/skills/base.js';
 import type { UpstreamSkillClient } from './contracts/outbound/upstreams/skills.js';
 import { registerSkillsBuiltinTools } from './services/mcp/adapters/express/tools/skills-builtin.js';
@@ -30,6 +33,13 @@ import { registerSkillsBuiltinTools } from './services/mcp/adapters/express/tool
 export interface SkillUpstream {
   readonly name: string;
   readonly client: UpstreamSkillClient;
+}
+
+/** Review scanner wiring supplied by the composition root. */
+export interface SkillReviewWiring {
+  scan: SkillScanOptions;
+  reviewStore: SkillReviewStore;
+  onReviewNeeded: SkillReviewNeeded;
 }
 
 export interface McpDeps {
@@ -73,6 +83,7 @@ function trackedSource(source: SkillSource, onScan: () => void): SkillSource {
 export async function buildSkillRegistry(
   config: SkillsConfig,
   upstreams: readonly SkillUpstream[] = [],
+  review?: SkillReviewWiring,
 ): Promise<SkillRegistry | undefined> {
   if (!config.enabled) return undefined;
 
@@ -130,6 +141,9 @@ export async function buildSkillRegistry(
     ...(composed
       ? { extraRejections: () => [...rejectionsByUpstream.values()].flat() }
       : {}),
+    ...(review === undefined
+      ? {}
+      : { scan: review.scan, reviewStore: review.reviewStore, onReviewNeeded: review.onReviewNeeded }),
   });
   for (const rejection of registry.rejections) {
     logger.warn('skill rejected at startup', {

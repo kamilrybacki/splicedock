@@ -117,7 +117,9 @@ export type SkillRejectionReason =
   | 'duplicate-uri'
   | 'too-many-files'
   | 'too-large'
-  | 'unreadable';
+  | 'unreadable'
+  | 'blocked'
+  | 'pending_review';
 
 /** A skill the registry refused to serve, with enough detail to log it. */
 export interface SkillRejection {

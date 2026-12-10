@@ -457,6 +457,15 @@ export const skillsConfigSchema = z
     // Opt-in to skills published by upstream MCP servers. false = off,
     // true = every upstream, an array = only the named upstreams.
     upstreams: z.union([z.boolean(), z.array(z.string().min(1))]).default(false),
+    // Content scanner over every served skill file (ADR 0013). `reject` blocks
+    // suspicious skills outright; `review` asks a human through approvals.
+    scan: z
+      .object({
+        enabled: z.boolean().default(true),
+        onSuspicious: z.enum(['review', 'reject']).default('review'),
+      })
+      .strict()
+      .prefault({}),
   })
   .strict()
   .prefault({});

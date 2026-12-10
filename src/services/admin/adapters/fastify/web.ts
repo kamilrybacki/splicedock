@@ -154,7 +154,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
 
   app.get('/admin/config', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    const skillsStatus = opts.skillsStatus?.();
+    const skillsStatus = await opts.skillsStatus?.();
     reply.type('text/html').send(renderPage({
       title: 'Config',
       navKey: 'config',

@@ -12,6 +12,7 @@ describe('top-level skills config', () => {
       maxTotalBytes: 16_777_216,
       ttlMs: 300_000,
       upstreams: false,
+      scan: { enabled: true, onSuspicious: 'review' },
     });
   });
 
@@ -33,6 +34,7 @@ describe('top-level skills config', () => {
       maxTotalBytes: 2048,
       ttlMs: 1000,
       upstreams: false,
+      scan: { enabled: true, onSuspicious: 'review' },
     });
   });
 
@@ -61,6 +63,38 @@ describe('top-level skills config', () => {
 
   it('rejects upstreams that are neither a boolean nor a string list', () => {
     expect(splicedockConfigSchema.safeParse({ skills: { upstreams: 'all' } }).success).toBe(false);
+  });
+});
+
+describe('skills.scan config', () => {
+  it('defaults to an enabled review policy', () => {
+    expect(splicedockConfigSchema.parse({}).skills.scan).toEqual({ enabled: true, onSuspicious: 'review' });
+  });
+
+  it('fills scan defaults when the scan section is partial', () => {
+    expect(splicedockConfigSchema.parse({ skills: { scan: { enabled: false } } }).skills.scan).toEqual({
+      enabled: false,
+      onSuspicious: 'review',
+    });
+  });
+
+  it('accepts onSuspicious: reject', () => {
+    expect(splicedockConfigSchema.parse({ skills: { scan: { onSuspicious: 'reject' } } }).skills.scan).toEqual({
+      enabled: true,
+      onSuspicious: 'reject',
+    });
+  });
+
+  it('rejects an unknown onSuspicious policy', () => {
+    expect(splicedockConfigSchema.safeParse({ skills: { scan: { onSuspicious: 'allow' } } }).success).toBe(false);
+  });
+
+  it('rejects a non-boolean scan.enabled', () => {
+    expect(splicedockConfigSchema.safeParse({ skills: { scan: { enabled: 'yes' } } }).success).toBe(false);
+  });
+
+  it('rejects unknown scan keys', () => {
+    expect(splicedockConfigSchema.safeParse({ skills: { scan: { onSuspicious: 'review', strict: true } } }).success).toBe(false);
   });
 });
 

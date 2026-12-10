@@ -171,6 +171,21 @@ Skills (ADR 0012) are directories with a `SKILL.md`, served to MCP clients as
   `skills` config, then passes the registry to the handlers and the tools.
   `src/main.ts` creates one upstream skill client (over an `McpProxyDriver`) per
   selected upstream and closes those drivers at shutdown.
+- **Scanner** (`src/services/skills/scan`): pure byte scanning over the files of
+  a skill, producing a `clean`/`suspicious`/`dangerous` verdict, findings, and
+  the aggregate digest over sorted `(path, digest)` pairs. It has no `fs` or
+  database dependency. The registry consults it on refresh, caches the outcome,
+  and re-checks each file's digest on read (ADR 0013).
+- **Review store** (`src/services/skills/review.ts`,
+  `adapters/repository/store.ts`): the durable `skill_reviews` table, keyed by
+  `(skill_path, aggregate_digest)`. It outlives `pending_approvals`, whose rows
+  expire, so a decision survives approval expiry and changed bytes start a new
+  review. Both SQLite and Postgres adapters implement `SkillReviewRepository`.
+- **Review coordinator** (`src/services/skills/review-approvals.ts`): bridges the
+  scanner and `ApprovalService`. It opens a `skill_review` request on the system
+  identity, dedupes and re-requests after expiry, writes the decision back to
+  `skill_reviews`, and refreshes the catalog. `skills.scan.onSuspicious` chooses
+  `review` or `reject`; findings never enter push payloads.
 
 Every surface passes the caller's profile `skills` globs to the same registry, so
 gating and integrity checks have one implementation. A profile without `skills`

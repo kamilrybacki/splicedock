@@ -51,6 +51,12 @@ server:
 #   # mcp_proxy upstreams; or a list of their tool names. Each is namespaced, so
 #   # an upstream skill reads as skill://<upstream>/<path>/SKILL.md.
 #   upstreams: ["docs-server"]  # or true, or false (default)
+#   # Content scanning (ADR 0013). Every served skill file is scanned; dangerous
+#   # content is always blocked. onSuspicious: review holds a suspicious skill
+#   # for an operator decision; reject blocks it without asking.
+#   scan:
+#     enabled: true             # default true
+#     onSuspicious: review      # review (default) or reject
 
 # Minted credentials: instead of a pre-created secret, a provider can issue one
 # per profile on first use. The broker caches it (memory), persists it (Vault)

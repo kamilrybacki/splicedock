@@ -85,6 +85,24 @@ function editorPanel(): string {
   return panel({ title: editorTitle(), action: duplicateAction(), body: editorBody() });
 }
 
+function truncate(value: string, max: number): string {
+  return value.length <= max ? value : `${value.slice(0, max)}…`;
+}
+
+function findingItem(finding: NonNullable<SkillsStatus['rejections'][number]['findings']>[number]): string {
+  return `<li class="mt-1 break-all"><span class="text-foreground">${escapeHtml(truncate(finding.ruleId, 80))}</span> <span class="font-mono text-[11px] uppercase text-faint">${escapeHtml(finding.severity)}</span>
+<div class="font-mono text-[11px] text-faint">${escapeHtml(truncate(finding.file || '(skill)', 160))}:${escapeHtml(String(finding.line))}</div>
+<pre class="mt-0.5 whitespace-pre-wrap break-all text-[11px] text-muted-foreground">${escapeHtml(truncate(finding.excerpt, 160))}</pre></li>`;
+}
+
+function skillRejectionItem(rejection: SkillsStatus['rejections'][number]): string {
+  const findings = rejection.findings ?? [];
+  const details = findings.length === 0
+    ? ''
+    : `<ul class="mt-1 list-disc pl-4">${findings.slice(0, 20).map(findingItem).join('')}</ul>`;
+  return `<li class="break-all"><span class="text-foreground">${escapeHtml(rejection.path || '(unknown)')}</span> — ${escapeHtml(rejection.reason)}${details}</li>`;
+}
+
 function skillsPanel(status: SkillsStatus): string {
   if (!status.enabled) {
     return panel({
@@ -98,7 +116,7 @@ function skillsPanel(status: SkillsStatus): string {
     ? '<p class="mt-1 text-xs text-muted-foreground">No skills were rejected.</p>'
     : `<div class="mt-2"><p class="font-mono text-[11px] uppercase text-warning">Rejected</p>
 <ul class="mt-1 list-disc pl-5 text-xs text-muted-foreground">${status.rejections
-      .map(r => `<li class="break-all"><span class="text-foreground">${escapeHtml(r.path || '(unknown)')}</span> — ${escapeHtml(r.reason)}</li>`)
+      .map(skillRejectionItem)
       .join('')}</ul></div>`;
   return panel({
     title: `Skills <span class="text-faint">${escapeHtml(String(status.count))}</span>`,

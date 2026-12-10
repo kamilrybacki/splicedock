@@ -25,11 +25,11 @@ import type {
   ApprovalRepository, ApprovalRow, ApprovalRowInsert, MetricsDelta, MetricsRepository, MetricsSnapshotRow,
   PolicyOverrideRepository, PolicyOverrideRow, ProfileTokenRepository, ProfileTokenRow, RuntimeFingerprint,
   RuntimeFingerprintSource, RuntimeProfileRepository, RuntimeProfileRow, RuntimeProfileWriteResult, RuntimeToolRepository,
-  RuntimeToolRow,
+  RuntimeToolRow, SkillReviewDecision, SkillReviewRepository, SkillReviewRow, SkillReviewStatus,
 } from '../../../contracts/outbound/repositories.js';
 export type {
   ApprovalRow, ApprovalRowInsert, MetricsDelta, MetricsSnapshotRow, PolicyOverrideRow, ProfileTokenRow,
-  RuntimeFingerprint, RuntimeProfileRow, RuntimeProfileWriteResult, RuntimeToolRow,
+  RuntimeFingerprint, RuntimeProfileRow, RuntimeProfileWriteResult, RuntimeToolRow, SkillReviewRow, SkillReviewStatus,
 } from '../../../contracts/outbound/repositories.js';
 import { SqliteDb } from './sqlite/db.js';
 import { isPostgresDsn } from './target.js';
@@ -78,6 +78,7 @@ export class SplicedockStore
     ProfileTokenRepository,
     MetricsRepository,
     ApprovalRepository,
+    SkillReviewRepository,
     RuntimeFingerprintSource
 {
   private touchIntervalMs = 60000;
@@ -740,6 +741,84 @@ export class SplicedockStore
     })();
   }
 
+  // ---------------------------------------------------------------------
+  // skill_reviews
+  // ---------------------------------------------------------------------
+
+  async getSkillReview(skillPath: string, aggregateDigest: string): Promise<SkillReviewRow | null> {
+    const row = await this.db
+      .prepare(
+        `SELECT skill_path, aggregate_digest, verdict, findings_json, status,
+                approval_id, decided_by, decided_at, created_at
+           FROM skill_reviews WHERE skill_path = ? AND aggregate_digest = ?`,
+      )
+      .get(skillPath, aggregateDigest) as SkillReviewRaw | undefined;
+    return row ? mapSkillReview(row) : null;
+  }
+
+  /** Insert a pending review, or leave an existing (path, digest) row untouched
+   *  and return it. A decided review is never reopened by a re-scan. */
+  async upsertPendingSkillReview(
+    skillPath: string,
+    aggregateDigest: string,
+    verdict: string,
+    findingsJson: string,
+    now: number,
+  ): Promise<SkillReviewRow> {
+    await this.db
+      .prepare(
+        `INSERT INTO skill_reviews
+            (skill_path, aggregate_digest, verdict, findings_json, status, approval_id, decided_by, decided_at, created_at)
+         VALUES (?, ?, ?, ?, 'pending', NULL, NULL, NULL, ?)
+         ON CONFLICT(skill_path, aggregate_digest) DO NOTHING`,
+      )
+      .run(skillPath, aggregateDigest, verdict, findingsJson, now);
+    const row = await this.getSkillReview(skillPath, aggregateDigest);
+    if (!row) throw new Error('skill review disappeared after upsert');
+    return row;
+  }
+
+  async setSkillReviewApprovalId(
+    skillPath: string,
+    aggregateDigest: string,
+    approvalId: string | null,
+  ): Promise<boolean> {
+    const info = await this.db
+      .prepare('UPDATE skill_reviews SET approval_id = ? WHERE skill_path = ? AND aggregate_digest = ?')
+      .run(approvalId, skillPath, aggregateDigest);
+    return info.changes > 0;
+  }
+
+  /** pending -> approved|rejected exactly once; a decided row is left unchanged. */
+  async decideSkillReview(
+    skillPath: string,
+    aggregateDigest: string,
+    status: SkillReviewDecision,
+    by: string | null,
+    now: number,
+  ): Promise<boolean> {
+    const info = await this.db
+      .prepare(
+        `UPDATE skill_reviews SET status = ?, decided_by = ?, decided_at = ?
+           WHERE skill_path = ? AND aggregate_digest = ? AND status = 'pending'`,
+      )
+      .run(status, by, now, skillPath, aggregateDigest);
+    return info.changes > 0;
+  }
+
+  async listSkillReviews(opts: { status?: SkillReviewStatus } = {}): Promise<SkillReviewRow[]> {
+    const columns = `skill_path, aggregate_digest, verdict, findings_json, status,
+                     approval_id, decided_by, decided_at, created_at`;
+    const rows = (opts.status
+      ? await this.db
+          .prepare(`SELECT ${columns} FROM skill_reviews WHERE status = ? ORDER BY created_at DESC`)
+          .all(opts.status)
+      : await this.db
+          .prepare(`SELECT ${columns} FROM skill_reviews ORDER BY created_at DESC`)
+          .all()) as SkillReviewRaw[];
+    return rows.map(mapSkillReview);
+  }
+
   addMetricsDelta(d: MetricsDelta): Promise<MetricsSnapshotRow> {
     return applyMetricsDelta(this.db, d);
   }
@@ -766,6 +845,32 @@ interface ApprovalRowRaw {
   cwd: string | null;
   approval_context?: string | null;
   consent_method?: string | null;
+}
+
+interface SkillReviewRaw {
+  skill_path: string;
+  aggregate_digest: string;
+  verdict: string;
+  findings_json: string;
+  status: string;
+  approval_id: string | null;
+  decided_by: string | null;
+  decided_at: number | null;
+  created_at: number;
+}
+
+function mapSkillReview(r: SkillReviewRaw): SkillReviewRow {
+  return {
+    skill_path: r.skill_path,
+    aggregate_digest: r.aggregate_digest,
+    verdict: r.verdict,
+    findings_json: r.findings_json,
+    status: r.status as SkillReviewStatus,
+    approval_id: r.approval_id,
+    decided_by: r.decided_by,
+    decided_at: r.decided_at,
+    created_at: r.created_at,
+  };
 }
 
 function mapApproval(r: ApprovalRowRaw): ApprovalRow {

@@ -301,6 +301,9 @@ skills:
   maxFiles: 512              # per-skill file cap
   maxTotalBytes: 16777216    # per-skill byte cap (16 MiB)
   ttlMs: 300000              # freshness hint returned to clients
+  scan:
+    enabled: true            # scan every served skill file (ADR 0013)
+    onSuspicious: review     # review = ask a human; reject = block outright
 
 profiles:
   default:
@@ -345,6 +348,18 @@ when the SDK catches up.
 - A skill over 512 files or 16 MiB is not served. The caps are enforced while walking,
   before file bodies are read.
 - Skill content is data. Bundled scripts are never executed.
+
+**Scanning and review.** Skills are prompt content, so each one is scanned before
+it is served ([ADR 0013](docs/adrs/0013-skill-scanning-and-review.md)). The verdict
+is `clean`, `suspicious` or `dangerous`: dangerous content (for example a
+`curl … | sh` line or a destructive disk command) is always blocked. A suspicious
+skill is held until an operator decides, unless `skills.scan.onSuspicious` is
+`reject`, which blocks it without asking. Reviews are keyed by a digest over all
+of a skill's files, so unchanged content reuses the decision and changed bytes
+need a fresh review; the decision is stored durably and the approval is only the
+request/decision channel. A read re-checks the digest against the manifest, and
+the gateway fails closed when it cannot scan, read or reach the review store.
+`skills.scan.enabled: false` turns scanning off.
 
 ## <img src="docs/assets/section-controls.svg" width="30" height="24" alt="">Operate the gateway
 

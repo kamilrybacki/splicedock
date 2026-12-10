@@ -28,6 +28,8 @@ import {
   type SkillSourceDirEntry,
 } from './types.js';
 import { buildSkill, type RegisteredSkill } from './build.js';
+import { aggregateDigest, parseFindings, scanSkill, type Finding } from './scan/index.js';
+import type { SkillReviewRecord, SkillReviewStatus, SkillReviewStore } from './review.js';
 import {
   directoryUri,
   isSafeDirectoryPath,
@@ -37,6 +39,37 @@ import {
   parseSkillUri,
   skillUri,
 } from './paths.js';
+
+/** A skill whose content the scanner holds for review. */
+export type OnSuspicious = 'review' | 'reject';
+
+/**
+ * Called when a suspicious skill needs a review. Returning `false` (or
+ * rejecting) tells the registry the request was not handled, so the next scan
+ * can retry it; `void`/`true` records the (path, digest) as asked.
+ */
+export type SkillReviewNeeded = (
+  path: string,
+  digest: string,
+  findings: readonly Finding[],
+) => void | boolean | Promise<void | boolean>;
+
+/** Default ceiling on fresh review requests one catalog refresh may make. */
+export const DEFAULT_MAX_REVIEW_REQUESTS_PER_REFRESH = 20;
+
+export interface SkillScanOptions {
+  /** When false (the default), content scanning is inactive. */
+  enabled: boolean;
+  /** What to do with suspicious content; default `review`. */
+  onSuspicious?: OnSuspicious;
+}
+
+/**
+ * Per-process dedupe for review notifications, keyed by the callback. A hook is
+ * told about one (path, digest) at most once even across refreshes and
+ * registries, while a fresh callback (a fresh process/test) starts clean.
+ */
+const reviewNotifications = new WeakMap<SkillReviewNeeded, Set<string>>();
 
 export interface SkillRegistryOptions {
   source: SkillSource;
@@ -58,6 +91,21 @@ export interface SkillRegistryOptions {
    * rescans keeps them current.
    */
   extraRejections?: () => readonly SkillRejection[];
+  /**
+   * Content scanner policy. Scanning only runs when this is enabled AND a
+   * review store is supplied; otherwise the catalog behaves exactly as before.
+   */
+  scan?: SkillScanOptions;
+  /** Durable decisions the scanner consults before re-scanning unchanged content. */
+  reviewStore?: SkillReviewStore;
+  /** Called when a suspicious skill has no decision yet (deduped per content). */
+  onReviewNeeded?: SkillReviewNeeded;
+  /**
+   * Fresh review requests a single refresh may make. Undecided skills beyond
+   * the cap stay pending and are requested by a later refresh, so enabling the
+   * scanner on a large catalog does not flood the operator with pushes.
+   */
+  maxReviewRequestsPerRefresh?: number;
 }
 
 interface Page<T> {
@@ -105,6 +153,11 @@ function paginate<T>(items: readonly T[], cursor: string | undefined, pageSize: 
   return page;
 }
 
+/** The synthetic finding used when content cannot be read or scanned. */
+function scanErrorFinding(): Finding {
+  return { ruleId: 'scan-error', severity: 'medium', file: '', line: 0, excerpt: '' };
+}
+
 export class SkillRegistry {
   private readonly source: SkillSource;
   private readonly maxFiles: number;
@@ -113,12 +166,21 @@ export class SkillRegistry {
   private readonly directoryPageSize: number;
   private readonly onReject?: (rejection: SkillRejection) => void;
   private readonly extraRejections?: () => readonly SkillRejection[];
+  private readonly reviewStore?: SkillReviewStore;
+  private readonly scanActive: boolean;
+  private readonly onSuspicious: OnSuspicious;
+  private readonly onReviewNeeded?: SkillReviewNeeded;
+  private readonly maxReviewRequestsPerRefresh: number;
   private readonly _ttlMs: number;
+  /** Fresh review requests made during the current refresh. */
+  private reviewRequestsThisRefresh = 0;
 
   private entries: RegisteredSkill[] = [];
   private byUri = new Map<string, RegisteredSkill>();
   /** Registered skills sorted by descending path length, for longest-prefix matching. */
   private byPath: RegisteredSkill[] = [];
+  /** Paths held out of the catalog by the scanner; their files stay hidden too. */
+  private blockedPaths = new Set<string>();
   private rejectionList: SkillRejection[] = [];
   private loaded = false;
 
@@ -131,6 +193,17 @@ export class SkillRegistry {
     this.directoryPageSize = positiveInteger(options.directoryPageSize, this.pageSize, 'directoryPageSize');
     this.onReject = options.onReject;
     this.extraRejections = options.extraRejections;
+    this.reviewStore = options.reviewStore;
+    // Scanning requires both the switch and a store: with no store there is
+    // nowhere to persist a decision, so the catalog is left exactly as before.
+    this.scanActive = options.scan?.enabled === true && options.reviewStore !== undefined;
+    this.onSuspicious = options.scan?.onSuspicious ?? 'review';
+    this.onReviewNeeded = options.onReviewNeeded;
+    this.maxReviewRequestsPerRefresh = positiveInteger(
+      options.maxReviewRequestsPerRefresh,
+      DEFAULT_MAX_REVIEW_REQUESTS_PER_REFRESH,
+      'maxReviewRequestsPerRefresh',
+    );
   }
 
   /** Build a registry from a source and return it ready to serve. */
@@ -166,9 +239,11 @@ export class SkillRegistry {
    * previous catalog untouched.
    */
   async refresh(): Promise<readonly SkillRejection[]> {
+    this.reviewRequestsThisRefresh = 0;
     const scanned = await this.source.scan();
     const built: RegisteredSkill[] = [];
     const rejections: SkillRejection[] = [];
+    const blockedPaths = new Set<string>();
     const seen = new Set<string>();
 
     for (const entry of scanned) {
@@ -188,6 +263,15 @@ export class SkillRegistry {
         continue;
       }
       seen.add(value.skill.uri);
+
+      if (this.scanActive) {
+        const refusal = await this.reviewSkill(value);
+        if (refusal !== undefined) {
+          rejections.push(refusal);
+          blockedPaths.add(value.path);
+          continue;
+        }
+      }
       built.push(value);
     }
 
@@ -197,11 +281,144 @@ export class SkillRegistry {
     this.entries = built;
     this.byUri = new Map(built.map((entry) => [entry.skill.uri, entry]));
     this.byPath = [...built].sort((a, b) => b.path.length - a.path.length || (a.path < b.path ? -1 : 1));
+    this.blockedPaths = blockedPaths;
     this.rejectionList = rejections;
     this.loaded = true;
 
     for (const refused of rejections) this.onReject?.(refused);
     return [...rejections];
+  }
+
+  /**
+   * Run one otherwise-valid skill through the content scanner. Returns a
+   * rejection when the skill must not enter the catalog, undefined to serve it.
+   * The aggregate digest covers every file's content; a cached review row lets
+   * unchanged content skip the scan and reuse the operator's decision.
+   */
+  private async reviewSkill(entry: RegisteredSkill): Promise<SkillRejection | undefined> {
+    const files = [...entry.files];
+    const digest = aggregateDigest(files.map(([path, resource]) => ({ path, digest: resource.digest })));
+
+    const bytes: Array<{ path: string; bytes: Uint8Array }> = [];
+    let readFailed = false;
+    for (const [filePath] of files) {
+      try {
+        bytes.push({ path: filePath, bytes: await this.source.readFile(entry.path, filePath) });
+      } catch {
+        readFailed = true;
+        break;
+      }
+    }
+
+    let row: SkillReviewRecord | null;
+    try {
+      row = await this.reviewStore!.get(entry.path, digest);
+    } catch {
+      return this.scanRejection(entry, 'blocked', [{ ruleId: 'scan-error', severity: 'medium', file: '', line: 0, excerpt: '' }]);
+    }
+
+    let verdict: string;
+    let findings: readonly Finding[];
+    if (row !== null) {
+      verdict = row.verdict ?? 'suspicious';
+      findings = parseFindings(row.findingsJson);
+      if (readFailed) {
+        verdict = 'suspicious';
+        findings = [scanErrorFinding()];
+      }
+    } else if (readFailed) {
+      verdict = 'suspicious';
+      findings = [scanErrorFinding()];
+    } else {
+      try {
+        const result = scanSkill(bytes);
+        verdict = result.verdict;
+        findings = result.findings;
+      } catch {
+        verdict = 'suspicious';
+        findings = [scanErrorFinding()];
+      }
+    }
+
+    if (row === null) {
+      try {
+        row = await this.reviewStore!.upsertPending(entry.path, digest, verdict, JSON.stringify(findings), Date.now());
+      } catch {
+        return this.scanRejection(entry, 'blocked', [scanErrorFinding()]);
+      }
+    }
+
+    if (verdict === 'dangerous') return this.scanRejection(entry, 'blocked', findings);
+    if (verdict === 'clean') return undefined;
+
+    // Suspicious or unrecognised: an explicit approval is the only way through.
+    // A read failure means integrity could not be confirmed, so it never serves
+    // even if an older row for this digest was approved.
+    if (readFailed) {
+      if (this.onSuspicious === 'reject') return this.scanRejection(entry, 'blocked', findings);
+      await this.requestReview(entry.path, digest, findings);
+      return this.scanRejection(entry, 'pending_review', findings);
+    }
+    const status: SkillReviewStatus = row.status ?? 'pending';
+    if (status === 'approved') return undefined;
+    if (status === 'rejected') return this.scanRejection(entry, 'blocked', findings);
+    if (this.onSuspicious === 'reject') return this.scanRejection(entry, 'blocked', findings);
+
+    await this.requestReview(entry.path, digest, findings);
+    return this.scanRejection(entry, 'pending_review', findings);
+  }
+
+  /**
+   * Ask for a review at most once per (path, digest) for this callback, and at
+   * most `maxReviewRequestsPerRefresh` fresh requests per refresh. Returns true
+   * when the request is handled or already was; false when it should be retried.
+   */
+  private async requestReview(path: string, digest: string, findings: readonly Finding[]): Promise<boolean> {
+    const callback = this.onReviewNeeded;
+    if (callback === undefined) return false;
+    let notified = reviewNotifications.get(callback);
+    if (notified === undefined) {
+      notified = new Set();
+      reviewNotifications.set(callback, notified);
+    }
+    const key = `${path}\0${digest}`;
+    if (notified.has(key)) return true;
+    if (this.reviewRequestsThisRefresh >= this.maxReviewRequestsPerRefresh) return false;
+    try {
+      const handled = await callback(path, digest, findings);
+      if (handled === false) return false;
+    } catch {
+      // The hook only requests a review; a failure must not break the refresh.
+      return false;
+    }
+    notified.add(key);
+    this.reviewRequestsThisRefresh += 1;
+    return true;
+  }
+
+  /** A rejection carrying rule ids only, never the matching content. */
+  private scanRejection(
+    entry: RegisteredSkill,
+    reason: 'blocked' | 'pending_review',
+    findings: readonly Finding[],
+  ): SkillRejection {
+    const ruleIds = [...new Set(findings.map((finding) => finding.ruleId))];
+    const detail = ruleIds.length > 0 ? ruleIds.join(', ') : 'scan-error';
+    const prefix = reason === 'blocked' ? 'blocked by skill scanner' : 'pending skill review';
+    return {
+      path: entry.path,
+      uri: entry.skill.uri,
+      reason,
+      message: `${prefix}: ${detail}`,
+    };
+  }
+
+  /** Whether a skill path is (or is nested under) one the scanner held back. */
+  private isBlockedPath(path: string): boolean {
+    for (const blocked of this.blockedPaths) {
+      if (path === blocked || path.startsWith(`${blocked}/`)) return true;
+    }
+    return false;
   }
 
   /**
@@ -243,6 +460,9 @@ export class SkillRegistry {
     const registered = this.byUri.get(uri);
     if (!registered || !this.allows(profileGlobs, registered.skill)) throw new SkillNotFoundError(uri);
     if (!isSafeRelativePath(file)) throw new SkillNotFoundError(uri);
+    // A file inside a skill the scanner held back stays hidden even when a
+    // visible ancestor skill could otherwise resolve the same path.
+    if (this.isBlockedPath(`${registered.path}/${file}`)) throw new SkillNotFoundError(uri);
 
     const resource = registered.files.get(file);
     if (!resource) throw new SkillNotFoundError(skillUri(registered.path, file));
@@ -289,6 +509,8 @@ export class SkillRegistry {
     for (const child of children) {
       if (!isUsableDirectoryChild(child)) continue;
       const childPath = dirPath === '' ? child.name : `${dirPath}/${child.name}`;
+      // Do not reveal a child directory whose contents the scanner held back.
+      if (this.isBlockedPath(`${registered.path}/${childPath}`)) continue;
       resources.push({
         uri:
           child.kind === 'directory'
@@ -331,6 +553,8 @@ export class SkillRegistry {
   ): { registered: RegisteredSkill; dirPath: string } {
     const target = parseSkillUri(uri);
     if (target === undefined) throw new SkillNotFoundError(uri);
+    // Never serve a directory belonging to a skill the scanner held back.
+    if (this.isBlockedPath(target)) throw new SkillNotFoundError(uri);
 
     const registered = this.byPath.find(
       (entry) => target === entry.path || target.startsWith(`${entry.path}/`),

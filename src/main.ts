@@ -26,7 +26,8 @@ import { McpProxyDriver, usesMintedCredential } from './services/upstreams/adapt
 import { createUpstreamSkillClient } from './services/upstreams/adapters/mcp/skills.js';
 import { PodResolver } from './services/upstreams/adapters/dns/pods.js';
 import { McpUpstreamManager } from './services/upstreams/base.js';
-import { selectSkillUpstreams } from './services/skills/base.js';
+import { selectSkillUpstreams, parseFindings, SkillReviewCoordinator } from './services/skills/base.js';
+import { repositorySkillReviewStore } from './services/skills/adapters/repository/store.js';
 import type { McpProxyToolConfig } from './config/types.js';
 import { AuditBuffer } from './services/audit/base.js';
 import { ToolMetrics } from './services/metrics/base.js';
@@ -161,7 +162,15 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   // upstreams and install the builtin fallback tools. Disabled config yields no
   // registry and no tools, leaving the server exactly as it was before skills.
   const skillUpstreams = buildSkillUpstreams(config, proxyConfigs, reg.credentials);
-  const skills = await buildSkillRegistry(config.skills, skillUpstreams.upstreams);
+  // Suspicious skill content needs a human decision; the coordinator owns the
+  // durable skill_reviews row and creates the short-lived approval requests.
+  const skillReviews = new SkillReviewCoordinator({ reviews: store });
+  const skills = await buildSkillRegistry(config.skills, skillUpstreams.upstreams, {
+    scan: config.skills.scan,
+    reviewStore: repositorySkillReviewStore(store),
+    onReviewNeeded: skillReviews.onReviewNeeded,
+  });
+  if (skills !== undefined) skillReviews.bindRegistry(skills);
   installSkillsBuiltinTools(skills, profileService);
   const mcpServer = createMcpServer({
     argsGuard: argsGuardSlot.guard,
@@ -175,7 +184,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   await loadRuntimeTools(store, toolRegistry, toolService, logger, config.server.cli_whitelist);
   await upstreams.syncFromStore();
   await loadRuntimeProfiles(store, profileRegistry, logger, yamlManifestCodec);
-  return { store, upstreams, skills, skillDrivers: skillUpstreams.drivers, stopTokenSweep, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
+  return { store, upstreams, skills, skillReviews, skillDrivers: skillUpstreams.drivers, stopTokenSweep, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
 }
 
 type Persistence = Awaited<ReturnType<typeof openPersistence>>;
@@ -201,7 +210,20 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
 
   const shadow = await createShadow(store, config, metrics, env);
   const breaker = await createBreaker(store, config, metrics);
-  const { approvalService, pushStore, pushNotifier } = createApprovals(store, config, metrics, env);
+  const { approvalService, pushStore, pushNotifier } = createApprovals(store, config, metrics, env, {
+    onDecision: async (info) => { await db.skillReviews.onDecision(info); },
+  });
+  db.skillReviews.bindApprovals(approvalService);
+  // The catalog was scanned before the approval service existed; rescan now so
+  // suspicious skills get their first (capped) batch of review requests. A
+  // transient scan failure must not block startup: the first catalog stands.
+  if (db.skills !== undefined) {
+    try {
+      await db.skills.refresh();
+    } catch (err) {
+      logger.warn('skill rescan after approval wiring failed', { error: err instanceof Error ? err.message : String(err) });
+    }
+  }
   setApprovalWaitHandler(async (id, timeout, caller, signal) => await approvalService.wait(id, timeout, caller, signal));
   const hookDeps = {
     policyStore, auditBuffer, toolMetrics, metrics, shadow, breaker, approvalService,
@@ -232,13 +254,29 @@ async function startAdminServer(config: Config, reg: Registries, db: Persistence
       store: db.store, mcpUpstreams: db.upstreams, breaker: svc.breaker, shadow: svc.shadow,
       pushStore: svc.pushStore, pushNotifier: svc.pushNotifier, invalidation: db.invalidationBus,
       credentials: reg.credentials,
-      skillsStatus: () => db.skills === undefined
-        ? { enabled: false, count: 0, rejections: [] }
-        : {
-            enabled: true,
-            count: db.skills.count,
-            rejections: db.skills.rejections.map(r => ({ path: r.path, reason: r.reason })),
-          },
+      skillsStatus: async () => {
+        if (db.skills === undefined) return { enabled: false, count: 0, rejections: [] };
+        let findingsByPath = new Map<string, ReturnType<typeof parseFindings>>();
+        try {
+          const reviews = await db.store.listSkillReviews();
+          for (const review of reviews) {
+            if (!findingsByPath.has(review.skill_path)) findingsByPath.set(review.skill_path, parseFindings(review.findings_json));
+          }
+        } catch {
+          findingsByPath = new Map();
+        }
+        return {
+          enabled: true,
+          count: db.skills.count,
+          rejections: db.skills.rejections.map(r => ({
+            path: r.path,
+            reason: r.reason,
+            ...(r.reason === 'blocked' || r.reason === 'pending_review'
+              ? { findings: findingsByPath.get(r.path)?.map(f => ({ ...f })) ?? [] }
+              : {}),
+          })),
+        };
+      },
     },
   );
   const listen = adminListenOptions(config.server);
