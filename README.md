@@ -285,12 +285,64 @@ listed the available tools, and then ran the three reads in parallel.
 
 [Read the final frame](docs/assets/code-mode-agent-demo.png)
 
+## <img src="docs/assets/section-code.svg" width="30" height="24" alt="">Skills over MCP
+
+Splicedock can serve skills (directories with a `SKILL.md`) to any MCP client, so
+runbooks and gotchas live in one place instead of per-client files. It implements
+the MCP Skills extension (`io.modelcontextprotocol/skills`); see
+[ADR 0012](docs/adrs/0012-skills-over-mcp.md). It is off by default.
+
+```yaml
+skills:
+  enabled: true
+  dirs:                      # roots to scan; each child directory with a SKILL.md is a skill
+    - /srv/splicedock/skills
+  maxFiles: 512              # per-skill file cap
+  maxTotalBytes: 16777216    # per-skill byte cap (16 MiB)
+  ttlMs: 300000              # freshness hint returned to clients
+
+profiles:
+  default:
+    skills: ["hello-skill", "acme/**"]   # globs on the skill path; omitted means no skills
+```
+
+A profile sees only skills that match its globs. [`examples/skills/hello-skill`](examples/skills/hello-skill/SKILL.md)
+is a template; the frontmatter `name` must equal the directory name.
+
+**Client usage.**
+
+- Skills are resources at `skill://<path>/SKILL.md`; bundled files sit under the same prefix.
+  Read them with `resources/list` and `resources/read`.
+- `skills/list` returns the catalog. `skills/get` takes a `uri` and returns the frontmatter
+  and a manifest of `{uri, digest, size}` per file, with `sha256:<hex>` digests.
+  An unknown or ungated uri returns `-32602`.
+- `resources/directory/read` lists a skill directory (capability `directoryRead`).
+- Tool-only clients call the builtin tools `skills__list` and `skills__get`, which return the same data.
+
+**SDK caveat.** The `@modelcontextprotocol/sdk` `^1.12` dependency predates base protocol
+2026-07-28 and has no typed support for the extension. Splicedock registers custom handlers
+and advertises `io.modelcontextprotocol/skills` under `capabilities.experimental`, next to
+the standard `resources` capability. The wire shape follows the spec; the declaration moves
+when the SDK catches up.
+
+**Security.**
+
+- Paths with `..`, absolute paths and NUL are rejected.
+- Symlinks are resolved with `realpath`; one that escapes the skills root is not followed
+  and its skill is skipped.
+- A skill over 512 files or 16 MiB is not served. The caps are enforced while walking,
+  before file bodies are read.
+- Skill content is data. Bundled scripts are never executed.
+
 ## <img src="docs/assets/section-controls.svg" width="30" height="24" alt="">Operate the gateway
 
 - **Access.** Profile tokens are required by default (`server.require_profile_token: true`).
   To keep the unauthenticated `?profile=` selection, set it to `false` explicitly.
   [Create, rotate, or revoke a token](https://kamilrybacki.github.io/splicedock/connect.html).
-- **Admin UI.** Manage profile YAML, review approvals, and inspect the audit log.
+- **Admin UI.** Manage profile YAML, including each profile's `skills` globs (the legacy
+  JSON profile API also accepts and preserves `skills`), review approvals, and inspect the
+  audit log. The Config page lists a profile's skill globs and shows a read-only skills
+  summary (whether skills are enabled, how many loaded, and which were rejected).
   The admin listener defaults to port `8789` and exposes Prometheus metrics
   at `/metrics`. Outside a container, set `server.admin_host: 127.0.0.1` unless a
   reverse proxy on another host must reach it. [Admin UI and observability](https://kamilrybacki.github.io/splicedock/webui.html).

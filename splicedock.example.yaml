@@ -37,6 +37,17 @@ server:
     rp_id: splicedock.example.com
     origin: https://splicedock.example.com
 
+# Skills over MCP (ADR 0012): serve directories of SKILL.md procedural knowledge
+# as skill:// resources, gated per profile. Disabled by default.
+# skills:
+#   enabled: true
+#   dirs:                       # absolute roots to scan for skill directories
+#     - /srv/splicedock/skills
+#     - ./examples/skills        # ships hello-skill, a template (profile glob: "hello-skill")
+#   maxFiles: 512               # per-skill file cap
+#   maxTotalBytes: 16777216     # per-skill byte cap (16 MiB)
+#   ttlMs: 300000               # freshness hint on skills/list and skills/get
+
 # Minted credentials: instead of a pre-created secret, a provider can issue one
 # per profile on first use. The broker caches it (memory), persists it (Vault)
 # and refreshes it before expiry; deleting a profile revokes and purges it.
@@ -95,6 +106,11 @@ profiles:
   default:
     tools:
       - "*"
+    # Skills this profile may see, as minimatch globs on the skill path.
+    # Omitted means no skills; the top-level skills section must be enabled.
+    # skills:
+    #   - "acme/**"
+    #   - "refunds"
 
   ops:
     tools:

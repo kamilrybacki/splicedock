@@ -82,6 +82,21 @@ function validateCredentialBindings(config: SplicedockConfig): SplicedockConfig 
   return config;
 }
 
+/**
+ * A profile with no `skills` key serves no skills (ADR 0012). Make that an
+ * explicit empty list here, before any consumer sees the config, so an absent
+ * key can never be mistaken for "no gating" and widen access later.
+ */
+function applyProfileSkillsDefault(config: SplicedockConfig): SplicedockConfig {
+  const profiles = Object.fromEntries(
+    Object.entries(config.profiles).map(([name, profile]) => [
+      name,
+      profile.skills === undefined ? { ...profile, skills: [] } : profile,
+    ]),
+  );
+  return { ...config, profiles };
+}
+
 /** Validate an already-parsed config document. Parsing (YAML) and reading the
  *  file live in the composition root; `env` is the process environment. */
 /** Validate a parsed config. `cliProfiles` must be the registry the runtime
@@ -90,6 +105,6 @@ export function validateConfig(parsed: unknown, env: ConfigEnv, cliProfiles: Cli
   if (parsed === null || parsed === undefined) {
     throw new Error('Config is empty or contains only comments');
   }
-  const config = splicedockConfigSchema.parse(parsed);
+  const config = applyProfileSkillsDefault(splicedockConfigSchema.parse(parsed));
   return validateCredentialBindings(validateAccessPolicies(config, env, cliProfiles));
 }

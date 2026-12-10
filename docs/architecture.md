@@ -139,6 +139,33 @@ Each built-in is a `BuiltinTool`, with:
 The MCP server lists and dispatches built-ins through the registry. To add one,
 register a `BuiltinTool`; the server needs no other change.
 
+### Skills over MCP (`src/services/skills/`)
+
+Skills (ADR 0012) are directories with a `SKILL.md`, served to MCP clients as
+`skill://<path>/SKILL.md` resources. The pieces:
+
+- **Service core** (`src/services/skills/`): types, path and URI helpers, glob
+  gating, manifest building with the file and byte caps, and the
+  `SkillRegistry`. It imports no `fs`; the registry reads through a
+  `SkillSource` port, and `base.ts` is the only import surface for other layers.
+- **Filesystem adapter** (`src/services/skills/adapters/fs`): the `SkillSource`
+  that walks the configured `skills.dirs`, hashes files and checks symlinks with
+  `realpath`.
+- **MCP handlers** (`src/services/mcp/adapters/express/skills.ts`): the standard
+  `resources/list` and `resources/read` plus the extension methods `skills/list`,
+  `skills/get` and `resources/directory/read`. The SDK (`^1.12`) does not type
+  them, so they are custom handlers with local zod schemas, advertised under
+  `capabilities.experimental["io.modelcontextprotocol/skills"]`.
+- **Builtin fallback** (`.../express/tools/skills-builtin.ts`): `skills__list` and
+  `skills__get` are `BuiltinTool`s that return the same payload for clients that
+  only consume tools. They exist only when a registry is wired in.
+- **Composition root** (`src/create-mcp.ts`): builds the source and registry from
+  the `skills` config and passes the registry to the handlers and the tools.
+
+Every surface passes the caller's profile `skills` globs to the same registry, so
+gating and integrity checks have one implementation. A profile without `skills`
+sees no skills.
+
 ### Strong-consent YAML tools
 
 Destructive operations, such as deleting a repository, are ordinary YAML tools,

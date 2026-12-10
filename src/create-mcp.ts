@@ -10,6 +10,12 @@ import type { TraceReview } from './services/code-mode/trace-review.js';
 import type { ArgsGuard, ArgsGuardOutcome } from './services/policy/args/guard.js';
 import type { ToolRegistry } from './services/tools/registry.js';
 import type { PodResolver } from './services/upstreams/adapters/dns/pods.js';
+import { logger } from './common/logger.js';
+import type { ProfileAccess } from './services/profiles/base.js';
+import type { SkillsConfig } from './config/types.js';
+import { createFsSkillSource } from './services/skills/adapters/fs/index.js';
+import { SkillRegistry } from './services/skills/base.js';
+import { registerSkillsBuiltinTools } from './services/mcp/adapters/express/tools/skills-builtin.js';
 
 export interface McpDeps {
   readonly config: SplicedockConfig;
@@ -23,6 +29,59 @@ export interface McpDeps {
   readonly argsGuard: ArgsGuard;
   readonly codeModeGate?: (code: string) => Promise<ArgsGuardOutcome>;
   readonly traceReview?: TraceReview;
+  readonly skills?: SkillRegistry;
+}
+
+/**
+ * Build the skills catalog the MCP server serves. Returns undefined when
+ * `skills.enabled` is false, so the caller passes no registry and the server
+ * keeps its pre-skills capabilities and tools (ADR 0012). After building, every
+ * skill the registry refused is logged once with enough detail to fix it.
+ */
+export async function buildSkillRegistry(config: SkillsConfig): Promise<SkillRegistry | undefined> {
+  if (!config.enabled) return undefined;
+  const source = createFsSkillSource({
+    roots: config.dirs,
+    maxFiles: config.maxFiles,
+    maxTotalBytes: config.maxTotalBytes,
+  });
+  const registry = await SkillRegistry.create({
+    source,
+    maxFiles: config.maxFiles,
+    maxTotalBytes: config.maxTotalBytes,
+    ttlMs: config.ttlMs,
+  });
+  for (const rejection of registry.rejections) {
+    logger.warn('skill rejected at startup', {
+      skill_path: rejection.path,
+      ...(rejection.uri === undefined ? {} : { skill_uri: rejection.uri }),
+      reason: rejection.reason,
+      message: rejection.message,
+      ...(rejection.fileCount === undefined ? {} : { file_count: rejection.fileCount }),
+      ...(rejection.byteCount === undefined ? {} : { byte_count: rejection.byteCount }),
+    });
+  }
+  return registry;
+}
+
+/**
+ * Install (or remove, when skills are off) the `skills__list` / `skills__get`
+ * fallback tools, gated by each caller profile's skill globs. The tools share
+ * the same registry and gating as the resource path.
+ */
+export function installSkillsBuiltinTools(
+  registry: SkillRegistry | undefined,
+  profileAccess: ProfileAccess,
+): void {
+  registerSkillsBuiltinTools(
+    registry === undefined
+      ? undefined
+      : {
+          registry,
+          profileGlobs: (profile) =>
+            profile === undefined ? undefined : profileAccess.getSkillsForProfile?.(profile),
+        },
+  );
 }
 
 /** The MCP SSE entry adapter. Not listening yet: the caller starts it once
@@ -46,6 +105,7 @@ export function createMcpServer(deps: McpDeps): Server {
       argsGuard: deps.argsGuard,
       codeModeGate: deps.codeModeGate,
       traceReview: deps.traceReview,
+      skills: deps.skills,
     },
   );
   return createServer(app);

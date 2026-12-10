@@ -293,6 +293,10 @@ export const toolSchema = z.discriminatedUnion('type', [
 
 export const profileSchema = z.object({
   tools: z.array(z.string()).min(1),
+  // Skills this profile may see, as minimatch globs matched against the skill
+  // path (and its name/uri). Absent means no skills; the loader makes that an
+  // explicit empty list so a future skills consumer never widens access.
+  skills: z.array(z.string().min(1)).optional(),
   // Built-in workflow executor. Unlike ordinary tools, this is a profile flag:
   // neither '*' nor naming code_mode__execute in tools enables it.
   enable_code_mode: z.boolean().default(false),
@@ -440,8 +444,23 @@ export const observabilitySchema = z
     },
   });
 
+// Skills over MCP (SEP-2640 / ADR 0012): serve SKILL.md directories as
+// `skill://` resources, gated per profile. Disabled by default, so an operator
+// opts in and names the roots to scan. Limits mirror the extension caps.
+export const skillsConfigSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    dirs: z.array(z.string().min(1)).default([]),
+    maxFiles: z.number().int().positive().default(512),
+    maxTotalBytes: z.number().int().positive().default(16_777_216),
+    ttlMs: z.number().int().positive().default(300_000),
+  })
+  .strict()
+  .prefault({});
+
 export const splicedockConfigSchema = z.object({
   observability: observabilitySchema,
+  skills: skillsConfigSchema,
   server: z
     .object({
       port: z.number().int().min(1).max(65535).default(8788),
@@ -528,6 +547,7 @@ export type CliPassthroughToolConfig = z.infer<typeof cliPassthroughToolSchema>;
 export type CliToolPolicy = z.infer<typeof cliToolPolicySchema>;
 export type ToolAccessPolicy = z.infer<typeof toolAccessPolicySchema>;
 export type ProfileConfig = z.infer<typeof profileSchema>;
+export type SkillsConfig = z.infer<typeof skillsConfigSchema>;
 export type CredentialSource = z.infer<typeof credentialSourceSchema>;
 export type CredentialProviderConfig = z.infer<typeof credentialProviderSchema>;
 export type CredentialStorageConfig = z.infer<typeof credentialStorageSchema>;

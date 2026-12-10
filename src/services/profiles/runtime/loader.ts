@@ -57,10 +57,16 @@ export async function seedProfilesFromConfig(
         continue;
       }
       const missingTools = parsed.tools.filter(tool => !existingProfile.tools.includes(tool));
-      if (missingTools.length === 0) continue;
+      // Skills follow the same additive rule as tools: a new config glob is
+      // added, but skills the operator already has (seeded or UI-edited) are
+      // kept. Omitted skills mean none, never a reset.
+      const existingSkills = existingProfile.skills ?? [];
+      const missingSkills = (parsed.skills ?? []).filter(skill => !existingSkills.includes(skill));
+      if (missingTools.length === 0 && missingSkills.length === 0) continue;
       const merged: ProfileConfig = {
         ...existingProfile,
         tools: [...existingProfile.tools, ...missingTools],
+        skills: [...existingSkills, ...missingSkills],
       };
       const mergeResult = await store.saveRuntimeProfile(
         name,
@@ -114,6 +120,8 @@ async function collectRuntimeProfiles(
         name: row.name,
         source: row.origin,
         ...profile,
+        // Same default as the config loader: a profile without skills serves none.
+        skills: profile.skills ?? [],
         revision: row.revision,
         created_at: row.created_at,
         updated_at: row.updated_at,

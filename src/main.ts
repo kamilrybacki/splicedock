@@ -36,7 +36,7 @@ import { adminListenOptions, mcpListenOptions, warnIfProfileTokenOptional } from
 import { createCacheSync } from './create-cache-sync.js';
 import { createArgsGuardSlot, createCodeModeGateSlot, createTraceReviewSlot, createJudgeGate, createJudgeTraceReviewer, createToolArgsGuard, createToolHooks } from './create-hooks.js';
 import { loadJudgeConfig } from './services/code-mode/judge.js';
-import { createMcpServer } from './create-mcp.js';
+import { buildSkillRegistry, createMcpServer, installSkillsBuiltinTools } from './create-mcp.js';
 import { createBreaker, createShadow } from './create-observers.js';
 import { builtinCliProfiles } from './builtin-backends.js';
 import { createAccessPolicyValidator, createFilePolicySource, type PolicyDefaultsRef } from './services/policy/access.js';
@@ -124,11 +124,16 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const judgeConfig = loadJudgeConfig(env);
   const codeModeGateSlot = createCodeModeGateSlot(judgeConfig);
   const traceReviewSlot = createTraceReviewSlot(judgeConfig);
+  // Skills (ADR 0012): build the catalog once from the filesystem and install
+  // the builtin fallback tools. Disabled config yields no registry and no tools,
+  // leaving the server exactly as it was before skills existed.
+  const skills = await buildSkillRegistry(config.skills);
+  installSkillsBuiltinTools(skills, profileService);
   const mcpServer = createMcpServer({
     argsGuard: argsGuardSlot.guard,
     codeModeGate: codeModeGateSlot.gate,
     traceReview: traceReviewSlot.review,
-    config, profileService, toolRegistry, proxyConfigs, podResolver, metrics, store, credentials: reg.credentials,
+    config, profileService, toolRegistry, proxyConfigs, podResolver, metrics, store, credentials: reg.credentials, skills,
   });
 
   const { invalidationBus, cacheSync } = await createCacheSync({ store, dbTarget, config, toolRegistry, toolService, profileRegistry, upstreams, credentials: reg.credentials });
@@ -136,7 +141,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   await loadRuntimeTools(store, toolRegistry, toolService, logger, config.server.cli_whitelist);
   await upstreams.syncFromStore();
   await loadRuntimeProfiles(store, profileRegistry, logger, yamlManifestCodec);
-  return { store, upstreams, stopTokenSweep, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
+  return { store, upstreams, skills, stopTokenSweep, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
 }
 
 type Persistence = Awaited<ReturnType<typeof openPersistence>>;
@@ -193,6 +198,13 @@ async function startAdminServer(config: Config, reg: Registries, db: Persistence
       store: db.store, mcpUpstreams: db.upstreams, breaker: svc.breaker, shadow: svc.shadow,
       pushStore: svc.pushStore, pushNotifier: svc.pushNotifier, invalidation: db.invalidationBus,
       credentials: reg.credentials,
+      skillsStatus: () => db.skills === undefined
+        ? { enabled: false, count: 0, rejections: [] }
+        : {
+            enabled: true,
+            count: db.skills.count,
+            rejections: db.skills.rejections.map(r => ({ path: r.path, reason: r.reason })),
+          },
     },
   );
   const listen = adminListenOptions(config.server);

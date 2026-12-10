@@ -1,0 +1,6 @@
+// Public surface of the skills service core. Adapters and the composition root
+// import from here only; the sibling modules are implementation details.
+
+export * from './types.js';
+export * from './paths.js';
+export * from './registry.js';

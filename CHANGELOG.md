@@ -6,6 +6,15 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Skills over MCP ([ADR 0012](docs/adrs/0012-skills-over-mcp.md)): serve directories of `SKILL.md` as `skill://<path>/SKILL.md` resources, gated per profile with `skills` globs. Adds the `skills/list`, `skills/get` and `resources/directory/read` methods under the experimental capability `io.modelcontextprotocol/skills`, and the fallback tools `skills__list` and `skills__get` for tool-only clients. Configure it with the top-level `skills` section (`enabled`, `dirs`, `maxFiles`, `maxTotalBytes`, `ttlMs`); it is off by default. Skills are capped at 512 files and 16 MiB, paths with `..` and symlinks that escape the root are rejected, and bundled scripts are never executed.
+- `examples/skills/hello-skill`: a template skill.
+- Admin profile management now carries `skills` globs end to end. The legacy JSON route
+  accepts and preserves them on create and update, `GET` responses and the YAML export
+  include them, and the Config page shows a profile's skill globs plus a read-only skills
+  summary (enabled flag, loaded count, rejected skills) when the skills service is wired.
+
 ## [5.0.0] - 2026-12-05
 
 ### Changed
