@@ -26,7 +26,7 @@ server:
   # not listed here is refused. Entries match the tool's `command` exactly.
   cli_whitelist:
     - gh
-    - codex
+    - jq
   # Strong (WebAuthn passkey) consent for approvals. It is enabled by default and
   # the gateway refuses to start without rp_id and origin. rp_id is the WebAuthn
   # relying-party ID (the domain passkeys are bound to); origin is the HTTPS
@@ -185,9 +185,9 @@ tools:
     transport: sse
 
   # CLI passthroughs — Splicedock provisions these at startup into $SPLICEDOCK_BIN.
-  # The install scripts below need curl, tar and sha256sum (gh on Linux) and npm
-  # (codex). A failed install is logged and the tool is skipped unless
-  # `install.required: true`.
+  # The install script below needs curl, tar and sha256sum (gh on Linux). A tool
+  # without an `install` block (jq) must already be on PATH. A failed install is
+  # logged and the tool is skipped unless `install.required: true`.
   # Each produces two tools: <name>__help (capability discovery) and <name>__run (invocation
   # with a typed argv array, no shell parsing).
   - type: cli_passthrough
@@ -221,12 +221,6 @@ tools:
         "$SPLICEDOCK_BIN/gh" --version
 
   - type: cli_passthrough
-    name: codex
-    description: "OpenAI Codex CLI — delegate coding tasks to an independent Codex agent"
-    command: codex
-    env:
-      - OPENAI_API_KEY
-    install:
-      script: |
-        npm install -g @openai/codex@latest
-        [ -f "$SPLICEDOCK_BIN/bin/codex" ] && ln -sf "$SPLICEDOCK_BIN/bin/codex" "$SPLICEDOCK_BIN/codex"
+    name: jq
+    description: "jq — filter and reshape JSON passed as arguments or files"
+    command: jq
