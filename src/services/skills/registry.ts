@@ -28,7 +28,15 @@ import {
   type SkillSourceDirEntry,
 } from './types.js';
 import { buildSkill, type RegisteredSkill } from './build.js';
-import { aggregateDigest, parseFindings, scanSkill, type Finding } from './scan/index.js';
+import { DEFAULT_RULES, aggregateDigest, parseFindings, scanSkill, verdictOf, type Finding } from './scan/index.js';
+import {
+  DEFAULT_SEMANTIC_BUDGET_PER_REFRESH,
+  SEMANTIC_UNAVAILABLE_FINDING,
+  isWorse,
+  keepSemantic,
+  runSemanticReview,
+  type SemanticReview,
+} from './semantic.js';
 import type { SkillReviewRecord, SkillReviewStatus, SkillReviewStore } from './review.js';
 import {
   directoryUri,
@@ -62,6 +70,8 @@ export interface SkillScanOptions {
   enabled: boolean;
   /** What to do with suspicious content; default `review`. */
   onSuspicious?: OnSuspicious;
+  /** Also ask the `semanticReview` port about new content; needs that port. */
+  semantic?: boolean;
 }
 
 /**
@@ -106,6 +116,14 @@ export interface SkillRegistryOptions {
    * scanner on a large catalog does not flood the operator with pushes.
    */
   maxReviewRequestsPerRefresh?: number;
+  /**
+   * Model-based review of content seen for the first time. It can only add a
+   * medium finding; it never clears a deterministic one. Runs only when
+   * `scan.semantic` is true.
+   */
+  semanticReview?: SemanticReview;
+  /** Semantic calls one refresh may make; default 20. Skills beyond it stay pending. */
+  maxSemanticReviewsPerRefresh?: number;
 }
 
 interface Page<T> {
@@ -158,6 +176,9 @@ function scanErrorFinding(): Finding {
   return { ruleId: 'scan-error', severity: 'medium', file: '', line: 0, excerpt: '' };
 }
 
+/** Counters for one refresh; local so overlapping refreshes stay independent. */
+interface RefreshBudget { reviewRequests: number; semanticCalls: number; epoch: number }
+
 export class SkillRegistry {
   private readonly source: SkillSource;
   private readonly maxFiles: number;
@@ -172,8 +193,11 @@ export class SkillRegistry {
   private readonly onReviewNeeded?: SkillReviewNeeded;
   private readonly maxReviewRequestsPerRefresh: number;
   private readonly _ttlMs: number;
-  /** Fresh review requests made during the current refresh. */
-  private reviewRequestsThisRefresh = 0;
+  private readonly semanticReview?: SemanticReview;
+  private readonly maxSemanticPerRefresh: number;
+  /** Refresh counter and semantic failures, for back-off between refreshes. */
+  private refreshEpoch = 0;
+  private readonly semanticFailures = new Map<string, { count: number; retryAtEpoch: number }>();
 
   private entries: RegisteredSkill[] = [];
   private byUri = new Map<string, RegisteredSkill>();
@@ -198,6 +222,15 @@ export class SkillRegistry {
     // nowhere to persist a decision, so the catalog is left exactly as before.
     this.scanActive = options.scan?.enabled === true && options.reviewStore !== undefined;
     this.onSuspicious = options.scan?.onSuspicious ?? 'review';
+    if (options.scan?.semantic === true && options.semanticReview === undefined) {
+      throw new Error('scan.semantic requires a semanticReview port');
+    }
+    this.semanticReview = options.scan?.semantic === true ? options.semanticReview : undefined;
+    this.maxSemanticPerRefresh = positiveInteger(
+      options.maxSemanticReviewsPerRefresh,
+      DEFAULT_SEMANTIC_BUDGET_PER_REFRESH,
+      'maxSemanticReviewsPerRefresh',
+    );
     this.onReviewNeeded = options.onReviewNeeded;
     this.maxReviewRequestsPerRefresh = positiveInteger(
       options.maxReviewRequestsPerRefresh,
@@ -239,7 +272,8 @@ export class SkillRegistry {
    * previous catalog untouched.
    */
   async refresh(): Promise<readonly SkillRejection[]> {
-    this.reviewRequestsThisRefresh = 0;
+    // Counters are local to this refresh so overlapping refreshes cannot reset each other.
+    const budget: RefreshBudget = { reviewRequests: 0, semanticCalls: 0, epoch: ++this.refreshEpoch };
     const scanned = await this.source.scan();
     const built: RegisteredSkill[] = [];
     const rejections: SkillRejection[] = [];
@@ -265,7 +299,7 @@ export class SkillRegistry {
       seen.add(value.skill.uri);
 
       if (this.scanActive) {
-        const refusal = await this.reviewSkill(value);
+        const refusal = await this.reviewSkill(value, budget);
         if (refusal !== undefined) {
           rejections.push(refusal);
           blockedPaths.add(value.path);
@@ -295,7 +329,7 @@ export class SkillRegistry {
    * The aggregate digest covers every file's content; a cached review row lets
    * unchanged content skip the scan and reuse the operator's decision.
    */
-  private async reviewSkill(entry: RegisteredSkill): Promise<SkillRejection | undefined> {
+  private async reviewSkill(entry: RegisteredSkill, budget: RefreshBudget): Promise<SkillRejection | undefined> {
     const files = [...entry.files];
     const digest = aggregateDigest(files.map(([path, resource]) => ({ path, digest: resource.digest })));
 
@@ -325,13 +359,19 @@ export class SkillRegistry {
       if (readFailed) {
         verdict = 'suspicious';
         findings = [scanErrorFinding()];
+      } else {
+        // Rules added since the row was written apply to every row, so an
+        // approval can never override current critical findings.
+        const rescanned = await this.rescan(entry, bytes, digest, verdict, findings);
+        verdict = rescanned.verdict;
+        findings = rescanned.findings;
       }
     } else if (readFailed) {
       verdict = 'suspicious';
       findings = [scanErrorFinding()];
     } else {
       try {
-        const result = scanSkill(bytes);
+        const result = scanSkill(bytes, DEFAULT_RULES, { frontmatter: entry.skill.frontmatter });
         verdict = result.verdict;
         findings = result.findings;
       } catch {
@@ -340,11 +380,47 @@ export class SkillRegistry {
       }
     }
 
+    if (row === null && !readFailed && verdict !== 'dangerous' && this.semanticReview !== undefined) {
+      const failureKey = `${entry.path}\0${digest}`;
+      const failure = this.semanticFailures.get(failureKey);
+      if (budget.semanticCalls >= this.maxSemanticPerRefresh || (failure !== undefined && failure.retryAtEpoch > budget.epoch)) {
+        return this.scanRejection(entry, 'pending_review', [...findings, SEMANTIC_UNAVAILABLE_FINDING]);
+      }
+      // Reserve the slot before awaiting so the budget holds under any ordering.
+      budget.semanticCalls += 1;
+      const outcome = await runSemanticReview(this.semanticReview, bytes);
+      if (outcome.kind === 'unavailable') {
+        // Nothing is stored. Back off exponentially (2, 4, ... 32 refreshes) so
+        // a persistently failing skill stops eating the budget of later ones.
+        const count = (failure?.count ?? 0) + 1;
+        this.semanticFailures.set(failureKey, { count, retryAtEpoch: budget.epoch + Math.min(2 ** count, 32) });
+        return this.scanRejection(entry, 'pending_review', [...findings, SEMANTIC_UNAVAILABLE_FINDING]);
+      }
+      this.semanticFailures.delete(failureKey);
+      if (outcome.kind === 'finding') {
+        findings = [...findings, outcome.finding];
+        verdict = verdictOf(findings);
+      }
+    }
+
     if (row === null) {
       try {
         row = await this.reviewStore!.upsertPending(entry.path, digest, verdict, JSON.stringify(findings), Date.now());
       } catch {
         return this.scanRejection(entry, 'blocked', [scanErrorFinding()]);
+      }
+      // A concurrent refresh may have stored this digest first. Keep the worse
+      // result: adopt a worse stored verdict, or write ours over a cleaner one.
+      const persisted = row.verdict ?? 'suspicious';
+      if (isWorse(persisted, verdict)) {
+        verdict = persisted;
+        findings = parseFindings(row.findingsJson);
+      } else if (isWorse(verdict, persisted)) {
+        try {
+          await this.reviewStore!.updateScan(entry.path, digest, verdict, JSON.stringify(findings));
+        } catch {
+          // The in-memory verdict still applies to this refresh.
+        }
       }
     }
 
@@ -356,7 +432,7 @@ export class SkillRegistry {
     // even if an older row for this digest was approved.
     if (readFailed) {
       if (this.onSuspicious === 'reject') return this.scanRejection(entry, 'blocked', findings);
-      await this.requestReview(entry.path, digest, findings);
+      await this.requestReview(entry.path, digest, findings, budget);
       return this.scanRejection(entry, 'pending_review', findings);
     }
     const status: SkillReviewStatus = row.status ?? 'pending';
@@ -364,8 +440,36 @@ export class SkillRegistry {
     if (status === 'rejected') return this.scanRejection(entry, 'blocked', findings);
     if (this.onSuspicious === 'reject') return this.scanRejection(entry, 'blocked', findings);
 
-    await this.requestReview(entry.path, digest, findings);
+    await this.requestReview(entry.path, digest, findings, budget);
     return this.scanRejection(entry, 'pending_review', findings);
+  }
+
+  /**
+   * Re-run the pure scanner over an undecided row. Findings from the model are
+   * kept. The row is rewritten only when the verdict gets worse.
+   */
+  private async rescan(
+    entry: RegisteredSkill,
+    bytes: readonly { path: string; bytes: Uint8Array }[],
+    digest: string,
+    storedVerdict: string,
+    stored: readonly Finding[],
+  ): Promise<{ verdict: string; findings: readonly Finding[] }> {
+    let merged: Finding[];
+    try {
+      const result = scanSkill(bytes, DEFAULT_RULES, { frontmatter: entry.skill.frontmatter });
+      merged = [...result.findings, ...keepSemantic(stored)];
+    } catch {
+      return { verdict: 'suspicious', findings: [scanErrorFinding()] };
+    }
+    const verdict = verdictOf(merged);
+    if (!isWorse(verdict, storedVerdict)) return { verdict: storedVerdict, findings: stored };
+    try {
+      await this.reviewStore!.updateScan(entry.path, digest, verdict, JSON.stringify(merged));
+    } catch {
+      // The in-memory verdict still applies to this refresh.
+    }
+    return { verdict, findings: merged };
   }
 
   /**
@@ -373,7 +477,7 @@ export class SkillRegistry {
    * most `maxReviewRequestsPerRefresh` fresh requests per refresh. Returns true
    * when the request is handled or already was; false when it should be retried.
    */
-  private async requestReview(path: string, digest: string, findings: readonly Finding[]): Promise<boolean> {
+  private async requestReview(path: string, digest: string, findings: readonly Finding[], budget: RefreshBudget): Promise<boolean> {
     const callback = this.onReviewNeeded;
     if (callback === undefined) return false;
     let notified = reviewNotifications.get(callback);
@@ -383,7 +487,7 @@ export class SkillRegistry {
     }
     const key = `${path}\0${digest}`;
     if (notified.has(key)) return true;
-    if (this.reviewRequestsThisRefresh >= this.maxReviewRequestsPerRefresh) return false;
+    if (budget.reviewRequests >= this.maxReviewRequestsPerRefresh) return false;
     try {
       const handled = await callback(path, digest, findings);
       if (handled === false) return false;
@@ -392,7 +496,7 @@ export class SkillRegistry {
       return false;
     }
     notified.add(key);
-    this.reviewRequestsThisRefresh += 1;
+    budget.reviewRequests += 1;
     return true;
   }
 

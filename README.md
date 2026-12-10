@@ -304,6 +304,7 @@ skills:
   scan:
     enabled: true            # scan every served skill file (ADR 0013)
     onSuspicious: review     # review = ask a human; reject = block outright
+    semantic: false          # optional model check; escalates only (needs SPLICEDOCK_SKILLS_JUDGE_*)
 
 profiles:
   default:
@@ -360,6 +361,20 @@ need a fresh review; the decision is stored durably and the approval is only the
 request/decision channel. A read re-checks the digest against the manifest, and
 the gateway fails closed when it cannot scan, read or reach the review store.
 `skills.scan.enabled: false` turns scanning off.
+
+An optional semantic check (`skills.scan.semantic: true`) asks a model whether a
+skill tries to exfiltrate data, hide behaviour, escalate privileges or manipulate
+the agent. The model can only escalate a skill to human review. It never clears a
+rule finding and never blocks outright. Point it at an endpoint you trust with
+skill content:
+
+```
+SPLICEDOCK_SKILLS_JUDGE_BASE_URL=http://127.0.0.1:11434/v1
+SPLICEDOCK_SKILLS_JUDGE_MODEL=qwen2.5:1.5b
+# optional: _API_KEY, _TIMEOUT_MS (15000), _MAX_CHARS (16000)
+```
+
+Startup fails if the flag is on and the endpoint is not valid.
 
 ## <img src="docs/assets/section-controls.svg" width="30" height="24" alt="">Operate the gateway
 

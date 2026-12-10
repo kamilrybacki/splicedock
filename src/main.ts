@@ -39,7 +39,8 @@ import { createApprovals } from './create-approvals.js';
 import { adminListenOptions, mcpListenOptions, warnIfProfileTokenOptional } from './bind-config.js';
 import { createCacheSync } from './create-cache-sync.js';
 import { createArgsGuardSlot, createCodeModeGateSlot, createTraceReviewSlot, createJudgeGate, createJudgeTraceReviewer, createToolArgsGuard, createToolHooks } from './create-hooks.js';
-import { loadJudgeConfig } from './services/code-mode/judge.js';
+import { loadJudgeConfig, loadSkillsJudgeConfig } from './services/code-mode/judge.js';
+import { createSkillSemanticReview } from './create-skill-judge.js';
 import { buildSkillRegistry, createMcpServer, installSkillsBuiltinTools, type SkillUpstream } from './create-mcp.js';
 import { createBreaker, createShadow } from './create-observers.js';
 import { builtinCliProfiles } from './builtin-backends.js';
@@ -169,6 +170,10 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     scan: config.skills.scan,
     reviewStore: repositorySkillReviewStore(store),
     onReviewNeeded: skillReviews.onReviewNeeded,
+    // Throws on a bad judge config: semantic scanning must never be silently off.
+    semanticReview: config.skills.scan.semantic
+      ? createSkillSemanticReview(loadSkillsJudgeConfig(env))
+      : undefined,
   });
   if (skills !== undefined) skillReviews.bindRegistry(skills);
   installSkillsBuiltinTools(skills, profileService);

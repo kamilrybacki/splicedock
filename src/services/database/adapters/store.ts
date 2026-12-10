@@ -806,6 +806,22 @@ export class SplicedockStore
     return info.changes > 0;
   }
 
+  /** Rewrite the scan outcome of a still-pending row; a decided row is never touched. */
+  async updateSkillReviewScan(
+    skillPath: string,
+    aggregateDigest: string,
+    verdict: string,
+    findingsJson: string,
+  ): Promise<boolean> {
+    const info = await this.db
+      .prepare(
+        `UPDATE skill_reviews SET verdict = ?, findings_json = ?
+           WHERE skill_path = ? AND aggregate_digest = ? AND status = 'pending'`,
+      )
+      .run(verdict, findingsJson, skillPath, aggregateDigest);
+    return info.changes > 0;
+  }
+
   async listSkillReviews(opts: { status?: SkillReviewStatus } = {}): Promise<SkillReviewRow[]> {
     const columns = `skill_path, aggregate_digest, verdict, findings_json, status,
                      approval_id, decided_by, decided_at, created_at`;

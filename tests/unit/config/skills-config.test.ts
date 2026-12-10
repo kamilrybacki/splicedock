@@ -12,7 +12,7 @@ describe('top-level skills config', () => {
       maxTotalBytes: 16_777_216,
       ttlMs: 300_000,
       upstreams: false,
-      scan: { enabled: true, onSuspicious: 'review' },
+      scan: { enabled: true, onSuspicious: 'review', semantic: false },
     });
   });
 
@@ -34,7 +34,7 @@ describe('top-level skills config', () => {
       maxTotalBytes: 2048,
       ttlMs: 1000,
       upstreams: false,
-      scan: { enabled: true, onSuspicious: 'review' },
+      scan: { enabled: true, onSuspicious: 'review', semantic: false },
     });
   });
 
@@ -68,13 +68,14 @@ describe('top-level skills config', () => {
 
 describe('skills.scan config', () => {
   it('defaults to an enabled review policy', () => {
-    expect(splicedockConfigSchema.parse({}).skills.scan).toEqual({ enabled: true, onSuspicious: 'review' });
+    expect(splicedockConfigSchema.parse({}).skills.scan).toEqual({ enabled: true, onSuspicious: 'review', semantic: false });
   });
 
   it('fills scan defaults when the scan section is partial', () => {
     expect(splicedockConfigSchema.parse({ skills: { scan: { enabled: false } } }).skills.scan).toEqual({
       enabled: false,
       onSuspicious: 'review',
+      semantic: false,
     });
   });
 
@@ -82,11 +83,17 @@ describe('skills.scan config', () => {
     expect(splicedockConfigSchema.parse({ skills: { scan: { onSuspicious: 'reject' } } }).skills.scan).toEqual({
       enabled: true,
       onSuspicious: 'reject',
+      semantic: false,
     });
   });
 
   it('rejects an unknown onSuspicious policy', () => {
     expect(splicedockConfigSchema.safeParse({ skills: { scan: { onSuspicious: 'allow' } } }).success).toBe(false);
+  });
+
+  it('accepts scan.semantic and rejects a non-boolean value', () => {
+    expect(splicedockConfigSchema.parse({ skills: { scan: { semantic: true } } }).skills.scan.semantic).toBe(true);
+    expect(splicedockConfigSchema.safeParse({ skills: { scan: { semantic: 'yes' } } }).success).toBe(false);
   });
 
   it('rejects a non-boolean scan.enabled', () => {

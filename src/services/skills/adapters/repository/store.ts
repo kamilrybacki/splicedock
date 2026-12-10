@@ -37,6 +37,9 @@ export function repositorySkillReviewStore(repo: SkillReviewRepository): SkillRe
     setApprovalId(path, digest, approvalId) {
       return repo.setSkillReviewApprovalId(path, digest, approvalId);
     },
+    updateScan(path, digest, verdict, findingsJson) {
+      return repo.updateSkillReviewScan(path, digest, verdict, findingsJson);
+    },
     async list(opts: { status?: SkillReviewStatus } = {}) {
       return (await repo.listSkillReviews(opts)).map(toRecord);
     },

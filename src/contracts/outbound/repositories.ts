@@ -276,6 +276,13 @@ export interface SkillReviewRepository {
     by: string | null,
     now: number,
   ): Promise<boolean>;
+  /** Rewrite verdict and findings of a still-pending row; a decided row is never changed. */
+  updateSkillReviewScan(
+    skillPath: string,
+    aggregateDigest: string,
+    verdict: string,
+    findingsJson: string,
+  ): Promise<boolean>;
   listSkillReviews(opts?: { status?: SkillReviewStatus }): Promise<SkillReviewRow[]>;
 }
 

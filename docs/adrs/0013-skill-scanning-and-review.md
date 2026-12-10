@@ -102,6 +102,62 @@ happens on a positive finding, not the rule set.
     outright and never creates an approval request, which is useful for fully
     unattended deployments.
 
+12. **Deterministic rules.** The scanner stays pure, synchronous and fail-closed.
+    Beyond the per-line patterns it applies one small module per feature:
+    - Base64 blobs are decoded and the result is scanned again at depth 1;
+      findings are reported as `decoded:<ruleId>`.
+    - `broad-allowed-tools` (high): front matter `allowed-tools` that grants
+      `Bash`, `Bash(*)` or `*`.
+    - `lifecycle-script` (high): a `package.json` with a `preinstall`,
+      `install`, `postinstall` or `prepare` script.
+    - `archive-file` (medium): an archive that cannot be inspected. It replaces
+      the former `binary-file` rule.
+    - Text is normalised with NFKC before matching, and a whole-file
+      prompt-injection pass catches phrases that span lines.
+
+13. **Optional semantic review.** `skills.scan.semantic` (default `false`) adds a
+    model check for skills that no rule flagged.
+    - The model can only escalate. Its answer becomes a medium finding
+      `semantic-review`, so the verdict is at most `suspicious`. It never clears
+      a deterministic finding and never produces `dangerous`. The model is not
+      called when the deterministic verdict is already `dangerous`.
+    - It runs only for a skill with no stored review row, so a digest is judged
+      once and the result is cached with the row. A stored row that no human has
+      decided is rescanned with the pure scanner on the next refresh, and the row
+      is updated when the new verdict is worse. Stored semantic findings are
+      kept. Rows created before this feature get no semantic pass.
+    - The composition root builds the port from `SPLICEDOCK_SKILLS_JUDGE_*`
+      (`BASE_URL`, `MODEL`, `API_KEY`, `TIMEOUT_MS`, `MAX_CHARS`) over the same
+      transport as the Code Mode judge. `services/skills` does not import
+      `services/code-mode`. Enabling the flag without a valid judge
+      configuration stops startup; it is never silently off.
+    - The skill text is sent as untrusted data between per-request nonce
+      markers. Binary files are skipped. Content over `MAX_CHARS` (default
+      16000) is not sent and is escalated as `semantic-skipped-too-large`.
+    - A refresh makes at most 20 semantic calls. Skills over that budget are
+      served as `pending_review` without a stored row and retried on the next
+      refresh.
+    - When the model is unreachable or answers badly, the skill gets a medium
+      `semantic-unavailable` finding and is held as `pending_review` with no
+      stored row, so the next refresh retries. Transport error text is never
+      shown or stored.
+    - The port returns a typed result (`allow`, `escalate`, `unavailable`,
+      `too_large`), so outage and size outcomes can never collide with model
+      text. A skill whose judge call keeps failing backs off for 2, 4, ... up to
+      32 refreshes, so it cannot use up the per-refresh budget of later skills.
+      The budget counters are local to each refresh.
+14. Hardening of the scanner and review flow:
+    - Scanning is bounded. The whole-file prompt-injection pass normalises text
+      in a rolling window, so memory does not grow with NFKC expansion. A rule
+      may carry a `requires` pattern, checked as an independent linear search
+      (the IP-URL `exfil-url` rule needs a credential keyword). Decoded base64
+      work has a total character budget, and candidates are decoded from the
+      representation that matched, raw or normalised.
+    - Stored rows are rescanned for every status. An approval never overrides a
+      current `dangerous` verdict; a non-critical worsening keeps the approval.
+    - When a concurrent refresh stored the same digest first, the worse of the
+      two verdicts is adopted and persisted.
+
 ## Consequences
 
 - Clean skills cost one scan per content digest; unchanged content is served
@@ -120,4 +176,5 @@ happens on a positive finding, not the rule set.
 
 - Content sanitisation or rewriting: the gateway never edits a skill.
 - Executing or sandboxing bundled scripts: they are never run (ADR 0012).
-- A learned or model-based classifier; the rules are static and reviewable.
+- A model that decides on its own. The optional semantic check (decision 13)
+  can only escalate to human review; the rules stay static and reviewable.

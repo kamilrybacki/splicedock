@@ -44,4 +44,14 @@ describe('SplicedockStore skill_reviews on Postgres (PGlite parity)', () => {
     expect((await store.listSkillReviews({ status: 'approved' })).map(r => r.skill_path))
       .toEqual(['skills/p/SKILL.md']);
   });
+
+  it('updateSkillReviewScan rewrites a pending row only', async () => {
+    await store.upsertPendingSkillReview('skills/u/SKILL.md', 'sha256:u', 'clean', '[]', 1000);
+    expect(await store.updateSkillReviewScan('skills/u/SKILL.md', 'sha256:u', 'suspicious', '[1]')).toBe(true);
+    expect(await store.getSkillReview('skills/u/SKILL.md', 'sha256:u')).toMatchObject({
+      verdict: 'suspicious', findings_json: '[1]', status: 'pending',
+    });
+    await store.decideSkillReview('skills/u/SKILL.md', 'sha256:u', 'rejected', 'me', 1500);
+    expect(await store.updateSkillReviewScan('skills/u/SKILL.md', 'sha256:u', 'dangerous', '[]')).toBe(false);
+  });
 });

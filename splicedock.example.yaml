@@ -57,6 +57,9 @@ server:
 #   scan:
 #     enabled: true             # default true
 #     onSuspicious: review      # review (default) or reject
+#     # Optional model check that can only escalate a skill to review. Needs
+#     # SPLICEDOCK_SKILLS_JUDGE_BASE_URL and _MODEL; startup fails without them.
+#     semantic: false           # default false
 
 # Minted credentials: instead of a pre-created secret, a provider can issue one
 # per profile on first use. The broker caches it (memory), persists it (Vault)

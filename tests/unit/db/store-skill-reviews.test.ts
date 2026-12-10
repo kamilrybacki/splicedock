@@ -63,6 +63,18 @@ describe('SplicedockStore skill_reviews', () => {
     expect(await store.decideSkillReview('missing', 'd', 'approved', 'bob', 1600)).toBe(false);
   });
 
+  it('updateSkillReviewScan rewrites verdict and findings of a pending row only', async () => {
+    await store.upsertPendingSkillReview('a', 'd', 'clean', '[]', 1000);
+    expect(await store.updateSkillReviewScan('a', 'd', 'suspicious', '[{"ruleId":"x"}]')).toBe(true);
+    expect(await store.getSkillReview('a', 'd')).toMatchObject({
+      verdict: 'suspicious', findings_json: '[{"ruleId":"x"}]', status: 'pending', created_at: 1000,
+    });
+    await store.decideSkillReview('a', 'd', 'approved', 'me', 1500);
+    expect(await store.updateSkillReviewScan('a', 'd', 'dangerous', '[]')).toBe(false);
+    expect((await store.getSkillReview('a', 'd'))!.verdict).toBe('suspicious');
+    expect(await store.updateSkillReviewScan('missing', 'd', 'dangerous', '[]')).toBe(false);
+  });
+
   it('lists reviews, optionally filtered by status, newest first', async () => {
     await store.upsertPendingSkillReview('a', 'd1', 'clean', '[]', 1000);
     await store.upsertPendingSkillReview('b', 'd2', 'suspicious', '[]', 2000);

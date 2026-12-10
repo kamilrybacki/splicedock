@@ -36,5 +36,7 @@ export interface SkillReviewStore {
     now: number,
   ): Promise<SkillReviewRecord>;
   setApprovalId(path: string, digest: string, approvalId: string | null): Promise<boolean>;
+  /** Rewrite verdict and findings of a still-pending row. False when the row is decided or absent. */
+  updateScan(path: string, digest: string, verdict: string, findingsJson: string): Promise<boolean>;
   list(opts?: { status?: SkillReviewStatus }): Promise<readonly SkillReviewRecord[]>;
 }

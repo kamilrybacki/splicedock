@@ -94,6 +94,14 @@ class FakeReviewStore implements SkillReviewStore {
     return true;
   }
 
+  async updateScan(path: string, digest: string, verdict: string, findingsJson: string): Promise<boolean> {
+    const row = this.rows.get(keyOf(path, digest));
+    if (!row || row.status !== 'pending') return false;
+    row.verdict = verdict;
+    row.findingsJson = findingsJson;
+    return true;
+  }
+
   async list(opts: { status?: SkillReviewStatus } = {}): Promise<readonly SkillReviewRecord[]> {
     const rows = [...this.rows.values()];
     return opts.status === undefined ? rows : rows.filter((row) => row.status === opts.status);

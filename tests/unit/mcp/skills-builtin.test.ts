@@ -227,6 +227,14 @@ class MemoryReviewStore implements SkillReviewStore {
     return false;
   }
 
+  async updateScan(path: string, digest: string, verdict: string, findingsJson: string): Promise<boolean> {
+    const key = `${path}\0${digest}`;
+    const row = this.rows.get(key);
+    if (!row || row.status !== 'pending') return false;
+    this.rows.set(key, { ...row, verdict, findingsJson });
+    return true;
+  }
+
   async list(): Promise<readonly SkillReviewRecord[]> {
     return [...this.rows.values()];
   }

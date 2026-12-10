@@ -25,6 +25,7 @@ import {
   type SkillScanOptions,
   type SkillSource,
   type SkillReviewStore,
+  type SemanticReview,
 } from './services/skills/base.js';
 import type { UpstreamSkillClient } from './contracts/outbound/upstreams/skills.js';
 import { registerSkillsBuiltinTools } from './services/mcp/adapters/express/tools/skills-builtin.js';
@@ -40,6 +41,8 @@ export interface SkillReviewWiring {
   scan: SkillScanOptions;
   reviewStore: SkillReviewStore;
   onReviewNeeded: SkillReviewNeeded;
+  /** Required when `scan.semantic` is on; built at the composition root. */
+  semanticReview?: SemanticReview;
 }
 
 export interface McpDeps {
@@ -143,7 +146,8 @@ export async function buildSkillRegistry(
       : {}),
     ...(review === undefined
       ? {}
-      : { scan: review.scan, reviewStore: review.reviewStore, onReviewNeeded: review.onReviewNeeded }),
+      : { scan: review.scan, reviewStore: review.reviewStore, onReviewNeeded: review.onReviewNeeded,
+          ...(review.semanticReview === undefined ? {} : { semanticReview: review.semanticReview }) }),
   });
   for (const rejection of registry.rejections) {
     logger.warn('skill rejected at startup', {

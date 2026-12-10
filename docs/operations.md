@@ -187,7 +187,7 @@ Approval cards for Code Mode show the whole script, never a truncated or masked 
 | Variable | Default | Meaning |
 |---|---|---|
 | `SPLICEDOCK_CODE_MODE_JUDGE` | `off` | `off`, `observe` or `enforce`. |
-| `SPLICEDOCK_CODE_MODE_JUDGE_BASE_URL` | required when on | OpenAI-compatible base URL; `/chat/completions` is appended. https, or http on localhost only; no credentials in the URL. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_BASE_URL` | required when on | OpenAI-compatible base URL; `/chat/completions` is appended. https, or http on localhost only; no credentials, query or fragment in the URL. |
 | `SPLICEDOCK_CODE_MODE_JUDGE_MODEL` | required when on | Model name sent to the endpoint. |
 | `SPLICEDOCK_CODE_MODE_JUDGE_API_KEY` | unset | Bearer key; optional for local endpoints. Never logged. |
 | `SPLICEDOCK_CODE_MODE_JUDGE_TIMEOUT_MS` | `15000` | Per-request timeout; a timeout escalates. |
@@ -195,6 +195,23 @@ Approval cards for Code Mode show the whole script, never a truncated or masked 
 | `SPLICEDOCK_CODE_MODE_JUDGE_PROFILES` | all | Comma-separated profiles the judge applies to. |
 | `SPLICEDOCK_CODE_MODE_JUDGE_READ_ONLY_TOOLS` | unset | Comma-separated tool-name globs the static pre-check also treats as read-only (e.g. `n8n__cluster_snapshot`). Each must start with a literal `namespace__` prefix, so `*` is rejected at startup. Names that look like secrets, tokens, keys or certificates never match. |
 | `SPLICEDOCK_CODE_MODE_JUDGE_MAX_STATIC_CALLS` | `8` | Scripts with more `tools.call` sites than this are escalated. Whole number from 1 to 50 (the executor caps a script at 50 calls). |
+
+### Skills semantic judge
+
+`skills.scan.semantic: true` (ADR 0013) sends each new skill's text to a model that can only escalate it
+to human review. It reuses the Code Mode judge transport but has its own variables, and startup fails if
+the flag is on and the configuration is invalid.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SPLICEDOCK_SKILLS_JUDGE_BASE_URL` | required | OpenAI-compatible base URL; same https-or-localhost rule as the Code Mode judge. |
+| `SPLICEDOCK_SKILLS_JUDGE_MODEL` | required | Model name sent to the endpoint. |
+| `SPLICEDOCK_SKILLS_JUDGE_API_KEY` | unset | Bearer key; never logged. |
+| `SPLICEDOCK_SKILLS_JUDGE_TIMEOUT_MS` | `15000` | Per-request timeout. |
+| `SPLICEDOCK_SKILLS_JUDGE_MAX_CHARS` | `16000` | Larger skills are escalated without being sent. |
+
+A refresh makes at most 20 semantic calls. If the endpoint is down, affected skills stay `pending_review`
+and are retried on the next refresh.
 
 Static pre-check: before the model is consulted, the script is parsed (never executed) and must be
 provably read-only. The model can only tighten this, never loosen it: it may skip human approval only

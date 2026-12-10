@@ -176,6 +176,10 @@ Skills (ADR 0012) are directories with a `SKILL.md`, served to MCP clients as
   the aggregate digest over sorted `(path, digest)` pairs. It has no `fs` or
   database dependency. The registry consults it on refresh, caches the outcome,
   and re-checks each file's digest on read (ADR 0013).
+- **Semantic review** (`src/services/skills/semantic.ts`): an async port the
+  composition root fills in. `src/create-skill-judge.ts` wraps the Code Mode
+  judge transport with a skills prompt, so `services/skills` never imports
+  `services/code-mode`. The model can only add a medium finding; see ADR 0013.
 - **Review store** (`src/services/skills/review.ts`,
   `adapters/repository/store.ts`): the durable `skill_reviews` table, keyed by
   `(skill_path, aggregate_digest)`. It outlives `pending_approvals`, whose rows

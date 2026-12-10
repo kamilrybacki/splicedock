@@ -463,6 +463,9 @@ export const skillsConfigSchema = z
       .object({
         enabled: z.boolean().default(true),
         onSuspicious: z.enum(['review', 'reject']).default('review'),
+        // Also ask a model about new skill content. Needs the
+        // SPLICEDOCK_SKILLS_JUDGE_* env; startup fails without it.
+        semantic: z.boolean().default(false),
       })
       .strict()
       .prefault({}),
