@@ -3,6 +3,16 @@
 import type { AdminTokenSet } from '../auth.js';
 import type { AuditEntry } from '../../../../audit/base.js';
 
+/** Read-only skills catalog summary for the config page. Supplied by the
+ *  composition root so the admin layer never imports the skills service. */
+export interface SkillsStatus {
+  enabled: boolean;
+  /** Skills that passed validation and are served. */
+  count: number;
+  /** Skills refused by the last catalog scan. */
+  rejections: Array<{ path: string; reason: string }>;
+}
+
 export interface WebUiOptions {
   expectedToken: string;
   /** All accepted admin tokens (legacy + named). Defaults to just `expectedToken`. */
@@ -55,6 +65,8 @@ export interface WebUiOptions {
   /** Aggregated hourly call history (oldest first, last bucket in progress);
    *  null/absent when it is not reliable, so the UI keeps saying "unavailable". */
   metricsHourly?: () => { buckets: number[]; startTs: number; lastInProgress: boolean } | null;
+  /** Optional read-only skills catalog summary for the config page. */
+  skillsStatus?: () => SkillsStatus;
   grantsEnabled?: boolean;
   approvalsList?: (status?: string) => Promise<
     Array<{

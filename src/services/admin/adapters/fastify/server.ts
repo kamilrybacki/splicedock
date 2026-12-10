@@ -41,6 +41,7 @@ import type { PushSubscriptionStore } from '../../../database/adapters/push/stor
 import type { PushNotifier } from '../../../approvals/adapters/push/web/notifier.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
 import type { InvalidationPublisher } from '../../../../contracts/outbound/invalidation/bus.js';
+import type { SkillsStatus } from './web/types.js';
 
 export interface AdminExtras {
   auditBuffer: AuditBuffer;
@@ -61,6 +62,9 @@ export interface AdminExtras {
   mcpUpstreams?: McpUpstreamManager;
   // Revokes a deleted profile's minted credentials.
   credentials?: CredentialBroker;
+  // Read-only skills catalog summary for the config page. The composition root
+  // supplies it so the admin layer does not import the skills service.
+  skillsStatus?: () => SkillsStatus;
 }
 
 /** Constant-time bearer check (length guard first: timingSafeEqual throws on unequal lengths). */
@@ -220,6 +224,7 @@ export async function createAdminServer(
         rule_denies: m.rule_denies, last_ts: m.last_ts, buckets_24h: m.buckets_1h,
       })),
       metricsHourly: () => extras.toolMetrics.hourlyHistory(),
+      skillsStatus: extras.skillsStatus,
       grantsEnabled: extras.approvalService?.grants.enabled,
       approvalsList: extras.approvalService
         ? async (status) => {

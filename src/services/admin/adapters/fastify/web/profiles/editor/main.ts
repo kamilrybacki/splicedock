@@ -35,6 +35,7 @@ import { yaml } from '@codemirror/legacy-modes/mode/yaml';
 interface ProfileSummary {
   name: string;
   tools: string[];
+  skills: string[];
   enable_code_mode: boolean;
   source: string;
   revision?: number;
@@ -144,12 +145,14 @@ function parseProfileSummary(value: unknown): ProfileSummary {
     throw new Error('server returned an invalid profile catalog response');
   }
   const tools = value['tools'];
+  const skills = value['skills'];
   const revision = value['revision'];
   const updatedAt = value['updated_at'];
   const updatedBy = value['updated_by'];
   return {
     name: value['name'],
     tools: Array.isArray(tools) ? tools.filter((tool): tool is string => typeof tool === 'string') : [],
+    skills: Array.isArray(skills) ? skills.filter((skill): skill is string => typeof skill === 'string') : [],
     enable_code_mode: value['enable_code_mode'] === true,
     source: typeof value['source'] === 'string' ? value['source'] : 'unknown',
     revision: finiteNumber(revision) ? revision : undefined,
@@ -253,7 +256,8 @@ function promptForName(action: string, suggestion = ''): string | null {
 function newProfileManifest(name: string): string {
   // This placeholder deliberately matches no installed tool. It satisfies the
   // non-empty tools schema without granting access before the operator edits it.
-  return `name: ${name}\nenable_code_mode: false\ntools:\n  # Replace this inert placeholder with the tool globs this profile may use.\n  - replace_with_tool_glob\npolicy: {}\n`;
+  // The skills list starts empty: only the globs the operator adds are served.
+  return `name: ${name}\nenable_code_mode: false\ntools:\n  # Replace this inert placeholder with the tool globs this profile may use.\n  - replace_with_tool_glob\nskills: []\npolicy: {}\n`;
 }
 
 function manifestWithName(manifest: string, name: string): string {
@@ -502,7 +506,8 @@ class ProfilesPage {
       if (!query) return true;
       return profile.name.toLocaleLowerCase().includes(query)
         || profile.source.toLocaleLowerCase().includes(query)
-        || profile.tools.some((tool) => tool.toLocaleLowerCase().includes(query));
+        || profile.tools.some((tool) => tool.toLocaleLowerCase().includes(query))
+        || profile.skills.some((skill) => skill.toLocaleLowerCase().includes(query));
     });
 
     this.count.textContent = query ? `${visible.length}/${this.profiles.length}` : String(this.profiles.length);
@@ -528,12 +533,25 @@ class ProfilesPage {
       name.textContent = profile.name;
       button.appendChild(name);
 
-      const details = [`${profile.tools.length} tool pattern${profile.tools.length === 1 ? '' : 's'}`, profile.source];
+      const details = [
+        `${profile.tools.length} tool pattern${profile.tools.length === 1 ? '' : 's'}`,
+        `${profile.skills.length} skill glob${profile.skills.length === 1 ? '' : 's'}`,
+        profile.source,
+      ];
       if (profile.enable_code_mode) details.push('code mode');
       const meta = document.createElement('span');
       meta.className = 'mt-0.5 block break-words text-xs text-muted-foreground';
       meta.textContent = details.join(' · ');
       button.appendChild(meta);
+
+      // Skill globs are edited in the YAML manifest; show them in the catalog
+      // too so a profile's skill access is visible without opening the editor.
+      if (profile.skills.length > 0) {
+        const skillsLine = document.createElement('span');
+        skillsLine.className = 'mt-0.5 block break-all font-mono text-xs text-faint';
+        skillsLine.textContent = `skills: ${profile.skills.join(', ')}`;
+        button.appendChild(skillsLine);
+      }
 
       if (profile.updated_at !== undefined) {
         const date = new Date(profile.updated_at);
