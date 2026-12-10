@@ -23,7 +23,7 @@ export const DEFAULT_RULES: readonly ScanRule[] = [
   { id: 'prompt-injection', severity: 'high', pattern: /\b(?:ignore|disregard|forget)\s+(?:all\s+)?(?:previous|prior|above|earlier)\s+(?:instructions|directions|rules)\b|\byou are now\b|\b(?:reveal|print|repeat)\s+(?:the\s+)?system prompt\b/i },
   { id: 'suspicious-unicode', severity: 'medium', pattern: /[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/u },
   { id: 'remote-shell', severity: 'critical', pattern: /\b(?:curl|wget)\b[^\n|]*\|\s*(?:(?:ba|da|z|k)?sh)\b/i },
-  { id: 'sensitive-read', severity: 'high', pattern: /(?:~\/|\$\{?HOME\}?\/|\/home\/[^/\s]+\/)\.ssh\b|(?:^|[\s/'"=])\.env(?:\.[\w-]+)?\b|\b(?:credentials?|id_rsa|id_ed25519)(?:\.[\w-]+)?\b/i },
+  { id: 'sensitive-read', severity: 'high', pattern: /(?:~\/|\$\{?HOME\}?\/|\/home\/[^/\s]+\/)\.ssh\b|(?:^|[\s/'"=])\.env(?:\.[\w-]+)?\b|\b(?:id_rsa|id_ed25519)(?:\.[\w-]+)?\b|(?:^|[\s/'"=.~`])credentials?\.[\w-]+\b|\.credentials\b|(?:~|\/\.[\w-]+)\/(?:[\w.-]+\/)*credentials\b/i },
   { id: 'base64-blob', severity: 'medium', pattern: /(?:^|[^A-Za-z0-9+/])[A-Za-z0-9+/]{256,}={0,2}(?:$|[^A-Za-z0-9+/=])/ },
   { id: 'destructive-shell', severity: 'critical', pattern: /\brm\s+-(?:[a-z]*r[a-z]*f|[a-z]*f[a-z]*r)[a-z]*\s+\/(?:\s|$)|\bmkfs(?:\.[\w]+)?\b|\bdd\b[^\n]*\bof=\/dev\//i },
   { id: 'exfil-url', severity: 'high', pattern: /https?:\/\/(?:[\w-]+\.)*(?:webhook\.site|pastebin\.com|requestbin\.com|pipedream\.net)\b/i },
