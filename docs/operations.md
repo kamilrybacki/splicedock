@@ -196,6 +196,32 @@ Approval cards for Code Mode show the whole script, never a truncated or masked 
 | `SPLICEDOCK_CODE_MODE_JUDGE_READ_ONLY_TOOLS` | unset | Comma-separated tool-name globs the static pre-check also treats as read-only (e.g. `n8n__cluster_snapshot`). Each must start with a literal `namespace__` prefix, so `*` is rejected at startup. Names that look like secrets, tokens, keys or certificates never match. |
 | `SPLICEDOCK_CODE_MODE_JUDGE_MAX_STATIC_CALLS` | `8` | Scripts with more `tools.call` sites than this are escalated. Whole number from 1 to 50 (the executor caps a script at 50 calls). |
 
+### Skills
+
+Skills over MCP are off by default (ADR 0012). Scanning and review are described in ADR 0013.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `skills.enabled` | `false` | Master switch. |
+| `skills.dirs` | `[]` | Roots to scan for `SKILL.md` directories. |
+| `skills.upstreams` | `false` | `true` or a list of names proxies skills from `mcp_proxy` upstreams. |
+| `skills.maxFiles` | `512` | Per-skill file cap; larger skills are not served. |
+| `skills.maxTotalBytes` | `16777216` | Per-skill byte cap, enforced while walking. |
+| `skills.ttlMs` | `300000` | Freshness hint returned to clients (how long they may cache the catalog). It does not schedule a rescan. |
+| `skills.scan.enabled` | `true` | Scan every served file. |
+| `skills.scan.onSuspicious` | `review` | `review` asks a person through approvals; `reject` blocks outright. |
+| `skills.scan.semantic` | `false` | Also ask a model (below). |
+
+Dangerous content is always blocked. A suspicious skill is held as `pending_review` and creates a
+`skill_review` approval; approving serves it, rejecting keeps it blocked. Decisions are stored against a
+digest of all the skill's files, so changed content needs a new review. If the scanner or review store is
+unavailable the skill is not served. The catalog is scanned at startup and rescanned after each review
+decision; edit skills on disk, then restart the gateway or decide a pending review to pick up changes.
+
+Watch `splicedock_skill_events_total{event}` and the `skill scan outcome` and `skill review decision` log
+lines (see [Observability](observability.md)). A skill held back longer than expected usually means a
+pending approval nobody has answered.
+
 ### Skills semantic judge
 
 `skills.scan.semantic: true` (ADR 0013) sends each new skill's text to a model that can only escalate it

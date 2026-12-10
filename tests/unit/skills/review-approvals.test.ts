@@ -129,4 +129,57 @@ describe('SkillReviewCoordinator', () => {
     expect(await coord.requestReview('beta', DIGEST, FINDINGS)).toBe(true);
     expect(await service.list({ status: 'pending' })).toHaveLength(0);
   });
+  describe('onDecided observer', () => {
+    async function build(onDecided: (info: unknown) => void) {
+      const obsStore = await SplicedockStore.open(':memory:');
+      const obsCoord = new SkillReviewCoordinator({ reviews: obsStore, now: () => nowValue, onDecided });
+      const obsService = new ApprovalService({
+        store: obsStore,
+        ttlMs: 600_000,
+        sweepIntervalMs: 0,
+        now: () => nowValue,
+        onDecision: (info) => obsCoord.onDecision(info),
+      });
+      obsCoord.bindApprovals(obsService);
+      await obsStore.upsertPendingSkillReview('alpha', DIGEST, 'suspicious', '[]', nowValue);
+      return { obsStore, obsCoord, obsService };
+    }
+
+    it('reports a stored decision once', async () => {
+      const seen: unknown[] = [];
+      const { obsCoord, obsService } = await build((info) => seen.push(info));
+      await obsCoord.requestReview('alpha', DIGEST, FINDINGS);
+      const id = (await obsService.list({ status: 'pending' }))[0]!.id;
+      await obsService.approve(id, 'alice');
+      expect(seen).toEqual([{ path: 'alpha', digest: DIGEST, decision: 'approved', by: 'alice' }]);
+    });
+
+    it('still stores the decision when the observer throws', async () => {
+      const { obsStore, obsCoord, obsService } = await build(() => {
+        throw new Error('boom');
+      });
+      const obsRefresh = vi.fn(async () => []);
+      obsCoord.bindRegistry({ refresh: obsRefresh } as unknown as SkillRegistry);
+      await obsCoord.requestReview('alpha', DIGEST, FINDINGS);
+      const id = (await obsService.list({ status: 'pending' }))[0]!.id;
+      expect(await obsService.reject(id, 'bob')).toBe(true);
+      expect((await obsStore.getSkillReview('alpha', DIGEST))?.status).toBe('rejected');
+      expect(obsRefresh).toHaveBeenCalled();
+    });
+
+    it('reports a rejection recovered from the approval row', async () => {
+      const seen: unknown[] = [];
+      const obsStore = await SplicedockStore.open(':memory:');
+      const obsCoord = new SkillReviewCoordinator({ reviews: obsStore, now: () => nowValue, onDecided: (i) => seen.push(i) });
+      // No onDecision hook: the rejection lands on the approval row only.
+      const obsService = new ApprovalService({ store: obsStore, ttlMs: 600_000, sweepIntervalMs: 0, now: () => nowValue });
+      obsCoord.bindApprovals(obsService);
+      await obsStore.upsertPendingSkillReview('beta', DIGEST, 'suspicious', '[]', nowValue);
+      await obsCoord.requestReview('beta', DIGEST, FINDINGS);
+      const id = (await obsService.list({ status: 'pending' }))[0]!.id;
+      await obsService.reject(id, 'alice');
+      expect(await obsCoord.requestReview('beta', DIGEST, FINDINGS)).toBe(true);
+      expect(seen).toEqual([{ path: 'beta', digest: DIGEST, decision: 'rejected', by: null }]);
+    });
+  });
 });

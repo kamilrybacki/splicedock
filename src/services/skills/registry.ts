@@ -96,6 +96,11 @@ export interface SkillRegistryOptions {
   /** Called once per skill refused during `refresh`. */
   onReject?: (rejection: SkillRejection) => void;
   /**
+   * Called once per (path, digest, outcome) when the scanner holds a skill back.
+   * Carries rule ids only, never the matching content.
+   */
+  onScanOutcome?: (event: SkillScanOutcome) => void;
+  /**
    * Adapter-level refusals that never reach the registry's scan (for example a
    * skill an upstream adapter skipped). Read on every access so a source that
    * rescans keeps them current.
@@ -179,6 +184,14 @@ function scanErrorFinding(): Finding {
 /** Counters for one refresh; local so overlapping refreshes stay independent. */
 interface RefreshBudget { reviewRequests: number; semanticCalls: number; epoch: number }
 
+/** A skill the scanner held back; `ruleIds` never carry matched content. */
+export interface SkillScanOutcome {
+  path: string;
+  digest: string;
+  outcome: 'blocked' | 'pending_review';
+  ruleIds: readonly string[];
+}
+
 export class SkillRegistry {
   private readonly source: SkillSource;
   private readonly maxFiles: number;
@@ -186,6 +199,8 @@ export class SkillRegistry {
   private readonly pageSize: number;
   private readonly directoryPageSize: number;
   private readonly onReject?: (rejection: SkillRejection) => void;
+  private readonly onScanOutcome?: (event: SkillScanOutcome) => void;
+  private readonly reportedOutcomes = new Set<string>();
   private readonly extraRejections?: () => readonly SkillRejection[];
   private readonly reviewStore?: SkillReviewStore;
   private readonly scanActive: boolean;
@@ -216,6 +231,7 @@ export class SkillRegistry {
     this.pageSize = positiveInteger(options.pageSize, DEFAULT_PAGE_SIZE, 'pageSize');
     this.directoryPageSize = positiveInteger(options.directoryPageSize, this.pageSize, 'directoryPageSize');
     this.onReject = options.onReject;
+    this.onScanOutcome = options.onScanOutcome;
     this.extraRejections = options.extraRejections;
     this.reviewStore = options.reviewStore;
     // Scanning requires both the switch and a store: with no store there is
@@ -332,6 +348,10 @@ export class SkillRegistry {
   private async reviewSkill(entry: RegisteredSkill, budget: RefreshBudget): Promise<SkillRejection | undefined> {
     const files = [...entry.files];
     const digest = aggregateDigest(files.map(([path, resource]) => ({ path, digest: resource.digest })));
+    const refuse = (reason: 'blocked' | 'pending_review', found: readonly Finding[]): SkillRejection => {
+      this.noteOutcome(entry.path, digest, reason, found);
+      return this.scanRejection(entry, reason, found);
+    };
 
     const bytes: Array<{ path: string; bytes: Uint8Array }> = [];
     let readFailed = false;
@@ -348,7 +368,7 @@ export class SkillRegistry {
     try {
       row = await this.reviewStore!.get(entry.path, digest);
     } catch {
-      return this.scanRejection(entry, 'blocked', [{ ruleId: 'scan-error', severity: 'medium', file: '', line: 0, excerpt: '' }]);
+      return refuse('blocked', [{ ruleId: 'scan-error', severity: 'medium', file: '', line: 0, excerpt: '' }]);
     }
 
     let verdict: string;
@@ -384,7 +404,7 @@ export class SkillRegistry {
       const failureKey = `${entry.path}\0${digest}`;
       const failure = this.semanticFailures.get(failureKey);
       if (budget.semanticCalls >= this.maxSemanticPerRefresh || (failure !== undefined && failure.retryAtEpoch > budget.epoch)) {
-        return this.scanRejection(entry, 'pending_review', [...findings, SEMANTIC_UNAVAILABLE_FINDING]);
+        return refuse('pending_review', [...findings, SEMANTIC_UNAVAILABLE_FINDING]);
       }
       // Reserve the slot before awaiting so the budget holds under any ordering.
       budget.semanticCalls += 1;
@@ -394,7 +414,7 @@ export class SkillRegistry {
         // a persistently failing skill stops eating the budget of later ones.
         const count = (failure?.count ?? 0) + 1;
         this.semanticFailures.set(failureKey, { count, retryAtEpoch: budget.epoch + Math.min(2 ** count, 32) });
-        return this.scanRejection(entry, 'pending_review', [...findings, SEMANTIC_UNAVAILABLE_FINDING]);
+        return refuse('pending_review', [...findings, SEMANTIC_UNAVAILABLE_FINDING]);
       }
       this.semanticFailures.delete(failureKey);
       if (outcome.kind === 'finding') {
@@ -407,7 +427,7 @@ export class SkillRegistry {
       try {
         row = await this.reviewStore!.upsertPending(entry.path, digest, verdict, JSON.stringify(findings), Date.now());
       } catch {
-        return this.scanRejection(entry, 'blocked', [scanErrorFinding()]);
+        return refuse('blocked', [scanErrorFinding()]);
       }
       // A concurrent refresh may have stored this digest first. Keep the worse
       // result: adopt a worse stored verdict, or write ours over a cleaner one.
@@ -424,24 +444,24 @@ export class SkillRegistry {
       }
     }
 
-    if (verdict === 'dangerous') return this.scanRejection(entry, 'blocked', findings);
+    if (verdict === 'dangerous') return refuse('blocked', findings);
     if (verdict === 'clean') return undefined;
 
     // Suspicious or unrecognised: an explicit approval is the only way through.
     // A read failure means integrity could not be confirmed, so it never serves
     // even if an older row for this digest was approved.
     if (readFailed) {
-      if (this.onSuspicious === 'reject') return this.scanRejection(entry, 'blocked', findings);
+      if (this.onSuspicious === 'reject') return refuse('blocked', findings);
       await this.requestReview(entry.path, digest, findings, budget);
-      return this.scanRejection(entry, 'pending_review', findings);
+      return refuse('pending_review', findings);
     }
     const status: SkillReviewStatus = row.status ?? 'pending';
     if (status === 'approved') return undefined;
-    if (status === 'rejected') return this.scanRejection(entry, 'blocked', findings);
-    if (this.onSuspicious === 'reject') return this.scanRejection(entry, 'blocked', findings);
+    if (status === 'rejected') return refuse('blocked', findings);
+    if (this.onSuspicious === 'reject') return refuse('blocked', findings);
 
     await this.requestReview(entry.path, digest, findings, budget);
-    return this.scanRejection(entry, 'pending_review', findings);
+    return refuse('pending_review', findings);
   }
 
   /**
@@ -498,6 +518,20 @@ export class SkillRegistry {
     notified.add(key);
     budget.reviewRequests += 1;
     return true;
+  }
+
+  /** Report a hold-back once per (path, digest, outcome); a hook failure never breaks a refresh. */
+  private noteOutcome(path: string, digest: string, outcome: 'blocked' | 'pending_review', findings: readonly Finding[]): void {
+    if (this.onScanOutcome === undefined) return;
+    const key = `${path}\0${digest}\0${outcome}`;
+    if (this.reportedOutcomes.has(key)) return;
+    if (this.reportedOutcomes.size >= 10_000) this.reportedOutcomes.clear();
+    this.reportedOutcomes.add(key);
+    try {
+      this.onScanOutcome({ path, digest, outcome, ruleIds: [...new Set(findings.map((f) => f.ruleId))] });
+    } catch {
+      // Observability only.
+    }
   }
 
   /** A rejection carrying rule ids only, never the matching content. */

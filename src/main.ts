@@ -27,6 +27,7 @@ import { createUpstreamSkillClient } from './services/upstreams/adapters/mcp/ski
 import { PodResolver } from './services/upstreams/adapters/dns/pods.js';
 import { McpUpstreamManager } from './services/upstreams/base.js';
 import { selectSkillUpstreams, parseFindings, SkillReviewCoordinator } from './services/skills/base.js';
+import { createSkillObserver } from './services/skills/observability.js';
 import { repositorySkillReviewStore } from './services/skills/adapters/repository/store.js';
 import type { McpProxyToolConfig } from './config/types.js';
 import { AuditBuffer } from './services/audit/base.js';
@@ -165,11 +166,13 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const skillUpstreams = buildSkillUpstreams(config, proxyConfigs, reg.credentials);
   // Suspicious skill content needs a human decision; the coordinator owns the
   // durable skill_reviews row and creates the short-lived approval requests.
-  const skillReviews = new SkillReviewCoordinator({ reviews: store });
+  const skillObserver = createSkillObserver(reg.metrics);
+  const skillReviews = new SkillReviewCoordinator({ reviews: store, onDecided: skillObserver.onReviewDecision });
   const skills = await buildSkillRegistry(config.skills, skillUpstreams.upstreams, {
     scan: config.skills.scan,
     reviewStore: repositorySkillReviewStore(store),
     onReviewNeeded: skillReviews.onReviewNeeded,
+    onScanOutcome: skillObserver.onScanOutcome,
     // Throws on a bad judge config: semantic scanning must never be silently off.
     semanticReview: config.skills.scan.semantic
       ? createSkillSemanticReview(loadSkillsJudgeConfig(env))

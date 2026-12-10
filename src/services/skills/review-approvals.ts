@@ -51,6 +51,8 @@ export interface SkillReviewCoordinatorOptions {
   reviews: SkillReviewRepository;
   /** Injected clock for deterministic expiry handling in tests. */
   now?: () => number;
+  /** Called after a decision is stored; failures are ignored. */
+  onDecided?: (info: { path: string; digest: string; decision: 'approved' | 'rejected'; by: string | null }) => void;
 }
 
 /** Keep an untrusted path short; the findings themselves never enter the row. */
@@ -61,12 +63,23 @@ function trim(value: string, max: number): string {
 export class SkillReviewCoordinator {
   private readonly reviews: SkillReviewRepository;
   private readonly now: () => number;
+  private readonly onDecided: SkillReviewCoordinatorOptions['onDecided'];
   private approvals: SkillReviewApprovals | undefined;
   private registry: SkillRegistry | undefined;
 
   constructor(options: SkillReviewCoordinatorOptions) {
     this.reviews = options.reviews;
     this.now = options.now ?? Date.now;
+    this.onDecided = options.onDecided;
+  }
+
+  /** Report a stored decision to the observer; observability must never break review. */
+  private notifyDecided(info: { path: string; digest: string; decision: 'approved' | 'rejected'; by: string | null }): void {
+    try {
+      this.onDecided?.(info);
+    } catch {
+      // Observability only.
+    }
   }
 
   /** Bind the approval service once it has been constructed. */
@@ -120,7 +133,10 @@ export class SkillReviewCoordinator {
         if (existing.status === 'pending' && existing.expires_at > now) return true;
         if (existing.status === 'rejected') {
           // A rejection that never reached the decision hook still stands.
-          try { await this.reviews.decideSkillReview(path, digest, 'rejected', null, now); } catch { /* keep pending */ }
+          try {
+            const changed = await this.reviews.decideSkillReview(path, digest, 'rejected', null, now);
+            if (changed) this.notifyDecided({ path, digest, decision: 'rejected', by: null });
+          } catch { /* keep pending */ }
           return true;
         }
       }
@@ -177,6 +193,7 @@ export class SkillReviewCoordinator {
       return false;
     }
     if (!changed) return false;
+    this.notifyDecided({ path: row.skill_path, digest: row.aggregate_digest, decision: event.decision, by: event.by });
 
     if (this.registry !== undefined) {
       try {

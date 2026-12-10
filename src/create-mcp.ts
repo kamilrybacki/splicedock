@@ -14,6 +14,7 @@ import { logger } from './common/logger.js';
 import type { ProfileAccess } from './services/profiles/base.js';
 import type { SkillsConfig } from './config/types.js';
 import { createFsSkillSource } from './services/skills/adapters/fs/index.js';
+import type { SkillScanOutcome } from './services/skills/base.js';
 import { createUpstreamSkillSource } from './services/skills/adapters/upstream/index.js';
 import {
   SkillRegistry,
@@ -43,6 +44,8 @@ export interface SkillReviewWiring {
   onReviewNeeded: SkillReviewNeeded;
   /** Required when `scan.semantic` is on; built at the composition root. */
   semanticReview?: SemanticReview;
+  /** Audit/metrics hook for scanner hold-backs. */
+  onScanOutcome?: (event: SkillScanOutcome) => void;
 }
 
 export interface McpDeps {
@@ -147,6 +150,7 @@ export async function buildSkillRegistry(
     ...(review === undefined
       ? {}
       : { scan: review.scan, reviewStore: review.reviewStore, onReviewNeeded: review.onReviewNeeded,
+          ...(review.onScanOutcome === undefined ? {} : { onScanOutcome: review.onScanOutcome }),
           ...(review.semanticReview === undefined ? {} : { semanticReview: review.semanticReview }) }),
   });
   for (const rejection of registry.rejections) {

@@ -1,5 +1,6 @@
 import { credentialExamples } from './credential-examples.mjs';
 import { grantsSections } from './grants-page.mjs';
+import { skillsSections } from './skills-page.mjs';
 import { policyMechanismsSections } from './policy-page.mjs';
 import { argsPolicySections } from './args-policy-page.mjs';
 import { accessPolicySections } from './access-policy-page.mjs';
@@ -198,6 +199,9 @@ export function makePages(config, quickstart) {
     page('grants', 'Learned grants', 'How Splicedock learns, matches, limits and revokes standing grants.', 'Approve once, repeat safely.', 'shield-56.svg',
       'A standing grant is a short-lived, capped permission learned from your own approvals. This page explains exactly when one forms, what it covers and how it ends.',
       grantsSections({ terminal, table, paragraph })),
+    page('skills', 'Skills', 'Serve skills over MCP, how they are scanned and how to review a held one.', 'One place for runbooks.', 'toolbox-80.svg',
+      'Skills are runbooks served to any MCP client. This page covers enabling them, the limits, how the scanner decides and how a person reviews a held skill.',
+      skillsSections({ terminal, table, paragraph })),
     page('args-policy', 'Argument policy', 'Deny or require approval for calls of any tool type based on their arguments.', 'Reads run. Spending waits for you.', 'shield-56.svg',
       'An argument policy checks what a call is about to send. It can deny it or hold it for your approval on your phone. This page shows how to set it up, test it and fix it.',
       argsPolicySections({ terminal, table, paragraph })),
