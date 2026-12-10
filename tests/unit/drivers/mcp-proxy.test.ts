@@ -14,6 +14,7 @@ const MockClient = vi.fn().mockImplementation(function () {
     listTools: mockListTools,
     callTool: mockCallTool,
     close: mockClose,
+    getServerCapabilities: () => ({}),
   };
 });
 

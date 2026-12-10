@@ -4,3 +4,5 @@
 export * from './types.js';
 export * from './paths.js';
 export * from './registry.js';
+export * from './composite.js';
+export * from './upstream-selection.js';

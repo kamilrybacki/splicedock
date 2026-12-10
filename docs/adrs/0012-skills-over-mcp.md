@@ -1,7 +1,7 @@
 # ADR 0012: Skills over MCP (io.modelcontextprotocol/skills)
 
 **Date:** 2026-12-09
-**Status:** Proposed. Docs only; no code yet (beads task-bk9).
+**Status:** Accepted. Implemented, including opt-in upstream proxying.
 
 ## Context
 
@@ -57,16 +57,41 @@ also consume tools only and never call `resources/*`.
    profile).
 7. **Layering.**
    - `services/skills/base.ts`: core. Types, glob gating, manifest and limit logic,
-     the `SkillSource` port. No `fs` import.
+     the `SkillSource` port, the composite source and upstream selection. No `fs`
+     import.
    - `adapters/fs`: filesystem `SkillSource` (walk, read, hash, symlink checks).
-   - `main.ts`: composition root; builds the source, registers handlers and the
-     fallback tools. dependency-cruiser keeps the core free of `fs`.
+   - `adapters/upstream`: `SkillSource` that reads skills from an upstream MCP
+     server through the SDK-free `UpstreamSkillClient` port.
+   - `services/upstreams/adapters/mcp/skills.ts`: the `UpstreamSkillClient`
+     implementation over the same driver that serves tools.
+   - `main.ts`: composition root; builds the upstream drivers and clients, the
+     source and the registry, registers handlers and the fallback tools.
+     dependency-cruiser keeps the core free of `fs` and of adapter imports.
+8. **Opt-in upstream proxying.** `skills.upstreams` defaults to `false` (local
+   filesystem only). Set it to `true` to proxy every configured `mcp_proxy`
+   upstream, or to a list of upstream tool names to proxy only those. Each
+   chosen upstream becomes one child of a composite `SkillSource`, composed with
+   the filesystem source. Upstream paths are namespaced by the upstream tool
+   name, so a skill served by upstream `acme` as `skill://billing/refunds/SKILL.md`
+   is listed and read here as `skill://acme/billing/refunds/SKILL.md`. Profile
+   `skills` globs are matched against the prefixed path, the frontmatter name and
+   the URI, so `acme/**` selects an upstream's skills and `billing/refunds` still
+   matches by name.
+9. **Upstream trust model.** Upstream content is untrusted. The consumer fetches
+   every file itself and computes `sha256` and size locally; any digest or size
+   the upstream advertises is ignored. The Agent Skills naming rules and the same
+   per-skill file and byte caps apply. Paths are validated before a URI is
+   requested: `..`, absolute paths, backslashes and NUL are refused, both in the
+   advertised manifest and on every read. An upstream that is unreachable or
+   throws at scan time is logged with `logger.warn` and skipped; it never aborts
+   startup or the rest of the catalog, and a later refresh tolerates an upstream
+   that has vanished. Refused upstream skills surface in the admin skills status
+   alongside local rejections.
 
 ## Out of scope (v1)
 
-- Proxying skills from upstream MCP servers behind splicedock.
-- Dynamic skills (generated per request or per caller). Skills are files on disk,
-  read at startup and on a refresh signal.
+- Dynamic skills (generated per request or per caller). Skills are files on disk
+  or read from an opt-in upstream, read at startup and on a refresh signal.
 
 ## Security
 
@@ -81,7 +106,11 @@ also consume tools only and never call `resources/*`.
 - Unknown or ungated uri: `-32602` with no hint whether the skill exists for other
   profiles.
 - Skills are served to agents, so a skill is prompt-injection surface. Operators own
-  the skills root; there is no upload path in v1.
+  the skills root and choose which upstreams to proxy; there is no upload path in v1.
+- Upstream skills are proxied content, not trusted input. Splicedock still never
+  executes bundled scripts, recomputes every digest and size locally, enforces the
+  same caps and path checks, and contains a failing upstream to its own child so it
+  cannot take down the catalog.
 
 ## Consequences
 
@@ -90,5 +119,8 @@ also consume tools only and never call `resources/*`.
   drift (the extension is beta) may need handler updates.
 - Tool fallback duplicates the surface slightly but keeps tool-only clients working.
 - Digests let clients cache and detect changes; `ttlMs` bounds staleness.
-- Follow-up (not in this ADR): upstream proxying, dynamic skills, `skills/list`
-  pagination if skill count grows.
+- Upstream proxying is opt-in and namespaced, so one gateway can aggregate skills
+  from several MCP servers without path collisions, and an unreachable upstream
+  degrades to an empty namespace rather than a failed startup.
+- Follow-up (not in this ADR): dynamic skills, `skills/list` pagination if skill
+  count grows.

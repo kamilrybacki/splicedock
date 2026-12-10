@@ -52,6 +52,12 @@ export interface SkillRegistryOptions {
   directoryPageSize?: number;
   /** Called once per skill refused during `refresh`. */
   onReject?: (rejection: SkillRejection) => void;
+  /**
+   * Adapter-level refusals that never reach the registry's scan (for example a
+   * skill an upstream adapter skipped). Read on every access so a source that
+   * rescans keeps them current.
+   */
+  extraRejections?: () => readonly SkillRejection[];
 }
 
 interface Page<T> {
@@ -106,6 +112,7 @@ export class SkillRegistry {
   private readonly pageSize: number;
   private readonly directoryPageSize: number;
   private readonly onReject?: (rejection: SkillRejection) => void;
+  private readonly extraRejections?: () => readonly SkillRejection[];
   private readonly _ttlMs: number;
 
   private entries: RegisteredSkill[] = [];
@@ -123,6 +130,7 @@ export class SkillRegistry {
     this.pageSize = positiveInteger(options.pageSize, DEFAULT_PAGE_SIZE, 'pageSize');
     this.directoryPageSize = positiveInteger(options.directoryPageSize, this.pageSize, 'directoryPageSize');
     this.onReject = options.onReject;
+    this.extraRejections = options.extraRejections;
   }
 
   /** Build a registry from a source and return it ready to serve. */
@@ -137,9 +145,10 @@ export class SkillRegistry {
     return this._ttlMs;
   }
 
-  /** Skills refused during the most recent `refresh`. */
+  /** Skills refused during the most recent scan, including adapter-level ones. */
   get rejections(): readonly SkillRejection[] {
-    return this.rejectionList;
+    const extra = this.extraRejections?.() ?? [];
+    return extra.length === 0 ? this.rejectionList : [...this.rejectionList, ...extra];
   }
 
   get isLoaded(): boolean {

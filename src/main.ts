@@ -23,8 +23,11 @@ import { loadRuntimeProfiles, seedProfilesFromConfig } from './services/profiles
 import { stripLegacyProfileCredentials } from './services/profiles/runtime/strip-legacy-credentials.js';
 import { yamlManifestCodec } from './services/profiles/adapters/yaml.js';
 import { McpProxyDriver, usesMintedCredential } from './services/upstreams/adapters/mcp/driver.js';
+import { createUpstreamSkillClient } from './services/upstreams/adapters/mcp/skills.js';
 import { PodResolver } from './services/upstreams/adapters/dns/pods.js';
 import { McpUpstreamManager } from './services/upstreams/base.js';
+import { selectSkillUpstreams } from './services/skills/base.js';
+import type { McpProxyToolConfig } from './config/types.js';
 import { AuditBuffer } from './services/audit/base.js';
 import { ToolMetrics } from './services/metrics/base.js';
 import { PolicyStore } from './services/policy/base.js';
@@ -36,7 +39,7 @@ import { adminListenOptions, mcpListenOptions, warnIfProfileTokenOptional } from
 import { createCacheSync } from './create-cache-sync.js';
 import { createArgsGuardSlot, createCodeModeGateSlot, createTraceReviewSlot, createJudgeGate, createJudgeTraceReviewer, createToolArgsGuard, createToolHooks } from './create-hooks.js';
 import { loadJudgeConfig } from './services/code-mode/judge.js';
-import { buildSkillRegistry, createMcpServer, installSkillsBuiltinTools } from './create-mcp.js';
+import { buildSkillRegistry, createMcpServer, installSkillsBuiltinTools, type SkillUpstream } from './create-mcp.js';
 import { createBreaker, createShadow } from './create-observers.js';
 import { builtinCliProfiles } from './builtin-backends.js';
 import { createAccessPolicyValidator, createFilePolicySource, type PolicyDefaultsRef } from './services/policy/access.js';
@@ -108,6 +111,36 @@ async function discoverUpstreams(config: Config, reg: Registries) {
 
 type Upstream = Awaited<ReturnType<typeof discoverUpstreams>>;
 
+interface SkillUpstreamWiring {
+  readonly upstreams: SkillUpstream[];
+  readonly drivers: McpProxyDriver[];
+}
+
+/**
+ * Build one skill client per opted-in upstream. Skills are read without a
+ * caller, so a minted-credential upstream is probed unauthenticated (as the
+ * discovery refresh does) rather than pretending to be the empty profile. The
+ * drivers stay open for the registry's lifetime and are closed at shutdown.
+ */
+function buildSkillUpstreams(
+  config: Config,
+  proxyConfigs: readonly McpProxyToolConfig[],
+  credentials: CredentialBroker,
+): SkillUpstreamWiring {
+  if (!config.skills.enabled) return { upstreams: [], drivers: [] };
+  const selected = new Set(selectSkillUpstreams(config.skills.upstreams, proxyConfigs.map((cfg) => cfg.name)));
+  const drivers: McpProxyDriver[] = [];
+  const upstreams = proxyConfigs
+    .filter((cfg) => selected.has(cfg.name))
+    .map((cfg) => {
+      const target = usesMintedCredential(cfg.auth) ? { ...cfg, auth: { type: 'none' as const } } : cfg;
+      const driver = new McpProxyDriver(target, credentials);
+      drivers.push(driver);
+      return { name: cfg.name, client: createUpstreamSkillClient(driver, cfg.name) };
+    });
+  return { upstreams, drivers };
+}
+
 /** Persistence (policy overrides, metrics, runtime tools/profiles, approvals, tokens) and the MCP server. */
 async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Registries, up: Upstream) {
   const { toolRegistry, toolService, profileRegistry, profileService, metrics } = reg;
@@ -124,10 +157,11 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const judgeConfig = loadJudgeConfig(env);
   const codeModeGateSlot = createCodeModeGateSlot(judgeConfig);
   const traceReviewSlot = createTraceReviewSlot(judgeConfig);
-  // Skills (ADR 0012): build the catalog once from the filesystem and install
-  // the builtin fallback tools. Disabled config yields no registry and no tools,
-  // leaving the server exactly as it was before skills existed.
-  const skills = await buildSkillRegistry(config.skills);
+  // Skills (ADR 0012): build the catalog from the filesystem plus any opted-in
+  // upstreams and install the builtin fallback tools. Disabled config yields no
+  // registry and no tools, leaving the server exactly as it was before skills.
+  const skillUpstreams = buildSkillUpstreams(config, proxyConfigs, reg.credentials);
+  const skills = await buildSkillRegistry(config.skills, skillUpstreams.upstreams);
   installSkillsBuiltinTools(skills, profileService);
   const mcpServer = createMcpServer({
     argsGuard: argsGuardSlot.guard,
@@ -141,7 +175,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   await loadRuntimeTools(store, toolRegistry, toolService, logger, config.server.cli_whitelist);
   await upstreams.syncFromStore();
   await loadRuntimeProfiles(store, profileRegistry, logger, yamlManifestCodec);
-  return { store, upstreams, skills, stopTokenSweep, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
+  return { store, upstreams, skills, skillDrivers: skillUpstreams.drivers, stopTokenSweep, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
 }
 
 type Persistence = Awaited<ReturnType<typeof openPersistence>>;
@@ -219,7 +253,7 @@ function installShutdown(env: NodeJS.ProcessEnv, reg: Registries, db: Persistenc
   registerShutdown({
     mcpServer: db.mcpServer,
     drainTimeoutMs: drainTimeoutMs(env),
-    stops: [() => adminServer.close(), () => db.cacheSync.stop(), () => db.invalidationBus.stop(), () => svc.toolMetrics.stop(), () => svc.approvalService.stop(), () => reg.credentials.close(), db.stopTokenSweep, () => db.store.close(), stopTracing],
+    stops: [() => adminServer.close(), () => db.cacheSync.stop(), () => db.invalidationBus.stop(), () => svc.toolMetrics.stop(), () => svc.approvalService.stop(), () => Promise.all(db.skillDrivers.map((driver) => driver.disconnect().catch(() => undefined))), () => reg.credentials.close(), db.stopTokenSweep, () => db.store.close(), stopTracing],
   });
 }
 

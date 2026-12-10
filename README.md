@@ -297,6 +297,7 @@ skills:
   enabled: true
   dirs:                      # roots to scan; each child directory with a SKILL.md is a skill
     - /srv/splicedock/skills
+  upstreams: false           # false = local only; true = every mcp_proxy upstream; or a list of names
   maxFiles: 512              # per-skill file cap
   maxTotalBytes: 16777216    # per-skill byte cap (16 MiB)
   ttlMs: 300000              # freshness hint returned to clients
@@ -308,6 +309,17 @@ profiles:
 
 A profile sees only skills that match its globs. [`examples/skills/hello-skill`](examples/skills/hello-skill/SKILL.md)
 is a template; the frontmatter `name` must equal the directory name.
+
+**Upstream skills.** Set `skills.upstreams` to proxy skills published by configured
+`mcp_proxy` upstreams through this gateway. `true` selects every upstream; a list such as
+`["docs-server", "acme"]` selects those by tool name. Each upstream is namespaced by its
+name, so a skill the upstream calls `skill://billing/refunds/SKILL.md` is listed here as
+`skill://acme/billing/refunds/SKILL.md`; profile globs match that prefixed path. The
+feature is off by default. Upstream content is treated as untrusted: Splicedock fetches
+every file itself, recomputes `sha256` and size, refuses traversal and absolute paths, and
+enforces the same per-skill caps. An upstream that is unreachable or errors is logged and
+skipped, never failing startup or hiding the other sources; its refused skills also appear
+in the admin skills summary.
 
 **Client usage.**
 

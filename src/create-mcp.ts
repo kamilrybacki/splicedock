@@ -14,8 +14,23 @@ import { logger } from './common/logger.js';
 import type { ProfileAccess } from './services/profiles/base.js';
 import type { SkillsConfig } from './config/types.js';
 import { createFsSkillSource } from './services/skills/adapters/fs/index.js';
-import { SkillRegistry } from './services/skills/base.js';
+import { createUpstreamSkillSource } from './services/skills/adapters/upstream/index.js';
+import {
+  SkillRegistry,
+  createCompositeSkillSource,
+  selectSkillUpstreams,
+  type CompositeSkillSourceChild,
+  type SkillRejection,
+  type SkillSource,
+} from './services/skills/base.js';
+import type { UpstreamSkillClient } from './contracts/outbound/upstreams/skills.js';
 import { registerSkillsBuiltinTools } from './services/mcp/adapters/express/tools/skills-builtin.js';
+
+/** One upstream MCP server the skills catalog can proxy, keyed by tool name. */
+export interface SkillUpstream {
+  readonly name: string;
+  readonly client: UpstreamSkillClient;
+}
 
 export interface McpDeps {
   readonly config: SplicedockConfig;
@@ -32,24 +47,89 @@ export interface McpDeps {
   readonly skills?: SkillRegistry;
 }
 
+/** Wrap a source so each scan first clears that upstream's stale refusals. */
+function trackedSource(source: SkillSource, onScan: () => void): SkillSource {
+  return {
+    scan: async () => {
+      onScan();
+      return source.scan();
+    },
+    readFile: (skillPath, filePath) => source.readFile(skillPath, filePath),
+    listDir: (skillPath, dirPath) => source.listDir(skillPath, dirPath),
+  };
+}
+
 /**
  * Build the skills catalog the MCP server serves. Returns undefined when
  * `skills.enabled` is false, so the caller passes no registry and the server
  * keeps its pre-skills capabilities and tools (ADR 0012). After building, every
  * skill the registry refused is logged once with enough detail to fix it.
+ *
+ * With `skills.upstreams` set, the filesystem catalog is composed with one
+ * namespaced source per opted-in upstream: paths gain a `<upstream>/` prefix, so
+ * an upstream skill reads as `skill://<upstream>/<path>/SKILL.md`. An upstream
+ * that is unreachable at scan time is logged and skipped, never fatal.
  */
-export async function buildSkillRegistry(config: SkillsConfig): Promise<SkillRegistry | undefined> {
+export async function buildSkillRegistry(
+  config: SkillsConfig,
+  upstreams: readonly SkillUpstream[] = [],
+): Promise<SkillRegistry | undefined> {
   if (!config.enabled) return undefined;
-  const source = createFsSkillSource({
+
+  const setting = config.upstreams ?? false;
+  const selected = new Set(selectSkillUpstreams(setting, upstreams.map((upstream) => upstream.name)));
+  const fsSource = createFsSkillSource({
     roots: config.dirs,
     maxFiles: config.maxFiles,
     maxTotalBytes: config.maxTotalBytes,
   });
+
+  const children: CompositeSkillSourceChild[] = [
+    { namespace: null, source: fsSource, label: 'filesystem' },
+  ];
+  const rejectionsByUpstream = new Map<string, SkillRejection[]>();
+
+  for (const upstream of upstreams) {
+    if (!selected.has(upstream.name)) continue;
+    const source = createUpstreamSkillSource({
+      client: upstream.client,
+      maxFiles: config.maxFiles,
+      maxTotalBytes: config.maxTotalBytes,
+      onSkip: (skillPath, reason) => {
+        const list = rejectionsByUpstream.get(upstream.name) ?? [];
+        list.push({
+          path: `${upstream.name}/${skillPath}`,
+          reason,
+          message: `upstream '${upstream.name}' skipped a skill: ${reason}`,
+        });
+        rejectionsByUpstream.set(upstream.name, list);
+      },
+    });
+    children.push({
+      namespace: upstream.name,
+      source: trackedSource(source, () => rejectionsByUpstream.delete(upstream.name)),
+      label: `upstream:${upstream.name}`,
+    });
+  }
+
+  const composed = children.length > 1;
+  const source = composed
+    ? createCompositeSkillSource(children, (label, err) => {
+        logger.warn('skill source unavailable, skipping', {
+          source: label,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      })
+    : fsSource;
+
   const registry = await SkillRegistry.create({
     source,
     maxFiles: config.maxFiles,
     maxTotalBytes: config.maxTotalBytes,
     ttlMs: config.ttlMs,
+    ...(composed
+      ? { extraRejections: () => [...rejectionsByUpstream.values()].flat() }
+      : {}),
   });
   for (const rejection of registry.rejections) {
     logger.warn('skill rejected at startup', {

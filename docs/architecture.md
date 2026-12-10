@@ -151,6 +151,13 @@ Skills (ADR 0012) are directories with a `SKILL.md`, served to MCP clients as
 - **Filesystem adapter** (`src/services/skills/adapters/fs`): the `SkillSource`
   that walks the configured `skills.dirs`, hashes files and checks symlinks with
   `realpath`.
+- **Upstream adapter** (`src/services/skills/adapters/upstream`): the
+  `SkillSource` that reads skills from one upstream MCP server through the
+  SDK-free `UpstreamSkillClient` port. The MCP implementation lives in
+  `src/services/upstreams/adapters/mcp/skills.ts` and reuses the tool driver. A
+  composite source (`composite.ts`) merges the filesystem and upstream sources,
+  namespacing each upstream by its tool name; `upstream-selection.ts` resolves
+  `skills.upstreams` (`false`, `true`, or a name list).
 - **MCP handlers** (`src/services/mcp/adapters/express/skills.ts`): the standard
   `resources/list` and `resources/read` plus the extension methods `skills/list`,
   `skills/get` and `resources/directory/read`. The SDK (`^1.12`) does not type
@@ -159,8 +166,11 @@ Skills (ADR 0012) are directories with a `SKILL.md`, served to MCP clients as
 - **Builtin fallback** (`.../express/tools/skills-builtin.ts`): `skills__list` and
   `skills__get` are `BuiltinTool`s that return the same payload for clients that
   only consume tools. They exist only when a registry is wired in.
-- **Composition root** (`src/create-mcp.ts`): builds the source and registry from
-  the `skills` config and passes the registry to the handlers and the tools.
+- **Composition root** (`src/create-mcp.ts`): builds the filesystem source, the
+  composite with any opted-in upstream sources, and the registry from the
+  `skills` config, then passes the registry to the handlers and the tools.
+  `src/main.ts` creates one upstream skill client (over an `McpProxyDriver`) per
+  selected upstream and closes those drivers at shutdown.
 
 Every surface passes the caller's profile `skills` globs to the same registry, so
 gating and integrity checks have one implementation. A profile without `skills`

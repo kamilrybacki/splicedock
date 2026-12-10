@@ -11,6 +11,7 @@ describe('top-level skills config', () => {
       maxFiles: 512,
       maxTotalBytes: 16_777_216,
       ttlMs: 300_000,
+      upstreams: false,
     });
   });
 
@@ -22,6 +23,7 @@ describe('top-level skills config', () => {
         maxFiles: 10,
         maxTotalBytes: 2048,
         ttlMs: 1000,
+        upstreams: false,
       },
     });
     expect(cfg.skills).toEqual({
@@ -30,11 +32,35 @@ describe('top-level skills config', () => {
       maxFiles: 10,
       maxTotalBytes: 2048,
       ttlMs: 1000,
+      upstreams: false,
     });
   });
 
   it('rejects an empty dir entry', () => {
     expect(splicedockConfigSchema.safeParse({ skills: { dirs: [''] } }).success).toBe(false);
+  });
+
+  it('defaults upstreams to off', () => {
+    expect(splicedockConfigSchema.parse({}).skills.upstreams).toBe(false);
+  });
+
+  it('accepts upstreams: true to opt into every upstream', () => {
+    expect(splicedockConfigSchema.parse({ skills: { upstreams: true } }).skills.upstreams).toBe(true);
+  });
+
+  it('accepts a list of named upstreams', () => {
+    expect(splicedockConfigSchema.parse({ skills: { upstreams: ['alpha', 'beta'] } }).skills.upstreams).toEqual([
+      'alpha',
+      'beta',
+    ]);
+  });
+
+  it('rejects an empty upstream name', () => {
+    expect(splicedockConfigSchema.safeParse({ skills: { upstreams: [''] } }).success).toBe(false);
+  });
+
+  it('rejects upstreams that are neither a boolean nor a string list', () => {
+    expect(splicedockConfigSchema.safeParse({ skills: { upstreams: 'all' } }).success).toBe(false);
   });
 });
 

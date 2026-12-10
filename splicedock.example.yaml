@@ -47,6 +47,10 @@ server:
 #   maxFiles: 512               # per-skill file cap
 #   maxTotalBytes: 16777216     # per-skill byte cap (16 MiB)
 #   ttlMs: 300000               # freshness hint on skills/list and skills/get
+#   # Proxy skills published by upstream MCP servers (off by default). true = all
+#   # mcp_proxy upstreams; or a list of their tool names. Each is namespaced, so
+#   # an upstream skill reads as skill://<upstream>/<path>/SKILL.md.
+#   upstreams: ["docs-server"]  # or true, or false (default)
 
 # Minted credentials: instead of a pre-created secret, a provider can issue one
 # per profile on first use. The broker caches it (memory), persists it (Vault)

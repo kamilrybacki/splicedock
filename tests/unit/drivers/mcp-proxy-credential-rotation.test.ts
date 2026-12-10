@@ -19,6 +19,7 @@ vi.mock('@modelcontextprotocol/sdk/client/index.js', () => ({
       state.calls += 1;
       return { content: [{ type: 'text', text: 'ok' }] };
     }
+    getServerCapabilities(): Record<string, unknown> { return {}; }
     async close(): Promise<void> {}
   },
 }));
