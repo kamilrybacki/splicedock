@@ -154,7 +154,13 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
 
   app.get('/admin/config', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    reply.type('text/html').send(renderPage({ title: 'Config', navKey: 'config', body: renderConfigPage(), pendingCount: await pendingCount() }));
+    const skillsStatus = await opts.skillsStatus?.();
+    reply.type('text/html').send(renderPage({
+      title: 'Config',
+      navKey: 'config',
+      body: renderConfigPage(skillsStatus ? { skillsStatus } : {}),
+      pendingCount: await pendingCount(),
+    }));
   });
 
   app.get<{ Querystring: { status?: string; id?: string } }>('/admin/approvals', async (req, reply) => {

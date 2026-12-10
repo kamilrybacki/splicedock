@@ -10,6 +10,43 @@ import type { TraceReview } from './services/code-mode/trace-review.js';
 import type { ArgsGuard, ArgsGuardOutcome } from './services/policy/args/guard.js';
 import type { ToolRegistry } from './services/tools/registry.js';
 import type { PodResolver } from './services/upstreams/adapters/dns/pods.js';
+import { logger } from './common/logger.js';
+import type { ProfileAccess } from './services/profiles/base.js';
+import type { SkillsConfig } from './config/types.js';
+import { createFsSkillSource } from './services/skills/adapters/fs/index.js';
+import type { SkillScanOutcome } from './services/skills/base.js';
+import { createUpstreamSkillSource } from './services/skills/adapters/upstream/index.js';
+import {
+  SkillRegistry,
+  createCompositeSkillSource,
+  selectSkillUpstreams,
+  type CompositeSkillSourceChild,
+  type SkillRejection,
+  type SkillReviewNeeded,
+  type SkillScanOptions,
+  type SkillSource,
+  type SkillReviewStore,
+  type SemanticReview,
+} from './services/skills/base.js';
+import type { UpstreamSkillClient } from './contracts/outbound/upstreams/skills.js';
+import { registerSkillsBuiltinTools } from './services/mcp/adapters/express/tools/skills-builtin.js';
+
+/** One upstream MCP server the skills catalog can proxy, keyed by tool name. */
+export interface SkillUpstream {
+  readonly name: string;
+  readonly client: UpstreamSkillClient;
+}
+
+/** Review scanner wiring supplied by the composition root. */
+export interface SkillReviewWiring {
+  scan: SkillScanOptions;
+  reviewStore: SkillReviewStore;
+  onReviewNeeded: SkillReviewNeeded;
+  /** Required when `scan.semantic` is on; built at the composition root. */
+  semanticReview?: SemanticReview;
+  /** Audit/metrics hook for scanner hold-backs. */
+  onScanOutcome?: (event: SkillScanOutcome) => void;
+}
 
 export interface McpDeps {
   readonly config: SplicedockConfig;
@@ -23,6 +60,130 @@ export interface McpDeps {
   readonly argsGuard: ArgsGuard;
   readonly codeModeGate?: (code: string) => Promise<ArgsGuardOutcome>;
   readonly traceReview?: TraceReview;
+  readonly skills?: SkillRegistry;
+}
+
+/** Wrap a source so each scan first clears that upstream's stale refusals. */
+function trackedSource(source: SkillSource, onScan: () => void): SkillSource {
+  return {
+    scan: async () => {
+      onScan();
+      return source.scan();
+    },
+    readFile: (skillPath, filePath) => source.readFile(skillPath, filePath),
+    listDir: (skillPath, dirPath) => source.listDir(skillPath, dirPath),
+  };
+}
+
+/**
+ * Build the skills catalog the MCP server serves. Returns undefined when
+ * `skills.enabled` is false, so the caller passes no registry and the server
+ * keeps its pre-skills capabilities and tools (ADR 0012). After building, every
+ * skill the registry refused is logged once with enough detail to fix it.
+ *
+ * With `skills.upstreams` set, the filesystem catalog is composed with one
+ * namespaced source per opted-in upstream: paths gain a `<upstream>/` prefix, so
+ * an upstream skill reads as `skill://<upstream>/<path>/SKILL.md`. An upstream
+ * that is unreachable at scan time is logged and skipped, never fatal.
+ */
+export async function buildSkillRegistry(
+  config: SkillsConfig,
+  upstreams: readonly SkillUpstream[] = [],
+  review?: SkillReviewWiring,
+): Promise<SkillRegistry | undefined> {
+  if (!config.enabled) return undefined;
+
+  const setting = config.upstreams ?? false;
+  const selected = new Set(selectSkillUpstreams(setting, upstreams.map((upstream) => upstream.name)));
+  const fsSource = createFsSkillSource({
+    roots: config.dirs,
+    maxFiles: config.maxFiles,
+    maxTotalBytes: config.maxTotalBytes,
+  });
+
+  const children: CompositeSkillSourceChild[] = [
+    { namespace: null, source: fsSource, label: 'filesystem' },
+  ];
+  const rejectionsByUpstream = new Map<string, SkillRejection[]>();
+
+  for (const upstream of upstreams) {
+    if (!selected.has(upstream.name)) continue;
+    const source = createUpstreamSkillSource({
+      client: upstream.client,
+      maxFiles: config.maxFiles,
+      maxTotalBytes: config.maxTotalBytes,
+      onSkip: (skillPath, reason) => {
+        const list = rejectionsByUpstream.get(upstream.name) ?? [];
+        list.push({
+          path: `${upstream.name}/${skillPath}`,
+          reason,
+          message: `upstream '${upstream.name}' skipped a skill: ${reason}`,
+        });
+        rejectionsByUpstream.set(upstream.name, list);
+      },
+    });
+    children.push({
+      namespace: upstream.name,
+      source: trackedSource(source, () => rejectionsByUpstream.delete(upstream.name)),
+      label: `upstream:${upstream.name}`,
+    });
+  }
+
+  const composed = children.length > 1;
+  const source = composed
+    ? createCompositeSkillSource(children, (label, err) => {
+        logger.warn('skill source unavailable, skipping', {
+          source: label,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      })
+    : fsSource;
+
+  const registry = await SkillRegistry.create({
+    source,
+    maxFiles: config.maxFiles,
+    maxTotalBytes: config.maxTotalBytes,
+    ttlMs: config.ttlMs,
+    ...(composed
+      ? { extraRejections: () => [...rejectionsByUpstream.values()].flat() }
+      : {}),
+    ...(review === undefined
+      ? {}
+      : { scan: review.scan, reviewStore: review.reviewStore, onReviewNeeded: review.onReviewNeeded,
+          ...(review.onScanOutcome === undefined ? {} : { onScanOutcome: review.onScanOutcome }),
+          ...(review.semanticReview === undefined ? {} : { semanticReview: review.semanticReview }) }),
+  });
+  for (const rejection of registry.rejections) {
+    logger.warn('skill rejected at startup', {
+      skill_path: rejection.path,
+      ...(rejection.uri === undefined ? {} : { skill_uri: rejection.uri }),
+      reason: rejection.reason,
+      message: rejection.message,
+      ...(rejection.fileCount === undefined ? {} : { file_count: rejection.fileCount }),
+      ...(rejection.byteCount === undefined ? {} : { byte_count: rejection.byteCount }),
+    });
+  }
+  return registry;
+}
+
+/**
+ * Install (or remove, when skills are off) the `skills__list` / `skills__get`
+ * fallback tools, gated by each caller profile's skill globs. The tools share
+ * the same registry and gating as the resource path.
+ */
+export function installSkillsBuiltinTools(
+  registry: SkillRegistry | undefined,
+  profileAccess: ProfileAccess,
+): void {
+  registerSkillsBuiltinTools(
+    registry === undefined
+      ? undefined
+      : {
+          registry,
+          profileGlobs: (profile) =>
+            profile === undefined ? undefined : profileAccess.getSkillsForProfile?.(profile),
+        },
+  );
 }
 
 /** The MCP SSE entry adapter. Not listening yet: the caller starts it once
@@ -46,6 +207,7 @@ export function createMcpServer(deps: McpDeps): Server {
       argsGuard: deps.argsGuard,
       codeModeGate: deps.codeModeGate,
       traceReview: deps.traceReview,
+      skills: deps.skills,
     },
   );
   return createServer(app);

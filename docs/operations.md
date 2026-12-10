@@ -187,7 +187,7 @@ Approval cards for Code Mode show the whole script, never a truncated or masked 
 | Variable | Default | Meaning |
 |---|---|---|
 | `SPLICEDOCK_CODE_MODE_JUDGE` | `off` | `off`, `observe` or `enforce`. |
-| `SPLICEDOCK_CODE_MODE_JUDGE_BASE_URL` | required when on | OpenAI-compatible base URL; `/chat/completions` is appended. https, or http on localhost only; no credentials in the URL. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_BASE_URL` | required when on | OpenAI-compatible base URL; `/chat/completions` is appended. https, or http on localhost only; no credentials, query or fragment in the URL. |
 | `SPLICEDOCK_CODE_MODE_JUDGE_MODEL` | required when on | Model name sent to the endpoint. |
 | `SPLICEDOCK_CODE_MODE_JUDGE_API_KEY` | unset | Bearer key; optional for local endpoints. Never logged. |
 | `SPLICEDOCK_CODE_MODE_JUDGE_TIMEOUT_MS` | `15000` | Per-request timeout; a timeout escalates. |
@@ -195,6 +195,49 @@ Approval cards for Code Mode show the whole script, never a truncated or masked 
 | `SPLICEDOCK_CODE_MODE_JUDGE_PROFILES` | all | Comma-separated profiles the judge applies to. |
 | `SPLICEDOCK_CODE_MODE_JUDGE_READ_ONLY_TOOLS` | unset | Comma-separated tool-name globs the static pre-check also treats as read-only (e.g. `n8n__cluster_snapshot`). Each must start with a literal `namespace__` prefix, so `*` is rejected at startup. Names that look like secrets, tokens, keys or certificates never match. |
 | `SPLICEDOCK_CODE_MODE_JUDGE_MAX_STATIC_CALLS` | `8` | Scripts with more `tools.call` sites than this are escalated. Whole number from 1 to 50 (the executor caps a script at 50 calls). |
+
+### Skills
+
+Skills over MCP are off by default (ADR 0012). Scanning and review are described in ADR 0013.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `skills.enabled` | `false` | Master switch. |
+| `skills.dirs` | `[]` | Roots to scan for `SKILL.md` directories. |
+| `skills.upstreams` | `false` | `true` or a list of names proxies skills from `mcp_proxy` upstreams. |
+| `skills.maxFiles` | `512` | Per-skill file cap; larger skills are not served. |
+| `skills.maxTotalBytes` | `16777216` | Per-skill byte cap, enforced while walking. |
+| `skills.ttlMs` | `300000` | Freshness hint returned to clients (how long they may cache the catalog). It does not schedule a rescan. |
+| `skills.scan.enabled` | `true` | Scan every served file. |
+| `skills.scan.onSuspicious` | `review` | `review` asks a person through approvals; `reject` blocks outright. |
+| `skills.scan.semantic` | `false` | Also ask a model (below). |
+
+Dangerous content is always blocked. A suspicious skill is held as `pending_review` and creates a
+`skill_review` approval; approving serves it, rejecting keeps it blocked. Decisions are stored against a
+digest of all the skill's files, so changed content needs a new review. If the scanner or review store is
+unavailable the skill is not served. The catalog is scanned at startup and rescanned after each review
+decision; edit skills on disk, then restart the gateway or decide a pending review to pick up changes.
+
+Watch `splicedock_skill_events_total{event}` and the `skill scan outcome` and `skill review decision` log
+lines (see [Observability](observability.md)). A skill held back longer than expected usually means a
+pending approval nobody has answered.
+
+### Skills semantic judge
+
+`skills.scan.semantic: true` (ADR 0013) sends each new skill's text to a model that can only escalate it
+to human review. It reuses the Code Mode judge transport but has its own variables, and startup fails if
+the flag is on and the configuration is invalid.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SPLICEDOCK_SKILLS_JUDGE_BASE_URL` | required | OpenAI-compatible base URL; same https-or-localhost rule as the Code Mode judge. |
+| `SPLICEDOCK_SKILLS_JUDGE_MODEL` | required | Model name sent to the endpoint. |
+| `SPLICEDOCK_SKILLS_JUDGE_API_KEY` | unset | Bearer key; never logged. |
+| `SPLICEDOCK_SKILLS_JUDGE_TIMEOUT_MS` | `15000` | Per-request timeout. |
+| `SPLICEDOCK_SKILLS_JUDGE_MAX_CHARS` | `16000` | Larger skills are escalated without being sent. |
+
+A refresh makes at most 20 semantic calls. If the endpoint is down, affected skills stay `pending_review`
+and are retried on the next refresh.
 
 Static pre-check: before the model is consulted, the script is parsed (never executed) and must be
 provably read-only. The model can only tighten this, never loosen it: it may skip human approval only

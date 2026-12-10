@@ -22,7 +22,7 @@ import { registerPolicyRoutes, type PolicyRouteTools } from './routes/policies.j
 import type { CliProfileRegistry } from '../../../policy/cli/profiles/index.js';
 import { registerAuditRoutes } from './routes/audit.js';
 import { registerUsageRoutes } from './routes/usage.js';
-import { registerApprovalRoutes } from './routes/approvals.js';
+import { registerApprovalRoutes, type ApprovalSkillReviews } from './routes/approvals.js';
 import { registerPushRoutes } from './routes/push.js';
 import { registerWebUiRoutes } from './web.js';
 import type { ToolRegistry } from '../../../tools/registry.js';
@@ -41,6 +41,8 @@ import type { PushSubscriptionStore } from '../../../database/adapters/push/stor
 import type { PushNotifier } from '../../../approvals/adapters/push/web/notifier.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
 import type { InvalidationPublisher } from '../../../../contracts/outbound/invalidation/bus.js';
+import type { SkillReviewFindingView, SkillReviewView, SkillsStatus } from './web/types.js';
+import { parseFindings } from '../../../skills/base.js';
 
 export interface AdminExtras {
   auditBuffer: AuditBuffer;
@@ -61,6 +63,9 @@ export interface AdminExtras {
   mcpUpstreams?: McpUpstreamManager;
   // Revokes a deleted profile's minted credentials.
   credentials?: CredentialBroker;
+  // Read-only skills catalog summary for the config page. The composition root
+  // supplies it so the admin layer does not import the skills service.
+  skillsStatus?: () => SkillsStatus | Promise<SkillsStatus>;
 }
 
 /** Constant-time bearer check (length guard first: timingSafeEqual throws on unequal lengths). */
@@ -102,6 +107,28 @@ export async function createAdminServer(
   const policyTools: PolicyRouteTools = {
     list: () => [...new Map(toolRegistry.getAllTools().map(e => [e.config.name, e.config] as const)).values()],
     get: name => toolRegistry.getAllTools().find(e => e.config.name === name)?.config,
+  };
+  // Join skill_review approvals to the findings stored in skill_reviews. The
+  // admin layer only receives display-ready (still escaped at render time)
+  // values; the source rows never leave the database adapter.
+  const parseFindingViews = (json: string): SkillReviewFindingView[] =>
+    parseFindings(json).map(f => ({ ruleId: f.ruleId, severity: f.severity, file: f.file, line: f.line, excerpt: f.excerpt }));
+  const skillReviews: ApprovalSkillReviews | undefined = extras?.store === undefined ? undefined : {
+    async forApprovals(ids) {
+      const views = new Map<string, SkillReviewView>();
+      if (ids.length === 0) return views;
+      const wanted = new Set(ids);
+      try {
+        for (const row of await extras.store!.listSkillReviews()) {
+          if (row.approval_id !== null && wanted.has(row.approval_id)) {
+            views.set(row.approval_id, { skill_path: row.skill_path, findings: parseFindingViews(row.findings_json) });
+          }
+        }
+      } catch {
+        // Findings are a convenience; a lookup failure never breaks approvals.
+      }
+      return views;
+    },
   };
 
   // Rate limiting — applied to all routes.
@@ -169,7 +196,7 @@ export async function createAdminServer(
       registerAuditRoutes(authed, extras.auditBuffer);
       registerUsageRoutes(authed, extras.toolMetrics);
       if (extras.approvalService) {
-        registerApprovalRoutes(authed, extras.approvalService, config.server.consent.enabled ? config.server.consent.origin : undefined);
+        registerApprovalRoutes(authed, extras.approvalService, config.server.consent.enabled ? config.server.consent.origin : undefined, skillReviews);
       }
       if (extras.pushStore) {
         registerPushRoutes(authed, extras.pushStore, extras.pushNotifier);
@@ -220,10 +247,14 @@ export async function createAdminServer(
         rule_denies: m.rule_denies, last_ts: m.last_ts, buckets_24h: m.buckets_1h,
       })),
       metricsHourly: () => extras.toolMetrics.hourlyHistory(),
+      skillsStatus: extras.skillsStatus,
       grantsEnabled: extras.approvalService?.grants.enabled,
       approvalsList: extras.approvalService
         ? async (status) => {
             const rows = (await extras.approvalService!.list({ status:status==='grant'?undefined:status, limit: 200 })).filter(r=>status!=='grant' || r.consent_method==='grant');
+            const views = skillReviews === undefined
+              ? new Map<string, SkillReviewView>()
+              : await skillReviews.forApprovals(rows.filter(r => r.tool === 'skill_review').map(r => r.id));
             return rows.map(r => ({
               id: r.id,
               tool: r.tool,
@@ -236,13 +267,18 @@ export async function createAdminServer(
               cwd: r.cwd,
               approval_context: r.approval_context,
               consent_method: r.consent_method,
+              skill_review: views.get(r.id) ?? null,
             }));
           }
         : undefined,
       approvalDetail: extras.approvalService
         ? async (id) => {
             const row = await extras.approvalService!.get(id);
-            return row;
+            if (row === null) return null;
+            const views = skillReviews === undefined
+              ? new Map<string, SkillReviewView>()
+              : await skillReviews.forApprovals([row.id]);
+            return { ...row, skill_review: views.get(row.id) ?? null };
           }
         : undefined,
     });

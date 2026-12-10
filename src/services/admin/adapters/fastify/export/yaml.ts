@@ -9,12 +9,13 @@ const DUMP_OPTS: yaml.DumpOptions = { indent: 2, lineWidth: 120, noRefs: true };
 /** Serialise complete profile manifests, never catalog metadata such as source
  * or revision. */
 function profilesToObject(
-  profiles: Array<{ name: string; tools: string[]; enable_code_mode?: boolean }>,
-): Record<string, { tools: string[]; enable_code_mode: boolean }> {
-  const obj = Object.create(null) as Record<string, { tools: string[]; enable_code_mode: boolean }>;
+  profiles: Array<{ name: string; tools: string[]; skills?: string[]; enable_code_mode?: boolean }>,
+): Record<string, { tools: string[]; skills?: string[]; enable_code_mode: boolean }> {
+  const obj = Object.create(null) as Record<string, { tools: string[]; skills?: string[]; enable_code_mode: boolean }>;
   for (const profile of profiles) {
     obj[profile.name] = {
       tools: profile.tools,
+      ...(profile.skills && profile.skills.length > 0 ? { skills: profile.skills } : {}),
       enable_code_mode: profile.enable_code_mode === true,
     };
   }

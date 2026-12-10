@@ -4,6 +4,8 @@ import type { ToolResult } from '../../../../contracts/outbound/tool-result.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import type { ServerCapabilities } from '@modelcontextprotocol/sdk/types.js';
+import { SKILLS_EXTENSION_ID } from '../../../../contracts/outbound/upstreams/skills.js';
 import { createHash } from 'node:crypto';
 import { resolveAuthValue } from '../../../secrets/adapters/vault/resolver.js';
 import { resolveCredentialSource } from '../../../secrets/adapters/resolution.js';
@@ -112,6 +114,8 @@ export class McpProxyDriver {
   private transport: StreamableHTTPClientTransport | SSEClientTransport | null = null;
   private toolDefs: McpToolDef[] = [];
   private knownTools = new Set<string>();
+  /** Capabilities the upstream reported on the current session, if connected. */
+  private serverCapabilities: ServerCapabilities | undefined;
   /** Fingerprint of the headers this session was opened with (minted auth only). */
   private authFingerprint: string | null = null;
 
@@ -136,7 +140,12 @@ export class McpProxyDriver {
 
   async connect(): Promise<void> {
     const host = this.pinnedPodIp ?? this.config.service_dns;
-    const client = new Client({ name: 'splicedock', version: PACKAGE_VERSION }, { capabilities: {} });
+    // Declare the skills extension so an upstream that serves skills negotiates
+    // it on connect; a server without it simply ignores the unknown capability.
+    const client = new Client(
+      { name: 'splicedock', version: PACKAGE_VERSION },
+      { capabilities: { experimental: { [SKILLS_EXTENSION_ID]: {} } } },
+    );
     const hasAuth = this.config.auth !== undefined && this.config.auth.type !== 'none';
     // The upstream child is spawned per HTTP session and reads its credential
     // from the initialize request, so the session is bound to one credential
@@ -180,6 +189,7 @@ export class McpProxyDriver {
       try {
         await client.connect(transport);
         this.client = client;
+        this.serverCapabilities = client.getServerCapabilities();
         await this.refreshTools();
       } catch (err) {
         try { await transport.close(); } catch { /* ignore */ }
@@ -195,6 +205,7 @@ export class McpProxyDriver {
     try {
       await client.connect(this.transport);
       this.client = client;
+      this.serverCapabilities = client.getServerCapabilities();
       await this.refreshTools();
     } catch (err) {
       try { await this.transport.close(); } catch { /* ignore */ }
@@ -209,7 +220,37 @@ export class McpProxyDriver {
     this.transport = null;
     this.toolDefs = [];
     this.knownTools.clear();
+    this.serverCapabilities = undefined;
     this.authFingerprint = null;
+  }
+
+  /** Capabilities of the current session, or undefined when not connected. */
+  getServerCapabilities(): ServerCapabilities | undefined {
+    return this.serverCapabilities;
+  }
+
+  /**
+   * Run a request against the live upstream client, reconnecting on demand and
+   * once after a dropped session, like callTool. Skills reads use this so they
+   * share the authenticated transport and reconnect path; they are not Code
+   * Mode calls and stay outside the reviewed-call guard.
+   */
+  async runWithClient<T>(fn: (client: Client) => Promise<T>): Promise<T> {
+    if (!this.client) await this.connect();
+    try {
+      if (await this.mintedCredentialRotated()) {
+        await this.disconnect();
+        await this.connect();
+      }
+      return await fn(this.client!);
+    } catch {
+      try { await this.client?.close(); } catch { /* ignore */ }
+      this.client = null;
+      this.transport = null;
+      this.serverCapabilities = undefined;
+      await this.connect();
+      return await fn(this.client!);
+    }
   }
 
   getToolDefs(): McpToolDef[] { return this.toolDefs; }

@@ -32,6 +32,8 @@ export interface MetricsPort {
   policyDecisions: CounterPort<'tool' | 'profile' | 'decision' | 'rule'>;
   approvalGrantUsed: CounterPort<'tool' | 'verb'>;
   approvals: CounterPort<'tool' | 'event'>;
+  /** Skill scanner and review outcomes; `event` is a fixed enum, never a skill name. */
+  skillEvents: CounterPort<'event'>;
   profileSelection: CounterPort<'source'>;
   auth: CounterPort<'result'>;
   tokenLifecycle: CounterPort<'event'>;

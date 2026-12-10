@@ -85,6 +85,13 @@ export function createPrometheusMetrics() {
     registers: [registry],
   });
 
+  const skillEvents = new Counter({
+    name: 'splicedock_skill_events_total',
+    help: 'Skill scanner and review outcomes',
+    labelNames: ['event'] as const,
+    registers: [registry],
+  });
+
   const profileSelection = new Counter({
     name: 'splicedock_profile_selection_total',
     help: 'MCP requests by how the profile was selected',
@@ -123,7 +130,7 @@ export function createPrometheusMetrics() {
     exposition: () => registry.metrics(),
     contentType: registry.contentType,
     policyDecisions,
-    approvals, approvalGrantUsed,
+    approvals, approvalGrantUsed, skillEvents,
     profileSelection,
     sessionsActive,
     sessionsTotal,

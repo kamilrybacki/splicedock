@@ -7,6 +7,8 @@ export interface ProfileAccess {
   getToolsForProfile(profileName: string): McpToolDef[];
   isToolAllowedForProfile(profileName: string, toolId: string): boolean;
   isCodeModeEnabled(name: string): boolean;
+  /** Skills globs for a profile; undefined means the profile defines none. */
+  getSkillsForProfile?(profileName: string): readonly string[] | undefined;
 }
 
 export class ProfileService implements ProfileAccess {
@@ -16,6 +18,10 @@ export class ProfileService implements ProfileAccess {
   ) {}
 
   isCodeModeEnabled(name: string): boolean { return this.profiles.isCodeModeEnabled(name); }
+
+  getSkillsForProfile(name: string): readonly string[] | undefined {
+    return this.profiles.getProfile(name)?.skills;
+  }
 
   getToolsForProfile(profileName: string): McpToolDef[] {
     const profile = this.profiles.getProfile(profileName);
