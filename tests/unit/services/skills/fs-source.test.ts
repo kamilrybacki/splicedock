@@ -331,3 +331,30 @@ describe('parseSkillFrontmatter', () => {
     expect(parseSkillFrontmatter('---\n- just\n- a list\n---\n')).toBeUndefined();
   });
 });
+
+describe('FsSkillSource.scan dot-directories', () => {
+  it('does not discover skills under dot-named directories (.staging, .trash)', async () => {
+    const root = path.join(tmp, 'skills');
+    await write(root, 'real/SKILL.md', skillMd('real'));
+    await write(root, '.staging/abc/SKILL.md', skillMd('abc'));
+    await write(root, '.trash/old-1/SKILL.md', skillMd('old-1'));
+    await write(root, 'group/.staging/x/SKILL.md', skillMd('x'));
+
+    const entries = await createFsSkillSource({ roots: [root] }).scan();
+    expect(entries.map((entry) => entry.path)).toEqual(['real']);
+  });
+
+  it('keeps hashing dot-named children INSIDE a skill (digest pin: approvals are digest-bound)', async () => {
+    const root = path.join(tmp, 'skills');
+    const md = skillMd('hid');
+    await write(root, 'hid/SKILL.md', md);
+    await write(root, 'hid/.hidden/x', 'secret');
+    await write(root, 'hid/.github/workflows/ci.yml', 'on: push');
+
+    const [entry] = await createFsSkillSource({ roots: [root] }).scan();
+    expect(entry).toBeDefined();
+    const files = byPath(entry as SkillSourceEntry);
+    expect([...files.keys()].sort()).toEqual(['.github/workflows/ci.yml', '.hidden/x', 'SKILL.md']);
+    expect(files.get('.hidden/x')?.digest).toBe(sha(enc('secret')));
+  });
+});

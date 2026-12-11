@@ -8,10 +8,13 @@
 
 import { btn, pageHead, panel, tag } from '../ui.js';
 import { escapeHtml } from '../components.js';
+import { UPLOAD_SCRIPT, renderUploadPanel, type SkillsUploadLimits } from './skills-upload.js';
 import type { SkillsCatalog, SkillsCatalogRejection, SkillsCatalogServed } from '../types.js';
 
 export interface SkillsPageInput {
   catalog?: SkillsCatalog;
+  /** Present only when skills.upload is enabled: shows the Upload panel. */
+  upload?: SkillsUploadLimits;
 }
 
 const SHORT_DIGEST_LENGTH = 19; // "sha256:" + 12 hex chars
@@ -167,7 +170,8 @@ function catalogBody(catalog: SkillsCatalog | undefined): string {
 export function renderSkillsPage(input: SkillsPageInput = {}): string {
   return `<section id="skills-page">
 ${pageHead('Skills', 'Skill packages served over MCP, their review state and which profiles can use them.', rescanAction())}
+${input.upload ? renderUploadPanel(input.upload) : ''}
 ${catalogBody(input.catalog)}
 </section>
-<script>${RESCAN_SCRIPT}</script>`;
+<script>${RESCAN_SCRIPT}</script>${input.upload ? `\n<script>${UPLOAD_SCRIPT}</script>` : ''}`;
 }

@@ -41,7 +41,7 @@ import type { PushSubscriptionStore } from '../../../database/adapters/push/stor
 import type { PushNotifier } from '../../../approvals/adapters/push/web/notifier.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
 import type { InvalidationPublisher } from '../../../../contracts/outbound/invalidation/bus.js';
-import type { SkillReviewFindingView, SkillReviewView, SkillsCatalog, SkillsRefreshResult, SkillsStatus } from './web/types.js';
+import type { SkillReviewFindingView, SkillReviewView, SkillsCatalog, SkillsRefreshResult, SkillsStatus, SkillsUploadPort } from './web/types.js';
 import { parseFindings } from '../../../skills/base.js';
 
 export interface AdminExtras {
@@ -70,6 +70,8 @@ export interface AdminExtras {
   skillsCatalog?: () => SkillsCatalog | Promise<SkillsCatalog>;
   /** Rescans skills on disk (POST /admin/skills/refresh). */
   refreshSkills?: () => Promise<SkillsRefreshResult>;
+  /** Skill bundle upload (POST /admin/skills/upload); absent when disabled. */
+  skillsUpload?: SkillsUploadPort;
 }
 
 /** Constant-time bearer check (length guard first: timingSafeEqual throws on unequal lengths). */
@@ -254,6 +256,7 @@ export async function createAdminServer(
       skillsStatus: extras.skillsStatus,
       skillsCatalog: extras.skillsCatalog,
       refreshSkills: extras.refreshSkills,
+      skillsUpload: extras.skillsUpload,
       invalidation: extras.invalidation,
       grantsEnabled: extras.approvalService?.grants.enabled,
       approvalsList: extras.approvalService

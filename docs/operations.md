@@ -208,6 +208,8 @@ Skills over MCP are off by default (ADR 0012). Scanning and review are described
 | `skills.maxFiles` | `512` | Per-skill file cap; larger skills are not served. |
 | `skills.maxTotalBytes` | `16777216` | Per-skill byte cap, enforced while walking. |
 | `skills.ttlMs` | `300000` | Freshness hint returned to clients (how long they may cache the catalog). It does not schedule a rescan. |
+| `skills.upload.enabled` | `false` | Show the admin **Upload** form and register `POST /admin/skills/upload`. Needs a writable skills mount (below). |
+| `skills.upload.dir` | first of `dirs` | Root that uploads are written into. Must be one of `dirs`. |
 | `skills.scan.enabled` | `true` | Scan every served file. |
 | `skills.scan.onSuspicious` | `review` | `review` asks a person through approvals; `reject` blocks outright. |
 | `skills.scan.semantic` | `false` | Also ask a model (below). |
@@ -222,6 +224,43 @@ replica rescans its own disk. That page describes the pod that served it: served
 can use each one, pending reviews (linked to their approval), blocked and invalid skills with findings, and
 the time of the last scan. A replica that misses the notification keeps its old catalog until the next
 resync or Rescan.
+
+### Uploading skills from the admin UI
+
+With `skills.upload.enabled: true` the Skills page gets an **Upload** form: pick a skill folder (its top-level
+`SKILL.md` is required, the folder name is the skill name) and optionally tick *Replace existing*. Upload is off
+by default; while it is off the route answers 404 and the form is hidden. Enabling it with an empty `skills.dirs`
+is a config error, as is turning `skills.scan.enabled` off (uploads are scanned and held for review), and
+`skills.upload.dir` must be one of `skills.dirs`.
+
+- **Writable mount required.** Pods mount the skills directory read-only by default. Upload needs a writable
+  mount, and fails closed with `503 skills directory is read-only; enable a writable mount` when the directory
+  cannot be written. Do not add a writable mount unless you want this.
+- **Security.** A writable mount lets the gateway change content that is served to every agent. The scanner and
+  digest-bound approvals limit the damage: a changed byte always needs a fresh review, and nothing is ever
+  approved by the upload itself. Uploads need an admin session, the CSRF header, are rate limited (10 per
+  minute) and are audit-logged as `Skills upload requested` with the actor, name, bundle digest and `replace`
+  flag (never the token).
+- **Validation before anything is written.** The skill name must be a single path segment without a leading dot.
+  Paths must be relative and free of traversal, with no duplicates, no file/directory clashes, a top-level
+  `SKILL.md`, at most `skills.maxFiles` files and `skills.maxTotalBytes` decoded bytes. Base64 is strict. File
+  modes are never taken from the client: files are written `0644`, directories `0755`.
+- **Scanner gate.** The upload is scanned in memory first. Upload requires `skills.scan.enabled` (checked at
+  startup); if the scanner is somehow not active, the uploader refuses anything that is not `clean` with `422
+  scan_required`. `dangerous` is refused with `422` and the findings, and nothing is written. `suspicious` is written and the
+  registry then holds it as `pending_review` through the normal approval flow. The registry's verdict and digest
+  after the rescan are authoritative and are what the response reports.
+- **Atomic install.** The bundle is staged in `<dir>/.staging/<random>` and installed with an atomic `rename`,
+  which is also the collision guard: an existing skill gives `409` unless *Replace existing* is set. A replace
+  moves the old skill to `<dir>/.trash/<name>-<timestamp>-<random>` first, so the skill is briefly absent on
+  disk between the two renames. If the install fails, the old skill is moved back and the real error is
+  reported. After a successful replace the trashed copy is removed; it stays in `.trash` only if removal fails
+  (best effort, the upload still succeeds). Commits are serialized per skill name inside one process. There is
+  no cross-replica serialization: with several writers on a shared mount, the final `rename(2)` is the guard.
+  Dot-named directories (`.staging`, `.trash`) are skipped by discovery.
+- **Same name under another root.** Upload refuses a name that is already served from a `skills.dirs` root other than `skills.upload.dir`: `409 exists-elsewhere`, regardless of *Replace existing*, and nothing is written. Within `upload.dir` the usual `409 exists` / replace rules apply. Paths that collide after Unicode (NFC) and case folding, or where one path is a directory prefix of another after folding, are refused with `422 path_collision`.
+- After a successful write the catalog is rescanned and the other replicas are notified (`skills` invalidation).
+  If the rescan fails, the files stay on disk, the response says `refreshFailed`, and **Rescan** recovers.
 
 Watch `splicedock_skill_events_total{event}` and the `skill scan outcome` and `skill review decision` log
 lines (see [Observability](observability.md)). A skill held back longer than expected usually means a
