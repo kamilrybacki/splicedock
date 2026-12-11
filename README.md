@@ -1,5 +1,7 @@
 <p align="center">
-  <strong>Splicedock saves you time? <a href="https://ko-fi.com/kamilrybacki">Buy me a coffee on Ko-fi ☕</a></strong>
+  <a href="https://ko-fi.com/kamilrybacki">
+    <img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi" height="36">
+  </a>
 </p>
 
 <h1 align="center">
