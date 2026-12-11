@@ -27,6 +27,22 @@ chmod a+rx "$work"
 chmod a+r "$work/splicedock.tgz" "$work/client.mjs"
 admin_token="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
 
+# Docker Hub intermittently answers 5xx on the token or manifest request, which
+# fails `docker run` with exit 125 before any test runs. Pull up front and retry
+# with a growing delay; skip the pull when the image is already local.
+pull_image() {
+  local attempt delay=5 max="${PULL_ATTEMPTS:-5}"
+  docker image inspect "$NODE_IMG" >/dev/null 2>&1 && return 0
+  for attempt in $(seq 1 "$max"); do
+    docker pull --quiet "$NODE_IMG" >/dev/null && return 0
+    echo "docker pull $NODE_IMG failed (attempt $attempt/$max)" >&2
+    [ "$attempt" -lt "$max" ] && sleep "$delay" && delay=$((delay * 2))
+  done
+  echo "could not pull $NODE_IMG after $max attempts" >&2
+  return 1
+}
+pull_image
+
 docker run --rm --user node -v "$work:/smoke:ro" -e SPLICEDOCK_ADMIN_TOKEN="$admin_token" "$NODE_IMG" bash -euo pipefail -c '
   export NPM_CONFIG_PREFIX="$HOME/.local"
   export PATH="$NPM_CONFIG_PREFIX/bin:$PATH"
