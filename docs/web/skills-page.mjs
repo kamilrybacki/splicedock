@@ -20,6 +20,8 @@ export function skillsSections({ terminal, table, paragraph }) {
       ['<code>skills.maxFiles</code>', '<code>512</code>', 'Per-skill file cap. A skill over the cap is not served.'],
       ['<code>skills.maxTotalBytes</code>', '<code>16777216</code>', 'Per-skill byte cap (16 MiB), enforced while walking.'],
       ['<code>skills.ttlMs</code>', '<code>300000</code>', 'Freshness hint returned to clients. It does not schedule a rescan; the catalog is scanned at startup, after each review decision and on <strong>Rescan</strong> in the admin UI.'],
+      ['<code>skills.upload.enabled</code>', '<code>false</code>', 'Adds an <strong>Upload</strong> form to the admin Skills page (<code>POST /admin/skills/upload</code>). Needs a writable skills mount; see <a href="#upload">Uploading from the admin UI</a>.'],
+      ['<code>skills.upload.dir</code>', 'first of <code>dirs</code>', 'Root that uploads are written into. Must be one of <code>skills.dirs</code>.'],
       ['<code>skills.scan.enabled</code>', '<code>true</code>', 'Scan every served file. Turning it off serves skills unscanned.'],
       ['<code>skills.scan.onSuspicious</code>', '<code>review</code>', '<code>review</code> asks a person; <code>reject</code> blocks without asking.'],
       ['<code>skills.scan.semantic</code>', '<code>false</code>', 'Also ask a model. It can only escalate to review, never clear or block. Needs <code>SPLICEDOCK_SKILLS_JUDGE_*</code>.'],
@@ -29,6 +31,13 @@ export function skillsSections({ terminal, table, paragraph }) {
       ['<code>suspicious</code>', 'Held as <code>pending_review</code> until a person decides, or blocked when <code>onSuspicious: reject</code>.'],
       ['<code>dangerous</code>', 'Always blocked, for example a <code>curl … | sh</code> line or a destructive disk command.'],
     ]) + paragraph('The scanner fails closed: if it cannot read, scan or reach the review store, the skill is not served.')],
+    ['upload', 'Uploading from the admin UI', paragraph('With <code>skills.upload.enabled: true</code> the Skills page can take a skill folder (top-level <code>SKILL.md</code> required; the folder name is the skill name). It is off by default, the route answers 404 while off, and the skills mount must be writable: on a read-only mount the upload fails closed with <code>503</code>.') +
+      paragraph('<strong>Security:</strong> a writable mount lets the gateway change content served to every agent. The scanner and digest-bound approvals limit the damage: <code>dangerous</code> bundles are refused with their findings and nothing is written, <code>suspicious</code> ones are written and held as <code>pending_review</code>, and nothing is ever approved by the upload itself. This scanner gate runs regardless of <code>skills.scan.enabled</code>.') +
+      '<ul>' +
+      '<li>Everything is validated before the disk is touched: safe name and paths, no duplicates, file and byte caps, strict base64. Modes are never taken from the client (files <code>0644</code>, directories <code>0755</code>).</li>' +
+      '<li>The bundle is staged and installed with an atomic rename. An existing skill gives <code>409</code> unless <em>Replace existing</em> is ticked; a replace moves the old skill to <code>.trash/</code>, so it is briefly absent from disk.</li>' +
+      '<li>The <code>409</code> collision guard only checks <code>skills.upload.dir</code>. A name that also exists under another <code>skills.dirs</code> root is a <code>duplicate-uri</code> rejection of the copy in the root listed <em>later</em> in <code>dirs</code>: if the upload root is listed first, the upload displaces the skill that was being served.</li>' +
+      '<li>Uploads need the admin session and CSRF header, are rate limited and audit-logged (never with the token).</li></ul>'],
     ['review', 'Reviewing a held skill', paragraph('A suspicious skill creates an approval of kind <code>skill_review</code>. Approve it to serve the skill, reject it to keep it blocked. The decision is stored against a digest of all of the skill’s files, so unchanged content keeps its decision and any changed byte needs a fresh review.')],
     ['client', 'Client usage', '<ul>' +
       '<li>Read skills with <code>resources/list</code> and <code>resources/read</code> at <code>skill://&lt;path&gt;/SKILL.md</code>.</li>' +

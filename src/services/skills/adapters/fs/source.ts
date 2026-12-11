@@ -160,6 +160,10 @@ export class FsSkillSource implements SkillSource {
 
     for (const dirent of children) {
       if (!dirent.isDirectory()) continue;
+      // `.staging` and `.trash` (upload scratch space) must never be served.
+      // Only discovery skips dot-directories: buildEntry's walk still hashes
+      // dot-named children of a skill, so existing digests and approvals hold.
+      if (dirent.name.startsWith('.')) continue;
       const childRel = relDir === '' ? dirent.name : `${relDir}/${dirent.name}`;
       await this.discover(root, childRel, entries);
     }

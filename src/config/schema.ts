@@ -469,8 +469,38 @@ export const skillsConfigSchema = z
       })
       .strict()
       .prefault({}),
+    // Upload of skill bundles from the admin WebUI. Off by default: it needs a
+    // WRITABLE mount of the skills directory, which lets the gateway change
+    // content served to every agent. `dir` must be one of `dirs` (default: the
+    // first one).
+    upload: z
+      .object({
+        enabled: z.boolean().default(false),
+        dir: z.string().min(1).optional(),
+      })
+      .strict()
+      .prefault({}),
   })
   .strict()
+  .superRefine((skills, ctx) => {
+    if (!skills.upload.enabled) return;
+    if (skills.dirs.length === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['upload', 'enabled'],
+        message: 'skills.upload.enabled requires at least one entry in skills.dirs',
+      });
+      return;
+    }
+    const { dir } = skills.upload;
+    if (dir !== undefined && !skills.dirs.includes(dir)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['upload', 'dir'],
+        message: 'skills.upload.dir must be one of skills.dirs',
+      });
+    }
+  })
   .prefault({});
 
 export const splicedockConfigSchema = z.object({

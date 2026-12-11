@@ -41,6 +41,7 @@ import { createApprovals } from './create-approvals.js';
 import { adminListenOptions, mcpListenOptions, warnIfProfileTokenOptional } from './bind-config.js';
 import { createCacheSync } from './create-cache-sync.js';
 import { createSkillsCatalog } from './create-skills-catalog.js';
+import { createSkillsUpload } from './create-skills-upload.js';
 import { createArgsGuardSlot, createCodeModeGateSlot, createTraceReviewSlot, createJudgeGate, createJudgeTraceReviewer, createToolArgsGuard, createToolHooks } from './create-hooks.js';
 import { loadJudgeConfig, loadSkillsJudgeConfig } from './services/code-mode/judge.js';
 import { createSkillSemanticReview } from './create-skill-judge.js';
@@ -272,6 +273,7 @@ async function startAdminServer(config: Config, reg: Registries, db: Persistence
         await skillRegistry.refresh();
         return { count: skillRegistry.count, rejections: skillRegistry.rejections.length };
       },
+      skillsUpload: createSkillsUpload({ skills: config.skills, registry: skillRegistry }),
       skillsStatus: async () => {
         if (db.skills === undefined) return { enabled: false, count: 0, rejections: [] };
         let findingsByPath = new Map<string, ReturnType<typeof parseFindings>>();

@@ -17,6 +17,16 @@ All notable changes to this project are recorded here. The format follows
 - Skill catalog refreshes are serialized. Overlapping rescans (the Rescan button, a review decision, a sibling replica's `skills` invalidation) share one in-flight scan and queue at most one follow-up, so scans never run concurrently over the shared source state and a slow stale scan can no longer overwrite a newer catalog or wrongly hold a clean skill for review. A failed scan rejects its callers without blocking later refreshes.
 - The Skills page shows scanner findings and the approval link only for skills held or blocked by the scanner, using the newest matching review (newest pending for held skills, newest decision for blocked ones). Structurally invalid skills no longer pick up an unrelated older review. Rejections are listed in path order.
 
+## [6.1.0]
+
+### Added
+
+- **Skill upload** from the admin Skills page (`skills.upload.enabled`, default off; `skills.upload.dir`, default the first of `skills.dirs`). `POST /admin/skills/upload` takes a skill folder as JSON, validates it before touching disk (safe name and paths, no duplicates, `SKILL.md` required, `maxFiles` and `maxTotalBytes`, strict base64, server-chosen file modes), scans it in memory (`dangerous` is refused with findings, `suspicious` is held as `pending_review`; this gate runs regardless of `skills.scan.enabled`), stages it and installs it with an atomic rename (`409` on collision, or replace into `.trash/`). It is session, CSRF and rate-limit protected and audit-logged. Upload needs a writable skills mount and returns `503` on a read-only one; see [operations](docs/operations.md).
+
+### Changed
+
+- Skill discovery skips dot-named directories (`.staging`, `.trash`) so upload scratch space is never served.
+
 ## [6.0.1] - 2026-12-11
 
 ### Fixed

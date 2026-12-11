@@ -13,6 +13,7 @@ describe('top-level skills config', () => {
       ttlMs: 300_000,
       upstreams: false,
       scan: { enabled: true, onSuspicious: 'review', semantic: false },
+      upload: { enabled: false },
     });
   });
 
@@ -35,6 +36,7 @@ describe('top-level skills config', () => {
       ttlMs: 1000,
       upstreams: false,
       scan: { enabled: true, onSuspicious: 'review', semantic: false },
+      upload: { enabled: false },
     });
   });
 
@@ -119,5 +121,48 @@ describe('profile skills', () => {
   it('preserves configured profile skills through validateConfig', () => {
     const cfg = validateConfig({ profiles: { ops: { tools: ['*'], skills: ['acme/**'] } } }, {});
     expect(cfg.profiles.ops?.skills).toEqual(['acme/**']);
+  });
+
+  describe('upload', () => {
+    it('is off by default', () => {
+      expect(splicedockConfigSchema.parse({}).skills.upload).toEqual({ enabled: false });
+    });
+
+    it('accepts enabled upload with an explicit dir that is one of dirs', () => {
+      const cfg = splicedockConfigSchema.parse({
+        skills: { dirs: ['/a', '/b'], upload: { enabled: true, dir: '/b' } },
+      });
+      expect(cfg.skills.upload).toEqual({ enabled: true, dir: '/b' });
+    });
+
+    it('accepts enabled upload without dir (defaults to the first of dirs at wiring time)', () => {
+      const cfg = splicedockConfigSchema.parse({ skills: { dirs: ['/a'], upload: { enabled: true } } });
+      expect(cfg.skills.upload.enabled).toBe(true);
+    });
+
+    it('rejects an upload dir that is not one of dirs', () => {
+      const r = splicedockConfigSchema.safeParse({
+        skills: { dirs: ['/a'], upload: { enabled: true, dir: '/elsewhere' } },
+      });
+      expect(r.success).toBe(false);
+    });
+
+    it('rejects enabled upload with empty dirs', () => {
+      expect(splicedockConfigSchema.safeParse({ skills: { upload: { enabled: true } } }).success).toBe(false);
+    });
+
+    it('rejects unknown upload keys', () => {
+      expect(
+        splicedockConfigSchema.safeParse({ skills: { dirs: ['/a'], upload: { enabled: true, mode: 0o777 } } })
+          .success,
+      ).toBe(false);
+    });
+
+    it('does not validate dir when upload is disabled', () => {
+      expect(
+        splicedockConfigSchema.safeParse({ skills: { dirs: ['/a'], upload: { enabled: false, dir: '/x' } } })
+          .success,
+      ).toBe(true);
+    });
   });
 });
