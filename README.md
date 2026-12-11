@@ -334,6 +334,9 @@ in the admin skills summary.
   An unknown or ungated uri returns `-32602`.
 - `resources/directory/read` lists a skill directory (capability `directoryRead`).
 - Tool-only clients call the builtin tools `skills__list` and `skills__get`, which return the same data.
+  These tools are profile-gated: a profile exposes them only when its `tools:` list
+  contains `skills__*` (or the two names). The `skills:` globs alone gate which skills are visible, not
+  whether the tools exist.
 
 **SDK caveat.** The `@modelcontextprotocol/sdk` `^1.12` dependency predates base protocol
 2026-07-28 and has no typed support for the extension. Splicedock registers custom handlers
