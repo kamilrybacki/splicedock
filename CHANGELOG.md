@@ -6,6 +6,16 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [6.2.0] - 2026-12-11
+
+### Changed
+
+- Builtin `skills__list` and `skills__get` are exposed automatically to any profile that has `skills` configured. A `skills__*` entry in `tools` is no longer needed (an explicit one still works). Profiles without skills, or with an empty list, neither see nor can call them. `BuiltinTool.availableFor` replaces the `profileGated` flag.
+
+### Fixed
+
+- Admin **Skills** page: the Rescan status message no longer squeezes the page head on narrow screens, and a failed rescan now says why (session expired, HTTP status, or gateway unreachable) instead of a bare "Rescan failed".
+
 ## [6.1.1] - 2026-12-11
 
 ### Changed
