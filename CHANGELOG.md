@@ -6,6 +6,14 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [6.0.1] - 2026-12-11
+
+### Fixed
+
+- The skill scanner's `sensitive-read` rule now matches credential files (`credentials.json`, `.credentials.json`, a `credentials` file under a dot-directory) instead of the bare word `credential`, so prose such as "micro-credentials" or "second credential" no longer holds a skill for review. Detection of `.ssh`, `.env`, `id_rsa` and `id_ed25519` is unchanged. Skills held only because of this false positive scan as `clean` after the upgrade.
+
+## [6.0.0] - 2026-12-10
+
 ### Added
 
 - Skills over MCP ([ADR 0012](docs/adrs/0012-skills-over-mcp.md)): serve directories of `SKILL.md` as `skill://<path>/SKILL.md` resources, gated per profile with `skills` globs. Adds the `skills/list`, `skills/get` and `resources/directory/read` methods under the experimental capability `io.modelcontextprotocol/skills`, and the fallback tools `skills__list` and `skills__get` for tool-only clients. Configure it with the top-level `skills` section (`enabled`, `dirs`, `maxFiles`, `maxTotalBytes`, `ttlMs`); it is off by default. Skills are capped at 512 files and 16 MiB, paths with `..` and symlinks that escape the root are rejected, and bundled scripts are never executed.
