@@ -6,27 +6,26 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [6.1.0] - 2026-12-11
+
 ### Added
 
 - Admin **Skills** page (`/admin/skills`): lists every served skill with its digest, size and the profiles that can use it, shows pending reviews (linked to their approval) and blocked or invalid skills with scanner findings, and states which pod and scan time it describes. A **Rescan** button (`POST /admin/skills/refresh`, session and CSRF protected, rate limited, audit-logged) rescans the skill directories without a restart.
 - Invalidation kind `skills`: a rescan and every skill review decision notify the other replicas, which rescan their own catalog (a full resync also rescans).
-
-### Fixed
-
-- A skill review decision now reaches the other replicas. Before, only the replica that handled the approval rescanned, so siblings kept serving or hiding the skill until restart.
-- Skill catalog refreshes are serialized. Overlapping rescans (the Rescan button, a review decision, a sibling replica's `skills` invalidation) share one in-flight scan and queue at most one follow-up, so scans never run concurrently over the shared source state and a slow stale scan can no longer overwrite a newer catalog or wrongly hold a clean skill for review. A failed scan rejects its callers without blocking later refreshes.
-- The Skills page shows scanner findings and the approval link only for skills held or blocked by the scanner, using the newest matching review (newest pending for held skills, newest decision for blocked ones). Structurally invalid skills no longer pick up an unrelated older review. Rejections are listed in path order.
-
-## [6.1.0]
-
-### Added
-
 - **Skill upload** from the admin Skills page (`skills.upload.enabled`, default off; `skills.upload.dir`, default the first of `skills.dirs`). `POST /admin/skills/upload` takes a skill folder as JSON, validates it before touching disk (safe name and paths, no duplicates, `SKILL.md` required, `maxFiles` and `maxTotalBytes`, strict base64, server-chosen file modes), scans it in memory (`dangerous` is refused with findings, `suspicious` is held as `pending_review`; upload requires `skills.scan.enabled`, which is a config error otherwise, and the uploader refuses non-clean bundles with `422 scan_required` if the scanner is inactive), stages it and installs it with an atomic rename (`409` on collision, or replace via `.trash/`, which is emptied after a successful replace). A name already served from another `skills.dirs` root is refused with `409 exists-elsewhere`; paths colliding after case/NFC folding are refused with `422 path_collision`; commits are serialized per name in-process (no cross-replica lock; the final rename is the guard). It is session, CSRF and rate-limit protected and audit-logged. Upload needs a writable skills mount and returns `503` on a read-only one; see [operations](docs/operations.md).
 
 ### Changed
 
 - Skill discovery skips dot-named directories (`.staging`, `.trash`) so upload scratch space is never served.
 - When several `skills.dirs` roots hold the same skill name, the filesystem source now keeps the first root, matching the registry's `duplicate-uri` rule (it used to keep the last, so reads failed the integrity check).
+- A failed rollback during a skill replace is logged on the server (`skill upload rollback failed`, previous version left in `.trash`) without exposing paths in the HTTP response.
+- The uploader's `exists` check queues behind in-flight commits for the same name, so a concurrent replace no longer yields a spurious `409`.
+
+### Fixed
+
+- A skill review decision now reaches the other replicas. Before, only the replica that handled the approval rescanned, so siblings kept serving or hiding the skill until restart.
+- Skill catalog refreshes are serialized. Overlapping rescans (the Rescan button, a review decision, a sibling replica's `skills` invalidation) share one in-flight scan and queue at most one follow-up, so scans never run concurrently over the shared source state and a slow stale scan can no longer overwrite a newer catalog or wrongly hold a clean skill for review. A failed scan rejects its callers without blocking later refreshes.
+- The Skills page shows scanner findings and the approval link only for skills held or blocked by the scanner, using the newest matching review (newest pending for held skills, newest decision for blocked ones). Structurally invalid skills no longer pick up an unrelated older review. Rejections are listed in path order.
 
 ## [6.0.1] - 2026-12-11
 
