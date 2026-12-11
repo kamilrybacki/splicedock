@@ -1,4 +1,4 @@
-import yaml from 'js-yaml';
+import * as yaml from 'js-yaml';
 import type { RegistryEntry } from '../../../../tools/registry.js';
 import type { ToolRegistry } from '../../../../tools/registry.js';
 import type { ProfileRegistry } from '../../../../profiles/registry.js';

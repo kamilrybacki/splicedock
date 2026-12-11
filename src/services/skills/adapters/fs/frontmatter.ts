@@ -5,7 +5,7 @@
 // on-disk types (no Date coercion) and unexpected keys pass through untouched;
 // the core registry validates the required `name`/`description` fields.
 
-import yaml from 'js-yaml';
+import * as yaml from 'js-yaml';
 
 const DELIMITER = '---';
 

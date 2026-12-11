@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import yaml_ from 'js-yaml';
+import * as yaml_ from 'js-yaml';
 import { parseConfig } from '../../../src/config-file.js';
 import { validateConfig } from '../../../src/config/loader.js';
 import { callCliPassthrough } from '../../../src/services/tools/adapters/cli/passthrough.js';

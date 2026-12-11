@@ -1,4 +1,4 @@
-import yaml from 'js-yaml';
+import * as yaml from 'js-yaml';
 import type { ProfileConfig } from '../../../config/types.js';
 import {
   dumpProfileManifest as dump,
