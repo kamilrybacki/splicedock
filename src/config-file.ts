@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import * as yaml from 'js-yaml';
+import { loadYamlDocument } from './common/yaml-load.js';
 import { builtinCliProfiles } from './builtin-backends.js';
 import { validateConfig } from './config/loader.js';
 import type { SplicedockConfig } from './config/types.js';
@@ -11,7 +11,7 @@ export function parseConfig(
   env: NodeJS.ProcessEnv = process.env,
   cliProfiles: CliProfileRegistry = builtinCliProfiles,
 ): SplicedockConfig {
-  return validateConfig(yaml.load(raw, { schema: yaml.JSON_SCHEMA }), env, cliProfiles);
+  return validateConfig(loadYamlDocument(raw), env, cliProfiles);
 }
 
 export function loadConfig(

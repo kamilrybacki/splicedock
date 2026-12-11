@@ -1,4 +1,5 @@
 import * as yaml from 'js-yaml';
+import { loadYamlDocument } from '../../../common/yaml-load.js';
 import type { ProfileConfig } from '../../../config/types.js';
 import {
   dumpProfileManifest as dump,
@@ -14,7 +15,7 @@ const DUMP_OPTS: yaml.DumpOptions = { indent: 2, lineWidth: 120, noRefs: true };
 export const yamlManifestCodec: ProfileManifestCodec = {
   parse(text) {
     try {
-      return yaml.load(text, { schema: yaml.JSON_SCHEMA });
+      return loadYamlDocument(text);
     } catch (error) {
       const mark = error instanceof yaml.YAMLException ? error.mark : undefined;
       throw new ManifestSyntaxError(
