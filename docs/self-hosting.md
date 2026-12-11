@@ -156,7 +156,7 @@ spec:
         fsGroup: 1000
       containers:
         - name: splicedock
-          image: ghcr.io/kamilrybacki/splicedock:v5.0.0
+          image: ghcr.io/kamilrybacki/splicedock:v6.1.1
           ports:
             - { name: mcp, containerPort: 8788 }
             - { name: admin, containerPort: 8789 }
@@ -290,7 +290,7 @@ docker run --rm \
   -v splicedock-data:/var/splicedock/data \
   --user 1000:1000 \
   --entrypoint node \
-  ghcr.io/kamilrybacki/splicedock:v5.0.0 \
+  ghcr.io/kamilrybacki/splicedock:v6.1.1 \
   /app/dist/main.js db migrate-sqlite-to-pg --sqlite /var/splicedock/data/splicedock.db
 ```
 

@@ -11,6 +11,8 @@
 //  - "Validate & save" is split into the existing Validate and Save buttons.
 
 import { FIELD, btnCls, icon, pageHead, panel } from '../ui.js';
+import { escapeHtml } from '../components.js';
+import type { SkillsStatus } from '../types.js';
 
 // CodeMirror renders its own DOM, so its chrome is styled by selector.
 const EDITOR_STYLES = `
@@ -73,6 +75,7 @@ function editorBody(): string {
 <p class="mb-2 font-mono text-xs text-faint"><time id="profile-updated"></time></p>
 <div id="profile-editor" class="min-w-0"></div>
 <p class="mt-2 text-xs text-faint"><kbd class="font-mono text-foreground">Ctrl</kbd>/<kbd class="font-mono text-foreground">⌘</kbd> + <kbd class="font-mono text-foreground">S</kbd> saves. Unsaved changes are confirmed before leaving the editor.</p>
+<p class="mt-2 text-xs text-faint">Skills: list glob patterns under <code class="font-mono text-foreground">skills:</code> in the manifest (for example <code class="font-mono text-foreground">refunds/**</code>); an empty list serves none.</p>
 <p id="profile-message" class="mt-3 whitespace-pre-wrap break-words text-sm empty:hidden" role="status" aria-live="polite"></p>
 <ol id="profile-validation-details" class="mt-2 list-decimal pl-6 text-xs text-destructive empty:hidden"></ol>
 ${editorFooter()}`;
@@ -82,10 +85,56 @@ function editorPanel(): string {
   return panel({ title: editorTitle(), action: duplicateAction(), body: editorBody() });
 }
 
-export function renderConfigPage(): string {
+function truncate(value: string, max: number): string {
+  return value.length <= max ? value : `${value.slice(0, max)}…`;
+}
+
+function findingItem(finding: NonNullable<SkillsStatus['rejections'][number]['findings']>[number]): string {
+  return `<li class="mt-1 break-all"><span class="text-foreground">${escapeHtml(truncate(finding.ruleId, 80))}</span> <span class="font-mono text-[11px] uppercase text-faint">${escapeHtml(finding.severity)}</span>
+<div class="font-mono text-[11px] text-faint">${escapeHtml(truncate(finding.file || '(skill)', 160))}:${escapeHtml(String(finding.line))}</div>
+<pre class="mt-0.5 whitespace-pre-wrap break-all text-[11px] text-muted-foreground">${escapeHtml(truncate(finding.excerpt, 160))}</pre></li>`;
+}
+
+function skillRejectionItem(rejection: SkillsStatus['rejections'][number]): string {
+  const findings = rejection.findings ?? [];
+  const details = findings.length === 0
+    ? ''
+    : `<ul class="mt-1 list-disc pl-4">${findings.slice(0, 20).map(findingItem).join('')}</ul>`;
+  return `<li class="break-all"><span class="text-foreground">${escapeHtml(rejection.path || '(unknown)')}</span> — ${escapeHtml(rejection.reason)}${details}</li>`;
+}
+
+function skillsPanel(status: SkillsStatus): string {
+  if (!status.enabled) {
+    return panel({
+      title: 'Skills',
+      cls: 'mb-4',
+      body: '<p class="text-sm text-muted-foreground">Skills are <span class="text-warning">disabled</span> in this instance. A profile\'s <code class="font-mono text-primary">skills</code> globs are kept but no skills are served.</p>',
+    });
+  }
+  const summary = status.count === 1 ? '1 skill loaded' : `${status.count} skills loaded`;
+  const rejections = status.rejections.length === 0
+    ? '<p class="mt-1 text-xs text-muted-foreground">No skills were rejected.</p>'
+    : `<div class="mt-2"><p class="font-mono text-[11px] uppercase text-warning">Rejected</p>
+<ul class="mt-1 list-disc pl-5 text-xs text-muted-foreground">${status.rejections
+      .map(skillRejectionItem)
+      .join('')}</ul></div>`;
+  return panel({
+    title: `Skills <span class="text-faint">${escapeHtml(String(status.count))}</span>`,
+    cls: 'mb-4',
+    body: `<p class="text-sm text-muted-foreground">${escapeHtml(summary)}. A profile's <code class="font-mono text-primary">skills</code> globs decide which of these it may use; edit them in the manifest below.</p>${rejections}`,
+  });
+}
+
+export interface ConfigPageInput {
+  skillsStatus?: SkillsStatus;
+}
+
+export function renderConfigPage(input: ConfigPageInput = {}): string {
+  const skills = input.skillsStatus ? skillsPanel(input.skillsStatus) : '';
   return `<style>${EDITOR_STYLES}</style>
 <section id="profiles-page">
 ${pageHead('Config', 'Agent profiles: edit manifests with optimistic revision checks. YAML is validated by the server before it is saved.')}
+${skills}
 <div class="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
 ${catalogPanel()}
 ${editorPanel()}

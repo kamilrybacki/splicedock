@@ -5,6 +5,7 @@ import type { SplicedockStore } from './services/database/adapters/store.js';
 import { yamlManifestCodec } from './services/profiles/adapters/yaml.js';
 import type { ProfileRegistry } from './services/profiles/registry.js';
 import type { CredentialBroker } from './services/secrets/base.js';
+import type { SkillRegistry } from './services/skills/base.js';
 import { resyncRuntimeProfiles } from './services/profiles/runtime/loader.js';
 import { CacheSync } from './services/runtime/base.js';
 import type { ToolService } from './services/tools/base.js';
@@ -25,6 +26,8 @@ export interface CacheSyncDeps {
   readonly upstreams: McpUpstreamManager;
   /** Broker whose local per-profile state is dropped when a sibling deletes a profile. */
   readonly credentials: CredentialBroker;
+  /** Skill catalog to re-scan on a `skills` message or a resync; absent when skills are disabled. */
+  readonly skills?: Pick<SkillRegistry, 'refresh'>;
 }
 
 /** Cross-replica cache invalidation (a no-op on SQLite). Order matters: record
@@ -54,6 +57,7 @@ export async function createCacheSync(deps: CacheSyncDeps): Promise<{ invalidati
     // This replica's own state (cache, mint records) plus a provider revoke of what it
     // minted itself and the serving replica did not list; it never lists the store.
     forgetProfile: name => deps.credentials.forgetProfile(name),
+    reloadSkills: deps.skills ? async () => { await deps.skills?.refresh(); } : undefined,
     log: logger,
   });
   if (store.isPostgres) {

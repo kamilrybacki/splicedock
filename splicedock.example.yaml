@@ -26,7 +26,7 @@ server:
   # not listed here is refused. Entries match the tool's `command` exactly.
   cli_whitelist:
     - gh
-    - codex
+    - jq
   # Strong (WebAuthn passkey) consent for approvals. It is enabled by default and
   # the gateway refuses to start without rp_id and origin. rp_id is the WebAuthn
   # relying-party ID (the domain passkeys are bound to); origin is the HTTPS
@@ -36,6 +36,30 @@ server:
     enabled: true
     rp_id: splicedock.example.com
     origin: https://splicedock.example.com
+
+# Skills over MCP (ADR 0012): serve directories of SKILL.md procedural knowledge
+# as skill:// resources, gated per profile. Disabled by default.
+# skills:
+#   enabled: true
+#   dirs:                       # absolute roots to scan for skill directories
+#     - /srv/splicedock/skills
+#     - ./examples/skills        # ships hello-skill, a template (profile glob: "hello-skill")
+#   maxFiles: 512               # per-skill file cap
+#   maxTotalBytes: 16777216     # per-skill byte cap (16 MiB)
+#   ttlMs: 300000               # freshness hint on skills/list and skills/get
+#   # Proxy skills published by upstream MCP servers (off by default). true = all
+#   # mcp_proxy upstreams; or a list of their tool names. Each is namespaced, so
+#   # an upstream skill reads as skill://<upstream>/<path>/SKILL.md.
+#   upstreams: ["docs-server"]  # or true, or false (default)
+#   # Content scanning (ADR 0013). Every served skill file is scanned; dangerous
+#   # content is always blocked. onSuspicious: review holds a suspicious skill
+#   # for an operator decision; reject blocks it without asking.
+#   scan:
+#     enabled: true             # default true
+#     onSuspicious: review      # review (default) or reject
+#     # Optional model check that can only escalate a skill to review. Needs
+#     # SPLICEDOCK_SKILLS_JUDGE_BASE_URL and _MODEL; startup fails without them.
+#     semantic: false           # default false
 
 # Minted credentials: instead of a pre-created secret, a provider can issue one
 # per profile on first use. The broker caches it (memory), persists it (Vault)
@@ -95,6 +119,11 @@ profiles:
   default:
     tools:
       - "*"
+    # Skills this profile may see, as minimatch globs on the skill path.
+    # Omitted means no skills; the top-level skills section must be enabled.
+    # skills:
+    #   - "acme/**"
+    #   - "refunds"
 
   ops:
     tools:
@@ -156,9 +185,9 @@ tools:
     transport: sse
 
   # CLI passthroughs — Splicedock provisions these at startup into $SPLICEDOCK_BIN.
-  # The install scripts below need curl, tar and sha256sum (gh on Linux) and npm
-  # (codex). A failed install is logged and the tool is skipped unless
-  # `install.required: true`.
+  # The install script below needs curl, tar and sha256sum (gh on Linux). A tool
+  # without an `install` block (jq) must already be on PATH. A failed install is
+  # logged and the tool is skipped unless `install.required: true`.
   # Each produces two tools: <name>__help (capability discovery) and <name>__run (invocation
   # with a typed argv array, no shell parsing).
   - type: cli_passthrough
@@ -192,12 +221,6 @@ tools:
         "$SPLICEDOCK_BIN/gh" --version
 
   - type: cli_passthrough
-    name: codex
-    description: "OpenAI Codex CLI — delegate coding tasks to an independent Codex agent"
-    command: codex
-    env:
-      - OPENAI_API_KEY
-    install:
-      script: |
-        npm install -g @openai/codex@latest
-        [ -f "$SPLICEDOCK_BIN/bin/codex" ] && ln -sf "$SPLICEDOCK_BIN/bin/codex" "$SPLICEDOCK_BIN/codex"
+    name: jq
+    description: "jq — filter and reshape JSON passed as arguments or files"
+    command: jq

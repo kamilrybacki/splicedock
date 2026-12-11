@@ -1,0 +1,220 @@
+// Bridge between the skill scanner and the human approval flow.
+//
+// The scanner treats suspicious skill content as pending until an operator
+// decides. That decision must outlive a pending_approvals row (which expires),
+// so the durable state lives in skill_reviews; this coordinator only creates
+// and reconciles the short-lived approval requests that collect the decision.
+//
+// Both sides are late-bound: the registry is built before the approval service
+// exists, and a decision refreshes the registry it belongs to.
+
+import type {
+  SkillReviewDecision,
+  SkillReviewRepository,
+} from '../../contracts/outbound/repositories.js';
+import type { InvalidationPublisher } from '../../contracts/outbound/invalidation/bus.js';
+import { logger } from '../../common/logger.js';
+import type { SkillRegistry } from './registry.js';
+import type { Finding } from './scan/index.js';
+
+/** Tool name used on pending_approvals rows created for a skill review. */
+export const SKILL_REVIEW_TOOL = 'skill_review';
+/** Rule label stored on the row; it is not a policy rule. */
+export const SKILL_REVIEW_RULE = 'skill_review';
+/** Identity recorded on the system-created row (there is no caller). */
+export const SKILL_REVIEW_IDENTITY = 'system:skill-review';
+/** Synthetic cwd bound into the row hash; the row never spawns anything. */
+export const SKILL_REVIEW_CWD = '/skill-review';
+
+/** The slice of ApprovalService the coordinator depends on. */
+export interface SkillReviewApprovals {
+  get(id: string): Promise<{ id: string; status: string; expires_at: number } | null>;
+  requestSystemApproval(input: {
+    tool: string;
+    argv: readonly string[];
+    rule: string;
+    matched: string | null;
+    profile: string;
+    tokenId: string;
+    cwd: string;
+    approvalContext?: string;
+  }): Promise<{ id: string; expires_at: number }>;
+}
+
+export interface SkillReviewDecisionEvent {
+  id: string;
+  tool: string;
+  decision: SkillReviewDecision;
+  by: string | null;
+}
+
+export interface SkillReviewCoordinatorOptions {
+  reviews: SkillReviewRepository;
+  /** Injected clock for deterministic expiry handling in tests. */
+  now?: () => number;
+  /** Called after a decision is stored; failures are ignored. */
+  onDecided?: (info: { path: string; digest: string; decision: 'approved' | 'rejected'; by: string | null }) => void;
+}
+
+/** Keep an untrusted path short; the findings themselves never enter the row. */
+function trim(value: string, max: number): string {
+  return value.length <= max ? value : value.slice(0, max);
+}
+
+export class SkillReviewCoordinator {
+  private readonly reviews: SkillReviewRepository;
+  private readonly now: () => number;
+  private readonly onDecided: SkillReviewCoordinatorOptions['onDecided'];
+  private approvals: SkillReviewApprovals | undefined;
+  private registry: SkillRegistry | undefined;
+  private publisher: InvalidationPublisher | undefined;
+
+  constructor(options: SkillReviewCoordinatorOptions) {
+    this.reviews = options.reviews;
+    this.now = options.now ?? Date.now;
+    this.onDecided = options.onDecided;
+  }
+
+  /** Report a stored decision to the observer; observability must never break review. */
+  private notifyDecided(info: { path: string; digest: string; decision: 'approved' | 'rejected'; by: string | null }): void {
+    try {
+      this.onDecided?.(info);
+    } catch {
+      // Observability only.
+    }
+  }
+
+  /** Bind the approval service once it has been constructed. */
+  bindApprovals(approvals: SkillReviewApprovals): void {
+    this.approvals = approvals;
+  }
+
+  /** Bind the catalog so an approved/rejected decision is applied immediately. */
+  bindRegistry(registry: SkillRegistry): void {
+    this.registry = registry;
+  }
+
+  /**
+   * Bind the cross-replica publisher (it is built after the persistence layer).
+   * A decision is announced as `skills` so sibling replicas rescan too.
+   */
+  bindPublisher(publisher: InvalidationPublisher): void {
+    this.publisher = publisher;
+  }
+
+  /**
+   * SkillRegistry.onReviewNeeded hook. Returns false while approvals are not
+   * wired yet so the registry retries on its next refresh instead of treating
+   * the review as already requested.
+   */
+  readonly onReviewNeeded = async (path: string, digest: string, findings: readonly Finding[]): Promise<boolean> =>
+    await this.requestReview(path, digest, findings);
+
+  /**
+   * Create one pending approval for (path, digest) unless a live one already
+   * exists. The durable skill_reviews row holds the decision; its approval_id
+   * is the dedupe key so an expired request is replaced, not duplicated.
+   */
+  async requestReview(path: string, digest: string, findings: readonly Finding[]): Promise<boolean> {
+    const approvals = this.approvals;
+    if (approvals === undefined) return false;
+    const now = this.now();
+
+    let row;
+    try {
+      row = await this.reviews.getSkillReview(path, digest);
+      if (row === null) {
+        row = await this.reviews.upsertPendingSkillReview(path, digest, 'suspicious', JSON.stringify(findings), now);
+      }
+    } catch (err) {
+      logger.warn('skill review lookup failed', { skill_path: path, error: (err as Error).message });
+      return false;
+    }
+
+    if (row.approval_id !== null) {
+      let existing: { status: string; expires_at: number } | null = null;
+      try {
+        existing = await approvals.get(row.approval_id);
+      } catch {
+        // Treat an unreadable approval as absent and request a fresh one.
+      }
+      if (existing !== null) {
+        if (existing.status === 'approved') return true;
+        if (existing.status === 'pending' && existing.expires_at > now) return true;
+        if (existing.status === 'rejected') {
+          // A rejection that never reached the decision hook still stands.
+          try {
+            const changed = await this.reviews.decideSkillReview(path, digest, 'rejected', null, now);
+            if (changed) this.notifyDecided({ path, digest, decision: 'rejected', by: null });
+          } catch { /* keep pending */ }
+          return true;
+        }
+      }
+    }
+
+    try {
+      const created = await approvals.requestSystemApproval({
+        tool: SKILL_REVIEW_TOOL,
+        argv: [`skill:${trim(path, 120)}`],
+        rule: SKILL_REVIEW_RULE,
+        matched: trim(digest, 23),
+        profile: SKILL_REVIEW_IDENTITY,
+        tokenId: SKILL_REVIEW_IDENTITY,
+        cwd: SKILL_REVIEW_CWD,
+        approvalContext: `skill review: ${trim(path, 160)}`,
+      });
+      await this.reviews.setSkillReviewApprovalId(path, digest, created.id);
+      return true;
+    } catch (err) {
+      logger.warn('skill review approval request failed', { skill_path: path, error: (err as Error).message });
+      return false;
+    }
+  }
+
+  /**
+   * ApprovalService.onDecision hook: move the matching pending review to the
+   * operator's decision and rescan so the catalog reflects it immediately.
+   */
+  async onDecision(event: SkillReviewDecisionEvent): Promise<boolean> {
+    if (event.tool !== SKILL_REVIEW_TOOL) return false;
+    if (event.decision !== 'approved' && event.decision !== 'rejected') return false;
+
+    let row;
+    try {
+      const pending = await this.reviews.listSkillReviews({ status: 'pending' });
+      row = pending.find((candidate) => candidate.approval_id === event.id);
+    } catch (err) {
+      logger.warn('skill review decision lookup failed', { approval_id: event.id, error: (err as Error).message });
+      return false;
+    }
+    if (row === undefined) return false;
+
+    let changed: boolean;
+    try {
+      changed = await this.reviews.decideSkillReview(
+        row.skill_path,
+        row.aggregate_digest,
+        event.decision,
+        event.by,
+        this.now(),
+      );
+    } catch (err) {
+      logger.warn('skill review decision write failed', { skill_path: row.skill_path, error: (err as Error).message });
+      return false;
+    }
+    if (!changed) return false;
+    this.notifyDecided({ path: row.skill_path, digest: row.aggregate_digest, decision: event.decision, by: event.by });
+
+    if (this.registry !== undefined) {
+      try {
+        await this.registry.refresh();
+      } catch (err) {
+        logger.warn('skill catalog refresh after review decision failed', { error: (err as Error).message });
+      }
+    }
+    // Outside the refresh guard: a failed local rescan must not keep siblings stale.
+    // `publish` never rejects.
+    await this.publisher?.publish('skills');
+    return true;
+  }
+}

@@ -96,6 +96,11 @@ CREATE TABLE IF NOT EXISTS grant_exceptions(tool TEXT NOT NULL, verb_path TEXT N
   added_at BIGINT NOT NULL, added_by TEXT NOT NULL, PRIMARY KEY(tool, verb_path));
 CREATE TABLE IF NOT EXISTS grant_blocks(shape_key TEXT PRIMARY KEY, until BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS grant_settings(key TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS skill_reviews (
+  skill_path TEXT NOT NULL, aggregate_digest TEXT NOT NULL, verdict TEXT NOT NULL, findings_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending', approval_id TEXT, decided_by TEXT, decided_at BIGINT,
+  created_at BIGINT NOT NULL, PRIMARY KEY (skill_path, aggregate_digest));
+CREATE INDEX IF NOT EXISTS skill_reviews_status ON skill_reviews (status, created_at);
 `;
 
 /**

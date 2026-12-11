@@ -7,6 +7,24 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 import type { ApprovalService } from '../../../../approvals/base.js';
 import { BUILT_IN_GRANT_EXCEPTION_LABELS } from '../../../../policy/grants/config.js';
+import type { SkillReviewView } from '../web/types.js';
+
+/** Maps skill_review approval ids to the skill path and scanner findings. */
+export interface ApprovalSkillReviews {
+  forApprovals(ids: readonly string[]): Promise<ReadonlyMap<string, SkillReviewView>>;
+}
+
+async function withSkillReviews<T extends { id: string; tool: string }>(
+  rows: readonly T[],
+  skillReviews: ApprovalSkillReviews | undefined,
+): Promise<Array<T & { skill_review?: SkillReviewView }>> {
+  const ids = rows.filter(row => row.tool === 'skill_review').map(row => row.id);
+  if (ids.length === 0 || skillReviews === undefined) return [...rows];
+  const views = await skillReviews.forApprovals(ids);
+  return rows.map(row => (row.tool === 'skill_review' && views.has(row.id)
+    ? { ...row, skill_review: views.get(row.id) }
+    : row));
+}
 
 /**
  * The approver is always the authenticated admin identity attached by the auth
@@ -23,6 +41,7 @@ export function registerApprovalRoutes(
   app: FastifyInstance,
   service: ApprovalService,
   consentOrigin?: string,
+  skillReviews?: ApprovalSkillReviews,
 ): void {
   app.get('/api/v1/grants', async (_req,reply) => reply.send({enabled:service.grants.enabled,data:await service.listGrants(),exceptions:await service.grants.exceptions(),built_in:BUILT_IN_GRANT_EXCEPTION_LABELS}));
   app.post<{Params:{id:string}}>('/api/v1/grants/:id/revoke',async(req,reply)=>{
@@ -44,7 +63,7 @@ export function registerApprovalRoutes(
         status: status && /^[a-z]+$/.test(status) ? status : undefined,
         limit: Number.isFinite(limit) ? limit : undefined,
       });
-      reply.send({ data: rows });
+      reply.send({ data: await withSkillReviews(rows, skillReviews) });
     },
   );
 
@@ -58,7 +77,7 @@ export function registerApprovalRoutes(
       reply.code(404).send({ error: { code: 'not_found', message: 'approval not found' } });
       return;
     }
-    reply.send({ data: row });
+    reply.send({ data: (await withSkillReviews([row], skillReviews))[0] });
   });
 
   app.post<{ Params: { id: string }; Body: { approver?: string } | undefined }>(

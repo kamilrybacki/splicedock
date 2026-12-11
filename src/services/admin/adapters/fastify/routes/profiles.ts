@@ -34,6 +34,7 @@ export function registerProfileRoutes(
 ): void {
   const completeProfile = (entry: ProfileEntry): ProfileConfig => ({
     tools: entry.tools,
+    skills: entry.skills ?? [],
     enable_code_mode: entry.enable_code_mode === true,
     policy: entry.policy ?? {},
   });
@@ -210,7 +211,7 @@ export function registerProfileRoutes(
 
   // Legacy JSON adapter. New clients and the browser editor use manifests.
   app.post('/api/v1/profiles', async (req, reply) => {
-    const body = req.body as { name?: string; tools?: string[]; enable_code_mode?: boolean; policy?: ProfileConfig['policy'] };
+    const body = req.body as { name?: string; tools?: string[]; skills?: string[]; enable_code_mode?: boolean; policy?: ProfileConfig['policy'] };
     if (!body?.name) { reply.code(400).send({ error: { code: 'bad_request', message: "'name' is required" } }); return; }
     if (!/^[a-zA-Z0-9_-]{1,64}$/.test(body.name) || RESERVED_PROFILE_NAMES.has(body.name)) {
       reply.code(RESERVED_PROFILE_NAMES.has(body.name) ? 409 : 422).send({
@@ -222,6 +223,7 @@ export function registerProfileRoutes(
     const existing = profileRegistry.getProfile(body.name);
     const parsed = profileSchema.safeParse({
       tools: body.tools ?? existing?.tools,
+      skills: body.skills ?? existing?.skills,
       enable_code_mode: body.enable_code_mode ?? existing?.enable_code_mode,
       policy: body.policy ?? existing?.policy,
     });

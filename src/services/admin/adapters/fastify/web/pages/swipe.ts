@@ -191,6 +191,15 @@ const SCRIPT = `
     }
     body.appendChild(el('pre', 'argv', fmtArgv(row.argv)));
     if (row.approval_context) body.appendChild(metaLine('why', row.approval_context));
+    if (row.skill_review) {
+      body.appendChild(metaLine('skill', row.skill_review.skill_path));
+      var findings = row.skill_review.findings || [];
+      for (var i = 0; i < findings.length && i < 20; i++) {
+        var f = findings[i];
+        body.appendChild(metaLine('finding', f.ruleId + ' (' + f.severity + ') ' + f.file + ':' + f.line));
+        body.appendChild(el('div', 'meta', String(f.excerpt || '').slice(0, 160)));
+      }
+    }
     if (row.cwd) body.appendChild(metaLine('cwd', row.cwd));
     body.appendChild(metaLine('rule', row.rule + (row.matched ? ' (' + row.matched + ')' : '')));
     var more = el('a', 'details-link', 'full details \u2192');

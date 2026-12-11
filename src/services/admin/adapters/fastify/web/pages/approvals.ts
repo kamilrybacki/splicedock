@@ -16,6 +16,7 @@
 
 import { escapeHtml } from '../components.js';
 import { icon, pageHead, panel, strongConsentHint, tag } from '../ui.js';
+import type { SkillReviewView } from '../types.js';
 import { renderSwipePage } from './swipe.js';
 
 export type ApprovalStatus =
@@ -40,6 +41,8 @@ export interface ApprovalRowSummary {
   cwd?: string | null;
   approval_context?: string | null;
   consent_method?: string | null;
+  /** Scanner findings behind a skill_review request (untrusted; escaped on render). */
+  skill_review?: SkillReviewView | null;
 }
 
 export interface ApprovalRowDetail extends ApprovalRowSummary {
@@ -114,6 +117,19 @@ function tabLabel(t: string): string {
   return TAB_LABEL[t] ?? t;
 }
 
+function truncate(value: string, max: number): string {
+  return value.length <= max ? value : `${value.slice(0, max)}…`;
+}
+
+function findingsBlock(view: SkillReviewView): string {
+  if (view.findings.length === 0) return '<p class="text-xs text-muted-foreground">No findings recorded.</p>';
+  return `<ul class="mt-1 space-y-1 text-xs">${view.findings.slice(0, 20).map(finding => `<li class="border border-border p-2">
+<div class="flex flex-wrap items-baseline gap-2"><span class="font-mono text-foreground">${escapeHtml(truncate(finding.ruleId, 80))}</span><span class="font-mono text-[11px] uppercase text-warning">${escapeHtml(finding.severity)}</span></div>
+<div class="font-mono text-[11px] text-faint">${escapeHtml(truncate(finding.file || '(skill)', 160))}:${escapeHtml(String(finding.line))}</div>
+<pre class="mt-1 whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">${escapeHtml(truncate(finding.excerpt, 160))}</pre>
+</li>`).join('')}</ul>`;
+}
+
 function iso(ts: number | null | undefined): string {
   if (ts === null || ts === undefined || !Number.isFinite(ts)) return '—';
   return new Date(ts).toISOString().replace('T', ' ').slice(0, 19);
@@ -182,6 +198,8 @@ function detailBody(row: ApprovalRowSummary | ApprovalRowDetail, redirect: strin
     row.matched ? dtdd('Matched', `<span class="font-mono">${escapeHtml(row.matched)}</span>`) : '',
     dtdd('cwd', cwdValue(row.cwd)),
     row.approval_context ? dtdd('Context', escapeHtml(row.approval_context)) : '',
+    row.skill_review ? dtdd('Skill', `<span class="font-mono">${escapeHtml(truncate(row.skill_review.skill_path, 160))}</span>`) : '',
+    row.skill_review ? dtdd('Findings', findingsBlock(row.skill_review)) : '',
   ];
   if (isDetail(row)) {
     if (row.approved_at) rows.push(dtdd('Decided', `<span class="font-mono">${escapeHtml(iso(row.approved_at))}</span>${row.approved_by ? ` by <code class="font-mono">${escapeHtml(row.approved_by)}</code>` : ''}`));

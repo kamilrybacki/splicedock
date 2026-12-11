@@ -6,6 +6,55 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [6.1.1] - 2026-12-11
+
+### Changed
+
+- Admin **Skills** tab restyled to the Lovable design: KPI row (served, pending review, blocked or invalid, pod), expandable skill rows with search and a profile filter, a copy-URI button, pending-review and blocked cards, and a sticky upload panel with a folder picker that shows the selected file count and size. Display only: no new endpoints.
+
+## [6.1.0] - 2026-12-11
+
+### Added
+
+- Admin **Skills** page (`/admin/skills`): lists every served skill with its digest, size and the profiles that can use it, shows pending reviews (linked to their approval) and blocked or invalid skills with scanner findings, and states which pod and scan time it describes. A **Rescan** button (`POST /admin/skills/refresh`, session and CSRF protected, rate limited, audit-logged) rescans the skill directories without a restart.
+- Invalidation kind `skills`: a rescan and every skill review decision notify the other replicas, which rescan their own catalog (a full resync also rescans).
+- **Skill upload** from the admin Skills page (`skills.upload.enabled`, default off; `skills.upload.dir`, default the first of `skills.dirs`). `POST /admin/skills/upload` takes a skill folder as JSON, validates it before touching disk (safe name and paths, no duplicates, `SKILL.md` required, `maxFiles` and `maxTotalBytes`, strict base64, server-chosen file modes), scans it in memory (`dangerous` is refused with findings, `suspicious` is held as `pending_review`; upload requires `skills.scan.enabled`, which is a config error otherwise, and the uploader refuses non-clean bundles with `422 scan_required` if the scanner is inactive), stages it and installs it with an atomic rename (`409` on collision, or replace via `.trash/`, which is emptied after a successful replace). A name already served from another `skills.dirs` root is refused with `409 exists-elsewhere`; paths colliding after case/NFC folding are refused with `422 path_collision`; commits are serialized per name in-process (no cross-replica lock; the final rename is the guard). It is session, CSRF and rate-limit protected and audit-logged. Upload needs a writable skills mount and returns `503` on a read-only one; see [operations](docs/operations.md).
+
+### Changed
+
+- Skill discovery skips dot-named directories (`.staging`, `.trash`) so upload scratch space is never served.
+- When several `skills.dirs` roots hold the same skill name, the filesystem source now keeps the first root, matching the registry's `duplicate-uri` rule (it used to keep the last, so reads failed the integrity check).
+- A failed rollback during a skill replace is logged on the server (`skill upload rollback failed`, previous version left in `.trash`) without exposing paths in the HTTP response.
+- The uploader's `exists` check queues behind in-flight commits for the same name, so a concurrent replace no longer yields a spurious `409`.
+
+### Fixed
+
+- A skill review decision now reaches the other replicas. Before, only the replica that handled the approval rescanned, so siblings kept serving or hiding the skill until restart.
+- Skill catalog refreshes are serialized. Overlapping rescans (the Rescan button, a review decision, a sibling replica's `skills` invalidation) share one in-flight scan and queue at most one follow-up, so scans never run concurrently over the shared source state and a slow stale scan can no longer overwrite a newer catalog or wrongly hold a clean skill for review. A failed scan rejects its callers without blocking later refreshes.
+- The Skills page shows scanner findings and the approval link only for skills held or blocked by the scanner, using the newest matching review (newest pending for held skills, newest decision for blocked ones). Structurally invalid skills no longer pick up an unrelated older review. Rejections are listed in path order.
+
+## [6.0.1] - 2026-12-11
+
+### Fixed
+
+- The skill scanner's `sensitive-read` rule now matches credential files (`credentials.json`, `.credentials.json`, a `credentials` file under a dot-directory) instead of the bare word `credential`, so prose such as "micro-credentials" or "second credential" no longer holds a skill for review. Detection of `.ssh`, `.env`, `id_rsa` and `id_ed25519` is unchanged. Skills held only because of this false positive scan as `clean` after the upgrade.
+
+## [6.0.0] - 2026-12-10
+
+### Added
+
+- Skills over MCP ([ADR 0012](docs/adrs/0012-skills-over-mcp.md)): serve directories of `SKILL.md` as `skill://<path>/SKILL.md` resources, gated per profile with `skills` globs. Adds the `skills/list`, `skills/get` and `resources/directory/read` methods under the experimental capability `io.modelcontextprotocol/skills`, and the fallback tools `skills__list` and `skills__get` for tool-only clients. Configure it with the top-level `skills` section (`enabled`, `dirs`, `maxFiles`, `maxTotalBytes`, `ttlMs`); it is off by default. Skills are capped at 512 files and 16 MiB, paths with `..` and symlinks that escape the root are rejected, and bundled scripts are never executed.
+- Skill scanning and review ([ADR 0013](docs/adrs/0013-skill-scanning-and-review.md)): every served skill is scanned and receives a `clean`, `suspicious` or `dangerous` verdict. Dangerous content is always blocked; suspicious content is held for an operator decision unless `skills.scan.onSuspicious` is `reject`. Configure it with `skills.scan` (`enabled`, default `true`; `onSuspicious`, `review` or `reject`). Reviews are keyed by an aggregate `sha256` over every file, stored durably in `skill_reviews` so they outlive expiring approvals, deduped and re-requested after expiry with a cap of 20 fresh requests per refresh. Findings are untrusted: escaped and truncated in the admin UI and kept out of push payloads. The gateway fails closed when scanning, reading, or the review store is unavailable, and re-checks a file's digest against the manifest on read.
+- Stricter skill scanning: base64 payloads are decoded and rescanned, `allowed-tools` grants of `Bash` or `*` are flagged (`broad-allowed-tools`), `package.json` install-time lifecycle scripts are flagged (`lifecycle-script`), archives are flagged as `archive-file` (replacing `binary-file`), and text is NFKC-normalised with a whole-file prompt-injection pass. Stored reviews that no human has decided are rescanned and upgraded when the verdict gets worse.
+- Optional semantic skill review (`skills.scan.semantic`, default `false`, [ADR 0013](docs/adrs/0013-skill-scanning-and-review.md)): a model can only escalate a skill to human review, never clear a finding or produce `dangerous`. Configure the endpoint with `SPLICEDOCK_SKILLS_JUDGE_BASE_URL`, `_MODEL`, `_API_KEY`, `_TIMEOUT_MS` (default 15000) and `_MAX_CHARS` (default 16000). Enabling it without a valid configuration stops startup. At most 20 semantic calls run per refresh; an unreachable model holds the skill as `pending_review` and is retried on the next refresh.
+- Skill scanner and judge hardening: bounded NFKC and decoding work, independent linear keyword and IP checks, base64 decoding from the matching representation, typed semantic results with per-skill back-off after judge failures, per-refresh budgets, rescans that apply to approved rows so current critical findings always block, and worst-verdict merging when refreshes overlap. Judge responses are read with a streaming 64 KiB cap, and a judge base URL with a query or fragment is rejected.
+- `examples/skills/hello-skill`: a template skill.
+- Opt-in upstream skills proxying: `skills.upstreams` (`false` | `true` | a list of `mcp_proxy` tool names) composes skills published by upstream MCP servers into the local catalog. Upstream skills are namespaced by upstream name, so `skill://<path>/SKILL.md` from upstream `acme` is served as `skill://acme/<path>/SKILL.md` and profile globs match the prefixed path. Upstream content is untrusted: Splicedock fetches every file, recomputes `sha256` and size locally, refuses traversal/absolute paths, enforces the same 512-file/16 MiB caps, and skips a failing upstream with a warning instead of failing startup. Off by default.
+- Admin profile management now carries `skills` globs end to end. The legacy JSON route
+  accepts and preserves them on create and update, `GET` responses and the YAML export
+  include them, and the Config page shows a profile's skill globs plus a read-only skills
+  summary (enabled flag, loaded count, rejected skills) when the skills service is wired.
+
 ## [5.0.0] - 2026-12-05
 
 ### Changed

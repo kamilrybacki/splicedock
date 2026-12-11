@@ -50,6 +50,12 @@ export interface CacheSyncDeps {
    * that served the delete already did it.
    */
   readonly forgetProfile?: (name: string) => void | Promise<void>;
+  /**
+   * Re-scan this replica's skill catalog. Skills live on disk and in the review
+   * table, not in the runtime fingerprint, so this kind is driven by bus messages
+   * and resyncs only (a missed NOTIFY heals on the next resync or Rescan).
+   */
+  readonly reloadSkills?: () => Promise<unknown>;
 }
 
 type Kind = keyof RuntimeFingerprint;
@@ -105,6 +111,7 @@ export function coalesce(fn: () => Promise<void>, onError: (err: unknown) => voi
 
 export class CacheSync {
   private readonly reloaders: Record<Kind, () => Promise<boolean>>;
+  private readonly skillsReloader: () => Promise<boolean>;
   private readonly intervalMs: number;
   private baseline: RuntimeFingerprint | null = null;
   private timer: NodeJS.Timeout | null = null;
@@ -118,6 +125,10 @@ export class CacheSync {
       profiles: coalesce(() => this.reloadProfilesAndPurge(), (e) => this.reloadFailed('profiles', e)),
       policy: coalesce(async () => { deps.invalidatePolicy(); }, (e) => this.reloadFailed('policy', e)),
     };
+    this.skillsReloader = coalesce(
+      async () => { await deps.reloadSkills?.(); },
+      (e) => this.reloadFailed('skills', e),
+    );
   }
 
   /** Subscribe to the bus: remote changes reload one kind, a resync reloads all. */
@@ -148,6 +159,10 @@ export class CacheSync {
     }
     if (msg.kind === 'tools') {
       await this.reloadKind('tools');
+      return;
+    }
+    if (msg.kind === 'skills') {
+      await this.skillsReloader();
       return;
     }
     const reloaded = await this.reloadKind('profiles');
@@ -225,7 +240,7 @@ export class CacheSync {
   }
 
   async reloadAll(): Promise<void> {
-    await Promise.all([this.reloadKind('tools'), this.reloadKind('profiles'), this.reloadKind('policy')]);
+    await Promise.all([this.reloadKind('tools'), this.reloadKind('profiles'), this.reloadKind('policy'), this.skillsReloader()]);
   }
 
   /**
@@ -300,7 +315,7 @@ export class CacheSync {
     this.baseline = next;
   }
 
-  private reloadFailed(kind: Kind, err: unknown): void {
+  private reloadFailed(kind: Kind | 'skills', err: unknown): void {
     this.deps.log.warn('cache reload failed', { kind, error: errMsg(err) });
   }
 }

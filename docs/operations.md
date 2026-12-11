@@ -187,7 +187,7 @@ Approval cards for Code Mode show the whole script, never a truncated or masked 
 | Variable | Default | Meaning |
 |---|---|---|
 | `SPLICEDOCK_CODE_MODE_JUDGE` | `off` | `off`, `observe` or `enforce`. |
-| `SPLICEDOCK_CODE_MODE_JUDGE_BASE_URL` | required when on | OpenAI-compatible base URL; `/chat/completions` is appended. https, or http on localhost only; no credentials in the URL. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_BASE_URL` | required when on | OpenAI-compatible base URL; `/chat/completions` is appended. https, or http on localhost only; no credentials, query or fragment in the URL. |
 | `SPLICEDOCK_CODE_MODE_JUDGE_MODEL` | required when on | Model name sent to the endpoint. |
 | `SPLICEDOCK_CODE_MODE_JUDGE_API_KEY` | unset | Bearer key; optional for local endpoints. Never logged. |
 | `SPLICEDOCK_CODE_MODE_JUDGE_TIMEOUT_MS` | `15000` | Per-request timeout; a timeout escalates. |
@@ -195,6 +195,93 @@ Approval cards for Code Mode show the whole script, never a truncated or masked 
 | `SPLICEDOCK_CODE_MODE_JUDGE_PROFILES` | all | Comma-separated profiles the judge applies to. |
 | `SPLICEDOCK_CODE_MODE_JUDGE_READ_ONLY_TOOLS` | unset | Comma-separated tool-name globs the static pre-check also treats as read-only (e.g. `n8n__cluster_snapshot`). Each must start with a literal `namespace__` prefix, so `*` is rejected at startup. Names that look like secrets, tokens, keys or certificates never match. |
 | `SPLICEDOCK_CODE_MODE_JUDGE_MAX_STATIC_CALLS` | `8` | Scripts with more `tools.call` sites than this are escalated. Whole number from 1 to 50 (the executor caps a script at 50 calls). |
+
+### Skills
+
+Skills over MCP are off by default (ADR 0012). Scanning and review are described in ADR 0013, admin upload in ADR 0014.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `skills.enabled` | `false` | Master switch. |
+| `skills.dirs` | `[]` | Roots to scan for `SKILL.md` directories. |
+| `skills.upstreams` | `false` | `true` or a list of names proxies skills from `mcp_proxy` upstreams. |
+| `skills.maxFiles` | `512` | Per-skill file cap; larger skills are not served. |
+| `skills.maxTotalBytes` | `16777216` | Per-skill byte cap, enforced while walking. |
+| `skills.ttlMs` | `300000` | Freshness hint returned to clients (how long they may cache the catalog). It does not schedule a rescan. |
+| `skills.upload.enabled` | `false` | Show the admin **Upload** form and register `POST /admin/skills/upload`. Needs a writable skills mount (below). |
+| `skills.upload.dir` | first of `dirs` | Root that uploads are written into. Must be one of `dirs`. |
+| `skills.scan.enabled` | `true` | Scan every served file. |
+| `skills.scan.onSuspicious` | `review` | `review` asks a person through approvals; `reject` blocks outright. |
+| `skills.scan.semantic` | `false` | Also ask a model (below). |
+
+Dangerous content is always blocked. A suspicious skill is held as `pending_review` and creates a
+`skill_review` approval; approving serves it, rejecting keeps it blocked. Decisions are stored against a
+digest of all the skill's files, so changed content needs a new review. If the scanner or review store is
+unavailable the skill is not served. The catalog is scanned at startup and rescanned after each review
+decision. After editing skills on disk, open `/admin/skills` and press **Rescan** (or restart the gateway).
+A rescan and every review decision also notify the other replicas through the invalidation bus, so each
+replica rescans its own disk. That page describes the pod that served it: served skills, the profiles that
+can use each one, pending reviews (linked to their approval), blocked and invalid skills with findings, and
+the time of the last scan. A replica that misses the notification keeps its old catalog until the next
+resync or Rescan.
+
+### Uploading skills from the admin UI
+
+With `skills.upload.enabled: true` the Skills page gets an **Upload** form: pick a skill folder (its top-level
+`SKILL.md` is required, the folder name is the skill name) and optionally tick *Replace existing*. Upload is off
+by default; while it is off the route answers 404 and the form is hidden. Enabling it with an empty `skills.dirs`
+is a config error, as is turning `skills.scan.enabled` off (uploads are scanned and held for review), and
+`skills.upload.dir` must be one of `skills.dirs`.
+
+- **Writable mount required.** Pods mount the skills directory read-only by default. Upload needs a writable
+  mount, and fails closed with `503 skills directory is read-only; enable a writable mount` when the directory
+  cannot be written. Do not add a writable mount unless you want this.
+- **Security.** A writable mount lets the gateway change content that is served to every agent. The scanner and
+  digest-bound approvals limit the damage: a changed byte always needs a fresh review, and nothing is ever
+  approved by the upload itself. Uploads need an admin session, the CSRF header, are rate limited (10 per
+  minute) and are logged as the structured entry `Skills upload requested` with the actor, name, bundle digest and `replace`
+  flag (never the token).
+- **Validation before anything is written.** The skill name must follow the Agent Skills rule: 1-64 lowercase letters and digits with single hyphens (`^[a-z0-9]+(?:-[a-z0-9]+)*$`), so no dots, uppercase or underscores.
+  Paths must be relative and free of traversal, with no duplicates, no file/directory clashes, a top-level
+  `SKILL.md`, at most `skills.maxFiles` files and `skills.maxTotalBytes` decoded bytes. Base64 is strict. File
+  modes are never taken from the client: files are written `0644`, directories `0755`.
+- **Scanner gate.** The upload is scanned in memory first. Upload requires `skills.scan.enabled` (checked at
+  startup); if the scanner is somehow not active, the uploader refuses anything that is not `clean` with `422
+  scan_required`. `dangerous` is refused with `422` and the findings, and nothing is written. `suspicious` is written and the
+  registry then holds it as `pending_review` (or blocks it when `skills.scan.onSuspicious` is `reject`) through the normal approval flow. The registry's verdict and digest
+  after the rescan are authoritative and are what the response reports.
+- **Atomic install.** The bundle is staged in `<dir>/.staging/<random>` and installed with an atomic `rename`,
+  which is also the collision guard: an existing skill gives `409` unless *Replace existing* is set. A replace
+  moves the old skill to `<dir>/.trash/<name>-<timestamp>-<random>` first, so the skill is briefly absent on
+  disk between the two renames. If the install fails, the old skill is moved back and the real error is
+  reported. After a successful replace the trashed copy is removed; it stays in `.trash` only if removal fails
+  (best effort, the upload still succeeds). Commits are serialized per skill name inside one process. There is
+  no cross-replica serialization: with several writers on a shared mount, the final `rename(2)` is the guard.
+  Dot-named directories (`.staging`, `.trash`) are skipped by discovery.
+- **Same name under another root.** Upload refuses a name that is already known (served, held or rejected) from a `skills.dirs` root other than `skills.upload.dir`: `409 exists-elsewhere`, regardless of *Replace existing*, and nothing is written. Within `upload.dir` the usual `409 exists` / replace rules apply. Paths that collide after Unicode (NFC) and case folding, or where one path is a directory prefix of another after folding, are refused with `422 path_collision`.
+- After a successful write the catalog is rescanned and the other replicas are notified (`skills` invalidation).
+  If the rescan fails, the files stay on disk, the response says `refreshFailed`, and **Rescan** recovers.
+
+Watch `splicedock_skill_events_total{event}` and the `skill scan outcome` and `skill review decision` log
+lines (see [Observability](observability.md)). A skill held back longer than expected usually means a
+pending approval nobody has answered.
+
+### Skills semantic judge
+
+`skills.scan.semantic: true` (ADR 0013) sends each new skill's text to a model that can only escalate it
+to human review. It reuses the Code Mode judge transport but has its own variables, and startup fails if
+the flag is on and the configuration is invalid.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SPLICEDOCK_SKILLS_JUDGE_BASE_URL` | required | OpenAI-compatible base URL; same https-or-localhost rule as the Code Mode judge. |
+| `SPLICEDOCK_SKILLS_JUDGE_MODEL` | required | Model name sent to the endpoint. |
+| `SPLICEDOCK_SKILLS_JUDGE_API_KEY` | unset | Bearer key; never logged. |
+| `SPLICEDOCK_SKILLS_JUDGE_TIMEOUT_MS` | `15000` | Per-request timeout. |
+| `SPLICEDOCK_SKILLS_JUDGE_MAX_CHARS` | `16000` | Larger skills are escalated without being sent. |
+
+A refresh makes at most 20 semantic calls. If the endpoint is down, affected skills stay `pending_review`
+and are retried on the next refresh.
 
 Static pre-check: before the model is consulted, the script is parsed (never executed) and must be
 provably read-only. The model can only tighten this, never loosen it: it may skip human approval only

@@ -3,7 +3,7 @@ import { approvalTtlMsFromEnv, grantNamespacesFromEnv, grantsEnabledFromEnv, typ
 import { logger } from './common/logger.js';
 import { readGrantConfig } from './services/policy/grants/config.js';
 import { builtinShapes } from './builtin-backends.js';
-import { ApprovalService } from './services/approvals/base.js';
+import { ApprovalService, type ApprovalServiceOptions } from './services/approvals/base.js';
 import { createPushNotifier, vapidFromEnv } from './services/approvals/adapters/push/web/notifier.js';
 import { PushSubscriptionStore } from './services/database/adapters/push/store.js';
 import type { SplicedockStore } from './services/database/adapters/store.js';
@@ -15,12 +15,18 @@ export interface Approvals {
   readonly pushNotifier: ReturnType<typeof createPushNotifier> | undefined;
 }
 
+/** Extra hooks the composition root attaches to the approval lifecycle. */
+export interface ApprovalWiring {
+  onDecision?: ApprovalServiceOptions['onDecision'];
+}
+
 /** SQLite/Postgres-backed approval flow (approval_subcommands and approval_subcommand_paths) plus optional web push. */
 export function createApprovals(
   store: SplicedockStore,
   config: SplicedockConfig,
   metrics: PrometheusMetrics,
   env: Env,
+  wiring: ApprovalWiring = {},
 ): Approvals {
   const pushStore = new PushSubscriptionStore(store.consentDatabase());
   const vapid = vapidFromEnv(env);
@@ -49,6 +55,7 @@ export function createApprovals(
     },
     onEvent: (tool, event) => metrics.approvals.inc({ tool, event }),
     onRequested: pushNotifier ? info => { void pushNotifier.notify(info); } : undefined,
+    ...(wiring.onDecision === undefined ? {} : { onDecision: wiring.onDecision }),
   });
   return { approvalService, pushStore, pushNotifier };
 }

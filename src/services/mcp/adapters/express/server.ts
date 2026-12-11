@@ -33,6 +33,8 @@ import type { MetricsPort } from '../../../../contracts/outbound/metrics.js';
 import { resolveBoundProfile, type ProfileTokenLookup } from '../../base.js';
 import { clientLogFields } from './client/info.js';
 import { LEGACY_QUERY_TOKEN_ID, currentCaller, runWithCaller } from '../../../../common/request/context.js';
+import type { SkillRegistry } from '../../../skills/base.js';
+import { registerSkillHandlers, SKILLS_CAPABILITY, SKILLS_EXTENSION_ID } from './skills.js';
 
 /** Install (or, with undefined, remove) the approvals__wait built-in. */
 export function setApprovalWaitHandler(handler: ApprovalWaitHandler | undefined): void {
@@ -71,21 +73,47 @@ export function buildMcpServer(
   codeModeGate?: (code: string) => Promise<ArgsGuardOutcome>,
   /** In-process reviewer of the preflight trace; replaces the `_REVIEW_URL` sidecar when set. */
   traceReview?: TraceReview,
+  /**
+   * Serves `skill://` resources and the Skills extension. Optional: without a
+   * registry no skills handlers or capabilities are registered, so a
+   * deployment that does not use skills behaves exactly as before.
+   */
+  skills?: SkillRegistry,
 ): Server {
   if (!credentials) throw new Error('buildMcpServer requires a credential broker');
   const broker: CredentialBroker = credentials;
   const server = new Server(
     { name: 'splicedock', version: PACKAGE_VERSION },
-    { capabilities: { tools: {} } },
+    {
+      capabilities: skills
+        ? {
+            tools: {},
+            resources: {},
+            experimental: { [SKILLS_EXTENSION_ID]: SKILLS_CAPABILITY },
+          }
+        : { tools: {} },
+    },
   );
 
-  const isAllowed = (name: string): boolean => profileService.isToolAllowedForProfile(profile, name);
+  if (skills) {
+    // ADR 0012: an absent profile `skills` key serves no skills. The config
+    // loader already normalizes it to an empty list; `?? []` covers callers
+    // that build profiles in memory.
+    registerSkillHandlers(server, skills, profileService.getSkillsForProfile?.(profile) ?? []);
+  }
+
+  const builtinAccess = {
+    isToolAllowed: (name: string): boolean => profileService.isToolAllowedForProfile(profile, name),
+    // An absent registry registers no skill built-ins, so this only gates them
+    // per profile (ADR 0012): skills configured means the fallback tools appear.
+    hasSkills: (profileService.getSkillsForProfile?.(profile) ?? []).length > 0,
+  };
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: [
       ...(profileService.isCodeModeEnabled(profile) ? [codeModeDef] : []),
-      ...listedBuiltinTools('head', isAllowed),
+      ...listedBuiltinTools('head', builtinAccess),
       ...profileService.getToolsForProfile(profile),
-      ...listedBuiltinTools('tail', isAllowed),
+      ...listedBuiltinTools('tail', builtinAccess),
     ],
   }));
 
@@ -107,9 +135,8 @@ export function buildMcpServer(
       return { content: [{ type: 'text', text: 'Code Mode preflight does not support this tool' }], isError: true };
     }
 
-    if (builtin && !builtin.profileGated) return builtin.call(rawArgs, { signal });
-
-    if (!profileService.isToolAllowedForProfile(profile, toolName)) {
+    const permitted = builtin ? builtin.availableFor(builtinAccess) : builtinAccess.isToolAllowed(toolName);
+    if (!permitted) {
       return {
         content: [{ type: 'text', text: `Tool '${safeName}' not found for profile '${profile}'` }],
         isError: true,
@@ -357,6 +384,8 @@ export interface McpExpressAppOptions {
   codeModeGate?: (code: string) => Promise<ArgsGuardOutcome>;
   /** In-process preflight trace reviewer; absent when the judge is off. */
   traceReview?: TraceReview;
+  /** Skills catalog; absent means no Skills extension. */
+  skills?: SkillRegistry;
 }
 
 /**
@@ -444,6 +473,7 @@ export function createMcpExpressApp(
       options.metrics,
       options.codeModeGate,
       options.traceReview,
+      options.skills,
     );
     // Closing the HTTP response must abort SDK request handlers, including waits.
     const onDisconnect = () => { void server.close().catch(logCloseFailure); };

@@ -1,5 +1,6 @@
 import { credentialExamples } from './credential-examples.mjs';
 import { grantsSections } from './grants-page.mjs';
+import { skillsSections } from './skills-page.mjs';
 import { policyMechanismsSections } from './policy-page.mjs';
 import { argsPolicySections } from './args-policy-page.mjs';
 import { accessPolicySections } from './access-policy-page.mjs';
@@ -198,6 +199,9 @@ export function makePages(config, quickstart) {
     page('grants', 'Learned grants', 'How Splicedock learns, matches, limits and revokes standing grants.', 'Approve once, repeat safely.', 'shield-56.svg',
       'A standing grant is a short-lived, capped permission learned from your own approvals. This page explains exactly when one forms, what it covers and how it ends.',
       grantsSections({ terminal, table, paragraph })),
+    page('skills', 'Skills', 'Serve skills over MCP, how they are scanned and how to review a held one.', 'One place for runbooks.', 'toolbox-80.svg',
+      'Skills are runbooks served to any MCP client. This page covers enabling them, the limits, how the scanner decides and how a person reviews a held skill.',
+      skillsSections({ terminal, table, paragraph })),
     page('args-policy', 'Argument policy', 'Deny or require approval for calls of any tool type based on their arguments.', 'Reads run. Spending waits for you.', 'shield-56.svg',
       'An argument policy checks what a call is about to send. It can deny it or hold it for your approval on your phone. This page shows how to set it up, test it and fix it.',
       argsPolicySections({ terminal, table, paragraph })),
@@ -248,7 +252,7 @@ export function makePages(config, quickstart) {
     page('webui', 'Admin UI and observability', 'Use the admin panel, audit log, and Prometheus metrics.', 'See what your agents called.', 'toolbox-80.svg',
       'The admin application normally listens on port 8789. Sign in with the administrator token.', [
       ['login', 'Sign in', paragraph('Open <code>/admin/login</code> on the admin origin. The browser uses a session cookie. API clients can send the administrator bearer token.')],
-      ['views', 'Admin views', table(['View', 'Use'], [['<code>/admin/</code>', 'Tool configuration and status.'], ['<code>/admin/profiles</code>', 'Profile manifests.'], ['Audit', 'Recent decisions.'], ['Approvals', 'Pending operations and <a href="grants.html">learned grants</a>.']])],
+      ['views', 'Admin views', table(['View', 'Use'], [['<code>/admin/</code>', 'Tool configuration and status.'], ['<code>/admin/profiles</code>', 'Profile manifests.'], ['<code>/admin/skills</code>', 'Served skills, the profiles that can use them, pending reviews and blocked skills for this pod, with a <strong>Rescan</strong> button.'], ['Audit', 'Recent decisions.'], ['Approvals', 'Pending operations and <a href="grants.html">learned grants</a>.']])],
       ['metrics', 'Prometheus metrics', paragraph('Scrape <code>/metrics</code> on the admin port. Configure <code>server.metrics_token_env</code> for a separate metrics bearer token if required. Process counters can reset on restart.')],
       ['pwa', 'Phone app (PWA)', paragraph('<code>/admin/swipe</code> is an installable progressive web app. Open it on your phone and use <strong>Add to home screen</strong> (Android: Install app). It then runs full screen as <em>Splicedock approvals</em>: swipe a card right to approve, left to reject.') + table(['Asset', 'Path'], [['Web app manifest', '<code>/admin/manifest.webmanifest</code>'], ['Service worker', '<code>/admin/sw.js</code> (scope <code>/admin/</code>)'], ['Icons', '<code>/admin/icon-180.png</code>, <code>icon-192.png</code>, <code>icon-512.png</code>']]) + paragraph('The service worker is network-only and caches nothing, because approvals are live state. It exists to make the app installable and to show Web Push alerts. These assets carry no user data and are served without a session; the edge proxy still protects the admin host, and signing in and WebAuthn rules apply as usual once you open the app.')],
       ['phone', 'Phone notifications', paragraph('Tap <strong>enable notifications</strong> in the app for a Web Push alert on each new pending approval (on iOS, install the app to the home screen first). Configure Web Push with <code>SPLICEDOCK_VAPID_PUBLIC_KEY</code>, <code>SPLICEDOCK_VAPID_PRIVATE_KEY</code>, and <code>SPLICEDOCK_VAPID_SUBJECT</code>. Strong approvals still follow the WebAuthn policy.')],

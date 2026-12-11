@@ -293,6 +293,10 @@ export const toolSchema = z.discriminatedUnion('type', [
 
 export const profileSchema = z.object({
   tools: z.array(z.string()).min(1),
+  // Skills this profile may see, as minimatch globs matched against the skill
+  // path (and its name/uri). Absent means no skills; the loader makes that an
+  // explicit empty list so a future skills consumer never widens access.
+  skills: z.array(z.string().min(1)).optional(),
   // Built-in workflow executor. Unlike ordinary tools, this is a profile flag:
   // neither '*' nor naming code_mode__execute in tools enables it.
   enable_code_mode: z.boolean().default(false),
@@ -440,8 +444,77 @@ export const observabilitySchema = z
     },
   });
 
+// Skills over MCP (SEP-2640 / ADR 0012): serve SKILL.md directories as
+// `skill://` resources, gated per profile. Disabled by default, so an operator
+// opts in and names the roots to scan. Limits mirror the extension caps.
+export const skillsConfigSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    dirs: z.array(z.string().min(1)).default([]),
+    maxFiles: z.number().int().positive().default(512),
+    maxTotalBytes: z.number().int().positive().default(16_777_216),
+    ttlMs: z.number().int().positive().default(300_000),
+    // Opt-in to skills published by upstream MCP servers. false = off,
+    // true = every upstream, an array = only the named upstreams.
+    upstreams: z.union([z.boolean(), z.array(z.string().min(1))]).default(false),
+    // Content scanner over every served skill file (ADR 0013). `reject` blocks
+    // suspicious skills outright; `review` asks a human through approvals.
+    scan: z
+      .object({
+        enabled: z.boolean().default(true),
+        onSuspicious: z.enum(['review', 'reject']).default('review'),
+        // Also ask a model about new skill content. Needs the
+        // SPLICEDOCK_SKILLS_JUDGE_* env; startup fails without it.
+        semantic: z.boolean().default(false),
+      })
+      .strict()
+      .prefault({}),
+    // Upload of skill bundles from the admin WebUI. Off by default: it needs a
+    // WRITABLE mount of the skills directory, which lets the gateway change
+    // content served to every agent. Needs `scan.enabled` (suspicious uploads are
+    // held for review). `dir` must be one of `dirs` (default: the first one).
+    upload: z
+      .object({
+        enabled: z.boolean().default(false),
+        dir: z.string().min(1).optional(),
+      })
+      .strict()
+      .prefault({}),
+  })
+  .strict()
+  .superRefine((skills, ctx) => {
+    if (!skills.upload.enabled) return;
+    // Without the scanner nothing can hold a suspicious upload for review, so it
+    // would be served at once. Refuse the combination at startup.
+    if (!skills.scan.enabled) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['upload', 'enabled'],
+        message: 'skills.upload.enabled requires skills.scan.enabled (uploads are scanned and held for review)',
+      });
+    }
+    if (skills.dirs.length === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['upload', 'enabled'],
+        message: 'skills.upload.enabled requires at least one entry in skills.dirs',
+      });
+      return;
+    }
+    const { dir } = skills.upload;
+    if (dir !== undefined && !skills.dirs.includes(dir)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['upload', 'dir'],
+        message: 'skills.upload.dir must be one of skills.dirs',
+      });
+    }
+  })
+  .prefault({});
+
 export const splicedockConfigSchema = z.object({
   observability: observabilitySchema,
+  skills: skillsConfigSchema,
   server: z
     .object({
       port: z.number().int().min(1).max(65535).default(8788),
@@ -528,6 +601,7 @@ export type CliPassthroughToolConfig = z.infer<typeof cliPassthroughToolSchema>;
 export type CliToolPolicy = z.infer<typeof cliToolPolicySchema>;
 export type ToolAccessPolicy = z.infer<typeof toolAccessPolicySchema>;
 export type ProfileConfig = z.infer<typeof profileSchema>;
+export type SkillsConfig = z.infer<typeof skillsConfigSchema>;
 export type CredentialSource = z.infer<typeof credentialSourceSchema>;
 export type CredentialProviderConfig = z.infer<typeof credentialProviderSchema>;
 export type CredentialStorageConfig = z.infer<typeof credentialStorageSchema>;

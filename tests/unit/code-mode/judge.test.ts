@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createScriptJudge, loadJudgeConfig, type JudgeConfig } from '../../../src/services/code-mode/judge.js';
+import { createScriptJudge, loadJudgeConfig, loadSkillsJudgeConfig, type JudgeConfig } from '../../../src/services/code-mode/judge.js';
 
 const base = {
   SPLICEDOCK_CODE_MODE_JUDGE: 'enforce',
@@ -67,6 +67,8 @@ describe('loadJudgeConfig', () => {
     ['plain http to a remote host', { SPLICEDOCK_CODE_MODE_JUDGE_BASE_URL: 'http://llm.example.com/v1' }],
     ['not a url', { SPLICEDOCK_CODE_MODE_JUDGE_BASE_URL: 'nope' }],
     ['credentials in url', { SPLICEDOCK_CODE_MODE_JUDGE_BASE_URL: 'https://u:p@llm.example.com/v1' }],
+    ['query in url', { SPLICEDOCK_CODE_MODE_JUDGE_BASE_URL: 'https://llm.example.com/v1?key=1' }],
+    ['fragment in url', { SPLICEDOCK_CODE_MODE_JUDGE_BASE_URL: 'https://llm.example.com/v1#x' }],
     ['bad timeout', { SPLICEDOCK_CODE_MODE_JUDGE_TIMEOUT_MS: '0' }],
     ['bad max chars', { SPLICEDOCK_CODE_MODE_JUDGE_MAX_SCRIPT_CHARS: 'abc' }],
   ])('throws on %s', (_name, over) => {
@@ -139,6 +141,25 @@ describe('createScriptJudge', () => {
     expect(out.reason.length).toBeLessThanOrEqual(200);
   });
 
+  it('cancels an oversized streamed response at the cap', async () => {
+    let pulled = 0;
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) { pulled += 1; controller.enqueue(new Uint8Array(16 * 1024)); },
+      cancel() { cancelled = true; },
+    });
+    const out = await createScriptJudge(config, (async () => new Response(stream, { status: 200 })) as unknown as typeof fetch)('x');
+    expect(out).toEqual({ verdict: 'escalate', reason: 'judge_malformed' });
+    expect(cancelled).toBe(true);
+    expect(pulled).toBeLessThan(20);
+  });
+
+  it('appends the endpoint to the path of the base url', async () => {
+    const fetchImpl = vi.fn(async () => reply({ verdict: 'allow', reason: 'ok' }));
+    await createScriptJudge({ ...config, baseUrl: 'https://llm.example.com/v1/' }, fetchImpl as unknown as typeof fetch)('x');
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://llm.example.com/v1/chat/completions');
+  });
+
   it('times out', async () => {
     const slow = ((_u: string, init: RequestInit) => new Promise((_r, rej) => init.signal?.addEventListener('abort', () => rej(new Error('aborted'))))) as unknown as typeof fetch;
     const out = await createScriptJudge({ ...config, timeoutMs: 20 }, slow)('x');
@@ -167,5 +188,38 @@ describe('script delimiters', () => {
     expect(nonces[0]).not.toBe(nonces[1]);
     expect(users[0]).toMatch(new RegExp(`\\nEND_${nonces[0]}$`));
     expect(JSON.parse(bodies[0]).messages[0].content).toContain(`BEGIN_${nonces[0]}`);
+  });
+});
+
+describe('loadSkillsJudgeConfig', () => {
+  const skills = {
+    SPLICEDOCK_SKILLS_JUDGE_BASE_URL: 'https://llm.example.com/v1/',
+    SPLICEDOCK_SKILLS_JUDGE_MODEL: 'judge-1',
+    SPLICEDOCK_SKILLS_JUDGE_API_KEY: 'sk-test-secret',
+  };
+
+  it('reads a complete config with defaults', () => {
+    expect(loadSkillsJudgeConfig(skills)).toEqual({
+      baseUrl: 'https://llm.example.com/v1', model: 'judge-1', apiKey: 'sk-test-secret',
+      timeoutMs: 15_000, maxChars: 16_000,
+    });
+  });
+
+  it('parses optional numbers', () => {
+    expect(loadSkillsJudgeConfig({
+      ...skills, SPLICEDOCK_SKILLS_JUDGE_TIMEOUT_MS: '3000', SPLICEDOCK_SKILLS_JUDGE_MAX_CHARS: '500',
+    })).toMatchObject({ timeoutMs: 3000, maxChars: 500 });
+  });
+
+  it('throws with the skills prefix on bad config', () => {
+    expect(() => loadSkillsJudgeConfig({})).toThrow(/SPLICEDOCK_SKILLS_JUDGE.*MODEL/);
+    expect(() => loadSkillsJudgeConfig({ SPLICEDOCK_SKILLS_JUDGE_MODEL: 'm' })).toThrow(/SPLICEDOCK_SKILLS_JUDGE.*BASE_URL/);
+    expect(() => loadSkillsJudgeConfig({ ...skills, SPLICEDOCK_SKILLS_JUDGE_BASE_URL: 'http://llm.example.com' })).toThrow(/https/);
+    expect(() => loadSkillsJudgeConfig({ ...skills, SPLICEDOCK_SKILLS_JUDGE_MAX_CHARS: '0' })).toThrow(/SPLICEDOCK_SKILLS_JUDGE.*MAX_CHARS/);
+  });
+
+  it('allows plain http on loopback', () => {
+    expect(loadSkillsJudgeConfig({ ...skills, SPLICEDOCK_SKILLS_JUDGE_BASE_URL: 'http://localhost:8080' }).baseUrl)
+      .toBe('http://localhost:8080');
   });
 });
