@@ -6,6 +6,17 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Admin **Skills** page (`/admin/skills`): lists every served skill with its digest, size and the profiles that can use it, shows pending reviews (linked to their approval) and blocked or invalid skills with scanner findings, and states which pod and scan time it describes. A **Rescan** button (`POST /admin/skills/refresh`, session and CSRF protected, rate limited, audit-logged) rescans the skill directories without a restart.
+- Invalidation kind `skills`: a rescan and every skill review decision notify the other replicas, which rescan their own catalog (a full resync also rescans).
+
+### Fixed
+
+- A skill review decision now reaches the other replicas. Before, only the replica that handled the approval rescanned, so siblings kept serving or hiding the skill until restart.
+- Skill catalog refreshes are serialized. Overlapping rescans (the Rescan button, a review decision, a sibling replica's `skills` invalidation) share one in-flight scan and queue at most one follow-up, so scans never run concurrently over the shared source state and a slow stale scan can no longer overwrite a newer catalog or wrongly hold a clean skill for review. A failed scan rejects its callers without blocking later refreshes.
+- The Skills page shows scanner findings and the approval link only for skills held or blocked by the scanner, using the newest matching review (newest pending for held skills, newest decision for blocked ones). Structurally invalid skills no longer pick up an unrelated older review. Rejections are listed in path order.
+
 ## [6.0.1] - 2026-12-11
 
 ### Fixed

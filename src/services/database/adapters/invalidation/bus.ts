@@ -36,7 +36,7 @@ export type {
 
 export const INVALIDATION_CHANNEL = 'splicedock_invalidate';
 
-const KINDS: ReadonlySet<string> = new Set<InvalidationKind>(['tools', 'profiles', 'policy']);
+const KINDS: ReadonlySet<string> = new Set<InvalidationKind>(['tools', 'profiles', 'policy', 'skills']);
 /** Postgres caps a NOTIFY payload at 8000 bytes; stay well below. */
 const MAX_PAYLOAD_CHARS = 2048;
 const MAX_KEY_CHARS = 256;

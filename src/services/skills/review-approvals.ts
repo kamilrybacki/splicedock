@@ -12,6 +12,7 @@ import type {
   SkillReviewDecision,
   SkillReviewRepository,
 } from '../../contracts/outbound/repositories.js';
+import type { InvalidationPublisher } from '../../contracts/outbound/invalidation/bus.js';
 import { logger } from '../../common/logger.js';
 import type { SkillRegistry } from './registry.js';
 import type { Finding } from './scan/index.js';
@@ -66,6 +67,7 @@ export class SkillReviewCoordinator {
   private readonly onDecided: SkillReviewCoordinatorOptions['onDecided'];
   private approvals: SkillReviewApprovals | undefined;
   private registry: SkillRegistry | undefined;
+  private publisher: InvalidationPublisher | undefined;
 
   constructor(options: SkillReviewCoordinatorOptions) {
     this.reviews = options.reviews;
@@ -90,6 +92,14 @@ export class SkillReviewCoordinator {
   /** Bind the catalog so an approved/rejected decision is applied immediately. */
   bindRegistry(registry: SkillRegistry): void {
     this.registry = registry;
+  }
+
+  /**
+   * Bind the cross-replica publisher (it is built after the persistence layer).
+   * A decision is announced as `skills` so sibling replicas rescan too.
+   */
+  bindPublisher(publisher: InvalidationPublisher): void {
+    this.publisher = publisher;
   }
 
   /**
@@ -202,6 +212,9 @@ export class SkillReviewCoordinator {
         logger.warn('skill catalog refresh after review decision failed', { error: (err as Error).message });
       }
     }
+    // Outside the refresh guard: a failed local rescan must not keep siblings stale.
+    // `publish` never rejects.
+    await this.publisher?.publish('skills');
     return true;
   }
 }
