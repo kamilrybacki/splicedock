@@ -71,6 +71,42 @@ export interface SkillsRefreshResult {
   rejections: number;
 }
 
+/** Request body of `POST /admin/skills/upload` after route-level shape validation. */
+export interface SkillsUploadBody {
+  name: string;
+  replace: boolean;
+  files: Array<{ path: string; b64: string }>;
+}
+
+/** Result of an upload, mirrored structurally from the skills service. */
+export type SkillsUploadOutcome =
+  | {
+      ok: true;
+      name: string;
+      digest: string;
+      verdict: string;
+      state: string;
+      reason?: string;
+      message?: string;
+      refreshFailed?: true;
+    }
+  | {
+      ok: false;
+      status: 400 | 409 | 422 | 500 | 503;
+      code: string;
+      message: string;
+      findings?: SkillReviewFindingView[];
+    };
+
+/** Skill upload capability. Present only when upload is enabled; the composition
+ *  root supplies it so the admin layer never imports the skills service. */
+export interface SkillsUploadPort {
+  /** Fastify `bodyLimit` for the upload route, derived from the skills limits. */
+  bodyLimit: number;
+  limits: { maxFiles: number; maxTotalBytes: number };
+  upload(body: SkillsUploadBody): Promise<SkillsUploadOutcome>;
+}
+
 export interface WebUiOptions {
   expectedToken: string;
   /** All accepted admin tokens (legacy + named). Defaults to just `expectedToken`. */
@@ -129,6 +165,8 @@ export interface WebUiOptions {
   skillsCatalog?: () => SkillsCatalog | Promise<SkillsCatalog>;
   /** Rescans the skills source on this pod (the composition root calls the registry). */
   refreshSkills?: () => Promise<SkillsRefreshResult>;
+  /** Skill bundle upload; omitted (route 404, form hidden) when disabled. */
+  skillsUpload?: SkillsUploadPort;
   /** Announces a rescan to sibling replicas (Postgres only). */
   invalidation?: InvalidationPublisher;
   grantsEnabled?: boolean;

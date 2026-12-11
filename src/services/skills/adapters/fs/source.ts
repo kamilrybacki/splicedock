@@ -153,13 +153,18 @@ export class FsSkillSource implements SkillSource {
       const entry = await this.buildEntry(absDir, relDir);
       if (entry) {
         entries.push(entry);
-        this.skillDirs.set(relDir, absDir);
+        // First root wins, matching the registry's duplicate-uri rule.
+        if (!this.skillDirs.has(relDir)) this.skillDirs.set(relDir, absDir);
       }
       return;
     }
 
     for (const dirent of children) {
       if (!dirent.isDirectory()) continue;
+      // `.staging` and `.trash` (upload scratch space) must never be served.
+      // Only discovery skips dot-directories: buildEntry's walk still hashes
+      // dot-named children of a skill, so existing digests and approvals hold.
+      if (dirent.name.startsWith('.')) continue;
       const childRel = relDir === '' ? dirent.name : `${relDir}/${dirent.name}`;
       await this.discover(root, childRel, entries);
     }
