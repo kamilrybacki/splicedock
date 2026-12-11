@@ -1,5 +1,5 @@
 import * as yaml from 'js-yaml';
-import { loadYamlDocument } from '../../../common/yaml-load.js';
+import { loadYamlDocument } from '../../../yaml-load.js';
 import type { ProfileConfig } from '../../../config/types.js';
 import {
   dumpProfileManifest as dump,

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { loadYamlDocument } from './common/yaml-load.js';
+import { loadYamlDocument } from './yaml-load.js';
 import { builtinCliProfiles } from './builtin-backends.js';
 import { validateConfig } from './config/loader.js';
 import type { SplicedockConfig } from './config/types.js';

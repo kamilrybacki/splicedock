@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { loadYamlDocument } from '../../../src/common/yaml-load.js';
+import { loadYamlDocument } from '../../src/yaml-load.js';
 
 describe('loadYamlDocument', () => {
   it('returns undefined for an empty or comment-only source', () => {
