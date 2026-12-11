@@ -248,7 +248,7 @@ is a config error, as is turning `skills.scan.enabled` off (uploads are scanned 
 - **Scanner gate.** The upload is scanned in memory first. Upload requires `skills.scan.enabled` (checked at
   startup); if the scanner is somehow not active, the uploader refuses anything that is not `clean` with `422
   scan_required`. `dangerous` is refused with `422` and the findings, and nothing is written. `suspicious` is written and the
-  registry then holds it as `pending_review` through the normal approval flow. The registry's verdict and digest
+  registry then holds it as `pending_review` (or blocks it when `skills.scan.onSuspicious` is `reject`) through the normal approval flow. The registry's verdict and digest
   after the rescan are authoritative and are what the response reports.
 - **Atomic install.** The bundle is staged in `<dir>/.staging/<random>` and installed with an atomic `rename`,
   which is also the collision guard: an existing skill gives `409` unless *Replace existing* is set. A replace
