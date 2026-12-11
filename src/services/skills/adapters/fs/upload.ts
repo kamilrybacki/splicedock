@@ -12,7 +12,8 @@
 //
 // Commits of the SAME name are serialized in-process by a per-name async mutex,
 // so two concurrent `replace` uploads cannot interleave their trash/install
-// steps and lose a rollback. There is no cross-replica serialization: between
+// steps and lose a rollback. `exists` joins the same queue, so it never reports
+// a name missing during the trash-to-install window of a replace. There is no cross-replica serialization: between
 // processes the final `rename(2)` stays the guard (a loser gets `exists`).
 //
 // Modes are never taken from the client: files are 0644, directories 0755, set
@@ -22,6 +23,7 @@
 import { randomBytes } from 'node:crypto';
 import { promises as nodeFs } from 'node:fs';
 import * as path from 'node:path';
+import { logger } from '../../../../common/logger.js';
 import {
   SkillUploadError,
   type BundleCommit,
@@ -104,8 +106,15 @@ async function install(
   } catch (err) {
     if (trashed !== undefined) {
       // Best effort: put the previous version back so the skill is not lost.
-      // The install error is the one that surfaces, whatever happens here.
-      await fs.rename(trashed, target).catch(() => undefined);
+      // The install error is the one that surfaces, whatever happens here; a
+      // failed rollback is logged server-side (the HTTP client never sees paths).
+      await fs.rename(trashed, target).catch((rollbackErr: unknown) => {
+        logger.warn('skill upload rollback failed; previous version left in .trash', {
+          skill_name: commit.name,
+          code: codeOf(rollbackErr),
+          trashed,
+        });
+      });
     }
     const code = codeOf(err);
     if (code !== undefined && COLLISION_CODES.has(code)) throw new SkillUploadError('exists');
@@ -137,6 +146,16 @@ class KeyedMutex {
   }
 }
 
+async function present(fs: UploadFs, dir: string, name: string): Promise<boolean> {
+  try {
+    await fs.lstat(path.join(dir, name));
+    return true;
+  } catch (err) {
+    if (codeOf(err) === 'ENOENT') return false;
+    throw classify(err);
+  }
+}
+
 export function createFsBundleWriter(options: FsBundleWriterOptions): SkillBundleWriter {
   const { dir } = options;
   const fs: UploadFs = options.fs ?? nodeFs;
@@ -158,14 +177,8 @@ export function createFsBundleWriter(options: FsBundleWriterOptions): SkillBundl
 
   return {
     commit: (commit: BundleCommit): Promise<void> => mutex.run(commit.name, () => place(commit)),
-    async exists(name: string): Promise<boolean> {
-      try {
-        await fs.lstat(path.join(dir, name));
-        return true;
-      } catch (err) {
-        if (codeOf(err) === 'ENOENT') return false;
-        throw classify(err);
-      }
-    },
+    // Queued behind any in-flight commit of the same name, so it never observes the
+    // brief absence between moveToTrash and the install rename of a replace.
+    exists: (name: string): Promise<boolean> => mutex.run(name, () => present(fs, dir, name)),
   };
 }

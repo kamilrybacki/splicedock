@@ -283,11 +283,18 @@ describe('a name served from another root', () => {
     expect(registry.refresh).not.toHaveBeenCalled();
   });
 
-  it('also refuses a name the registry holds as a rejection', async () => {
-    const registry = fakeRegistry({ rejections: [{ path: 'foo', reason: 'blocked', message: 'm' } as never] });
+  it.each([
+    ['blocked', false],
+    ['blocked', true],
+    ['pending_review', false],
+    ['pending_review', true],
+  ])('also refuses a name the registry holds as a %s rejection (replace=%s)', async (reason, replace) => {
+    const registry = fakeRegistry({ rejections: [{ path: 'foo', reason, message: 'm' } as never] });
     const { upload, writer } = setup({ registry });
-    expect(await upload(bundle('foo'))).toMatchObject({ ok: false, status: 409, code: 'exists-elsewhere' });
+    const result = await upload({ ...bundle('foo'), replace });
+    expect(result).toMatchObject({ ok: false, status: 409, code: 'exists-elsewhere' });
     expect(writer.commits).toEqual([]);
+    expect(registry.refresh).not.toHaveBeenCalled();
   });
 
   it('keeps the plain 409 exists when the name lives in the upload root and replace is off', async () => {

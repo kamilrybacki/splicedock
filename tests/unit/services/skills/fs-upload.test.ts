@@ -5,7 +5,8 @@
 import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { logger } from '../../../../src/common/logger.js';
 import { createFsBundleWriter, type UploadFs } from '../../../../src/services/skills/adapters/fs/upload.js';
 import { createFsSkillSource } from '../../../../src/services/skills/adapters/fs/source.js';
 import { parseSkillFrontmatter } from '../../../../src/services/skills/adapters/fs/frontmatter.js';
@@ -77,6 +78,7 @@ let root: string;
 let dir: string;
 
 beforeEach(async () => {
+  vi.restoreAllMocks();
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'skills-upload-'));
   dir = path.join(root, 'skills');
   await fs.mkdir(dir, { recursive: true });
@@ -89,6 +91,33 @@ afterEach(async () => {
 
 async function listNames(p: string): Promise<string[]> {
   return (await fs.readdir(p).catch(() => [])).sort();
+}
+
+const tick = async (): Promise<void> => {
+  for (let i = 0; i < 5; i += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+};
+
+/** An fs whose staging->target rename blocks until released; `reached` resolves once it is blocked. */
+function pauseInstall(target: string): { fs: UploadFs; reached: Promise<void>; release: () => void } {
+  let release: () => void = () => undefined;
+  let markReached: () => void = () => undefined;
+  const open = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const reached = new Promise<void>((resolve) => {
+    markReached = resolve;
+  });
+  const gated: UploadFs = {
+    ...fs,
+    rename: async (from, to) => {
+      if (to === target && from.includes(`${path.sep}.staging${path.sep}`)) {
+        markReached();
+        await open;
+      }
+      return fs.rename(from, to);
+    },
+  };
+  return { fs: gated, reached, release };
 }
 
 describe('createFsBundleWriter', () => {
@@ -222,6 +251,7 @@ describe('createFsBundleWriter', () => {
   });
 
   it('surfaces the real error when installing fails AND the rollback rename fails too', async () => {
+    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
     const writer = createFsBundleWriter({ dir });
     await writer.commit({ name: 'alpha', replace: false, files: files('alpha', { 'x.md': 'old' }) });
     const target = path.join(dir, 'alpha');
@@ -241,6 +271,58 @@ describe('createFsBundleWriter', () => {
     expect((error as SkillUploadError).kind).toBe('read-only');
     expect(String((error as Error).message)).not.toContain('/srv/secret');
     expect(await listNames(path.join(dir, '.staging'))).toEqual([]);
+  });
+
+  it('logs a failed rollback server-side, keeps the thrown error path-free, and leaves the old copy in .trash', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    try {
+      const writer = createFsBundleWriter({ dir });
+      await writer.commit({ name: 'alpha', replace: false, files: files('alpha', { 'x.md': 'old' }) });
+      const target = path.join(dir, 'alpha');
+      const failing: UploadFs = {
+        ...fs,
+        rename: async (from, to) => {
+          if (to === target && from.includes(`${path.sep}.staging${path.sep}`)) throw errno('EACCES');
+          if (to === target && from.includes(`${path.sep}.trash${path.sep}`)) throw errno('EIO');
+          return fs.rename(from, to);
+        },
+      };
+      const error = await createFsBundleWriter({ dir, fs: failing })
+        .commit({ name: 'alpha', replace: true, files: files('alpha', { 'x.md': 'new' }) })
+        .catch((e: unknown) => e);
+      expect((error as SkillUploadError).kind).toBe('read-only');
+      expect(JSON.stringify(error)).not.toContain(dir);
+      expect(String((error as Error).message)).not.toContain(dir);
+      expect(warn).toHaveBeenCalledTimes(1);
+      const [message, fields] = warn.mock.calls[0] ?? [];
+      expect(String(message)).toMatch(/rollback/i);
+      expect(fields).toMatchObject({ skill_name: 'alpha', code: 'EIO' });
+      // The previous version is still recoverable from .trash.
+      expect(await listNames(path.join(dir, '.trash'))).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('does not log when the rollback succeeds', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    try {
+      await createFsBundleWriter({ dir }).commit({ name: 'alpha', replace: false, files: files('alpha') });
+      const target = path.join(dir, 'alpha');
+      const failing: UploadFs = {
+        ...fs,
+        rename: async (from, to) => {
+          if (to === target && from.includes(`${path.sep}.staging${path.sep}`)) throw errno('EIO');
+          return fs.rename(from, to);
+        },
+      };
+      await expect(
+        createFsBundleWriter({ dir, fs: failing }).commit({ name: 'alpha', replace: true, files: files('alpha', { 'x.md': 'n' }) }),
+      ).rejects.toMatchObject({ kind: 'io' });
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('reports a non-ENOENT failure while trashing the old copy and leaves it in place', async () => {
@@ -362,6 +444,38 @@ describe('createFsBundleWriter', () => {
       expect(await writer.exists('dangling')).toBe(true);
     });
 
+    it('waits for an in-flight replace of the same name instead of seeing the trash window as missing', async () => {
+      const seed = createFsBundleWriter({ dir });
+      await seed.commit({ name: 'alpha', replace: false, files: files('alpha') });
+      const gate = pauseInstall(path.join(dir, 'alpha'));
+      const writer = createFsBundleWriter({ dir, fs: gate.fs });
+      const commit = writer.commit({ name: 'alpha', replace: true, files: files('alpha', { 'x.md': 'new' }) });
+      await gate.reached; // old copy is in .trash, the new one is not installed yet
+      expect(await fs.lstat(path.join(dir, 'alpha')).catch(() => null)).toBeNull();
+
+      let settled = false;
+      const probe = writer.exists('alpha').then((value) => {
+        settled = true;
+        return value;
+      });
+      await tick();
+      expect(settled).toBe(false);
+      gate.release();
+      await commit;
+      expect(await probe).toBe(true);
+    });
+
+    it('does not wait on a commit of a different name', async () => {
+      await createFsBundleWriter({ dir }).commit({ name: 'alpha', replace: false, files: files('alpha') });
+      const gate = pauseInstall(path.join(dir, 'beta'));
+      const writer = createFsBundleWriter({ dir, fs: gate.fs });
+      const commit = writer.commit({ name: 'beta', replace: false, files: files('beta') });
+      await gate.reached;
+      expect(await writer.exists('alpha')).toBe(true);
+      gate.release();
+      await commit;
+    });
+
     it('classifies a non-ENOENT failure instead of reporting "missing"', async () => {
       const failing: UploadFs = {
         ...fs,
@@ -455,6 +569,35 @@ describe('uploader + real registry', () => {
     expect([a, b].find((r) => !r.ok)).toMatchObject({ status: 409, code: 'exists' });
   });
 
+  it('does not report exists-elsewhere to a replace that races another replace of the same name', async () => {
+    const source = createFsSkillSource({ roots: [dir] });
+    const registry = await SkillRegistry.create({ source, reviewStore: new MemoryReviewStore(), scan: { enabled: true } });
+    const seed = createSkillUploader({
+      writer: createFsBundleWriter({ dir }),
+      registry,
+      parseFrontmatter: parseSkillFrontmatter,
+      limits: { maxFiles: 50, maxTotalBytes: 1_000_000 },
+      scanActive: true,
+    });
+    expect(await seed(request('dup'))).toMatchObject({ ok: true, state: 'served' });
+
+    const gate = pauseInstall(path.join(dir, 'dup'));
+    const upload = createSkillUploader({
+      writer: createFsBundleWriter({ dir, fs: gate.fs }),
+      registry,
+      parseFrontmatter: parseSkillFrontmatter,
+      limits: { maxFiles: 50, maxTotalBytes: 1_000_000 },
+      scanActive: true,
+    });
+    const first = upload(request('dup', { 'a.md': '1' }, true));
+    await gate.reached; // the old copy is in .trash; the registry still knows 'dup'
+    const second = upload(request('dup', { 'b.md': '2' }, true));
+    await tick();
+    gate.release();
+    const results = await Promise.all([first, second]);
+    expect(results).toEqual([expect.objectContaining({ ok: true }), expect.objectContaining({ ok: true })]);
+  });
+
   it('never serves .staging or .trash content', async () => {
     const { registry, upload } = await wire();
     await upload(request('keep'));
@@ -501,6 +644,26 @@ describe('uploader + real registry', () => {
       const data = await registry.readFile(served?.uri ?? '', 'SKILL.md');
       expect(new TextDecoder().decode(data.bytes)).toContain('builtin body');
     });
+
+    it.each([false, true])(
+      'refuses a name another root holds as pending_review (replace=%s) and leaves that root untouched',
+      async (replace) => {
+        await fs.mkdir(path.join(builtin, 'odd'), { recursive: true });
+        await fs.writeFile(path.join(builtin, 'odd/SKILL.md'), md('odd', 'builtin odd body\n'));
+        await fs.writeFile(path.join(builtin, 'odd/blob.bin'), new Uint8Array([0, 1, 2, 255, 254, 0]));
+        const { registry, upload } = await wireTwo([dir, builtin]);
+        expect(registry.rejections.some((r) => r.path === 'odd' && r.reason === 'pending_review')).toBe(true);
+        expect(registry.catalog().some((e) => e.path === 'odd')).toBe(false);
+
+        const result = await upload(request('odd', {}, replace));
+        expect(result).toMatchObject({ ok: false, status: 409, code: 'exists-elsewhere' });
+        if (!result.ok) expect(result.message).not.toContain(root);
+        expect(await listNames(dir)).toEqual([]);
+        expect(await listNames(path.join(builtin, 'odd'))).toEqual(['SKILL.md', 'blob.bin']);
+        expect(await fs.readFile(path.join(builtin, 'odd/SKILL.md'), 'utf8')).toContain('builtin odd body');
+        expect(registry.rejections.some((r) => r.path === 'odd' && r.reason === 'pending_review')).toBe(true);
+      },
+    );
 
     it('refuses the same way when the upload root is listed last', async () => {
       const { upload } = await wireTwo([builtin, dir]);
