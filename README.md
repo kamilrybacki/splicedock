@@ -7,7 +7,7 @@
 
 <p align="center">Connect MCP servers, HTTP APIs, and command-line tools through one MCP endpoint.</p>
 
-<p align="center"><code>v6.0.1</code></p>
+<p align="center"><code>v6.1.0</code></p>
 
 <p align="center">
   <a href="https://kamilrybacki.github.io/splicedock/start.html"><strong>Quickstart</strong></a> ·
@@ -151,7 +151,7 @@ docker run --rm \
   -e SPLICEDOCK_ADMIN_TOKEN \
   -v "$PWD/splicedock.yaml:/etc/splicedock/splicedock.yaml:ro" \
   -v splicedock-data:/var/splicedock/data \
-  ghcr.io/kamilrybacki/splicedock:v6.0.1
+  ghcr.io/kamilrybacki/splicedock:v6.1.0
 ```
 
 Each tagged release publishes a multi-architecture image with an SBOM and
