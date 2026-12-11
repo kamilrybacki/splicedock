@@ -45,8 +45,10 @@ also consume tools only and never call `resources/*`.
 3. **Tool fallback.** Add builtin tools `skills__list` and `skills__get` that return the
    same payload as the extension methods, so tool-only clients can discover and read
    skills. Same gating and limits as the resource path; one code path behind both.
-   The tools are `profileGated`, so a profile must also allow `skills__*` in its `tools:`
-   list to see them; the `skills:` globs alone do not expose them.
+   A profile with a non-empty `skills:` list sees them automatically (`BuiltinTool.availableFor`),
+   so skills are configured in one place. A profile without skills still sees them if its
+   `tools:` list allows `skills__*` explicitly; otherwise they are hidden and refused.
+   (Amended: the first release required `skills__*` in `tools:` as well.)
 4. **Per-profile gating.** Each profile gets a `skills` list of globs matched against the
    skill path. A profile sees (list, get, read, directory read, fallback tools) only
    skills matching its globs. No `skills` key means no skills. Gating is applied in the

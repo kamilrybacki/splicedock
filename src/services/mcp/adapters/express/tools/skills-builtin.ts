@@ -14,7 +14,12 @@ import {
   SkillRegistry,
   type Skill,
 } from '../../../../skills/base.js';
-import { registerBuiltinTool, unregisterBuiltinTool, type BuiltinTool } from './builtin.js';
+import {
+  registerBuiltinTool,
+  unregisterBuiltinTool,
+  type BuiltinProfileAccess,
+  type BuiltinTool,
+} from './builtin.js';
 
 export const SKILLS_LIST_TOOL = 'skills__list';
 export const SKILLS_GET_TOOL = 'skills__get';
@@ -29,6 +34,14 @@ export interface SkillsBuiltinAccess {
    * ungated; returning undefined means the profile may see no skills.
    */
   readonly profileGlobs?: SkillProfileGlobs;
+}
+
+/**
+ * A profile that serves skills gets the fallback tools automatically; an
+ * explicit `skills__*` entry in `tools:` still works for any other profile.
+ */
+function skillsToolAvailable(name: string, access: BuiltinProfileAccess): boolean {
+  return access.hasSkills || access.isToolAllowed(name);
 }
 
 const text = (value: string): CompatibilityCallToolResult => ({ content: [{ type: 'text', text: value }] });
@@ -75,7 +88,7 @@ function skillsListTool(access: SkillsBuiltinAccess): BuiltinTool {
   return {
     def,
     listPosition: 'tail',
-    profileGated: true,
+    availableFor: (access) => skillsToolAvailable(SKILLS_LIST_TOOL, access),
     async call() {
       try {
         const skills = listAll(access).map((skill) => ({
@@ -105,7 +118,7 @@ function skillsGetTool(access: SkillsBuiltinAccess): BuiltinTool {
   return {
     def,
     listPosition: 'tail',
-    profileGated: true,
+    availableFor: (access) => skillsToolAvailable(SKILLS_GET_TOOL, access),
     async call(args) {
       const uri = args.uri;
       if (typeof uri !== 'string' || uri.length === 0) return errorText('invalid input: uri is required');
