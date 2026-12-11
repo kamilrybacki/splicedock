@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
-import yaml from 'js-yaml';
+import * as yaml from 'js-yaml';
 import { registerProfileRoutes } from '../../../src/services/admin/adapters/fastify/routes/profiles.js';
 import { ProfileRegistry } from '../../../src/services/profiles/registry.js';
 import { ProfileService } from '../../../src/services/profiles/base.js';

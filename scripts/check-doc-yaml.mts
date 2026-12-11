@@ -3,7 +3,7 @@
 // Markdown fences tagged `yaml legacy` must be REJECTED by the loader (pre-3.0 layout).
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import yaml from 'js-yaml';
+import * as yaml from 'js-yaml';
 import { builtinCliProfiles } from '../src/builtin-backends.js';
 import { validateConfig } from '../src/config/loader.js';
 
