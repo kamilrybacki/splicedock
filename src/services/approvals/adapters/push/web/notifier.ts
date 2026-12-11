@@ -3,7 +3,7 @@
 // consent link, because push payloads transit third-party push services and
 // land on a lock screen. Delivery is best effort and never throws.
 
-import webpush from 'web-push';
+import * as webpush from 'web-push';
 
 import { logger } from '../../../../../common/logger.js';
 import type { PushSubscriptionRecord, PushSubscriptionStore } from '../../../../database/adapters/push/store.js';
