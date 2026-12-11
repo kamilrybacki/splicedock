@@ -376,6 +376,15 @@ SPLICEDOCK_SKILLS_JUDGE_MODEL=qwen2.5:1.5b
 
 Startup fails if the flag is on and the endpoint is not valid.
 
+**Uploading from the admin UI.** With `skills.upload.enabled: true` (off by default) the
+admin Skills page can take a skill folder, validate and scan it in memory, and install it
+atomically into `skills.upload.dir`. An upload never approves anything: a suspicious skill
+is held for review like any other, and a dangerous one is refused. It needs a writable
+skills mount and `skills.scan.enabled`. A writable mount lets the gateway change content
+served to every agent, so leave it off unless you need it. See
+[ADR 0014](docs/adrs/0014-skills-upload-from-admin-ui.md) and
+[Operations](docs/operations.md#uploading-skills-from-the-admin-ui).
+
 ## <img src="docs/assets/section-controls.svg" width="30" height="24" alt="">Operate the gateway
 
 - **Access.** Profile tokens are required by default (`server.require_profile_token: true`).
@@ -384,7 +393,9 @@ Startup fails if the flag is on and the endpoint is not valid.
 - **Admin UI.** Manage profile YAML, including each profile's `skills` globs (the legacy
   JSON profile API also accepts and preserves `skills`), review approvals, and inspect the
   audit log. The Config page lists a profile's skill globs and shows a read-only skills
-  summary (whether skills are enabled, how many loaded, and which were rejected).
+  summary (whether skills are enabled, how many loaded, and which were rejected). The
+  Skills page lists served, pending and blocked skills with a **Rescan** button, and can
+  upload a skill folder when `skills.upload.enabled` is on (see below).
   The admin listener defaults to port `8789` and exposes Prometheus metrics
   at `/metrics`. Outside a container, set `server.admin_host: 127.0.0.1` unless a
   reverse proxy on another host must reach it. [Admin UI and observability](https://kamilrybacki.github.io/splicedock/webui.html).

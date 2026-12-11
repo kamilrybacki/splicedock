@@ -198,7 +198,7 @@ Approval cards for Code Mode show the whole script, never a truncated or masked 
 
 ### Skills
 
-Skills over MCP are off by default (ADR 0012). Scanning and review are described in ADR 0013.
+Skills over MCP are off by default (ADR 0012). Scanning and review are described in ADR 0013, admin upload in ADR 0014.
 
 | Key | Default | Meaning |
 |---|---|---|
