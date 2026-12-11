@@ -38,7 +38,7 @@ export function HEAD(title: string): string {
 
 export const FOOT = `</body></html>`;
 
-export type NavKey = 'overview' | 'tools' | 'monitor' | 'approvals' | 'config';
+export type NavKey = 'overview' | 'tools' | 'monitor' | 'approvals' | 'skills' | 'config';
 
 interface NavLink {
   readonly href: string;
@@ -52,6 +52,7 @@ const NAV_LINKS: ReadonlyArray<NavLink> = [
   { href: '/admin/tools', label: 'tools', key: 'tools', icon: 'boxes' },
   { href: '/admin/monitor', label: 'monitor', key: 'monitor', icon: 'activity' },
   { href: '/admin/approvals', label: 'approvals', key: 'approvals', icon: 'shieldCheck' },
+  { href: '/admin/skills', label: 'skills', key: 'skills', icon: 'terminalSquare' },
   { href: '/admin/config', label: 'config', key: 'config', icon: 'slidersHorizontal' },
 ];
 

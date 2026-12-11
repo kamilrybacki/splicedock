@@ -28,6 +28,7 @@ import {
   type SkillSourceDirEntry,
 } from './types.js';
 import { buildSkill, type RegisteredSkill } from './build.js';
+import { toCatalogEntry, type SkillCatalogEntry } from './catalog.js';
 import { DEFAULT_RULES, aggregateDigest, parseFindings, scanSkill, verdictOf, type Finding } from './scan/index.js';
 import {
   DEFAULT_SEMANTIC_BUDGET_PER_REFRESH,
@@ -222,6 +223,11 @@ export class SkillRegistry {
   private blockedPaths = new Set<string>();
   private rejectionList: SkillRejection[] = [];
   private loaded = false;
+  /** The scan running now, the one follow-up queued behind it, and the newest of either. */
+  private inFlight: Promise<readonly SkillRejection[]> | undefined;
+  private followUp: Promise<readonly SkillRejection[]> | undefined;
+  private latest: Promise<readonly SkillRejection[]> | undefined;
+  private refreshedAt: number | undefined;
 
   constructor(options: SkillRegistryOptions) {
     this.source = options.source;
@@ -277,6 +283,34 @@ export class SkillRegistry {
     return this.loaded;
   }
 
+  /** Epoch ms of the last successful `refresh()`; undefined before the first. */
+  get lastRefreshedAt(): number | undefined {
+    return this.refreshedAt;
+  }
+
+  /**
+   * Every served skill, ungated and unpaginated, sorted by path. For operator
+   * views only; MCP clients go through `list()`, which applies profile gating.
+   */
+  catalog(): readonly SkillCatalogEntry[] {
+    this.ensureReady();
+    return this.entries.map(toCatalogEntry).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+
+  /**
+   * For every served skill path, the profiles whose `skills:` globs admit it.
+   * Uses the same `allows` gate as `list()`/`read()`, so the operator view can
+   * never disagree with what a client is actually served.
+   */
+  profilesFor(profiles: readonly { readonly name: string; readonly skills?: readonly string[] | undefined }[]): ReadonlyMap<string, readonly string[]> {
+    this.ensureReady();
+    const out = new Map<string, readonly string[]>();
+    for (const entry of this.entries) {
+      out.set(entry.path, profiles.filter((profile) => this.allows(profile.skills, entry.skill)).map((profile) => profile.name));
+    }
+    return out;
+  }
+
   /** Number of skills in the current catalog (validated and serveable). */
   get count(): number {
     return this.entries.length;
@@ -286,8 +320,49 @@ export class SkillRegistry {
    * Scan the source and atomically replace the catalog. Invalid or oversized
    * skills are skipped, collected and reported; a scan failure leaves the
    * previous catalog untouched.
+   *
+   * Refreshes are serialized: sources keep per-scan state, so two overlapping
+   * scans would corrupt each other and a slow stale scan could overwrite a
+   * newer catalog. A call made while a refresh is running joins at most ONE
+   * follow-up refresh that starts after it, so a change made mid-scan is still
+   * picked up. Every caller resolves with the last refresh's rejections, and a
+   * failure rejects without wedging later calls.
    */
-  async refresh(): Promise<readonly SkillRejection[]> {
+  refresh(): Promise<readonly SkillRejection[]> {
+    // A queued follow-up counts as busy: `inFlight` clears a few microtasks
+    // before the follow-up starts, and a call landing in that gap must join it.
+    if (this.inFlight === undefined && this.followUp === undefined) return this.settle(this.startRefresh());
+    if (this.followUp === undefined) {
+      // A failed earlier scan must not cancel the follow-up: it rescans anyway.
+      const queued: Promise<readonly SkillRejection[]> = (this.inFlight ?? Promise.resolve([]))
+        .then(() => undefined, () => undefined)
+        .then(() => {
+          this.followUp = undefined;
+          return this.startRefresh();
+        });
+      this.followUp = queued;
+      this.latest = queued;
+    }
+    return this.settle(this.followUp);
+  }
+
+  /** Resolve with the outcome of the newest refresh queued behind `run`. */
+  private async settle(run: Promise<readonly SkillRejection[]>): Promise<readonly SkillRejection[]> {
+    const result = await run;
+    const newest = this.latest;
+    return newest === undefined || newest === run ? result : this.settle(newest);
+  }
+
+  private startRefresh(): Promise<readonly SkillRejection[]> {
+    const run: Promise<readonly SkillRejection[]> = this.scanAndSwap().finally(() => {
+      if (this.inFlight === run) this.inFlight = undefined;
+    });
+    this.inFlight = run;
+    this.latest = run;
+    return run;
+  }
+
+  private async scanAndSwap(): Promise<readonly SkillRejection[]> {
     // Counters are local to this refresh so overlapping refreshes cannot reset each other.
     const budget: RefreshBudget = { reviewRequests: 0, semanticCalls: 0, epoch: ++this.refreshEpoch };
     const scanned = await this.source.scan();
@@ -334,6 +409,7 @@ export class SkillRegistry {
     this.blockedPaths = blockedPaths;
     this.rejectionList = rejections;
     this.loaded = true;
+    this.refreshedAt = Date.now();
 
     for (const refused of rejections) this.onReject?.(refused);
     return [...rejections];

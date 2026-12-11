@@ -216,7 +216,12 @@ Dangerous content is always blocked. A suspicious skill is held as `pending_revi
 `skill_review` approval; approving serves it, rejecting keeps it blocked. Decisions are stored against a
 digest of all the skill's files, so changed content needs a new review. If the scanner or review store is
 unavailable the skill is not served. The catalog is scanned at startup and rescanned after each review
-decision; edit skills on disk, then restart the gateway or decide a pending review to pick up changes.
+decision. After editing skills on disk, open `/admin/skills` and press **Rescan** (or restart the gateway).
+A rescan and every review decision also notify the other replicas through the invalidation bus, so each
+replica rescans its own disk. That page describes the pod that served it: served skills, the profiles that
+can use each one, pending reviews (linked to their approval), blocked and invalid skills with findings, and
+the time of the last scan. A replica that misses the notification keeps its old catalog until the next
+resync or Rescan.
 
 Watch `splicedock_skill_events_total{event}` and the `skill scan outcome` and `skill review decision` log
 lines (see [Observability](observability.md)). A skill held back longer than expected usually means a

@@ -1,3 +1,4 @@
+import { hostname } from 'node:os';
 import { loadConfig } from './config-file.js';
 import { logger, setLogFormat, setLogLevel, setLogSink } from './common/logger.js';
 import { logFormatFromEnv, logLevelFromEnv } from './env-config.js';
@@ -39,6 +40,7 @@ import { setApprovalWaitHandler } from './services/mcp/adapters/express/server.j
 import { createApprovals } from './create-approvals.js';
 import { adminListenOptions, mcpListenOptions, warnIfProfileTokenOptional } from './bind-config.js';
 import { createCacheSync } from './create-cache-sync.js';
+import { createSkillsCatalog } from './create-skills-catalog.js';
 import { createArgsGuardSlot, createCodeModeGateSlot, createTraceReviewSlot, createJudgeGate, createJudgeTraceReviewer, createToolArgsGuard, createToolHooks } from './create-hooks.js';
 import { loadJudgeConfig, loadSkillsJudgeConfig } from './services/code-mode/judge.js';
 import { createSkillSemanticReview } from './create-skill-judge.js';
@@ -187,7 +189,9 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     config, profileService, toolRegistry, proxyConfigs, podResolver, metrics, store, credentials: reg.credentials, skills,
   });
 
-  const { invalidationBus, cacheSync } = await createCacheSync({ store, dbTarget, config, toolRegistry, toolService, profileRegistry, upstreams, credentials: reg.credentials });
+  const { invalidationBus, cacheSync } = await createCacheSync({ store, dbTarget, config, toolRegistry, toolService, profileRegistry, upstreams, credentials: reg.credentials, skills });
+  // A skill_review decision must reach sibling replicas, which only rescan on a 'skills' message.
+  skillReviews.bindPublisher(invalidationBus);
   // Re-register UI/API-added tools and profiles persisted from previous runs.
   await loadRuntimeTools(store, toolRegistry, toolService, logger, config.server.cli_whitelist);
   await upstreams.syncFromStore();
@@ -255,6 +259,7 @@ type PolicyServices = Awaited<ReturnType<typeof buildPolicyServices>>;
 async function startAdminServer(config: Config, reg: Registries, db: Persistence, svc: PolicyServices) {
   // proxyDrivers map is empty (no shared connections); the status route lists
   // zero upstreams but tool counts still reflect the refresh-populated registry.
+  const skillRegistry = db.skills;
   const adminServer = await createAdminServer(
     reg.toolRegistry, reg.profileRegistry, reg.toolService, reg.profileService, new Map(), config, reg.metrics,
     {
@@ -262,6 +267,11 @@ async function startAdminServer(config: Config, reg: Registries, db: Persistence
       store: db.store, mcpUpstreams: db.upstreams, breaker: svc.breaker, shadow: svc.shadow,
       pushStore: svc.pushStore, pushNotifier: svc.pushNotifier, invalidation: db.invalidationBus,
       credentials: reg.credentials,
+      skillsCatalog: createSkillsCatalog({ skills: db.skills, store: db.store, profiles: reg.profileRegistry, pod: hostname() }),
+      refreshSkills: skillRegistry === undefined ? undefined : async () => {
+        await skillRegistry.refresh();
+        return { count: skillRegistry.count, rejections: skillRegistry.rejections.length };
+      },
       skillsStatus: async () => {
         if (db.skills === undefined) return { enabled: false, count: 0, rejections: [] };
         let findingsByPath = new Map<string, ReturnType<typeof parseFindings>>();

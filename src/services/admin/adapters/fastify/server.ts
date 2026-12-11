@@ -41,7 +41,7 @@ import type { PushSubscriptionStore } from '../../../database/adapters/push/stor
 import type { PushNotifier } from '../../../approvals/adapters/push/web/notifier.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
 import type { InvalidationPublisher } from '../../../../contracts/outbound/invalidation/bus.js';
-import type { SkillReviewFindingView, SkillReviewView, SkillsStatus } from './web/types.js';
+import type { SkillReviewFindingView, SkillReviewView, SkillsCatalog, SkillsRefreshResult, SkillsStatus } from './web/types.js';
 import { parseFindings } from '../../../skills/base.js';
 
 export interface AdminExtras {
@@ -66,6 +66,10 @@ export interface AdminExtras {
   // Read-only skills catalog summary for the config page. The composition root
   // supplies it so the admin layer does not import the skills service.
   skillsStatus?: () => SkillsStatus | Promise<SkillsStatus>;
+  /** Catalog for the Skills page. Supplied by the composition root so the admin layer never imports the skills service. */
+  skillsCatalog?: () => SkillsCatalog | Promise<SkillsCatalog>;
+  /** Rescans skills on disk (POST /admin/skills/refresh). */
+  refreshSkills?: () => Promise<SkillsRefreshResult>;
 }
 
 /** Constant-time bearer check (length guard first: timingSafeEqual throws on unequal lengths). */
@@ -248,6 +252,9 @@ export async function createAdminServer(
       })),
       metricsHourly: () => extras.toolMetrics.hourlyHistory(),
       skillsStatus: extras.skillsStatus,
+      skillsCatalog: extras.skillsCatalog,
+      refreshSkills: extras.refreshSkills,
+      invalidation: extras.invalidation,
       grantsEnabled: extras.approvalService?.grants.enabled,
       approvalsList: extras.approvalService
         ? async (status) => {

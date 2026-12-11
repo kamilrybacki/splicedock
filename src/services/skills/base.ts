@@ -7,6 +7,7 @@ export * from './review.js';
 export * from './review-approvals.js';
 export * from './scan/index.js';
 export * from './registry.js';
+export * from './catalog.js';
 export * from './composite.js';
 export * from './upstream-selection.js';
 export * from './semantic.js';

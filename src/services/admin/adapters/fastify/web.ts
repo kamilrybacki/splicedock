@@ -5,15 +5,17 @@ import { renderAutomaticApprovals } from './web/pages/approvals/automatic.js';
 // Admin WebUI — routing wiring only. HTML generation lives in ./web/* modules.
 // Routes: GET/POST /admin/login, POST /admin/logout, GET /admin/,
 //         GET /admin/tools, GET /admin/tools/new, GET /admin/tools/:name,
-//         GET /admin/monitor, GET /admin/approvals[/:id], GET /admin/config
+//         GET /admin/monitor, GET /admin/approvals[/:id], GET /admin/config,
+//         GET /admin/skills, POST /admin/skills/refresh (Rescan; CSRF header + rate limit)
 // GET /admin/metrics (hourly detail). Legacy redirects: /admin/audit -> /admin/monitor;
 //         /admin/swipe -> /admin/approvals; /admin/profiles -> /admin/config
 // PWA (no session, no user data): GET /admin/manifest.webmanifest,
 //         GET /admin/sw.js, GET /admin/icon-<size>.png
 
 import type { FastifyInstance } from 'fastify';
-import { buildSessionCtx, verifyBypassSecret, setSessionCookie, clearSessionCookie, requireSession } from './web/session.js';
-import { AUTHELIA_HEADER, CSRF_HEADER } from './auth.js';
+import { buildSessionCtx, verifyBypassSecret, setSessionCookie, clearSessionCookie, requireSession, readCookie } from './web/session.js';
+import { ADMIN_SESSION_COOKIE, AUTHELIA_HEADER, CSRF_HEADER } from './auth.js';
+import { logger } from '../../../../common/logger.js';
 import { renderPage } from './web/layout.js';
 import { renderLoginPage } from './web/pages/login.js';
 import { renderToolsPage } from './web/pages/tools.js';
@@ -23,11 +25,12 @@ import { renderToolNewPage } from './web/pages/tool-new.js';
 import { renderMonitorPage, parseDecisionFilter } from './web/pages/monitor.js';
 import { renderMetricsPage } from './web/pages/metrics.js';
 import { renderConfigPage } from './web/pages/config.js';
+import { renderSkillsPage } from './web/pages/skills.js';
 import { escapeHtml } from './web/components.js';
 import { pageHead, panel } from './web/ui.js';
 import { renderApprovalsPage, renderApprovalDetail } from './web/pages/approvals.js';
 import { MANIFEST, SERVICE_WORKER, ICON_SIZES, renderIconPng } from './web/pwa.js';
-import type { WebUiOptions } from './web/types.js';
+import type { SkillsCatalog, WebUiOptions } from './web/types.js';
 
 export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): void {
   const authCtx = buildSessionCtx(opts);
@@ -161,6 +164,51 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
       body: renderConfigPage(skillsStatus ? { skillsStatus } : {}),
       pendingCount: await pendingCount(),
     }));
+  });
+
+  app.get('/admin/skills', async (req, reply) => {
+    if (!requireSession(req, reply, authCtx)) return;
+    let catalog: SkillsCatalog | undefined;
+    try {
+      catalog = await opts.skillsCatalog?.();
+    } catch (error) {
+      logger.warn('skills catalog unavailable', { error: error instanceof Error ? error.message : String(error) });
+    }
+    reply.type('text/html').send(renderPage({
+      title: 'Skills',
+      navKey: 'skills',
+      body: renderSkillsPage(catalog ? { catalog } : {}),
+      pendingCount: await pendingCount(),
+    }));
+  });
+
+  app.post('/admin/skills/refresh', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
+    if (!requireSession(req, reply, authCtx)) return;
+    if (!req.headers[CSRF_HEADER]) {
+      reply.code(403).send({ error: { code: 'csrf', message: 'Missing CSRF header' } });
+      return;
+    }
+    if (!opts.refreshSkills) {
+      reply.code(503).send({ ok: false, error: { code: 'skills_unavailable', message: 'Skills are not enabled' } });
+      return;
+    }
+    const cookieToken = readCookie(req, ADMIN_SESSION_COOKIE);
+    const actor = (cookieToken ? authCtx.tokens.identify(cookieToken) : null) ?? 'authelia';
+    logger.info('Skills rescan requested', { actor });
+    let result;
+    try {
+      result = await opts.refreshSkills();
+    } catch (error) {
+      logger.error('Skills rescan failed', { actor, error: error instanceof Error ? error.message : String(error) });
+      reply.code(500).send({ ok: false, error: { code: 'refresh_failed', message: 'Skill rescan failed' } });
+      return;
+    }
+    try {
+      await opts.invalidation?.publish('skills');
+    } catch (error) {
+      logger.warn('Skills rescan: invalidation publish failed', { error: error instanceof Error ? error.message : String(error) });
+    }
+    reply.send({ ok: true, count: result.count, rejections: result.rejections });
   });
 
   app.get<{ Querystring: { status?: string; id?: string } }>('/admin/approvals', async (req, reply) => {

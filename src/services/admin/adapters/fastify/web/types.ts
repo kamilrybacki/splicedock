@@ -2,6 +2,7 @@
 
 import type { AdminTokenSet } from '../auth.js';
 import type { AuditEntry } from '../../../../audit/base.js';
+import type { InvalidationPublisher } from '../../../../../contracts/outbound/invalidation/bus.js';
 
 /** One untrusted finding from the skill scanner. Rendered escaped and truncated. */
 export interface SkillReviewFindingView {
@@ -26,6 +27,48 @@ export interface SkillsStatus {
   count: number;
   /** Skills refused by the last catalog scan, with findings for review holds. */
   rejections: Array<{ path: string; reason: string; findings?: SkillReviewFindingView[] }>;
+}
+
+/** One served skill, with the profiles whose `skills` globs let them use it. */
+export interface SkillsCatalogServed {
+  name: string;
+  description: string;
+  path: string;
+  uri: string;
+  /** Aggregate digest over the skill's files (`sha256:<hex>`). */
+  digest: string;
+  fileCount: number;
+  totalBytes: number;
+  profiles: string[];
+}
+
+/** A skill the registry refused to serve, joined to its review (if any). */
+export interface SkillsCatalogRejection {
+  path: string;
+  /** Registry reason: `pending_review`, `blocked` or a validation reason. */
+  reason: string;
+  message: string;
+  findings: SkillReviewFindingView[];
+  /** The `skill_review` approval an operator decides; null when none exists. */
+  approvalId: string | null;
+}
+
+/** Full skills catalog for `/admin/skills`. Per-pod: it reflects the replica
+ *  that rendered the page. Supplied by the composition root. */
+export interface SkillsCatalog {
+  enabled: boolean;
+  /** Hostname of the pod answering this request. */
+  pod: string;
+  /** Epoch ms of the last successful refresh; null before the first. */
+  lastRefreshedAt: number | null;
+  served: SkillsCatalogServed[];
+  rejections: SkillsCatalogRejection[];
+}
+
+/** Outcome of a rescan, reported by `POST /admin/skills/refresh`. */
+export interface SkillsRefreshResult {
+  count: number;
+  rejections: number;
 }
 
 export interface WebUiOptions {
@@ -82,6 +125,12 @@ export interface WebUiOptions {
   metricsHourly?: () => { buckets: number[]; startTs: number; lastInProgress: boolean } | null;
   /** Optional read-only skills catalog summary for the config page. */
   skillsStatus?: () => SkillsStatus | Promise<SkillsStatus>;
+  /** Full skills catalog for the Skills page; absent when skills are not wired. */
+  skillsCatalog?: () => SkillsCatalog | Promise<SkillsCatalog>;
+  /** Rescans the skills source on this pod (the composition root calls the registry). */
+  refreshSkills?: () => Promise<SkillsRefreshResult>;
+  /** Announces a rescan to sibling replicas (Postgres only). */
+  invalidation?: InvalidationPublisher;
   grantsEnabled?: boolean;
   approvalsList?: (status?: string) => Promise<
     Array<{
