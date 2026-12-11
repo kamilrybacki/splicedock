@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { renderSwipePage } from '../../../src/services/admin/adapters/fastify/web/pages/swipe.js';
-import { renderProfilesPage } from '../../../src/services/admin/adapters/fastify/web/pages/profiles.js';
+import { renderConfigPage } from '../../../src/services/admin/adapters/fastify/web/pages/config.js';
 
 describe('mobile layout markup', () => {
   it('swipe card keeps all review content in one scroll area with a details link', () => {
@@ -11,10 +11,10 @@ describe('mobile layout markup', () => {
     expect(html).toContain('full details');
   });
 
-  it('profiles catalogue is collapsible and keeps the editor title element', () => {
-    const html = renderProfilesPage();
-    expect(html).toContain('<details class="profiles-catalog-details" open>');
-    expect(html).toContain('max-height: 30vh');
+  it('profiles catalogue scrolls on its own and keeps the editor title element', () => {
+    const html = renderConfigPage();
+    expect(html).toContain('id="profiles-list"');
+    expect(html).toContain('overflow-y-auto');
     expect(html).toContain('id="profile-editor-title"');
   });
 });

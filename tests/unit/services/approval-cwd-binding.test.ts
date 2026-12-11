@@ -116,6 +116,6 @@ describe('admin approvals view — cwd', () => {
 
   it('marks a row without a cwd as legacy', () => {
     const html = renderApprovalDetail({ row: { ...row, cwd: null, approved_at: null, approved_by: null, consumed_at: null } });
-    expect(html).toMatch(/cwd[^<]*<[^>]*>[^<]*legacy/i);
+    expect(html).toMatch(/cwd(?:[^<]*<[^>]*>){1,3}[^<]*legacy/i);
   });
 });

@@ -1,5 +1,6 @@
-// Swipe page — mobile-first card stack of pending approvals for /admin/swipe.
-// Swipe right (or tap ✓ / press →) approves, swipe left (✕ / ←) rejects.
+// Swipe deck: mobile-first card stack of pending approvals, shown on the
+// pending tab of /admin/approvals below md. Swipe right (or Approve / →)
+// approves, swipe left (Reject / ←) rejects.
 //
 // The page is a static shell: cards are fetched and rendered on the client by
 // polling GET /api/v1/approvals?status=pending, so nothing user-controlled is
@@ -18,62 +19,56 @@
 //   POST /api/v1/approvals/:id/reject
 
 const STYLES = `
-main.swipe-main { max-width: 520px; padding-top: var(--gap-sm); }
+/* Only the classes the client script builds or toggles live here; the static
+   markup uses Tailwind utilities. Colours come from the admin design tokens. */
 body { padding-top: env(safe-area-inset-top); }
 /* A card flying off-screen (translate 150vw) must not widen the document, and a
    sideways drag must never pan the page: clip horizontal overflow on this page. */
 html, body { overflow-x: hidden; overflow-x: clip; overscroll-behavior-x: none; }
-.swipe-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: var(--gap-sm); }
-.swipe-head h2 { margin: 0; }
 #swipe-deck { position: relative; height: min(62vh, 520px); margin: 0 auto; }
 .swipe-card {
-  position: absolute; inset: 0; display: flex; flex-direction: column; gap: var(--gap-sm);
-  padding: var(--gap); background: var(--surface); border: 1px solid var(--border-strong);
-  border-radius: 14px; box-shadow: 0 8px 24px rgba(0,0,0,.45); overflow: hidden;
+  position: absolute; inset: 0; display: flex; flex-direction: column; gap: .75rem;
+  padding: 1rem; background: var(--card); border: 1px solid var(--border-strong);
+  box-shadow: 4px 4px 0 0 var(--border); overflow: hidden;
   touch-action: pan-y; user-select: none; -webkit-user-select: none;
   transition: transform .25s ease, opacity .25s ease; will-change: transform;
 }
 .swipe-card.under { transform: scale(.95) translateY(12px); opacity: .6; pointer-events: none; }
 .swipe-card.under2 { transform: scale(.9) translateY(24px); opacity: .3; pointer-events: none; }
-.swipe-card .tool { font-size: 1.6em; font-weight: 700; color: var(--fg); word-break: break-all; }
+.swipe-card .tool { font-family: var(--font-mono, monospace); font-size: 1.25rem; font-weight: 700; color: var(--foreground); word-break: break-all; }
 .swipe-card pre.argv {
-  margin: 0; padding: var(--gap-sm); background: var(--bg); border: 1px solid var(--border);
-  border-radius: var(--radius); white-space: pre-wrap; word-break: break-all;
-  color: var(--accent); font-size: var(--fz);
+  margin: 0; padding: .75rem; background: var(--background); border: 1px solid var(--border);
+  white-space: pre-wrap; word-break: break-all; flex: 1 1 auto; overflow-y: auto;
+  color: var(--primary); font-family: var(--font-mono, monospace); font-size: .75rem;
 }
-.swipe-card .meta { font-size: var(--fz-sm); color: var(--fg-muted); word-break: break-all; }
-.swipe-card .meta b { color: var(--fg-faint); font-weight: 400; }
-.swipe-card .foot { display: flex; justify-content: space-between; font-size: var(--fz-sm); color: var(--fg-muted); }
-.swipe-card .swipe-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--gap-sm); touch-action: pan-y; }
+.swipe-card .meta { font-family: var(--font-mono, monospace); font-size: .75rem; color: var(--muted-foreground); word-break: break-all; }
+.swipe-card .meta b { color: var(--faint); font-weight: 400; text-transform: uppercase; font-size: 11px; }
+.swipe-card .foot { display: flex; justify-content: space-between; font-family: var(--font-mono, monospace); font-size: .75rem; color: var(--muted-foreground); }
+.swipe-card .countdown { color: var(--warning); }
+.swipe-card .strong-note { color: var(--warning); font-size: .75rem; }
+.swipe-card .swipe-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: .75rem; touch-action: pan-y; }
 .swipe-card .swipe-body > * { flex: none; }
-.swipe-card .details-link { font-size: var(--fz-sm); align-self: flex-start; }
-.swipe-card button.details-link { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font-family: inherit; }
-.swipe-card .strong-note { color: var(--warn); font-size: var(--fz-sm); }
+.swipe-card .details-link { font-family: var(--font-mono, monospace); font-size: 11px; text-transform: uppercase; color: var(--primary); align-self: flex-start; }
+.swipe-card button.details-link { background: none; border: 0; padding: 0; cursor: pointer; }
 .stamp {
-  position: absolute; top: 18px; padding: 4px 10px; border: 3px solid; border-radius: 8px;
-  font-size: 1.4em; font-weight: 800; letter-spacing: .1em; opacity: 0; pointer-events: none;
+  position: absolute; top: 18px; padding: 4px 10px; border: 3px solid;
+  font-family: var(--font-mono, monospace); font-size: 1.25rem; font-weight: 700; letter-spacing: .1em;
+  opacity: 0; pointer-events: none;
 }
 .stamp.approve { left: 18px; color: var(--success); border-color: var(--success); transform: rotate(-14deg); }
-.stamp.reject { right: 18px; color: var(--danger); border-color: var(--danger); transform: rotate(14deg); }
-.swipe-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--fg-muted); text-align: center; }
-.swipe-empty .big { font-size: 3em; }
-.swipe-actions { display: flex; justify-content: center; gap: 48px; margin-top: var(--gap); padding-bottom: env(safe-area-inset-bottom); }
-.swipe-actions button {
-  width: 72px; height: 72px; border-radius: 50%; font-size: 2em; line-height: 1;
-  background: var(--surface); border: 2px solid; cursor: pointer;
-}
-.swipe-actions button:disabled { opacity: .35; }
-.swipe-actions .no { color: var(--danger); border-color: var(--danger); }
-.swipe-actions .yes { color: var(--success); border-color: var(--success); }
+.stamp.reject { right: 18px; color: var(--destructive); border-color: var(--destructive); transform: rotate(14deg); }
+.swipe-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .5rem; border: 1px solid var(--border); background: var(--card); color: var(--muted-foreground); text-align: center; font-size: .875rem; }
+.swipe-empty .big { font-size: 2rem; color: var(--success); }
+.swipe-actions { padding-bottom: env(safe-area-inset-bottom); }
+.swipe-actions button:disabled { opacity: .35; cursor: not-allowed; }
 #swipe-toast {
   position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: 90vw;
-  padding: 8px 14px; background: var(--surface); border: 1px solid var(--border-strong);
-  border-radius: var(--radius); font-size: var(--fz-sm); opacity: 0; transition: opacity .2s;
-  pointer-events: none;
+  padding: 8px 14px; background: var(--popover); border: 1px solid var(--border-strong);
+  font-family: var(--font-mono, monospace); font-size: .75rem; opacity: 0; transition: opacity .2s;
+  pointer-events: none; z-index: 50;
 }
 #swipe-toast.show { opacity: 1; }
-.swipe-push { display: block; width: 100%; margin-bottom: var(--gap-sm); padding: 8px; background: var(--surface); color: var(--fg); border: 1px solid var(--border-strong); border-radius: var(--radius); cursor: pointer; }
-.swipe-push[hidden] { display: none; }
+#swipe-push[hidden] { display: none; }
 `;
 
 const SCRIPT = `
@@ -155,7 +150,7 @@ const SCRIPT = `
   async function openConsentLink(row, btn) {
     btn.disabled = true;
     try {
-      var res = await fetch('/api/v1/approvals/' + encodeURIComponent(row.id) + '/consent-link', { method: 'POST' });
+      var res = await fetch('/api/v1/approvals/' + encodeURIComponent(row.id) + '/consent-link', { method: 'POST', headers: { 'x-splicedock-csrf': '1' } });
       var json = await res.json().catch(function () { return {}; });
       if (!res.ok) { toast((json.error && json.error.message) || 'Could not issue a consent link'); return; }
       try { await navigator.clipboard.writeText(json.data.url); toast('Consent link copied; it replaces any earlier link'); }
@@ -196,6 +191,15 @@ const SCRIPT = `
     }
     body.appendChild(el('pre', 'argv', fmtArgv(row.argv)));
     if (row.approval_context) body.appendChild(metaLine('why', row.approval_context));
+    if (row.skill_review) {
+      body.appendChild(metaLine('skill', row.skill_review.skill_path));
+      var findings = row.skill_review.findings || [];
+      for (var i = 0; i < findings.length && i < 20; i++) {
+        var f = findings[i];
+        body.appendChild(metaLine('finding', f.ruleId + ' (' + f.severity + ') ' + f.file + ':' + f.line));
+        body.appendChild(el('div', 'meta', String(f.excerpt || '').slice(0, 160)));
+      }
+    }
     if (row.cwd) body.appendChild(metaLine('cwd', row.cwd));
     body.appendChild(metaLine('rule', row.rule + (row.matched ? ' (' + row.matched + ')' : '')));
     var more = el('a', 'details-link', 'full details \u2192');
@@ -218,14 +222,13 @@ const SCRIPT = `
 
   function render() {
     var rows = visible();
-    counter.textContent = rows.length + ' pending';
-    document.title = (rows.length ? '(' + rows.length + ') ' : '') + 'Swipe · Splicedock';
+    counter.textContent = rows.length + ' waiting';
     while (deck.firstChild) deck.removeChild(deck.firstChild);
     btnNo.disabled = btnYes.disabled = rows.length === 0;
     if (!rows.length) {
       var empty = el('div', 'swipe-empty');
       empty.appendChild(el('div', 'big', '✓'));
-      empty.appendChild(el('div', null, 'Nothing to approve'));
+      empty.appendChild(el('div', null, 'Queue clear. Nothing to swipe.'));
       deck.appendChild(empty);
       return;
     }
@@ -257,7 +260,7 @@ const SCRIPT = `
     var sx = 0, sy = 0, dx = 0, dy = 0;
     card.addEventListener('pointerdown', function (e) {
       if (busy) return;
-      if (e.target && e.target.closest && e.target.closest('a')) return; // let links navigate
+      if (e.target && e.target.closest && e.target.closest('a, button')) return; // let links and buttons work
       dragging = true; sx = e.clientX; sy = e.clientY; dx = dy = 0;
       card.style.transition = 'none';
       try { card.setPointerCapture(e.pointerId); } catch (_) {}
@@ -331,6 +334,8 @@ const SCRIPT = `
 
   function topRow() { return visible()[0]; }
   function act(action) {
+    // The deck is hidden on desktop (list + detail view): keys must not decide there.
+    if (!deck.offsetParent) return;
     var row = topRow();
     if (!row) return;
     decide(row, action, deck.querySelector('.swipe-card:not(.under):not(.under2)'));
@@ -381,17 +386,18 @@ const SCRIPT = `
 })();
 `;
 
-/** Inner body for /admin/swipe; the caller wraps it in HEAD, NAV and FOOT. */
+/** Mobile swipe deck, embedded in the pending tab of /admin/approvals (md:hidden). */
 export function renderSwipePage(): string {
   return `<style>${STYLES}</style>
-<div class="swipe-head"><h2>approvals</h2><span id="swipe-count" class="muted">loading…</span></div>
-<button type="button" id="swipe-push" class="swipe-push" hidden>🔔 enable notifications</button>
+<section class="mx-auto max-w-md" aria-label="Swipe deck">
+<p class="mb-3 font-mono text-[11px] uppercase text-muted-foreground">Swipe right to approve, left to reject · <span id="swipe-count">loading…</span></p>
+<button type="button" id="swipe-push" class="mb-3 inline-flex w-full items-center justify-center gap-2 border border-border-strong px-3 py-2 font-mono text-xs uppercase hover:bg-secondary" hidden>Enable notifications</button>
 <div id="swipe-deck" aria-live="polite"></div>
-<div class="swipe-actions">
-  <button type="button" id="swipe-no" class="no" aria-label="reject" disabled>✕</button>
-  <button type="button" id="swipe-yes" class="yes" aria-label="approve" disabled>✓</button>
+<div class="swipe-actions mt-4 grid grid-cols-2 gap-3">
+  <button type="button" id="swipe-no" class="inline-flex items-center justify-center gap-2 border border-destructive px-3 py-2.5 font-mono text-xs uppercase text-destructive hover:bg-destructive/10" aria-label="reject" disabled>Reject</button>
+  <button type="button" id="swipe-yes" class="inline-flex items-center justify-center gap-2 bg-success px-3 py-2.5 font-mono text-xs uppercase text-background hover:bg-success/90" aria-label="approve" disabled>Approve</button>
 </div>
-<p class="muted" style="text-align:center;font-size:var(--fz-sm)">swipe → approve · ← reject · <a href="/admin/approvals">list view</a></p>
+</section>
 <div id="swipe-toast" role="status"></div>
 <script>${SCRIPT}</script>`;
 }

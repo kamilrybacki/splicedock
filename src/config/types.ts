@@ -10,6 +10,7 @@ export type {
   CliToolPolicy,
   ToolAccessPolicy,
   ProfileConfig,
+  SkillsConfig,
   CredentialSource,
   CredentialProviderConfig,
   CredentialStorageConfig,

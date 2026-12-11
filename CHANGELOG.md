@@ -6,6 +6,126 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [6.1.1] - 2026-12-11
+
+### Changed
+
+- Admin **Skills** tab restyled to the Lovable design: KPI row (served, pending review, blocked or invalid, pod), expandable skill rows with search and a profile filter, a copy-URI button, pending-review and blocked cards, and a sticky upload panel with a folder picker that shows the selected file count and size. Display only: no new endpoints.
+
+## [6.1.0] - 2026-12-11
+
+### Added
+
+- Admin **Skills** page (`/admin/skills`): lists every served skill with its digest, size and the profiles that can use it, shows pending reviews (linked to their approval) and blocked or invalid skills with scanner findings, and states which pod and scan time it describes. A **Rescan** button (`POST /admin/skills/refresh`, session and CSRF protected, rate limited, audit-logged) rescans the skill directories without a restart.
+- Invalidation kind `skills`: a rescan and every skill review decision notify the other replicas, which rescan their own catalog (a full resync also rescans).
+- **Skill upload** from the admin Skills page (`skills.upload.enabled`, default off; `skills.upload.dir`, default the first of `skills.dirs`). `POST /admin/skills/upload` takes a skill folder as JSON, validates it before touching disk (safe name and paths, no duplicates, `SKILL.md` required, `maxFiles` and `maxTotalBytes`, strict base64, server-chosen file modes), scans it in memory (`dangerous` is refused with findings, `suspicious` is held as `pending_review`; upload requires `skills.scan.enabled`, which is a config error otherwise, and the uploader refuses non-clean bundles with `422 scan_required` if the scanner is inactive), stages it and installs it with an atomic rename (`409` on collision, or replace via `.trash/`, which is emptied after a successful replace). A name already served from another `skills.dirs` root is refused with `409 exists-elsewhere`; paths colliding after case/NFC folding are refused with `422 path_collision`; commits are serialized per name in-process (no cross-replica lock; the final rename is the guard). It is session, CSRF and rate-limit protected and audit-logged. Upload needs a writable skills mount and returns `503` on a read-only one; see [operations](docs/operations.md).
+
+### Changed
+
+- Skill discovery skips dot-named directories (`.staging`, `.trash`) so upload scratch space is never served.
+- When several `skills.dirs` roots hold the same skill name, the filesystem source now keeps the first root, matching the registry's `duplicate-uri` rule (it used to keep the last, so reads failed the integrity check).
+- A failed rollback during a skill replace is logged on the server (`skill upload rollback failed`, previous version left in `.trash`) without exposing paths in the HTTP response.
+- The uploader's `exists` check queues behind in-flight commits for the same name, so a concurrent replace no longer yields a spurious `409`.
+
+### Fixed
+
+- A skill review decision now reaches the other replicas. Before, only the replica that handled the approval rescanned, so siblings kept serving or hiding the skill until restart.
+- Skill catalog refreshes are serialized. Overlapping rescans (the Rescan button, a review decision, a sibling replica's `skills` invalidation) share one in-flight scan and queue at most one follow-up, so scans never run concurrently over the shared source state and a slow stale scan can no longer overwrite a newer catalog or wrongly hold a clean skill for review. A failed scan rejects its callers without blocking later refreshes.
+- The Skills page shows scanner findings and the approval link only for skills held or blocked by the scanner, using the newest matching review (newest pending for held skills, newest decision for blocked ones). Structurally invalid skills no longer pick up an unrelated older review. Rejections are listed in path order.
+
+## [6.0.1] - 2026-12-11
+
+### Fixed
+
+- The skill scanner's `sensitive-read` rule now matches credential files (`credentials.json`, `.credentials.json`, a `credentials` file under a dot-directory) instead of the bare word `credential`, so prose such as "micro-credentials" or "second credential" no longer holds a skill for review. Detection of `.ssh`, `.env`, `id_rsa` and `id_ed25519` is unchanged. Skills held only because of this false positive scan as `clean` after the upgrade.
+
+## [6.0.0] - 2026-12-10
+
+### Added
+
+- Skills over MCP ([ADR 0012](docs/adrs/0012-skills-over-mcp.md)): serve directories of `SKILL.md` as `skill://<path>/SKILL.md` resources, gated per profile with `skills` globs. Adds the `skills/list`, `skills/get` and `resources/directory/read` methods under the experimental capability `io.modelcontextprotocol/skills`, and the fallback tools `skills__list` and `skills__get` for tool-only clients. Configure it with the top-level `skills` section (`enabled`, `dirs`, `maxFiles`, `maxTotalBytes`, `ttlMs`); it is off by default. Skills are capped at 512 files and 16 MiB, paths with `..` and symlinks that escape the root are rejected, and bundled scripts are never executed.
+- Skill scanning and review ([ADR 0013](docs/adrs/0013-skill-scanning-and-review.md)): every served skill is scanned and receives a `clean`, `suspicious` or `dangerous` verdict. Dangerous content is always blocked; suspicious content is held for an operator decision unless `skills.scan.onSuspicious` is `reject`. Configure it with `skills.scan` (`enabled`, default `true`; `onSuspicious`, `review` or `reject`). Reviews are keyed by an aggregate `sha256` over every file, stored durably in `skill_reviews` so they outlive expiring approvals, deduped and re-requested after expiry with a cap of 20 fresh requests per refresh. Findings are untrusted: escaped and truncated in the admin UI and kept out of push payloads. The gateway fails closed when scanning, reading, or the review store is unavailable, and re-checks a file's digest against the manifest on read.
+- Stricter skill scanning: base64 payloads are decoded and rescanned, `allowed-tools` grants of `Bash` or `*` are flagged (`broad-allowed-tools`), `package.json` install-time lifecycle scripts are flagged (`lifecycle-script`), archives are flagged as `archive-file` (replacing `binary-file`), and text is NFKC-normalised with a whole-file prompt-injection pass. Stored reviews that no human has decided are rescanned and upgraded when the verdict gets worse.
+- Optional semantic skill review (`skills.scan.semantic`, default `false`, [ADR 0013](docs/adrs/0013-skill-scanning-and-review.md)): a model can only escalate a skill to human review, never clear a finding or produce `dangerous`. Configure the endpoint with `SPLICEDOCK_SKILLS_JUDGE_BASE_URL`, `_MODEL`, `_API_KEY`, `_TIMEOUT_MS` (default 15000) and `_MAX_CHARS` (default 16000). Enabling it without a valid configuration stops startup. At most 20 semantic calls run per refresh; an unreachable model holds the skill as `pending_review` and is retried on the next refresh.
+- Skill scanner and judge hardening: bounded NFKC and decoding work, independent linear keyword and IP checks, base64 decoding from the matching representation, typed semantic results with per-skill back-off after judge failures, per-refresh budgets, rescans that apply to approved rows so current critical findings always block, and worst-verdict merging when refreshes overlap. Judge responses are read with a streaming 64 KiB cap, and a judge base URL with a query or fragment is rejected.
+- `examples/skills/hello-skill`: a template skill.
+- Opt-in upstream skills proxying: `skills.upstreams` (`false` | `true` | a list of `mcp_proxy` tool names) composes skills published by upstream MCP servers into the local catalog. Upstream skills are namespaced by upstream name, so `skill://<path>/SKILL.md` from upstream `acme` is served as `skill://acme/<path>/SKILL.md` and profile globs match the prefixed path. Upstream content is untrusted: Splicedock fetches every file, recomputes `sha256` and size locally, refuses traversal/absolute paths, enforces the same 512-file/16 MiB caps, and skips a failing upstream with a warning instead of failing startup. Off by default.
+- Admin profile management now carries `skills` globs end to end. The legacy JSON route
+  accepts and preserves them on create and update, `GET` responses and the YAML export
+  include them, and the Config page shows a profile's skill globs plus a read-only skills
+  summary (enabled flag, loaded count, rejected skills) when the skills service is wired.
+
+## [5.0.0] - 2026-12-05
+
+### Changed
+
+- **Breaking (admin UI):** the admin panel is redesigned (Lovable "splice-gateway-watchtower" design): new theme on Tailwind v4, a gateway overview at `/admin/`, a combined Monitor page for live traffic and the audit log, and a Config page for profiles. The swipe deck and approvals keep the consent link and WebAuthn flow.
+- `/admin/audit` redirects to `/admin/monitor`, keeping a valid `decision` filter. Profiles live on the Config page. Bookmarks to the old pages land on their replacements.
+
+## [4.2.0] - 2026-12-01
+
+### Added
+
+- `result_files` on `mcp_proxy` tools: binary results (embedded resource blobs, image, audio) are written to files in a configured directory and replaced by a JSON reference with path, size and SHA-256. Blobs are size-capped before decoding and a SHA-256 declared by the upstream is verified. This is the Splicedock half of fetching Compool artifacts; the upstream needs a download tool that returns the bytes.
+
+### Fixed
+
+- `result_files` now also drops a `structuredContent` that duplicates a spilled blob. Typed upstream returns (FastMCP `-> EmbeddedResource`, as Compool's `download_artifact`) mirror the resource into `structuredContent`, so the blob still reached the caller inline.
+
+## [4.1.0] - 2026-11-30
+
+### Added
+
+- Opt-in LLM-as-judge gate for Code Mode (`SPLICEDOCK_CODE_MODE_JUDGE=off|observe|enforce`). It reads each
+  `code_mode__execute` script through any OpenAI-compatible endpoint and returns `allow` or escalates to a
+  human approver. It never denies on its own and fails closed: errors, timeouts, malformed output and
+  oversized scripts all escalate. Off by default; `observe` records decisions without blocking. Settings:
+  `_BASE_URL`, `_MODEL`, `_API_KEY`, `_TIMEOUT_MS`, `_MAX_SCRIPT_CHARS`, `_PROFILES`.
+- Approval cards for `code_mode__execute` now show the full script instead of a truncated, redacted preview.
+- Code Mode sandbox limits on the host boundary: tool name up to 256 bytes, arguments up to 1 MiB, tool
+  response up to 4 MiB and error text up to 1024 characters. Oversized calls are refused before dispatch.
+- Cumulative guest CPU budget per script (5 s in total, 1 s per burst). It runs on a monotonic clock and
+  does not count time spent waiting for tools, so a script cannot burn CPU in many short bursts between
+  awaited calls.
+- Concurrency cap of 8 Code Mode runs per gateway. Extra runs are refused as busy instead of queueing.
+
+### Changed
+
+- Code Mode now passes a run-scoped `AbortSignal` to tool dispatch. It aborts on a timeout, a cancellation
+  and when the run ends, so in-flight tool calls stop once the script is gone.
+
+### Security
+
+- Code Mode arguments and results cross the sandbox boundary through a JSON codec captured before guest
+  code runs. Guest code that patches `JSON` is ignored, and a `__proto__` key stays an own property
+  instead of changing the prototype.
+
+## [4.0.3] - 2026-11-30
+
+Documentation only. No code changes since 4.0.2.
+
+### Documentation
+
+- Added a self-hosting guide (`docs/self-hosting.md`) and a matching Self-hosting page on the docs site:
+  HTTPS and a reverse proxy (Caddy and nginx), a minimal single-replica Kubernetes manifest, backup and
+  restore for SQLite and Postgres, and the SQLite to Postgres migration run from the container image.
+- README now says that the admin UI needs HTTPS when opened from another machine and links the guide.
+- `docs/operations.md` gained a backup and restore section and a pointer to the container migration.
+- Fixed the argument-policy example in `docs/access-policy.md`: the tool now declares the `amount`
+  parameter that the rule tests.
+- Fixed the Alloy example in `docs/observability.md`: it now sets the `app` label that the Loki queries use.
+
+## [4.0.2] - 2026-11-30
+
+Version number continues the npm history of the package (4.0.1 was the last
+release before the move to the `splicedock` repository), so that the newest
+version on npm is not a deprecated one. No code changes since 1.0.1.
+
+## [1.0.1] - 2026-11-30
+
+Release from the `splicedock` repository to publish the npm package through its
+new trusted publisher. No code changes since 1.0.0.
+
 ## [1.0.0] - 2026-11-30
 
 First release from the `splicedock` repository. It continues the code of the
@@ -27,5 +147,8 @@ under the simpler name. The earlier release history stays in that repository.
   and logged as not migrated. Comments in a migrated manifest are lost and the
   profile revision goes up by one.
 
-[Unreleased]: https://github.com/kamilrybacki/splicedock/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/kamilrybacki/splicedock/compare/v4.0.3...HEAD
+[4.0.3]: https://github.com/kamilrybacki/splicedock/compare/v4.0.2...v4.0.3
+[4.0.2]: https://github.com/kamilrybacki/splicedock/compare/v1.0.1...v4.0.2
+[1.0.1]: https://github.com/kamilrybacki/splicedock/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/kamilrybacki/splicedock/releases/tag/v1.0.0

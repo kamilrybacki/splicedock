@@ -102,6 +102,7 @@ Label values are bounded. `tool` is a registered tool name and `upstream` is the
 | `splicedock_policy_decisions_total` | counter | `tool`, `profile`, `decision`, `rule` |
 | `splicedock_approvals_total` | counter | `tool`, `event` |
 | `splicedock_approvals_pending` | gauge | none |
+| `splicedock_skill_events_total` | counter | `event` |
 | `splicedock_approval_grant_used_total` | counter | `tool`, `verb` |
 | `splicedock_consent_total` | counter | `level`, `event` |
 | `splicedock_consent_latency_seconds` | histogram | `level` |
@@ -127,6 +128,11 @@ Label values are bounded. `tool` is a registered tool name and `upstream` is the
 
 Counters reset on restart, so use `rate()` or `increase()`, never raw values.
 
+`splicedock_skill_events_total` counts skill scanner hold-backs and review decisions. `event` is one of
+`scan_blocked`, `scan_pending_review`, `review_approved`, `review_rejected`. A scan event is counted once
+per skill content digest, not once per refresh. The deduplication set lives in memory and is bounded
+(it resets after 10,000 entries), so the guarantee is per process and best effort. The label never carries a skill name.
+
 ## Logs
 
 Logs go to stdout, one JSON object per line. The key names are stable:
@@ -147,6 +153,15 @@ Logs go to stdout, one JSON object per line. The key names are stable:
 | `duration_ms` | tool calls | Wall time of the call. |
 | `error` | failed calls | `tool_error` or `exception`. |
 | `rule`, `decision` | policy lines | The rule that fired and its outcome. |
+
+Skills write an audit trail as two lines. Retention is your log pipeline's job.
+
+| Message | Fields |
+|---------|--------|
+| `skill scan outcome` | `skill_path`, `digest`, `outcome` (`blocked` or `pending_review`), `rule_ids`. |
+| `skill review decision` | `skill_path`, `digest`, `decision` (`approved` or `rejected`), `decided_by`. |
+
+Neither carries file content or finding excerpts.
 
 The time key is `timestamp` and the text key is `message`, not `ts` and `msg`. Map them in your collector (see below) if your pipeline expects other names.
 
@@ -236,8 +251,25 @@ discovery.kubernetes "pods" {
   namespaces { names = ["splicedock"] }
 }
 
+discovery.relabel "splicedock" {
+  targets = discovery.kubernetes.pods.targets
+
+  // Keep only the Splicedock pods (adjust the label to match your manifest).
+  rule {
+    source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+    regex         = "splicedock"
+    action        = "keep"
+  }
+
+  // The queries below filter on app="splicedock", so create that label.
+  rule {
+    target_label = "app"
+    replacement  = "splicedock"
+  }
+}
+
 loki.source.kubernetes "splicedock" {
-  targets    = discovery.kubernetes.pods.targets
+  targets    = discovery.relabel.splicedock.output
   forward_to = [loki.process.splicedock.receiver]
 }
 

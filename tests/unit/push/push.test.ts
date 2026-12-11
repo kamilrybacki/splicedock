@@ -75,7 +75,7 @@ describe('push notifier', () => {
     const [target, payload, opts] = send.mock.calls[0]!;
     expect(target).toEqual(sub());
     const body = JSON.parse(payload);
-    expect(body).toEqual({ title: 'Approval needed', body: 'kubectl', url: '/admin/swipe' });
+    expect(body).toEqual({ title: 'Approval needed', body: 'kubectl', url: '/admin/approvals' });
     expect(payload).not.toContain('secret-id-1234');
     expect(opts).toMatchObject({ TTL: 60, urgency: 'high', vapidDetails: VAPID });
   });

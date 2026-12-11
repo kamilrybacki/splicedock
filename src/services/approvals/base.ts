@@ -71,6 +71,32 @@ export interface ApprovalServiceOptions {
   onEvent?: (tool: string, event: ApprovalEvent) => void;
   /** Called once when a new pending row is created. Must not throw or block. */
   onRequested?: (info: { id: string; tool: string; expires_at: number }) => void;
+  /**
+   * Called after an approval was approved or rejected through this service.
+   * Used by flows whose durable decision lives outside pending_approvals
+   * (pending rows expire). A failure is logged and never undoes the decision.
+   */
+  onDecision?: (info: {
+    id: string;
+    tool: string;
+    decision: 'approved' | 'rejected';
+    by: string | null;
+  }) => void | Promise<void>;
+}
+
+/** A server-created approval with no caller (system identity). */
+export interface SystemApprovalRequest {
+  tool: string;
+  argv: readonly string[];
+  rule: string;
+  matched: string | null;
+  /** Binding identity stored on the row; never a real profile token. */
+  profile: string;
+  tokenId: string;
+  cwd: string;
+  approvalContext?: string;
+  /** Overrides the service TTL for this request. */
+  ttlMs?: number;
 }
 
 export type ApprovalEvent =
@@ -279,7 +305,7 @@ export class ApprovalService {
   private async payload(id:string) {
     const r=(await this.consent.get(id))!;
     const op_hash=(r.op_digest ?? opDigest({tool:r.tool,argv:JSON.parse(r.argv_json),cwd:r.cwd,profile:r.profile,tokenId:r.token_id},Math.floor(r.expires_at/1000),r.level,r.id)).slice(0,16);
-    if(r.rule===ARGS_POLICY_RULE)return {approval_id:r.id,op_hash,canonical_argv:displayArgv(r.rule,r.argv_json),cwd:r.cwd,level:r.level,expires_at:r.expires_at,retry_hint:'Retry the SAME arguments with the same profile token after operator approval; any change to the arguments needs a new approval'};
+    if(r.rule===ARGS_POLICY_RULE)return {approval_id:r.id,op_hash,canonical_argv:displayArgv(r.rule,r.argv_json,r.tool),cwd:r.cwd,level:r.level,expires_at:r.expires_at,retry_hint:'Retry the SAME arguments with the same profile token after operator approval; any change to the arguments needs a new approval'};
     return {approval_id:r.id,op_hash,canonical_argv:canonicalizeArgv(JSON.parse(r.argv_json)),cwd:r.cwd,level:r.level,expires_at:r.expires_at,retry_hint:'Retry the SAME argv and cwd with the same profile token after operator approval; an approved request stays executable until its own expires_at'};
   }
 
@@ -332,7 +358,7 @@ export class ApprovalService {
   async approve(id: string, by: string | null): Promise<boolean> {
     if(await this.isStrong(id)){await this.emitFor(id,'webauthn_required_refused');this.options.onConsentEvent?.('strong','webauthn_required_refused');return false;}
     const ok = await this.store.approveApproval(id, by, this.now());
-    if (ok) {await this.emitFor(id, 'approved');const r=(await this.consent.get(id))!;this.options.onConsentEvent?.(r.level,'approved',(this.now()-r.requested_at)/1000);}
+    if (ok) {await this.emitFor(id, 'approved');const r=(await this.consent.get(id))!;this.options.onConsentEvent?.(r.level,'approved',(this.now()-r.requested_at)/1000);await this.notifyDecision(id,'approved',by);}
     return ok;
   }
 
@@ -354,8 +380,62 @@ export class ApprovalService {
         await delay(10 * (attempt + 1));
       }
     }
-    if (ok) {await this.emitFor(id, 'rejected');this.options.onConsentEvent?.((await this.consent.get(id))!.level,'rejected');}
+    if (ok) {await this.emitFor(id, 'rejected');this.options.onConsentEvent?.((await this.consent.get(id))!.level,'rejected');await this.notifyDecision(id,'rejected',by);}
     return ok;
+  }
+
+  /** Notify the decision hook without letting it turn a done decision into an error. */
+  private async notifyDecision(id: string, decision: 'approved' | 'rejected', by: string | null): Promise<void> {
+    const hook = this.options.onDecision;
+    if (hook === undefined) return;
+    const row = await this.store.getApproval(id);
+    if (row === null) return;
+    try {
+      await hook({ id, tool: row.tool, decision, by });
+    } catch (err) {
+      logger.warn('approval onDecision hook failed', { id, tool: row.tool, decision, error: (err as Error).message });
+    }
+  }
+
+  /**
+   * Insert a pending approval on behalf of the server itself (no caller). The
+   * normal onRequested/push path fires, so a system request looks like any
+   * other to the operator. An identical live row is reused, so retries and
+   * replicas do not duplicate a request.
+   */
+  async requestSystemApproval(input: SystemApprovalRequest): Promise<{ id: string; expires_at: number }> {
+    const now = this.now();
+    const argv = [...input.argv];
+    const argv_hash = argvHash(input.tool, input.cwd, argv);
+    // A retry from another replica may already have created the row; reuse it.
+    const pending = await this.store.findPendingFor(input.tool, argv_hash, input.profile, input.tokenId, input.cwd, now);
+    if (pending !== null) return pending;
+    const id = randomUUID();
+    const expires_at = now + (input.ttlMs ?? this.ttlMs);
+    await this.store.insertApproval({
+      id,
+      tool: input.tool,
+      argv_hash,
+      argv_json: JSON.stringify(argv),
+      rule: input.rule,
+      matched: input.matched,
+      requested_at: now,
+      expires_at,
+      profile: input.profile,
+      token_id: input.tokenId,
+      cwd: input.cwd,
+    });
+    if (input.approvalContext !== undefined) {
+      await this.store.consentDatabase()
+        .prepare('UPDATE pending_approvals SET approval_context=? WHERE id=?')
+        .run(input.approvalContext, id);
+    }
+    logger.info('approval pending (system)', { tool: input.tool, id, expires_at });
+    this.emit(input.tool, 'requested');
+    try { this.options.onRequested?.({ id, tool: input.tool, expires_at }); } catch (err) {
+      logger.warn('approval onRequested hook failed', { tool: input.tool, error: (err as Error).message });
+    }
+    return { id, expires_at };
   }
 
   private async emitFor(id: string, event: ApprovalEvent): Promise<void> {

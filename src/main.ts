@@ -1,3 +1,4 @@
+import { hostname } from 'node:os';
 import { loadConfig } from './config-file.js';
 import { logger, setLogFormat, setLogLevel, setLogSink } from './common/logger.js';
 import { logFormatFromEnv, logLevelFromEnv } from './env-config.js';
@@ -23,8 +24,13 @@ import { loadRuntimeProfiles, seedProfilesFromConfig } from './services/profiles
 import { stripLegacyProfileCredentials } from './services/profiles/runtime/strip-legacy-credentials.js';
 import { yamlManifestCodec } from './services/profiles/adapters/yaml.js';
 import { McpProxyDriver, usesMintedCredential } from './services/upstreams/adapters/mcp/driver.js';
+import { createUpstreamSkillClient } from './services/upstreams/adapters/mcp/skills.js';
 import { PodResolver } from './services/upstreams/adapters/dns/pods.js';
 import { McpUpstreamManager } from './services/upstreams/base.js';
+import { selectSkillUpstreams, parseFindings, SkillReviewCoordinator } from './services/skills/base.js';
+import { createSkillObserver } from './services/skills/observability.js';
+import { repositorySkillReviewStore } from './services/skills/adapters/repository/store.js';
+import type { McpProxyToolConfig } from './config/types.js';
 import { AuditBuffer } from './services/audit/base.js';
 import { ToolMetrics } from './services/metrics/base.js';
 import { PolicyStore } from './services/policy/base.js';
@@ -34,8 +40,12 @@ import { setApprovalWaitHandler } from './services/mcp/adapters/express/server.j
 import { createApprovals } from './create-approvals.js';
 import { adminListenOptions, mcpListenOptions, warnIfProfileTokenOptional } from './bind-config.js';
 import { createCacheSync } from './create-cache-sync.js';
-import { createArgsGuardSlot, createToolArgsGuard, createToolHooks } from './create-hooks.js';
-import { createMcpServer } from './create-mcp.js';
+import { createSkillsCatalog } from './create-skills-catalog.js';
+import { createSkillsUpload } from './create-skills-upload.js';
+import { createArgsGuardSlot, createCodeModeGateSlot, createTraceReviewSlot, createJudgeGate, createJudgeTraceReviewer, createToolArgsGuard, createToolHooks } from './create-hooks.js';
+import { loadJudgeConfig, loadSkillsJudgeConfig } from './services/code-mode/judge.js';
+import { createSkillSemanticReview } from './create-skill-judge.js';
+import { buildSkillRegistry, createMcpServer, installSkillsBuiltinTools, type SkillUpstream } from './create-mcp.js';
 import { createBreaker, createShadow } from './create-observers.js';
 import { builtinCliProfiles } from './builtin-backends.js';
 import { createAccessPolicyValidator, createFilePolicySource, type PolicyDefaultsRef } from './services/policy/access.js';
@@ -107,6 +117,36 @@ async function discoverUpstreams(config: Config, reg: Registries) {
 
 type Upstream = Awaited<ReturnType<typeof discoverUpstreams>>;
 
+interface SkillUpstreamWiring {
+  readonly upstreams: SkillUpstream[];
+  readonly drivers: McpProxyDriver[];
+}
+
+/**
+ * Build one skill client per opted-in upstream. Skills are read without a
+ * caller, so a minted-credential upstream is probed unauthenticated (as the
+ * discovery refresh does) rather than pretending to be the empty profile. The
+ * drivers stay open for the registry's lifetime and are closed at shutdown.
+ */
+function buildSkillUpstreams(
+  config: Config,
+  proxyConfigs: readonly McpProxyToolConfig[],
+  credentials: CredentialBroker,
+): SkillUpstreamWiring {
+  if (!config.skills.enabled) return { upstreams: [], drivers: [] };
+  const selected = new Set(selectSkillUpstreams(config.skills.upstreams, proxyConfigs.map((cfg) => cfg.name)));
+  const drivers: McpProxyDriver[] = [];
+  const upstreams = proxyConfigs
+    .filter((cfg) => selected.has(cfg.name))
+    .map((cfg) => {
+      const target = usesMintedCredential(cfg.auth) ? { ...cfg, auth: { type: 'none' as const } } : cfg;
+      const driver = new McpProxyDriver(target, credentials);
+      drivers.push(driver);
+      return { name: cfg.name, client: createUpstreamSkillClient(driver, cfg.name) };
+    });
+  return { upstreams, drivers };
+}
+
 /** Persistence (policy overrides, metrics, runtime tools/profiles, approvals, tokens) and the MCP server. */
 async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Registries, up: Upstream) {
   const { toolRegistry, toolService, profileRegistry, profileService, metrics } = reg;
@@ -119,17 +159,45 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   await stripLegacyProfileCredentials(store, logger, yamlManifestCodec);
   const stopTokenSweep = startTokenSweep(store, config.server.token_policy, metrics);
   const argsGuardSlot = createArgsGuardSlot();
+  // Throws on a bad judge config: a typo must not silently run Code Mode ungated.
+  const judgeConfig = loadJudgeConfig(env);
+  const codeModeGateSlot = createCodeModeGateSlot(judgeConfig);
+  const traceReviewSlot = createTraceReviewSlot(judgeConfig);
+  // Skills (ADR 0012): build the catalog from the filesystem plus any opted-in
+  // upstreams and install the builtin fallback tools. Disabled config yields no
+  // registry and no tools, leaving the server exactly as it was before skills.
+  const skillUpstreams = buildSkillUpstreams(config, proxyConfigs, reg.credentials);
+  // Suspicious skill content needs a human decision; the coordinator owns the
+  // durable skill_reviews row and creates the short-lived approval requests.
+  const skillObserver = createSkillObserver(reg.metrics);
+  const skillReviews = new SkillReviewCoordinator({ reviews: store, onDecided: skillObserver.onReviewDecision });
+  const skills = await buildSkillRegistry(config.skills, skillUpstreams.upstreams, {
+    scan: config.skills.scan,
+    reviewStore: repositorySkillReviewStore(store),
+    onReviewNeeded: skillReviews.onReviewNeeded,
+    onScanOutcome: skillObserver.onScanOutcome,
+    // Throws on a bad judge config: semantic scanning must never be silently off.
+    semanticReview: config.skills.scan.semantic
+      ? createSkillSemanticReview(loadSkillsJudgeConfig(env))
+      : undefined,
+  });
+  if (skills !== undefined) skillReviews.bindRegistry(skills);
+  installSkillsBuiltinTools(skills, profileService);
   const mcpServer = createMcpServer({
     argsGuard: argsGuardSlot.guard,
-    config, profileService, toolRegistry, proxyConfigs, podResolver, metrics, store, credentials: reg.credentials,
+    codeModeGate: codeModeGateSlot.gate,
+    traceReview: traceReviewSlot.review,
+    config, profileService, toolRegistry, proxyConfigs, podResolver, metrics, store, credentials: reg.credentials, skills,
   });
 
-  const { invalidationBus, cacheSync } = await createCacheSync({ store, dbTarget, config, toolRegistry, toolService, profileRegistry, upstreams, credentials: reg.credentials });
+  const { invalidationBus, cacheSync } = await createCacheSync({ store, dbTarget, config, toolRegistry, toolService, profileRegistry, upstreams, credentials: reg.credentials, skills });
+  // A skill_review decision must reach sibling replicas, which only rescan on a 'skills' message.
+  skillReviews.bindPublisher(invalidationBus);
   // Re-register UI/API-added tools and profiles persisted from previous runs.
   await loadRuntimeTools(store, toolRegistry, toolService, logger, config.server.cli_whitelist);
   await upstreams.syncFromStore();
   await loadRuntimeProfiles(store, profileRegistry, logger, yamlManifestCodec);
-  return { store, upstreams, stopTokenSweep, mcpServer, argsGuardSlot, invalidationBus, cacheSync };
+  return { store, upstreams, skills, skillReviews, skillDrivers: skillUpstreams.drivers, stopTokenSweep, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
 }
 
 type Persistence = Awaited<ReturnType<typeof openPersistence>>;
@@ -155,13 +223,31 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
 
   const shadow = await createShadow(store, config, metrics, env);
   const breaker = await createBreaker(store, config, metrics);
-  const { approvalService, pushStore, pushNotifier } = createApprovals(store, config, metrics, env);
+  const { approvalService, pushStore, pushNotifier } = createApprovals(store, config, metrics, env, {
+    onDecision: async (info) => { await db.skillReviews.onDecision(info); },
+  });
+  db.skillReviews.bindApprovals(approvalService);
+  // The catalog was scanned before the approval service existed; rescan now so
+  // suspicious skills get their first (capped) batch of review requests. A
+  // transient scan failure must not block startup: the first catalog stands.
+  if (db.skills !== undefined) {
+    try {
+      await db.skills.refresh();
+    } catch (err) {
+      logger.warn('skill rescan after approval wiring failed', { error: err instanceof Error ? err.message : String(err) });
+    }
+  }
   setApprovalWaitHandler(async (id, timeout, caller, signal) => await approvalService.wait(id, timeout, caller, signal));
   const hookDeps = {
     policyStore, auditBuffer, toolMetrics, metrics, shadow, breaker, approvalService,
   };
   configurePassthrough(createToolHooks(hookDeps));
   db.argsGuardSlot.bind(createToolArgsGuard(hookDeps));
+  if (db.judgeConfig) {
+    db.codeModeGateSlot.bind(createJudgeGate(db.judgeConfig, hookDeps));
+    db.traceReviewSlot.bind(createJudgeTraceReviewer(db.judgeConfig, hookDeps));
+    logger.info(`Code Mode judge enabled (mode=${db.judgeConfig.mode}, model=${db.judgeConfig.model})`);
+  }
   // Validate the complete config before reloading breaker/shadow and consent strength.
   const configReloader = createConfigReloader(() => loadConfig(CONFIG_PATH), { breaker, shadow, policy: { reconfigureDefaults: (next) => { policyDefaults.current = next; policyStore.notifyFileChange(); } } }, logger);
   process.on('SIGHUP', () => { void configReloader.reload(); });
@@ -174,6 +260,7 @@ type PolicyServices = Awaited<ReturnType<typeof buildPolicyServices>>;
 async function startAdminServer(config: Config, reg: Registries, db: Persistence, svc: PolicyServices) {
   // proxyDrivers map is empty (no shared connections); the status route lists
   // zero upstreams but tool counts still reflect the refresh-populated registry.
+  const skillRegistry = db.skills;
   const adminServer = await createAdminServer(
     reg.toolRegistry, reg.profileRegistry, reg.toolService, reg.profileService, new Map(), config, reg.metrics,
     {
@@ -181,6 +268,35 @@ async function startAdminServer(config: Config, reg: Registries, db: Persistence
       store: db.store, mcpUpstreams: db.upstreams, breaker: svc.breaker, shadow: svc.shadow,
       pushStore: svc.pushStore, pushNotifier: svc.pushNotifier, invalidation: db.invalidationBus,
       credentials: reg.credentials,
+      skillsCatalog: createSkillsCatalog({ skills: db.skills, store: db.store, profiles: reg.profileRegistry, pod: hostname() }),
+      refreshSkills: skillRegistry === undefined ? undefined : async () => {
+        await skillRegistry.refresh();
+        return { count: skillRegistry.count, rejections: skillRegistry.rejections.length };
+      },
+      skillsUpload: createSkillsUpload({ skills: config.skills, registry: skillRegistry }),
+      skillsStatus: async () => {
+        if (db.skills === undefined) return { enabled: false, count: 0, rejections: [] };
+        let findingsByPath = new Map<string, ReturnType<typeof parseFindings>>();
+        try {
+          const reviews = await db.store.listSkillReviews();
+          for (const review of reviews) {
+            if (!findingsByPath.has(review.skill_path)) findingsByPath.set(review.skill_path, parseFindings(review.findings_json));
+          }
+        } catch {
+          findingsByPath = new Map();
+        }
+        return {
+          enabled: true,
+          count: db.skills.count,
+          rejections: db.skills.rejections.map(r => ({
+            path: r.path,
+            reason: r.reason,
+            ...(r.reason === 'blocked' || r.reason === 'pending_review'
+              ? { findings: findingsByPath.get(r.path)?.map(f => ({ ...f })) ?? [] }
+              : {}),
+          })),
+        };
+      },
     },
   );
   const listen = adminListenOptions(config.server);
@@ -195,7 +311,7 @@ function installShutdown(env: NodeJS.ProcessEnv, reg: Registries, db: Persistenc
   registerShutdown({
     mcpServer: db.mcpServer,
     drainTimeoutMs: drainTimeoutMs(env),
-    stops: [() => adminServer.close(), () => db.cacheSync.stop(), () => db.invalidationBus.stop(), () => svc.toolMetrics.stop(), () => svc.approvalService.stop(), () => reg.credentials.close(), db.stopTokenSweep, () => db.store.close(), stopTracing],
+    stops: [() => adminServer.close(), () => db.cacheSync.stop(), () => db.invalidationBus.stop(), () => svc.toolMetrics.stop(), () => svc.approvalService.stop(), () => Promise.all(db.skillDrivers.map((driver) => driver.disconnect().catch(() => undefined))), () => reg.credentials.close(), db.stopTokenSweep, () => db.store.close(), stopTracing],
   });
 }
 

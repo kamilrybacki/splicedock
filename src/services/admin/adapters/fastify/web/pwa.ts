@@ -18,7 +18,7 @@ export const MANIFEST = {
   short_name: 'Approvals',
   description: 'Swipe right to approve, left to reject.',
   id: '/admin/swipe',
-  start_url: '/admin/swipe',
+  start_url: '/admin/approvals',
   scope: '/admin/',
   display: 'standalone',
   orientation: 'portrait',
@@ -32,7 +32,7 @@ export const MANIFEST = {
 // Every push MUST show a notification (browsers revoke silent-push senders),
 // so a bad payload falls back to a generic title. The click target is fixed
 // here, never taken from the payload.
-export const SERVICE_WORKER = `var SWIPE_URL = '/admin/swipe';
+export const SERVICE_WORKER = `var SWIPE_URL = '/admin/approvals';
 self.addEventListener('install', function () { self.skipWaiting(); });
 self.addEventListener('activate', function (e) { e.waitUntil(self.clients.claim()); });
 self.addEventListener('fetch', function (e) { e.respondWith(fetch(e.request)); });

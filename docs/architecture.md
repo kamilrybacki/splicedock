@@ -59,7 +59,7 @@ the `node:` prefix):
 | `common` | `node:async_hooks`, `node:crypto` |
 | `contracts` | none |
 | `config` | `zod` |
-| service core | `node:crypto`, `node:path`, `node:timers/promises`, `zod`, `minimatch` |
+| service core | `node:crypto`, `node:path`, `node:timers/promises`, `zod`, `minimatch`, `acorn` |
 
 Code that is not an import is checked by ESLint (`npm run lint`), in a block of
 `eslint.config.js` scoped to everything below `src/` except adapters and the
@@ -138,6 +138,65 @@ Each built-in is a `BuiltinTool`, with:
 
 The MCP server lists and dispatches built-ins through the registry. To add one,
 register a `BuiltinTool`; the server needs no other change.
+
+### Skills over MCP (`src/services/skills/`)
+
+Skills (ADR 0012) are directories with a `SKILL.md`, served to MCP clients as
+`skill://<path>/SKILL.md` resources. The pieces:
+
+- **Service core** (`src/services/skills/`): types, path and URI helpers, glob
+  gating, manifest building with the file and byte caps, and the
+  `SkillRegistry`. It imports no `fs`; the registry reads through a
+  `SkillSource` port, and `base.ts` is the only import surface for other layers.
+- **Filesystem adapter** (`src/services/skills/adapters/fs`): the `SkillSource`
+  that walks the configured `skills.dirs`, hashes files and checks symlinks with
+  `realpath`.
+- **Upstream adapter** (`src/services/skills/adapters/upstream`): the
+  `SkillSource` that reads skills from one upstream MCP server through the
+  SDK-free `UpstreamSkillClient` port. The MCP implementation lives in
+  `src/services/upstreams/adapters/mcp/skills.ts` and reuses the tool driver. A
+  composite source (`composite.ts`) merges the filesystem and upstream sources,
+  namespacing each upstream by its tool name; `upstream-selection.ts` resolves
+  `skills.upstreams` (`false`, `true`, or a name list).
+- **MCP handlers** (`src/services/mcp/adapters/express/skills.ts`): the standard
+  `resources/list` and `resources/read` plus the extension methods `skills/list`,
+  `skills/get` and `resources/directory/read`. The SDK (`^1.12`) does not type
+  them, so they are custom handlers with local zod schemas, advertised under
+  `capabilities.experimental["io.modelcontextprotocol/skills"]`.
+- **Builtin fallback** (`.../express/tools/skills-builtin.ts`): `skills__list` and
+  `skills__get` are `BuiltinTool`s that return the same payload for clients that
+  only consume tools. They exist only when a registry is wired in. Each is
+  available to a profile through `BuiltinTool.availableFor`: when the profile
+  has a non-empty `skills:` list, or when its `tools:` allowlist matches the
+  tool name. The profile `skills:` globs still filter which skills are visible.
+- **Composition root** (`src/create-mcp.ts`): builds the filesystem source, the
+  composite with any opted-in upstream sources, and the registry from the
+  `skills` config, then passes the registry to the handlers and the tools.
+  `src/main.ts` creates one upstream skill client (over an `McpProxyDriver`) per
+  selected upstream and closes those drivers at shutdown.
+- **Scanner** (`src/services/skills/scan`): pure byte scanning over the files of
+  a skill, producing a `clean`/`suspicious`/`dangerous` verdict, findings, and
+  the aggregate digest over sorted `(path, digest)` pairs. It has no `fs` or
+  database dependency. The registry consults it on refresh, caches the outcome,
+  and re-checks each file's digest on read (ADR 0013).
+- **Semantic review** (`src/services/skills/semantic.ts`): an async port the
+  composition root fills in. `src/create-skill-judge.ts` wraps the Code Mode
+  judge transport with a skills prompt, so `services/skills` never imports
+  `services/code-mode`. The model can only add a medium finding; see ADR 0013.
+- **Review store** (`src/services/skills/review.ts`,
+  `adapters/repository/store.ts`): the durable `skill_reviews` table, keyed by
+  `(skill_path, aggregate_digest)`. It outlives `pending_approvals`, whose rows
+  expire, so a decision survives approval expiry and changed bytes start a new
+  review. Both SQLite and Postgres adapters implement `SkillReviewRepository`.
+- **Review coordinator** (`src/services/skills/review-approvals.ts`): bridges the
+  scanner and `ApprovalService`. It opens a `skill_review` request on the system
+  identity, dedupes and re-requests after expiry, writes the decision back to
+  `skill_reviews`, and refreshes the catalog. `skills.scan.onSuspicious` chooses
+  `review` or `reject`; findings never enter push payloads.
+
+Every surface passes the caller's profile `skills` globs to the same registry, so
+gating and integrity checks have one implementation. A profile without `skills`
+sees no skills.
 
 ### Strong-consent YAML tools
 

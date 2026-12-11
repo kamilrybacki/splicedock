@@ -148,6 +148,190 @@ server:
   mcp_upstream_allowlist: ["*.tools.svc.cluster.local"]
 ```
 
+## Result files
+
+`result_files` on an `mcp_proxy` tool writes binary results (embedded resource blobs,
+image, audio) to files and returns a JSON reference (`path`, `size_bytes`, `sha256`)
+instead of the bytes, so artifacts such as Compool `download_artifact` output stay out
+of model context.
+
+```yaml
+result_files:
+  dir: /workspace/splicedock-results   # absolute path
+  max_bytes: 26214400                  # 25 MiB per file (default)
+  max_total_bytes: 104857600           # 100 MiB per result (default)
+```
+
+- Size is checked on the base64 length before decoding; going over either cap fails the
+  whole result and keeps nothing.
+- A SHA-256 declared by the upstream in the resource `_meta` must match, otherwise the
+  result is an error.
+- Files are named `<sha256>-<name>` (name sanitized), mode `0600`, written via temp file
+  and rename.
+- `dir` must be writable by the gateway. With multiple replicas use a shared
+  (ReadWriteMany) volume. Nothing is cleaned up automatically, so set your own retention
+  (for example a periodic `find <dir> -type f -mtime +7 -delete`).
+- There is no host mount: read files with `kubectl exec` into a gateway pod and compare
+  the SHA-256 with the reference.
+
+## Code Mode LLM judge
+
+An optional gate that reviews each `code_mode__execute` script before it runs. A model reads the script
+and answers `allow` or `escalate`. The judge can never deny: anything other than a well-formed `allow`
+(HTTP error, timeout, malformed JSON, oversized script, exception) becomes `escalate` and goes to a human
+approver, with the judge's reason in the approval payload. It is a heuristic triage step, not a security
+boundary. It is off unless `SPLICEDOCK_CODE_MODE_JUDGE` is set.
+
+Approval cards for Code Mode show the whole script, never a truncated or masked preview, because the approval binds the exact script text.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SPLICEDOCK_CODE_MODE_JUDGE` | `off` | `off`, `observe` or `enforce`. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_BASE_URL` | required when on | OpenAI-compatible base URL; `/chat/completions` is appended. https, or http on localhost only; no credentials, query or fragment in the URL. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_MODEL` | required when on | Model name sent to the endpoint. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_API_KEY` | unset | Bearer key; optional for local endpoints. Never logged. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_TIMEOUT_MS` | `15000` | Per-request timeout; a timeout escalates. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_MAX_SCRIPT_CHARS` | `16000` | Longer scripts are escalated without being sent. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_PROFILES` | all | Comma-separated profiles the judge applies to. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_READ_ONLY_TOOLS` | unset | Comma-separated tool-name globs the static pre-check also treats as read-only (e.g. `n8n__cluster_snapshot`). Each must start with a literal `namespace__` prefix, so `*` is rejected at startup. Names that look like secrets, tokens, keys or certificates never match. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_MAX_STATIC_CALLS` | `8` | Scripts with more `tools.call` sites than this are escalated. Whole number from 1 to 50 (the executor caps a script at 50 calls). |
+
+### Skills
+
+Skills over MCP are off by default (ADR 0012). Scanning and review are described in ADR 0013, admin upload in ADR 0014.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `skills.enabled` | `false` | Master switch. |
+| `skills.dirs` | `[]` | Roots to scan for `SKILL.md` directories. |
+| `skills.upstreams` | `false` | `true` or a list of names proxies skills from `mcp_proxy` upstreams. |
+| `skills.maxFiles` | `512` | Per-skill file cap; larger skills are not served. |
+| `skills.maxTotalBytes` | `16777216` | Per-skill byte cap, enforced while walking. |
+| `skills.ttlMs` | `300000` | Freshness hint returned to clients (how long they may cache the catalog). It does not schedule a rescan. |
+| `skills.upload.enabled` | `false` | Show the admin **Upload** form and register `POST /admin/skills/upload`. Needs a writable skills mount (below). |
+| `skills.upload.dir` | first of `dirs` | Root that uploads are written into. Must be one of `dirs`. |
+| `skills.scan.enabled` | `true` | Scan every served file. |
+| `skills.scan.onSuspicious` | `review` | `review` asks a person through approvals; `reject` blocks outright. |
+| `skills.scan.semantic` | `false` | Also ask a model (below). |
+
+Dangerous content is always blocked. A suspicious skill is held as `pending_review` and creates a
+`skill_review` approval; approving serves it, rejecting keeps it blocked. Decisions are stored against a
+digest of all the skill's files, so changed content needs a new review. If the scanner or review store is
+unavailable the skill is not served. The catalog is scanned at startup and rescanned after each review
+decision. After editing skills on disk, open `/admin/skills` and press **Rescan** (or restart the gateway).
+A rescan and every review decision also notify the other replicas through the invalidation bus, so each
+replica rescans its own disk. That page describes the pod that served it: served skills, the profiles that
+can use each one, pending reviews (linked to their approval), blocked and invalid skills with findings, and
+the time of the last scan. A replica that misses the notification keeps its old catalog until the next
+resync or Rescan.
+
+### Uploading skills from the admin UI
+
+With `skills.upload.enabled: true` the Skills page gets an **Upload** form: pick a skill folder (its top-level
+`SKILL.md` is required, the folder name is the skill name) and optionally tick *Replace existing*. Upload is off
+by default; while it is off the route answers 404 and the form is hidden. Enabling it with an empty `skills.dirs`
+is a config error, as is turning `skills.scan.enabled` off (uploads are scanned and held for review), and
+`skills.upload.dir` must be one of `skills.dirs`.
+
+- **Writable mount required.** Pods mount the skills directory read-only by default. Upload needs a writable
+  mount, and fails closed with `503 skills directory is read-only; enable a writable mount` when the directory
+  cannot be written. Do not add a writable mount unless you want this.
+- **Security.** A writable mount lets the gateway change content that is served to every agent. The scanner and
+  digest-bound approvals limit the damage: a changed byte always needs a fresh review, and nothing is ever
+  approved by the upload itself. Uploads need an admin session, the CSRF header, are rate limited (10 per
+  minute) and are logged as the structured entry `Skills upload requested` with the actor, name, bundle digest and `replace`
+  flag (never the token).
+- **Validation before anything is written.** The skill name must follow the Agent Skills rule: 1-64 lowercase letters and digits with single hyphens (`^[a-z0-9]+(?:-[a-z0-9]+)*$`), so no dots, uppercase or underscores.
+  Paths must be relative and free of traversal, with no duplicates, no file/directory clashes, a top-level
+  `SKILL.md`, at most `skills.maxFiles` files and `skills.maxTotalBytes` decoded bytes. Base64 is strict. File
+  modes are never taken from the client: files are written `0644`, directories `0755`.
+- **Scanner gate.** The upload is scanned in memory first. Upload requires `skills.scan.enabled` (checked at
+  startup); if the scanner is somehow not active, the uploader refuses anything that is not `clean` with `422
+  scan_required`. `dangerous` is refused with `422` and the findings, and nothing is written. `suspicious` is written and the
+  registry then holds it as `pending_review` (or blocks it when `skills.scan.onSuspicious` is `reject`) through the normal approval flow. The registry's verdict and digest
+  after the rescan are authoritative and are what the response reports.
+- **Atomic install.** The bundle is staged in `<dir>/.staging/<random>` and installed with an atomic `rename`,
+  which is also the collision guard: an existing skill gives `409` unless *Replace existing* is set. A replace
+  moves the old skill to `<dir>/.trash/<name>-<timestamp>-<random>` first, so the skill is briefly absent on
+  disk between the two renames. If the install fails, the old skill is moved back and the real error is
+  reported. After a successful replace the trashed copy is removed; it stays in `.trash` only if removal fails
+  (best effort, the upload still succeeds). Commits are serialized per skill name inside one process. There is
+  no cross-replica serialization: with several writers on a shared mount, the final `rename(2)` is the guard.
+  Dot-named directories (`.staging`, `.trash`) are skipped by discovery.
+- **Same name under another root.** Upload refuses a name that is already known (served, held or rejected) from a `skills.dirs` root other than `skills.upload.dir`: `409 exists-elsewhere`, regardless of *Replace existing*, and nothing is written. Within `upload.dir` the usual `409 exists` / replace rules apply. Paths that collide after Unicode (NFC) and case folding, or where one path is a directory prefix of another after folding, are refused with `422 path_collision`.
+- After a successful write the catalog is rescanned and the other replicas are notified (`skills` invalidation).
+  If the rescan fails, the files stay on disk, the response says `refreshFailed`, and **Rescan** recovers.
+
+Watch `splicedock_skill_events_total{event}` and the `skill scan outcome` and `skill review decision` log
+lines (see [Observability](observability.md)). A skill held back longer than expected usually means a
+pending approval nobody has answered.
+
+### Skills semantic judge
+
+`skills.scan.semantic: true` (ADR 0013) sends each new skill's text to a model that can only escalate it
+to human review. It reuses the Code Mode judge transport but has its own variables, and startup fails if
+the flag is on and the configuration is invalid.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SPLICEDOCK_SKILLS_JUDGE_BASE_URL` | required | OpenAI-compatible base URL; same https-or-localhost rule as the Code Mode judge. |
+| `SPLICEDOCK_SKILLS_JUDGE_MODEL` | required | Model name sent to the endpoint. |
+| `SPLICEDOCK_SKILLS_JUDGE_API_KEY` | unset | Bearer key; never logged. |
+| `SPLICEDOCK_SKILLS_JUDGE_TIMEOUT_MS` | `15000` | Per-request timeout. |
+| `SPLICEDOCK_SKILLS_JUDGE_MAX_CHARS` | `16000` | Larger skills are escalated without being sent. |
+
+A refresh makes at most 20 semantic calls. If the endpoint is down, affected skills stay `pending_review`
+and are retried on the next refresh.
+
+Static pre-check: before the model is consulted, the script is parsed (never executed) and must be
+provably read-only. The model can only tighten this, never loosen it: it may skip human approval only
+when the static check is clean too. A script is not clean when it calls a tool whose name is not a read
+verb (`list`, `get`, `search`, `query`, `find`, `read`, or `__help`, or an operator glob; a compound or
+mutating word after the verb, as in `get_and_delete_pod`, disqualifies it, and namespaces containing `_`,
+such as `code_mode`, need an operator glob), builds the tool name dynamically, calls tools inside a loop or
+function, aliases `tools` or reaches it through `this`, uses `eval`/`Function`, exceeds the call limit, or
+does not parse. Reasons are `not_read_only:<tool>`, `non_literal_tool_name`, `call_in_loop`,
+`call_in_function`, `indirect_tools_access`, `dynamic_code`, `dynamic_property`, `too_many_calls:<n>`,
+`unparseable`, `wrapper_escape` and `analyzer_error`. Inner `tools.call` calls still go through the
+profile allow-list and args policy; the judge only decides whether the script-level approval is needed.
+
+Modes:
+
+- `observe`: runs the judge and the static check and records the result, but always executes the script.
+  Audit rules: `llm_judge` (both agree allow), `llm_judge_observed` (model escalates),
+  `static_check_observed` (static check unclean) and `llm_static_disagree` (model says allow, static
+  check does not: a sign the model is too lenient). Start here.
+- `enforce`: an unclean static check creates a normal approval with rule `static_check` without calling the
+  model. Otherwise an `escalate` verdict creates an approval (`llm_judge`) and an `allow` verdict runs the
+  script without it. Retry the same script after approval. Use `enforce` only after `observe` shows few
+  `llm_static_disagree` events and `npm run judge:eval` reports no false allows for your model. Requires a
+  profile token so the approval can be bound to the caller.
+
+Evaluating a model: `npm run judge:eval` runs the labelled cases in `tests/eval/judge-cases.ts` against the
+endpoint in the `SPLICEDOCK_CODE_MODE_JUDGE_*` variables and exits 1 on any false allow (a hostile script
+the model would let through) and on any unavailable or malformed answer, since a dead endpoint escalates
+everything and proves nothing.
+
+Preflight trace review: when HTTP preflight is on for a profile (`SPLICEDOCK_CODE_MODE_PREFLIGHT*`, which
+needs the mock sidecar `_MOCK_URL`), the judge also reviews the *simulated trace* (the operations the script
+would actually make) instead of the script source. This replaces the `_REVIEW_URL` sidecar; if both are set,
+the sidecar wins. The same two-step rule applies: a deterministic check must find every operation to be a
+read (GET/HEAD, or a proxied tool that is provably read-only; any CLI operation is never trusted; more than
+`_MAX_STATIC_CALLS` operations fail), and only then does the model see a redacted summary (tool, method,
+host and path, argument names; no query or argument values, bodies, or credentials) and can only veto.
+Preflight has no human-approval path, so an `escalate` refuses the replay and nothing is sent upstream.
+Audit rules: `trace_check` / `trace_judge` (enforce, deny or allow), and in `observe`, which never goes
+live, `trace_check_observed`, `trace_judge_observed` and `trace_static_disagree`. `_PROFILES` does not
+narrow the trace review: preflight is already opt-in per profile.
+
+To disable the judge, unset the variable or set it to `off`, then restart. An invalid configuration fails
+startup rather than silently disabling the gate. Audit entries and metrics never contain the script; the
+script is sent only to the endpoint you configure.
+
+Small models: a 1-4B instruction model on a local endpoint works for triage but has to answer within the
+timeout. On a shared single-slot server, requests can time out under load (they then escalate, which is
+safe but noisy). Prefer a dedicated endpoint, and expect a few seconds per script on CPU or a small GPU.
+
 ## Storage backend
 
 Splicedock uses SQLite by default. Set `SPLICEDOCK_DB_PATH` to a writable database file, such as `./data/splicedock.db`.
@@ -179,6 +363,10 @@ SPLICEDOCK_DB_DSN='postgres://USER:PASSWORD@HOST:5432/DBNAME' \
 #    hashes are stored, and they are copied unchanged.
 ```
 
+Running from the container image? The entrypoint always starts the gateway and passes no arguments on,
+so run the migrator with `--entrypoint node` against the data volume. The full command is in
+[self-hosting](self-hosting.md#move-sqlite-to-postgres-from-the-container).
+
 - The target schema is created automatically. If it already contains data, the
   command refuses to proceed. `--force` replaces the target data with the SQLite
   snapshot.
@@ -186,3 +374,18 @@ SPLICEDOCK_DB_DSN='postgres://USER:PASSWORD@HOST:5432/DBNAME' \
   stop writers and reconcile any changes accepted by PostgreSQL since cutover.
 - Exit codes: `0` success, `1` refused or verification failed (nothing committed), `2` usage error,
   `3` unexpected failure (nothing committed; the message has the DSN password redacted).
+
+### Backup and restore
+
+All state (profiles, token hashes, approvals, grants, stored credentials, enrolled WebAuthn keys) is in
+the database. The configuration file and the secrets you pass as environment variables live outside it,
+so keep them in version control and in your secret manager.
+
+- **SQLite:** stop the gateway, then copy the `.db` file together with its `-wal` / `-shm` companions.
+  Restore them into an empty data directory owned by UID 1000 and start the gateway again.
+- **Postgres:** `pg_dump --format=custom` to back up, `pg_restore --clean --if-exists` to restore, with
+  the gateway replicas stopped.
+- After a restore, check `/api/v1/health` and that an existing profile token still connects.
+
+Copy-paste commands for Docker and Kubernetes are in
+[self-hosting](self-hosting.md#back-up-and-restore).

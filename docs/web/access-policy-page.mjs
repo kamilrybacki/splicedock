@@ -26,6 +26,10 @@ policy_defaults:
     description: Send a payment
     method: POST
     url: https://pay.example.com/send
+    params:
+      - name: amount
+        in: body
+        required: true
 
 policy_defaults:
   send:
@@ -33,7 +37,7 @@ policy_defaults:
       rules:
         - name: big-payment
           when: { path: amount, gt: 100 }
-          action: approval`) + paragraph('A denial reads <code>Denied by policy.args_policy.&lt;rule&gt;</code>.')],
+          action: approval`) + paragraph('The rule reads the call arguments, so the tool must declare the parameter it tests. An <code>http</code> tool sends only declared <code>params</code>, and <code>in: body</code> puts <code>amount</code> in the JSON body. A call with <code>{"amount": 40}</code> runs; <code>{"amount": 250}</code> is held for approval.') + paragraph('A denial reads <code>Denied by policy.args_policy.&lt;rule&gt;</code>.')],
     ['strong', 'Strong approval', terminal('Example', `server:
   consent:
     rp_id: example.com

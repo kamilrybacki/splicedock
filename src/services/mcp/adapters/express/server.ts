@@ -13,14 +13,16 @@ import type { ToolResult } from '../../../../contracts/outbound/tool-result.js';
 import type { ProfileAccess } from '../../../profiles/base.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
 import type { ToolRegistry } from '../../../tools/registry.js';
+import { spillResultFiles } from '../../../upstreams/adapters/mcp/result-files.js';
 import { McpProxyDriver, proxyDriverKey, usesMintedCredential } from '../../../upstreams/adapters/mcp/driver.js';
 import { executeWithPreflight } from '../../../code-mode/preflight.js';
 import { localPreflightServices } from '../../../code-mode/adapters/http/preflight.js';
+import type { TraceReview } from '../../../code-mode/trace-review.js';
 import { callHttpTool, type HttpExchange } from '../../../tools/adapters/http/driver.js';
 import { callCliTool } from '../../../tools/adapters/cli/static.js';
 import { callCliPassthrough, callReviewedCliPassthrough } from '../../../tools/adapters/cli/passthrough.js';
 import { logger } from '../../../../common/logger.js';
-import type { ArgsGuard, ArgsSettle } from '../../../policy/args/guard.js';
+import type { ArgsGuard, ArgsGuardOutcome, ArgsSettle } from '../../../policy/args/guard.js';
 import { PACKAGE_VERSION } from '../../../../version.js';
 import { createQueryFallbackWarner, type ProfileSelectionSource } from './profiles/selection.js';
 import { randomUUID } from 'node:crypto';
@@ -31,6 +33,8 @@ import type { MetricsPort } from '../../../../contracts/outbound/metrics.js';
 import { resolveBoundProfile, type ProfileTokenLookup } from '../../base.js';
 import { clientLogFields } from './client/info.js';
 import { LEGACY_QUERY_TOKEN_ID, currentCaller, runWithCaller } from '../../../../common/request/context.js';
+import type { SkillRegistry } from '../../../skills/base.js';
+import { registerSkillHandlers, SKILLS_CAPABILITY, SKILLS_EXTENSION_ID } from './skills.js';
 
 /** Install (or, with undefined, remove) the approvals__wait built-in. */
 export function setApprovalWaitHandler(handler: ApprovalWaitHandler | undefined): void {
@@ -65,21 +69,51 @@ export function buildMcpServer(
   argsGuard?: ArgsGuard,
   /** Records call latency and errors. Optional: absent in tests that don't care. */
   metrics?: MetricsPort,
+  /** Runs before a Code Mode script executes (LLM-as-judge); absent when the judge is off. */
+  codeModeGate?: (code: string) => Promise<ArgsGuardOutcome>,
+  /** In-process reviewer of the preflight trace; replaces the `_REVIEW_URL` sidecar when set. */
+  traceReview?: TraceReview,
+  /**
+   * Serves `skill://` resources and the Skills extension. Optional: without a
+   * registry no skills handlers or capabilities are registered, so a
+   * deployment that does not use skills behaves exactly as before.
+   */
+  skills?: SkillRegistry,
 ): Server {
   if (!credentials) throw new Error('buildMcpServer requires a credential broker');
   const broker: CredentialBroker = credentials;
   const server = new Server(
     { name: 'splicedock', version: PACKAGE_VERSION },
-    { capabilities: { tools: {} } },
+    {
+      capabilities: skills
+        ? {
+            tools: {},
+            resources: {},
+            experimental: { [SKILLS_EXTENSION_ID]: SKILLS_CAPABILITY },
+          }
+        : { tools: {} },
+    },
   );
 
-  const isAllowed = (name: string): boolean => profileService.isToolAllowedForProfile(profile, name);
+  if (skills) {
+    // ADR 0012: an absent profile `skills` key serves no skills. The config
+    // loader already normalizes it to an empty list; `?? []` covers callers
+    // that build profiles in memory.
+    registerSkillHandlers(server, skills, profileService.getSkillsForProfile?.(profile) ?? []);
+  }
+
+  const builtinAccess = {
+    isToolAllowed: (name: string): boolean => profileService.isToolAllowedForProfile(profile, name),
+    // An absent registry registers no skill built-ins, so this only gates them
+    // per profile (ADR 0012): skills configured means the fallback tools appear.
+    hasSkills: (profileService.getSkillsForProfile?.(profile) ?? []).length > 0,
+  };
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: [
       ...(profileService.isCodeModeEnabled(profile) ? [codeModeDef] : []),
-      ...listedBuiltinTools('head', isAllowed),
+      ...listedBuiltinTools('head', builtinAccess),
       ...profileService.getToolsForProfile(profile),
-      ...listedBuiltinTools('tail', isAllowed),
+      ...listedBuiltinTools('tail', builtinAccess),
     ],
   }));
 
@@ -101,9 +135,8 @@ export function buildMcpServer(
       return { content: [{ type: 'text', text: 'Code Mode preflight does not support this tool' }], isError: true };
     }
 
-    if (builtin && !builtin.profileGated) return builtin.call(rawArgs, { signal });
-
-    if (!profileService.isToolAllowedForProfile(profile, toolName)) {
+    const permitted = builtin ? builtin.availableFor(builtinAccess) : builtinAccess.isToolAllowed(toolName);
+    if (!permitted) {
       return {
         content: [{ type: 'text', text: `Tool '${safeName}' not found for profile '${profile}'` }],
         isError: true,
@@ -171,6 +204,10 @@ export function buildMcpServer(
       });
     }
 
+    function spillFor(cfg: McpProxyToolConfig | undefined, r: ToolResult): Promise<ToolResult> | ToolResult {
+      return cfg?.result_files ? spillResultFiles(r, cfg.result_files) : r;
+    }
+
     async function route(): Promise<ToolResult> {
       if (entry.driver === 'mcp_proxy') {
         const namespace = toolName.split('__')[0];
@@ -187,7 +224,7 @@ export function buildMcpServer(
         if (operation) {
           if (!driver || !signal) throw Error('No connected MCP upstream for guarded Code Mode');
           await markSent();
-          return driver.callReviewedTool(toolName, rawArgs, operation, signal);
+          return await spillFor(backendConfig ?? entry.config as McpProxyToolConfig, await driver.callReviewedTool(toolName, rawArgs, operation, signal));
         }
         if (!driver && proxyConfigs && resolver) {
           const cfg = proxyConfigs.find(c => c.name === namespace);
@@ -235,7 +272,7 @@ export function buildMcpServer(
         }
         if (!driver) throw new Error(`No proxy driver for namespace '${namespace}'`);
         await markSent();
-        return await driver.callTool(toolName, rawArgs) as ToolResult;
+        return await spillFor(backendConfig ?? entry.config as McpProxyToolConfig, await driver.callTool(toolName, rawArgs) as ToolResult);
       }
 
       if (entry.driver === 'http') {
@@ -267,30 +304,55 @@ export function buildMcpServer(
     const args = request.params.arguments ?? {};
     if (name === codeModeDef.name) {
       if (!profileService.isCodeModeEnabled(profile)) return { content: [{ type: 'text', text: 'Code Mode is disabled for this profile' }], isError: true };
-      const mode = process.env.SPLICEDOCK_CODE_MODE_PREFLIGHT;
-      const preflightProfiles = process.env.SPLICEDOCK_CODE_MODE_PREFLIGHT_PROFILES?.split(',').map(name => name.trim()) ?? [];
-      if (mode !== undefined && preflightProfiles.includes(profile)) {
-        const mock = process.env.SPLICEDOCK_CODE_MODE_MOCK_URL;
-        const review = process.env.SPLICEDOCK_CODE_MODE_REVIEW_URL;
-        const caller = currentCaller();
-        if (!mock || !review || !caller?.authenticated || !['observe', 'enforce'].includes(mode)) {
-          return { content: [{ type: 'text', text: 'Code Mode preflight requires an authenticated profile and configured local sidecars' }], isError: true };
-        }
-        return executeWithPreflight({
-          executeCode,
-          code: args.code as string,
-          profile,
-          catalog: () => profileService.getToolsForProfile(profile).filter(tool => ['http', 'mcp_proxy', 'cli', 'cli_passthrough'].includes(toolRegistry?.getTool(tool.name)?.driver ?? '')),
-          dispatch: (tool, input, _phase, exchange, signal, operation) => dispatch(tool, input, signal, exchange, operation),
-          services: localPreflightServices(mock, review),
-          signal: extra?.signal,
-          allowLive: mode === 'enforce',
-        });
+      const code = args.code as string;
+      let settle: ArgsSettle | undefined;
+      if (codeModeGate) {
+        const gate = await codeModeGate(code);
+        if (gate.kind === 'blocked') return { content: [{ type: 'text', text: gate.message }], isError: true };
+        settle = gate.settle;
       }
-      return executeCode(args.code as string, () => profileService.getToolsForProfile(profile), (tool, input) => dispatch(tool, input, extra?.signal), extra?.signal);
+      if (settle) {
+        await settle.dispatched();
+        try {
+          const result = await runCodeMode(code, extra?.signal);
+          await settle.result(!result.isError);
+          return result;
+        } catch (err) {
+          await settle.result(false);
+          throw err;
+        }
+      }
+      return runCodeMode(code, extra?.signal);
     }
     return dispatch(name, args, extra?.signal);
   });
+
+  async function runCodeMode(code: string, signal: AbortSignal | undefined): Promise<ToolResult> {
+    const mode = process.env.SPLICEDOCK_CODE_MODE_PREFLIGHT;
+    const preflightProfiles = process.env.SPLICEDOCK_CODE_MODE_PREFLIGHT_PROFILES?.split(',').map(name => name.trim()) ?? [];
+    if (mode !== undefined && preflightProfiles.includes(profile)) {
+      const mock = process.env.SPLICEDOCK_CODE_MODE_MOCK_URL;
+      const review = process.env.SPLICEDOCK_CODE_MODE_REVIEW_URL;
+      const caller = currentCaller();
+      if (!mock || (!review && !traceReview) || !caller?.authenticated || !['observe', 'enforce'].includes(mode)) {
+        return { content: [{ type: 'text', text: 'Code Mode preflight requires an authenticated profile and configured local sidecars' }], isError: true };
+      }
+      return executeWithPreflight({
+        executeCode,
+        code,
+        profile,
+        catalog: () => profileService.getToolsForProfile(profile).filter(tool => ['http', 'mcp_proxy', 'cli', 'cli_passthrough'].includes(toolRegistry?.getTool(tool.name)?.driver ?? '')),
+        dispatch: (tool, input, _phase, exchange, sig, operation) => dispatch(tool, input, sig, exchange, operation),
+        // A configured sidecar wins; otherwise the in-process judge reviews the trace.
+        services: review || !traceReview
+          ? localPreflightServices(mock, review ?? '')
+          : { ...localPreflightServices(mock, ''), review: traceReview },
+        signal,
+        allowLive: mode === 'enforce',
+      });
+    }
+    return executeCode(code, () => profileService.getToolsForProfile(profile), (tool, input, runSignal) => dispatch(tool, input, runSignal ?? signal), signal);
+  }
 
   return server;
 }
@@ -318,6 +380,12 @@ export interface McpExpressAppOptions {
   credentials: CredentialBroker;
   /** Enforces the caller's `policy.<tool>.args` on every tool type. */
   argsGuard?: ArgsGuard;
+  /** LLM-as-judge gate for Code Mode scripts; absent when the judge is off. */
+  codeModeGate?: (code: string) => Promise<ArgsGuardOutcome>;
+  /** In-process preflight trace reviewer; absent when the judge is off. */
+  traceReview?: TraceReview;
+  /** Skills catalog; absent means no Skills extension. */
+  skills?: SkillRegistry;
 }
 
 /**
@@ -403,6 +471,9 @@ export function createMcpExpressApp(
       credentials,
       options.argsGuard,
       options.metrics,
+      options.codeModeGate,
+      options.traceReview,
+      options.skills,
     );
     // Closing the HTTP response must abort SDK request handlers, including waits.
     const onDisconnect = () => { void server.close().catch(logCloseFailure); };

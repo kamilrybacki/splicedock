@@ -7,7 +7,7 @@
 
 <p align="center">Connect MCP servers, HTTP APIs, and command-line tools through one MCP endpoint.</p>
 
-<p align="center"><code>v1.0.0</code></p>
+<p align="center"><code>v6.1.1</code></p>
 
 <p align="center">
   <a href="https://kamilrybacki.github.io/splicedock/start.html"><strong>Quickstart</strong></a> ·
@@ -151,7 +151,7 @@ docker run --rm \
   -e SPLICEDOCK_ADMIN_TOKEN \
   -v "$PWD/splicedock.yaml:/etc/splicedock/splicedock.yaml:ro" \
   -v splicedock-data:/var/splicedock/data \
-  ghcr.io/kamilrybacki/splicedock:v1.0.0
+  ghcr.io/kamilrybacki/splicedock:v6.1.1
 ```
 
 Each tagged release publishes a multi-architecture image with an SBOM and
@@ -164,6 +164,15 @@ that user, including volumes that hold root-owned files. Files you mount, such
 as SSH keys or a kubeconfig, must be readable by UID 1000. With `--user` or a
 Kubernetes `runAsUser`, the image runs as that user and leaves ownership to
 you.
+
+The admin UI on port 8789 needs HTTPS as soon as you open it from another
+machine: the session cookie is always `Secure`, so a browser does not send it
+back over plain `http://`, and WebAuthn needs an HTTPS origin. Put a reverse
+proxy in front (Caddy and nginx examples are in the
+[self-hosting guide](docs/self-hosting.md#https-and-a-reverse-proxy)). The same
+guide has a minimal [Kubernetes manifest](docs/self-hosting.md#kubernetes),
+[backup and restore](docs/self-hosting.md#back-up-and-restore), and the
+[SQLite to Postgres move from the container](docs/self-hosting.md#move-sqlite-to-postgres-from-the-container).
 
 ## <img src="docs/assets/section-plug.svg" width="30" height="24" alt="">Connect your tools
 
@@ -242,6 +251,25 @@ const [apps, sources] = await Promise.all([
 return { appsBytes: JSON.stringify(apps).length, sourcesBytes: JSON.stringify(sources).length };
 ```
 
+#### Optional: LLM judge for scripts
+
+An opt-in gate can read each script before it runs and either let it through
+or escalate it to a human approver. It is **off by default** and never denies
+on its own. Any error, timeout or malformed answer escalates. Point it at any
+OpenAI-compatible endpoint, including a small local model, and start in
+`observe` mode, which records verdicts but always runs the script:
+
+```sh
+SPLICEDOCK_CODE_MODE_JUDGE=observe            # off (default) | observe | enforce
+SPLICEDOCK_CODE_MODE_JUDGE_BASE_URL=http://127.0.0.1:11434/v1
+SPLICEDOCK_CODE_MODE_JUDGE_MODEL=qwen2.5:1.5b
+```
+
+A deterministic static check runs first: the model can only tighten it, so a
+script that is not provably read-only always needs a human in `enforce` mode.
+Unset the variable (or set `off`) to disable it. See
+[Code Mode judge](docs/operations.md#code-mode-llm-judge) for all settings.
+
 ![One script runs two independent tool calls in parallel and returns a result with a call summary](docs/assets/code-mode-flow.svg)
 
 ### See an agent choose Code Mode
@@ -257,12 +285,120 @@ listed the available tools, and then ran the three reads in parallel.
 
 [Read the final frame](docs/assets/code-mode-agent-demo.png)
 
+## <img src="docs/assets/section-code.svg" width="30" height="24" alt="">Skills over MCP
+
+Splicedock can serve skills (directories with a `SKILL.md`) to any MCP client, so
+runbooks and gotchas live in one place instead of per-client files. It implements
+the MCP Skills extension (`io.modelcontextprotocol/skills`); see
+[ADR 0012](docs/adrs/0012-skills-over-mcp.md). It is off by default.
+
+```yaml
+skills:
+  enabled: true
+  dirs:                      # roots to scan; each child directory with a SKILL.md is a skill
+    - /srv/splicedock/skills
+  upstreams: false           # false = local only; true = every mcp_proxy upstream; or a list of names
+  maxFiles: 512              # per-skill file cap
+  maxTotalBytes: 16777216    # per-skill byte cap (16 MiB)
+  ttlMs: 300000              # freshness hint returned to clients
+  scan:
+    enabled: true            # scan every served skill file (ADR 0013)
+    onSuspicious: review     # review = ask a human; reject = block outright
+    semantic: false          # optional model check; escalates only (needs SPLICEDOCK_SKILLS_JUDGE_*)
+
+profiles:
+  default:
+    skills: ["hello-skill", "acme/**"]   # globs on the skill path; omitted means no skills
+```
+
+A profile sees only skills that match its globs. [`examples/skills/hello-skill`](examples/skills/hello-skill/SKILL.md)
+is a template; the frontmatter `name` must equal the directory name.
+
+**Upstream skills.** Set `skills.upstreams` to proxy skills published by configured
+`mcp_proxy` upstreams through this gateway. `true` selects every upstream; a list such as
+`["docs-server", "acme"]` selects those by tool name. Each upstream is namespaced by its
+name, so a skill the upstream calls `skill://billing/refunds/SKILL.md` is listed here as
+`skill://acme/billing/refunds/SKILL.md`; profile globs match that prefixed path. The
+feature is off by default. Upstream content is treated as untrusted: Splicedock fetches
+every file itself, recomputes `sha256` and size, refuses traversal and absolute paths, and
+enforces the same per-skill caps. An upstream that is unreachable or errors is logged and
+skipped, never failing startup or hiding the other sources; its refused skills also appear
+in the admin skills summary.
+
+**Client usage.**
+
+- Skills are resources at `skill://<path>/SKILL.md`; bundled files sit under the same prefix.
+  Read them with `resources/list` and `resources/read`.
+- `skills/list` returns the catalog. `skills/get` takes a `uri` and returns the frontmatter
+  and a manifest of `{uri, digest, size}` per file, with `sha256:<hex>` digests.
+  An unknown or ungated uri returns `-32602`.
+- `resources/directory/read` lists a skill directory (capability `directoryRead`).
+- Tool-only clients call the builtin tools `skills__list` and `skills__get`, which return the same data.
+  A profile with a non-empty `skills:` list gets them automatically; no `skills__*` entry in
+  `tools:` is needed. A profile without skills does not see them, unless its `tools:` list names
+  `skills__*` explicitly. The `skills:` globs still decide which skills are visible.
+
+**SDK caveat.** The `@modelcontextprotocol/sdk` `^1.12` dependency predates base protocol
+2026-07-28 and has no typed support for the extension. Splicedock registers custom handlers
+and advertises `io.modelcontextprotocol/skills` under `capabilities.experimental`, next to
+the standard `resources` capability. The wire shape follows the spec; the declaration moves
+when the SDK catches up.
+
+**Security.**
+
+- Paths with `..`, absolute paths and NUL are rejected.
+- Symlinks are resolved with `realpath`; one that escapes the skills root is not followed
+  and its skill is skipped.
+- A skill over 512 files or 16 MiB is not served. The caps are enforced while walking,
+  before file bodies are read.
+- Skill content is data. Bundled scripts are never executed.
+
+**Scanning and review.** Skills are prompt content, so each one is scanned before
+it is served ([ADR 0013](docs/adrs/0013-skill-scanning-and-review.md)). The verdict
+is `clean`, `suspicious` or `dangerous`: dangerous content (for example a
+`curl … | sh` line or a destructive disk command) is always blocked. A suspicious
+skill is held until an operator decides, unless `skills.scan.onSuspicious` is
+`reject`, which blocks it without asking. Reviews are keyed by a digest over all
+of a skill's files, so unchanged content reuses the decision and changed bytes
+need a fresh review; the decision is stored durably and the approval is only the
+request/decision channel. A read re-checks the digest against the manifest, and
+the gateway fails closed when it cannot scan, read or reach the review store.
+`skills.scan.enabled: false` turns scanning off.
+
+An optional semantic check (`skills.scan.semantic: true`) asks a model whether a
+skill tries to exfiltrate data, hide behaviour, escalate privileges or manipulate
+the agent. The model can only escalate a skill to human review. It never clears a
+rule finding and never blocks outright. Point it at an endpoint you trust with
+skill content:
+
+```
+SPLICEDOCK_SKILLS_JUDGE_BASE_URL=http://127.0.0.1:11434/v1
+SPLICEDOCK_SKILLS_JUDGE_MODEL=qwen2.5:1.5b
+# optional: _API_KEY, _TIMEOUT_MS (15000), _MAX_CHARS (16000)
+```
+
+Startup fails if the flag is on and the endpoint is not valid.
+
+**Uploading from the admin UI.** With `skills.upload.enabled: true` (off by default) the
+admin Skills page can take a skill folder, validate and scan it in memory, and install it
+into `skills.upload.dir` (atomic for a new skill; a replace is briefly non-atomic). An upload never approves anything: a suspicious skill
+is held for review (or blocked when `skills.scan.onSuspicious` is `reject`) like any other, and a dangerous one is refused. It needs a writable
+skills mount and `skills.scan.enabled`. A writable mount lets the gateway change content
+served to every agent, so leave it off unless you need it. See
+[ADR 0014](docs/adrs/0014-skills-upload-from-admin-ui.md) and
+[Operations](docs/operations.md#uploading-skills-from-the-admin-ui).
+
 ## <img src="docs/assets/section-controls.svg" width="30" height="24" alt="">Operate the gateway
 
 - **Access.** Profile tokens are required by default (`server.require_profile_token: true`).
   To keep the unauthenticated `?profile=` selection, set it to `false` explicitly.
   [Create, rotate, or revoke a token](https://kamilrybacki.github.io/splicedock/connect.html).
-- **Admin UI.** Manage profile YAML, review approvals, and inspect the audit log.
+- **Admin UI.** Manage profile YAML, including each profile's `skills` globs (the legacy
+  JSON profile API also accepts and preserves `skills`), review approvals, and inspect the
+  audit log. The Config page lists a profile's skill globs and shows a read-only skills
+  summary (whether skills are enabled, how many loaded, and which were rejected). The
+  Skills page lists served, pending and blocked skills with a **Rescan** button, and can
+  upload a skill folder when `skills.upload.enabled` is on (see "Uploading from the admin UI" above).
   The admin listener defaults to port `8789` and exposes Prometheus metrics
   at `/metrics`. Outside a container, set `server.admin_host: 127.0.0.1` unless a
   reverse proxy on another host must reach it. [Admin UI and observability](https://kamilrybacki.github.io/splicedock/webui.html).

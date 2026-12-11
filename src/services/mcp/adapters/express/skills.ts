@@ -1,0 +1,226 @@
+// Spec-native handlers for the MCP Skills extension (SEP-2640 / ADR 0012).
+//
+// Skills are ordinary resources under `skill://`, so `resources/list` and
+// `resources/read` are served through the standard SDK schemas. The extension
+// methods (`skills/list`, `skills/get`, `resources/directory/read`) are not
+// typed by the SDK yet, so they are registered on the low-level Server with
+// local zod schemas and the ADR's capability declaration.
+//
+// Every surface reads through the same SkillRegistry, passing the profile's
+// skill globs, so gating and integrity checks cannot drift between them.
+
+import { z } from 'zod';
+import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import {
+  ErrorCode,
+  ListResourcesRequestSchema,
+  McpError,
+  ReadResourceRequestSchema,
+  type Resource,
+} from '@modelcontextprotocol/sdk/types.js';
+import {
+  SKILL_FILE_NAME,
+  SkillIntegrityError,
+  SkillInvalidCursorError,
+  SkillNotFoundError,
+  SkillRegistryNotReadyError,
+  mimeTypeForPath,
+  parseSkillUri,
+  type Skill,
+  type SkillDirectoryPage,
+  type SkillFileData,
+  type SkillListPage,
+  type SkillRegistry,
+  type SkillResource,
+} from '../../../skills/base.js';
+
+/** The extension id, advertised under `capabilities.experimental`. */
+export const SKILLS_EXTENSION_ID = 'io.modelcontextprotocol/skills';
+
+/** `directoryRead: true` because this adapter always registers the handler. */
+export const SKILLS_CAPABILITY = { directoryRead: true } as const;
+
+/**
+ * The subset of SkillRegistry every surface uses. Structural on purpose: a
+ * real registry satisfies it, and a test can substitute a fake catalog.
+ */
+export type SkillCatalog = Pick<
+  SkillRegistry,
+  'ttlMs' | 'list' | 'get' | 'readFile' | 'listDirectory'
+>;
+
+const listSkillsRequestSchema = z.object({
+  method: z.literal('skills/list'),
+  params: z.object({ cursor: z.string().optional() }).optional(),
+});
+
+const getSkillRequestSchema = z.object({
+  method: z.literal('skills/get'),
+  params: z.object({ uri: z.string() }),
+});
+
+const readDirectoryRequestSchema = z.object({
+  method: z.literal('resources/directory/read'),
+  params: z.object({ uri: z.string(), cursor: z.string().optional() }),
+});
+
+/** Non-`text/*` MIME types that are still safe to return as UTF-8 text. */
+const TEXT_MIME_TYPES = new Set([
+  'application/json',
+  'application/yaml',
+  'application/toml',
+  'application/xml',
+  'application/x-sh',
+  'image/svg+xml',
+]);
+
+function isTextMimeType(mimeType: string): boolean {
+  return mimeType.startsWith('text/') || TEXT_MIME_TYPES.has(mimeType);
+}
+
+function invalidParams(message: string): McpError {
+  return new McpError(ErrorCode.InvalidParams, message);
+}
+
+/** Map a skills-core error to JSON-RPC. Unknown/ungated is always -32602. */
+function toMcpError(error: unknown, uri: string): unknown {
+  if (error instanceof SkillNotFoundError) return invalidParams(`unknown skill or resource: ${uri}`);
+  if (error instanceof SkillInvalidCursorError) return invalidParams(error.message);
+  if (error instanceof SkillIntegrityError) return new McpError(ErrorCode.InternalError, error.message);
+  if (error instanceof SkillRegistryNotReadyError) return new McpError(ErrorCode.InternalError, error.message);
+  return error;
+}
+
+/** One MCP Resource for a manifest entry; SKILL.md carries its frontmatter. */
+function resourceFor(skill: Skill, entry: SkillResource): Resource {
+  const path = parseSkillUri(entry.uri) ?? entry.uri;
+  if (entry.uri === skill.uri) {
+    return {
+      uri: entry.uri,
+      name: skill.frontmatter.name,
+      description: skill.frontmatter.description,
+      mimeType: mimeTypeForPath(SKILL_FILE_NAME),
+      size: entry.size,
+    };
+  }
+  return {
+    uri: entry.uri,
+    name: path.split('/').pop() ?? entry.uri,
+    mimeType: mimeTypeForPath(path),
+    size: entry.size,
+  };
+}
+
+/** Skill directory path encoded in a SKILL.md URI, or undefined for a bad URI. */
+function skillPathOf(uri: string): string | undefined {
+  const decoded = parseSkillUri(uri);
+  if (decoded === undefined) return undefined;
+  const suffix = `/${SKILL_FILE_NAME}`;
+  return decoded.endsWith(suffix) ? decoded.slice(0, -suffix.length) : decoded;
+}
+
+/**
+ * Find the longest visible skill whose path contains `uri`. A skill's own
+ * SKILL.md and every supporting file resolve this way; a URI matching no
+ * visible skill is not found.
+ */
+function findOwningSkill(
+  catalog: SkillCatalog,
+  profileGlobs: readonly string[],
+  uri: string,
+): { skill: Skill; file: string } | undefined {
+  const target = parseSkillUri(uri);
+  if (target === undefined) return undefined;
+
+  let best: { skill: Skill; file: string; pathLength: number } | undefined;
+  let cursor: string | undefined;
+  do {
+    const page = catalog.list(profileGlobs, cursor);
+    for (const skill of page.skills) {
+      const path = skillPathOf(skill.uri);
+      if (path === undefined) continue;
+      if (target !== path && !target.startsWith(`${path}/`)) continue;
+      if (best && path.length <= best.pathLength) continue;
+      best = { skill, file: target.slice(path.length + 1), pathLength: path.length };
+    }
+    cursor = page.nextCursor;
+  } while (cursor !== undefined);
+
+  return best === undefined ? undefined : { skill: best.skill, file: best.file };
+}
+
+/**
+ * Register every skills surface on one per-connection Server. The caller only
+ * invokes this when a registry was injected, so capabilities stay unchanged
+ * otherwise.
+ */
+export function registerSkillHandlers(
+  server: Server,
+  catalog: SkillCatalog,
+  profileGlobs: readonly string[],
+): void {
+  const cache = { ttlMs: catalog.ttlMs, cacheScope: 'private' as const };
+
+  server.setRequestHandler(ListResourcesRequestSchema, async (request) => {
+    try {
+      const page: SkillListPage = catalog.list(profileGlobs, request.params?.cursor);
+      const resources = page.skills.flatMap((skill) => skill.resources.map((entry) => resourceFor(skill, entry)));
+      return page.nextCursor === undefined ? { resources } : { resources, nextCursor: page.nextCursor };
+    } catch (error) {
+      throw toMcpError(error, request.params?.cursor ?? '');
+    }
+  });
+
+  server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+    const uri = request.params.uri;
+    try {
+      const owner = findOwningSkill(catalog, profileGlobs, uri);
+      if (!owner) throw new SkillNotFoundError(uri);
+      const data: SkillFileData = await catalog.readFile(owner.skill.uri, owner.file, profileGlobs);
+      const contents = isTextMimeType(data.mimeType)
+        ? [{ uri, mimeType: data.mimeType, text: new TextDecoder().decode(data.bytes) }]
+        : [{ uri, mimeType: data.mimeType, blob: Buffer.from(data.bytes).toString('base64') }];
+      return { contents };
+    } catch (error) {
+      throw toMcpError(error, uri);
+    }
+  });
+
+  server.setRequestHandler(listSkillsRequestSchema, async (request) => {
+    try {
+      const page = catalog.list(profileGlobs, request.params?.cursor);
+      return {
+        resultType: 'complete' as const,
+        skills: page.skills,
+        ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
+        ...cache,
+      };
+    } catch (error) {
+      throw toMcpError(error, request.params?.cursor ?? '');
+    }
+  });
+
+  server.setRequestHandler(getSkillRequestSchema, async (request) => {
+    const uri = request.params.uri;
+    try {
+      return { resultType: 'complete' as const, skill: catalog.get(uri, profileGlobs), ...cache };
+    } catch (error) {
+      throw toMcpError(error, uri);
+    }
+  });
+
+  server.setRequestHandler(readDirectoryRequestSchema, async (request) => {
+    const uri = request.params.uri;
+    try {
+      const page: SkillDirectoryPage = await catalog.listDirectory(uri, profileGlobs, request.params.cursor);
+      return {
+        resultType: 'complete' as const,
+        resources: page.resources,
+        ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
+        ...cache,
+      };
+    } catch (error) {
+      throw toMcpError(error, uri);
+    }
+  });
+}

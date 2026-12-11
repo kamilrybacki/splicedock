@@ -42,12 +42,24 @@ export function redactArgsPreview(canonical: string): string {
 /** The `rule` value stored on approval rows created by an argument policy. */
 export const ARGS_POLICY_RULE = 'args_policy';
 
+/** A script approval binds the whole script, so the approver must see all of it:
+ *  a truncated or masked preview would let a long script hide its tail. */
+const CODE_MODE_TOOL = 'code_mode__execute';
+function fullScript(canonical: string | undefined): string | undefined {
+  try {
+    const code = (JSON.parse(canonical ?? '') as { code?: unknown }).code;
+    return typeof code === 'string' ? code : undefined;
+  } catch { return undefined; }
+}
+
 /** What an approval card may show for a stored argv. CLI rows show the argv as
  *  is. Argument-policy rows hold the canonical JSON of the call arguments, so
  *  they show a redacted preview instead. */
-export function displayArgv(rule: string | undefined, argvJson: string): string[] {
+export function displayArgv(rule: string | undefined, argvJson: string, tool?: string): string[] {
   let parsed: unknown;
   try { parsed = JSON.parse(argvJson); } catch { return rule === ARGS_POLICY_RULE ? ['[unreadable]'] : []; }
   const list = Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
-  return rule === ARGS_POLICY_RULE ? [redactArgsPreview(list[0] ?? '')] : list;
+  if (rule !== ARGS_POLICY_RULE) return list;
+  const full = tool === CODE_MODE_TOOL ? fullScript(list[0]) : undefined;
+  return [full ?? redactArgsPreview(list[0] ?? '')];
 }

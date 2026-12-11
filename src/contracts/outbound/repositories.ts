@@ -236,6 +236,56 @@ export interface ApprovalRepository extends SqlDatabaseProvider {
   expireOverdueByTool(now: number): Promise<ToolCount[]>;
 }
 
+export type SkillReviewStatus = 'pending' | 'approved' | 'rejected';
+export type SkillReviewDecision = 'approved' | 'rejected';
+
+/**
+ * Durable outcome of scanning one skill at one content digest. Unlike
+ * pending_approvals (whose rows expire), a review binds (skill_path,
+ * aggregate_digest) and survives so a re-scan of unchanged content reuses the
+ * operator's decision and changed content starts a fresh pending review.
+ */
+export interface SkillReviewRow {
+  skill_path: string;
+  aggregate_digest: string;
+  verdict: string;
+  findings_json: string;
+  status: SkillReviewStatus;
+  approval_id: string | null;
+  decided_by: string | null;
+  decided_at: number | null;
+  created_at: number;
+}
+
+export interface SkillReviewRepository {
+  getSkillReview(skillPath: string, aggregateDigest: string): Promise<SkillReviewRow | null>;
+  /** Insert a pending review, or return the existing row for this (path, digest) unchanged. */
+  upsertPendingSkillReview(
+    skillPath: string,
+    aggregateDigest: string,
+    verdict: string,
+    findingsJson: string,
+    now: number,
+  ): Promise<SkillReviewRow>;
+  setSkillReviewApprovalId(skillPath: string, aggregateDigest: string, approvalId: string | null): Promise<boolean>;
+  /** Move a review out of pending exactly once; a decided review is never re-decided. */
+  decideSkillReview(
+    skillPath: string,
+    aggregateDigest: string,
+    status: SkillReviewDecision,
+    by: string | null,
+    now: number,
+  ): Promise<boolean>;
+  /** Rewrite verdict and findings of a still-pending row; a decided row is never changed. */
+  updateSkillReviewScan(
+    skillPath: string,
+    aggregateDigest: string,
+    verdict: string,
+    findingsJson: string,
+  ): Promise<boolean>;
+  listSkillReviews(opts?: { status?: SkillReviewStatus }): Promise<SkillReviewRow[]>;
+}
+
 export interface RuntimeFingerprintSource {
   runtimeFingerprint(): Promise<RuntimeFingerprint>;
 }

@@ -1,26 +1,30 @@
-// Login page HTML renderer for the Splicedock admin UI.
+// Login page HTML renderer for the Splicedock admin UI (redesign styling).
 
 import { BRAND, HEAD, FOOT } from '../layout.js';
 import { escapeHtml } from '../components.js';
+import { FIELD, btnCls, icon } from '../ui.js';
 
 export function renderLoginPage(opts: { error?: boolean } = {}): string {
   const errorHtml = opts.error
-    ? `<p role="alert" style="color:var(--danger)">Invalid token.</p>\n`
+    ? `<p role="alert" class="mt-4 border border-destructive/50 bg-destructive/10 px-3 py-2 font-mono text-xs text-destructive">Invalid token.</p>\n`
     : '';
-  const envVar = escapeHtml(process.env['SPLICEDOCK_ADMIN_TOKEN_ENV'] ?? process.env['SPLICEDOCK_ADMIN_TOKEN_ENV'] ?? 'SPLICEDOCK_ADMIN_TOKEN');
+  const envVar = escapeHtml(process.env['SPLICEDOCK_ADMIN_TOKEN_ENV'] ?? 'SPLICEDOCK_ADMIN_TOKEN');
   return `${HEAD('Login')}
-<main class="login-page">
-<div class="login-panel"><article class="card"><div class="card-body">
+<main id="admin-main" class="sd-dots flex min-h-screen items-center justify-center px-4 py-10">
+<div class="w-full max-w-sm">
+<div class="sd-card border-t-2 border-t-primary p-6">
 ${BRAND}
-<h1>Admin sign-in</h1>
-${errorHtml}<form method="post" action="/admin/login">
-  <div class="field">
-    <label for="admin-token">Admin token</label>
-    <input id="admin-token" type="password" name="token" autocomplete="current-password" required autofocus />
+<h1 class="mt-6 text-xl font-semibold tracking-tight">Admin sign-in</h1>
+<p class="mt-1 font-mono text-[11px] uppercase text-faint">gateway control plane</p>
+${errorHtml}<form method="post" action="/admin/login" class="mt-5 space-y-4">
+  <div>
+    <label for="admin-token" class="mb-1.5 block font-mono text-[11px] uppercase text-muted-foreground">Admin token</label>
+    <input id="admin-token" type="password" name="token" autocomplete="current-password" required autofocus class="${FIELD}" />
   </div>
-  <button type="submit" class="primary">Sign in</button>
+  <button type="submit" class="${btnCls('primary')} w-full justify-center">${icon('keyRound')}Sign in</button>
 </form>
-<p class="muted">Use the token set in <code>${envVar}</code> on the gateway.</p>
-</div></article></div>
+<p class="mt-5 text-xs text-muted-foreground">Use the token set in <code class="font-mono text-foreground">${envVar}</code> on the gateway.</p>
+</div>
+</div>
 </main>${FOOT}`;
 }
