@@ -22,25 +22,24 @@ is hidden.
 
 - **Upload never approves.** The bundle is validated and scanned in memory before
   anything is written. `dangerous` is refused. `suspicious` is written and held as
-  `pending_review` through the normal ADR 0013 approval flow, keyed by the
+  `pending_review` (or blocked when `skills.scan.onSuspicious` is `reject`) through the normal ADR 0013 approval flow, keyed by the
   aggregate digest, so a changed byte always needs a fresh review.
 - **Scanning is required.** Config validation rejects `upload.enabled` without
   `skills.scan.enabled`, without `skills.dirs`, or with an `upload.dir` that is not
   one of `skills.dirs`. If the scanner is somehow inactive at runtime the uploader
   refuses anything that is not `clean` (`422 scan_required`).
-- **Validate before writing.** Single-segment skill name without a leading dot,
+- **Validate before writing.** Skill name per the Agent Skills rule (1-64 lowercase letters/digits, single hyphens, no dots),
   relative traversal-free unique paths (also after Unicode NFC and case folding),
   a top-level `SKILL.md`, the existing file and byte caps, strict base64. File modes
   come from the server (`0644` files, `0755` directories), never from the client.
 - **Atomic install.** Stage in `<dir>/.staging/<random>`, install with `rename(2)`,
   which doubles as the collision guard (`409` unless *Replace existing*). A replace
   moves the old skill to `<dir>/.trash` first and restores it if the install fails.
-  A name already served from another root is refused (`409 exists-elsewhere`).
+  The trashed copy is removed best-effort after a successful replace. A name already known (served, held or rejected) from another root is refused (`409 exists-elsewhere`).
 - **Writable mount is explicit.** A read-only directory fails closed with `503`.
-  Deployments choose a writable mount knowingly; the Helm chart exposes it as
-  `skillsStorage.readOnly`.
+  Deployments choose a writable mount knowingly (for example by mounting the skills volume read-write).
 - **Admin-only and audited.** Admin session, CSRF header, a rate limit of 10 per
-  minute, and an audit event with the actor, name, digest and `replace` flag.
+  minute, and a structured log entry (`Skills upload requested`) with the actor, name, digest and `replace` flag.
   After a write the catalog is rescanned and other replicas are notified.
 
 ## Consequences
@@ -54,7 +53,7 @@ is hidden.
   replicas on a shared mount there is no cross-replica lock; the final `rename(2)`
   is the guard. A replace is briefly non-atomic (the skill is absent between the two
   renames), so an agent can see a skill disappear for a moment.
-- Interrupted installs can leave directories in `.staging` or `.trash`. Discovery
+- Crashes, a failed cleanup or a failed rollback can leave directories in `.staging` or `.trash`. Discovery
   skips dot-named directories, so they are never served, but they are not cleaned
   up automatically.
 - Operational details live in [Operations](../operations.md#uploading-skills-from-the-admin-ui).
