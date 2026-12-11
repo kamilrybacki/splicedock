@@ -90,15 +90,17 @@ describe('skills builtin tools', () => {
     expect(builtinTool(SKILLS_GET_TOOL)).toBeUndefined();
   });
 
-  it('registers both tools as profile-gated tail tools', async () => {
+  it('registers both tools as tail tools available to skills profiles or explicit allowance', async () => {
     registerSkillsBuiltinTools({ registry: await registry() });
-    expect(builtinTool(SKILLS_LIST_TOOL)?.profileGated).toBe(true);
-    expect(builtinTool(SKILLS_GET_TOOL)?.profileGated).toBe(true);
     expect(builtinTool(SKILLS_LIST_TOOL)?.listPosition).toBe('tail');
 
-    const tail = listedBuiltinTools('tail', (name) => name === SKILLS_LIST_TOOL);
+    const only = (name: string) => ({ isToolAllowed: (n: string) => n === name, hasSkills: false });
+    const tail = listedBuiltinTools('tail', only(SKILLS_LIST_TOOL));
     expect(tail.map((def) => def.name)).toEqual([SKILLS_LIST_TOOL]);
-    expect(listedBuiltinTools('tail', () => false)).toEqual([]);
+    expect(listedBuiltinTools('tail', { isToolAllowed: () => false, hasSkills: false })).toEqual([]);
+    expect(
+      listedBuiltinTools('tail', { isToolAllowed: () => false, hasSkills: true }).map((def) => def.name),
+    ).toEqual([SKILLS_LIST_TOOL, SKILLS_GET_TOOL]);
   });
 
   it('lists name, description and uri for every permitted skill', async () => {

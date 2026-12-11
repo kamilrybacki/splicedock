@@ -14,12 +14,20 @@ export interface BuiltinToolCallContext {
   readonly signal?: AbortSignal;
 }
 
+/** What a built-in tool may consult to decide whether one profile sees it. */
+export interface BuiltinProfileAccess {
+  /** Whether the profile's `tools:` allow this tool name. */
+  readonly isToolAllowed: (name: string) => boolean;
+  /** Whether the profile serves at least one skill (non-empty `skills:`). */
+  readonly hasSkills: boolean;
+}
+
 export interface BuiltinTool {
   readonly def: Tool;
   /** 'head' tools are listed before the profile's tools, 'tail' ones after. */
   readonly listPosition: 'head' | 'tail';
-  /** When true, a profile must allow the tool by name to see or call it. */
-  readonly profileGated: boolean;
+  /** Whether the profile may see and call this tool. */
+  availableFor(access: BuiltinProfileAccess): boolean;
   call(args: Record<string, unknown>, ctx: BuiltinToolCallContext): Promise<CompatibilityCallToolResult>;
 }
 
@@ -40,10 +48,10 @@ export function builtinTool(name: string): BuiltinTool | undefined {
 /** Registered built-ins at one list position, filtered by profile access. */
 export function listedBuiltinTools(
   position: BuiltinTool['listPosition'],
-  isAllowed: (name: string) => boolean,
+  access: BuiltinProfileAccess,
 ): Tool[] {
   return [...registry.values()]
-    .filter(t => t.listPosition === position && (!t.profileGated || isAllowed(t.def.name)))
+    .filter(t => t.listPosition === position && t.availableFor(access))
     .map(t => t.def);
 }
 
@@ -60,7 +68,7 @@ export type ApprovalWaitHandler = (
   signal?: AbortSignal,
 ) => Promise<string>;
 
-/** Every profile may wait on its own approvals, so the tool is not profile-gated. */
+/** Every profile may wait on its own approvals, so the tool is always available. */
 export function approvalWaitTool(handler: ApprovalWaitHandler): BuiltinTool {
   return {
     def: {
@@ -74,7 +82,7 @@ export function approvalWaitTool(handler: ApprovalWaitHandler): BuiltinTool {
       },
     },
     listPosition: 'head',
-    profileGated: false,
+    availableFor: () => true,
     async call(args, { signal }) {
       const { id, timeout_s: timeout } = args;
       if (typeof id !== 'string' || typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout < 0) {

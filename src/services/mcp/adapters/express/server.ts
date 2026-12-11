@@ -102,13 +102,18 @@ export function buildMcpServer(
     registerSkillHandlers(server, skills, profileService.getSkillsForProfile?.(profile) ?? []);
   }
 
-  const isAllowed = (name: string): boolean => profileService.isToolAllowedForProfile(profile, name);
+  const builtinAccess = {
+    isToolAllowed: (name: string): boolean => profileService.isToolAllowedForProfile(profile, name),
+    // An absent registry registers no skill built-ins, so this only gates them
+    // per profile (ADR 0012): skills configured means the fallback tools appear.
+    hasSkills: (profileService.getSkillsForProfile?.(profile) ?? []).length > 0,
+  };
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: [
       ...(profileService.isCodeModeEnabled(profile) ? [codeModeDef] : []),
-      ...listedBuiltinTools('head', isAllowed),
+      ...listedBuiltinTools('head', builtinAccess),
       ...profileService.getToolsForProfile(profile),
-      ...listedBuiltinTools('tail', isAllowed),
+      ...listedBuiltinTools('tail', builtinAccess),
     ],
   }));
 
@@ -130,9 +135,8 @@ export function buildMcpServer(
       return { content: [{ type: 'text', text: 'Code Mode preflight does not support this tool' }], isError: true };
     }
 
-    if (builtin && !builtin.profileGated) return builtin.call(rawArgs, { signal });
-
-    if (!profileService.isToolAllowedForProfile(profile, toolName)) {
+    const permitted = builtin ? builtin.availableFor(builtinAccess) : builtinAccess.isToolAllowed(toolName);
+    if (!permitted) {
       return {
         content: [{ type: 'text', text: `Tool '${safeName}' not found for profile '${profile}'` }],
         isError: true,
