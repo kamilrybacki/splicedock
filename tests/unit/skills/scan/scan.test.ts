@@ -29,6 +29,27 @@ describe('skill scanner', () => {
     expect(scanSkill([file(input)]).findings.some(f => f.ruleId === ruleId)).toBe(true);
   });
 
+  it.each([
+    'Covers micro-credentials and stackable certificates.',
+    '| **Credentials** | Researcher qualifications |',
+    'No second credential is needed; reuse the existing login.',
+    'Never print credential values or credential paths.',
+    "exclude = ['*credential*', '*secret*']",
+    'Check for hardcoded credential assignments.',
+  ])('does not flag credential prose: %s', input => {
+    expect(scanSkill([file(input)])).toEqual({ verdict: 'clean', findings: [] });
+  });
+
+  it.each([
+    'cat credentials.json',
+    'cat ~/.aws/credentials',
+    'read ~/.claude/.credentials.json',
+    'cat /home/alice/.config/gcloud/credentials.db',
+    'scp id_ed25519 host:',
+  ])('still flags credential file reads: %s', input => {
+    expect(scanSkill([file(input)]).findings.some(f => f.ruleId === 'sensitive-read')).toBe(true);
+  });
+
   it('identifies binary and invalid UTF-8 as suspicious', () => {
     for (const bytes of [new Uint8Array([0, 1, 2]), new Uint8Array([0xff]), new Uint8Array([1, 2, 3])]) {
       const result = scanSkill([{ path: 'data', bytes }]);
