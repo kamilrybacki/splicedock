@@ -1,7 +1,7 @@
 # ADR 0012: Skills over MCP (io.modelcontextprotocol/skills)
 
 **Date:** 2026-12-09
-**Status:** Accepted. Implemented, including opt-in upstream proxying.
+**Status:** Accepted. Implemented, including opt-in upstream proxying. The "no upload path" stance was relaxed by [ADR 0014](0014-skills-upload-from-admin-ui.md).
 
 ## Context
 
@@ -106,7 +106,8 @@ also consume tools only and never call `resources/*`.
 - Unknown or ungated uri: `-32602` with no hint whether the skill exists for other
   profiles.
 - Skills are served to agents, so a skill is prompt-injection surface. Operators own
-  the skills root and choose which upstreams to proxy; there is no upload path in v1.
+  the skills root and choose which upstreams to proxy; there is no upload path in v1
+  (ADR 0014 later added an opt-in admin upload).
 - Upstream skills are proxied content, not trusted input. Splicedock still never
   executes bundled scripts, recomputes every digest and size locally, enforces the
   same caps and path checks, and contains a failing upstream to its own child so it
