@@ -167,4 +167,19 @@ describe('skills page — Lovable layout', () => {
       expect(() => new Function(body)).not.toThrow();
     }
   });
+
+  it('keeps the rescan status out of the page head so a long message cannot squeeze the description', () => {
+    const html = renderSkillsPage({ catalog: catalog() });
+    // The status paragraph comes after the closing of the head grid, never inside it.
+    expect(html).toMatch(/id="skills-rescan"[\s\S]*?<\/button>\s*<\/div>\s*<p id="skills-rescan-status"/);
+    expect(html).toMatch(/<p id="skills-rescan-status"[^>]*role="status"[^>]*class="[^"]*break-words/);
+  });
+
+  it('tells a session redirect and an HTTP status apart from a plain failure', () => {
+    const html = renderSkillsPage({ catalog: catalog() });
+    expect(html).toContain("redirect: 'manual'");
+    expect(html).toContain("response.type === 'opaqueredirect'");
+    expect(html).toContain('Session expired');
+    expect(html).toContain('response.status');
+  });
 });

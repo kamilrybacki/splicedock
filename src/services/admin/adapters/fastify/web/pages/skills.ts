@@ -21,29 +21,48 @@ export interface SkillsPageInput {
 
 const PENDING_REASON = 'pending_review';
 
-// The page reloads on success; on failure it shows a fixed message. Response
-// bodies are never displayed, so nothing internal can leak into the page.
+// The page reloads on success; on failure it shows a short fixed message, never
+// the response body, so nothing internal can leak into the page. A manual
+// redirect (an expired session bounced to the login page) is reported on its
+// own: fetch cannot follow it cross-origin and would otherwise look like a
+// plain network failure. The HTTP status code is safe to show.
 const RESCAN_SCRIPT = `(function () {
   var button = document.getElementById('skills-rescan');
   var status = document.getElementById('skills-rescan-status');
   if (!button || !status) return;
+  function fail(message) {
+    button.disabled = false;
+    status.textContent = message;
+  }
   button.addEventListener('click', function () {
     button.disabled = true;
     status.textContent = 'Rescanning…';
-    fetch('/admin/skills/refresh', { method: 'POST', headers: { 'x-splicedock-csrf': '1' } })
+    fetch('/admin/skills/refresh', { method: 'POST', credentials: 'same-origin', redirect: 'manual', headers: { 'x-splicedock-csrf': '1' } })
       .then(function (response) {
-        if (!response.ok) throw new Error('rescan failed');
+        if (response.type === 'opaqueredirect') {
+          fail('Session expired. Reload the page and sign in again.');
+          return;
+        }
+        if (!response.ok) {
+          fail('Rescan failed (HTTP ' + response.status + '). Check the gateway logs and try again.');
+          return;
+        }
         window.location.reload();
       })
       .catch(function () {
-        button.disabled = false;
-        status.textContent = 'Rescan failed. Check the gateway logs and try again.';
+        fail('Rescan failed: could not reach the gateway. Check the connection and try again.');
       });
   });
 })();`;
 
 function rescanAction(): string {
-  return `<div class="flex items-center gap-3"><span id="skills-rescan-status" role="status" class="text-xs text-muted-foreground"></span>${btn(`${icon('refreshCw')}Rescan`, { variant: 'outline', attrs: 'id="skills-rescan"' })}</div>`;
+  return btn(`${icon('refreshCw')}Rescan`, { variant: 'outline', attrs: 'id="skills-rescan"' });
+}
+
+// Lives below the page head, full width: a long message beside the button used
+// to squeeze the description column to one word per line on narrow screens.
+function rescanStatus(): string {
+  return '<p id="skills-rescan-status" role="status" class="-mt-3 mb-4 break-words text-xs text-muted-foreground empty:hidden"></p>';
 }
 
 function kpiRow(catalog: SkillsCatalog, pending: number, blocked: number): string {
@@ -93,6 +112,7 @@ export function renderSkillsPage(input: SkillsPageInput = {}): string {
   const showUpload = input.upload !== undefined;
   return `<section id="skills-page">
 ${pageHead('Skills', 'Skill packages served over MCP, their review state and which profiles can use them.', rescanAction())}
+${rescanStatus()}
 ${catalogBody(input.catalog, input.upload)}
 </section>
 <script>${RESCAN_SCRIPT}</script>
