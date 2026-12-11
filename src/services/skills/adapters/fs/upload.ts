@@ -5,7 +5,15 @@
 // renaming a directory onto a non-empty one fails with ENOTEMPTY, so there is no
 // exists-then-write window. Replacing first moves the old tree into
 // `<dir>/.trash/<name>-<ts>-<rand>`; between the two renames the skill is
-// briefly absent, and the old tree is moved back if installing the new one fails.
+// briefly absent, and the old tree is moved back if installing the new one fails
+// (the original error is what surfaces). After a successful replace the trashed
+// copy is removed, best effort: it stays in `.trash` only if removal fails, and
+// a failed removal never fails the upload.
+//
+// Commits of the SAME name are serialized in-process by a per-name async mutex,
+// so two concurrent `replace` uploads cannot interleave their trash/install
+// steps and lose a rollback. There is no cross-replica serialization: between
+// processes the final `rename(2)` stays the guard (a loser gets `exists`).
 //
 // Modes are never taken from the client: files are 0644, directories 0755, set
 // with an explicit chmod because the process umask may strip bits.
@@ -21,7 +29,7 @@ import {
 } from '../../upload.js';
 
 /** The slice of `fs.promises` the writer uses; injectable so tests can fail it. */
-export type UploadFs = Pick<typeof nodeFs, 'mkdir' | 'writeFile' | 'chmod' | 'rename' | 'rm'>;
+export type UploadFs = Pick<typeof nodeFs, 'mkdir' | 'writeFile' | 'chmod' | 'rename' | 'rm' | 'lstat'>;
 
 export interface FsBundleWriterOptions {
   dir: string;
@@ -70,6 +78,19 @@ async function stageBundle(fs: UploadFs, stage: string, commit: BundleCommit): P
   }
 }
 
+async function moveToTrash(fs: UploadFs, dir: string, name: string): Promise<string | undefined> {
+  const trashDir = path.join(dir, TRASH);
+  await fs.mkdir(trashDir, { recursive: true, mode: DIR_MODE });
+  const candidate = path.join(trashDir, `${name}-${Date.now()}-${randomBytes(4).toString('hex')}`);
+  try {
+    await fs.rename(path.join(dir, name), candidate);
+    return candidate;
+  } catch (err) {
+    if (codeOf(err) !== 'ENOENT') throw err; // ENOENT: nothing to replace
+    return undefined;
+  }
+}
+
 async function install(
   fs: UploadFs,
   dir: string,
@@ -77,46 +98,73 @@ async function install(
   commit: BundleCommit,
 ): Promise<void> {
   const target = path.join(dir, commit.name);
-  let trashed: string | undefined;
-  if (commit.replace) {
-    const trashDir = path.join(dir, TRASH);
-    await fs.mkdir(trashDir, { recursive: true, mode: DIR_MODE });
-    const candidate = path.join(trashDir, `${commit.name}-${Date.now()}-${randomBytes(4).toString('hex')}`);
-    try {
-      await fs.rename(target, candidate);
-      trashed = candidate;
-    } catch (err) {
-      if (codeOf(err) !== 'ENOENT') throw err; // ENOENT: nothing to replace
-    }
-  }
+  const trashed = commit.replace ? await moveToTrash(fs, dir, commit.name) : undefined;
   try {
     await fs.rename(stage, target);
   } catch (err) {
     if (trashed !== undefined) {
       // Best effort: put the previous version back so the skill is not lost.
+      // The install error is the one that surfaces, whatever happens here.
       await fs.rename(trashed, target).catch(() => undefined);
     }
     const code = codeOf(err);
     if (code !== undefined && COLLISION_CODES.has(code)) throw new SkillUploadError('exists');
     throw err;
   }
+  if (trashed !== undefined) {
+    // The replace succeeded: drop the old copy. Keep it only if removal fails.
+    await fs.rm(trashed, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/** Serializes async work per key within this process. A failure never blocks the next task. */
+class KeyedMutex {
+  private readonly tails = new Map<string, Promise<void>>();
+
+  async run<T>(key: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.tails.get(key) ?? Promise.resolve();
+    const result = previous.then(task);
+    const tail = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.tails.set(key, tail);
+    try {
+      return await result;
+    } finally {
+      if (this.tails.get(key) === tail) this.tails.delete(key);
+    }
+  }
 }
 
 export function createFsBundleWriter(options: FsBundleWriterOptions): SkillBundleWriter {
   const { dir } = options;
   const fs: UploadFs = options.fs ?? nodeFs;
+  const mutex = new KeyedMutex();
+
+  async function place(commit: BundleCommit): Promise<void> {
+    const stagingRoot = path.join(dir, STAGING);
+    const stage = path.join(stagingRoot, randomBytes(8).toString('hex'));
+    try {
+      await fs.mkdir(stagingRoot, { recursive: true, mode: DIR_MODE });
+      await stageBundle(fs, stage, commit);
+      await install(fs, dir, stage, commit);
+    } catch (err) {
+      throw classify(err);
+    } finally {
+      await fs.rm(stage, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
   return {
-    async commit(commit: BundleCommit): Promise<void> {
-      const stagingRoot = path.join(dir, STAGING);
-      const stage = path.join(stagingRoot, randomBytes(8).toString('hex'));
+    commit: (commit: BundleCommit): Promise<void> => mutex.run(commit.name, () => place(commit)),
+    async exists(name: string): Promise<boolean> {
       try {
-        await fs.mkdir(stagingRoot, { recursive: true, mode: DIR_MODE });
-        await stageBundle(fs, stage, commit);
-        await install(fs, dir, stage, commit);
+        await fs.lstat(path.join(dir, name));
+        return true;
       } catch (err) {
+        if (codeOf(err) === 'ENOENT') return false;
         throw classify(err);
-      } finally {
-        await fs.rm(stage, { recursive: true, force: true }).catch(() => undefined);
       }
     },
   };

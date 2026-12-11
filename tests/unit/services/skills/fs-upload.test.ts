@@ -130,16 +130,13 @@ describe('createFsBundleWriter', () => {
     ).rejects.toMatchObject({ kind: 'exists' });
   });
 
-  it('replace moves the old tree to .trash/<name>-<ts>-<rand> and installs the new one', async () => {
+  it('replace installs the new tree and leaves neither the old copy nor staging behind', async () => {
     const writer = createFsBundleWriter({ dir });
     await writer.commit({ name: 'alpha', replace: false, files: files('alpha', { 'x.md': 'old' }) });
     await writer.commit({ name: 'alpha', replace: true, files: files('alpha', { 'x.md': 'new' }) });
 
     expect(await fs.readFile(path.join(dir, 'alpha/x.md'), 'utf8')).toBe('new');
-    const trashed = await listNames(path.join(dir, '.trash'));
-    expect(trashed).toHaveLength(1);
-    expect(trashed[0]).toMatch(/^alpha-\d+-[0-9a-f]+$/);
-    expect(await fs.readFile(path.join(dir, '.trash', trashed[0] ?? '', 'x.md'), 'utf8')).toBe('old');
+    expect(await listNames(path.join(dir, '.trash'))).toEqual([]);
     expect(await listNames(path.join(dir, '.staging'))).toEqual([]);
   });
 
@@ -223,6 +220,160 @@ describe('createFsBundleWriter', () => {
     expect(await listNames(path.join(dir, '.staging'))).toEqual([]);
     expect(['one', 'two']).toContain(await fs.readFile(path.join(dir, 'race/x.md'), 'utf8'));
   });
+
+  it('surfaces the real error when installing fails AND the rollback rename fails too', async () => {
+    const writer = createFsBundleWriter({ dir });
+    await writer.commit({ name: 'alpha', replace: false, files: files('alpha', { 'x.md': 'old' }) });
+    const target = path.join(dir, 'alpha');
+    const failing: UploadFs = {
+      ...fs,
+      rename: async (from, to) => {
+        if (to === target && from.includes(`${path.sep}.staging${path.sep}`)) throw errno('EACCES');
+        if (to === target && from.includes(`${path.sep}.trash${path.sep}`)) throw errno('EIO');
+        return fs.rename(from, to);
+      },
+    };
+    const error = await createFsBundleWriter({ dir, fs: failing })
+      .commit({ name: 'alpha', replace: true, files: files('alpha', { 'x.md': 'new' }) })
+      .catch((e: unknown) => e);
+    // The install error (EACCES -> read-only) wins, not the rollback error (EIO -> io).
+    expect(error).toBeInstanceOf(SkillUploadError);
+    expect((error as SkillUploadError).kind).toBe('read-only');
+    expect(String((error as Error).message)).not.toContain('/srv/secret');
+    expect(await listNames(path.join(dir, '.staging'))).toEqual([]);
+  });
+
+  it('reports a non-ENOENT failure while trashing the old copy and leaves it in place', async () => {
+    const writer = createFsBundleWriter({ dir });
+    await writer.commit({ name: 'alpha', replace: false, files: files('alpha', { 'x.md': 'old' }) });
+    const target = path.join(dir, 'alpha');
+    const failing: UploadFs = {
+      ...fs,
+      rename: async (from, to) => {
+        if (from === target) throw errno('EIO');
+        return fs.rename(from, to);
+      },
+    };
+    await expect(
+      createFsBundleWriter({ dir, fs: failing }).commit({
+        name: 'alpha',
+        replace: true,
+        files: files('alpha', { 'x.md': 'new' }),
+      }),
+    ).rejects.toMatchObject({ kind: 'io' });
+    expect(await fs.readFile(path.join(target, 'x.md'), 'utf8')).toBe('old');
+    expect(await listNames(path.join(dir, '.staging'))).toEqual([]);
+  });
+
+  it('removes the trashed copy after a successful replace', async () => {
+    const writer = createFsBundleWriter({ dir });
+    await writer.commit({ name: 'alpha', replace: false, files: files('alpha', { 'x.md': 'old' }) });
+    await writer.commit({ name: 'alpha', replace: true, files: files('alpha', { 'x.md': 'new' }) });
+    expect(await fs.readFile(path.join(dir, 'alpha/x.md'), 'utf8')).toBe('new');
+    expect(await listNames(path.join(dir, '.trash'))).toEqual([]);
+  });
+
+  it('keeps the trashed copy, and still succeeds, when removing it fails', async () => {
+    const writer = createFsBundleWriter({ dir });
+    await writer.commit({ name: 'alpha', replace: false, files: files('alpha', { 'x.md': 'old' }) });
+    const failing: UploadFs = {
+      ...fs,
+      rm: (async (target: Parameters<typeof fs.rm>[0], opts?: Parameters<typeof fs.rm>[1]) => {
+        if (String(target).includes(`${path.sep}.trash${path.sep}`)) throw errno('EBUSY');
+        return fs.rm(target, opts);
+      }) as UploadFs['rm'],
+    };
+    await createFsBundleWriter({ dir, fs: failing }).commit({
+      name: 'alpha',
+      replace: true,
+      files: files('alpha', { 'x.md': 'new' }),
+    });
+    expect(await fs.readFile(path.join(dir, 'alpha/x.md'), 'utf8')).toBe('new');
+    expect(await listNames(path.join(dir, '.trash'))).toHaveLength(1);
+  });
+
+  it('serializes concurrent replace uploads of one name: both succeed, one version is left, nothing lost', async () => {
+    const writer = createFsBundleWriter({ dir });
+    await writer.commit({ name: 'race', replace: false, files: files('race', { 'x.md': 'zero' }) });
+    const results = await Promise.allSettled([
+      writer.commit({ name: 'race', replace: true, files: files('race', { 'x.md': 'one' }) }),
+      writer.commit({ name: 'race', replace: true, files: files('race', { 'x.md': 'two' }) }),
+      writer.commit({ name: 'race', replace: true, files: files('race', { 'x.md': 'three' }) }),
+    ]);
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled']);
+    expect(['one', 'two', 'three']).toContain(await fs.readFile(path.join(dir, 'race/x.md'), 'utf8'));
+    expect(await listNames(path.join(dir, '.staging'))).toEqual([]);
+    expect(await listNames(path.join(dir, '.trash'))).toEqual([]);
+    expect(await listNames(path.join(dir, 'race'))).toEqual(['SKILL.md', 'x.md']);
+  });
+
+  it('a failed commit does not block the next commit of the same name', async () => {
+    let fail = true;
+    const flaky: UploadFs = {
+      ...fs,
+      mkdir: (async (...args: Parameters<typeof fs.mkdir>) => {
+        if (fail) {
+          fail = false;
+          throw errno('EIO');
+        }
+        return fs.mkdir(...args);
+      }) as UploadFs['mkdir'],
+    };
+    const writer = createFsBundleWriter({ dir, fs: flaky });
+    await expect(
+      writer.commit({ name: 'alpha', replace: false, files: files('alpha') }),
+    ).rejects.toMatchObject({ kind: 'io' });
+    await writer.commit({ name: 'alpha', replace: false, files: files('alpha') });
+    expect(await listNames(path.join(dir, 'alpha'))).toEqual(['SKILL.md']);
+  });
+
+  it('refuses a pre-planted symlink at the target without following it', async () => {
+    const outside = path.join(root, 'outside');
+    await fs.mkdir(outside);
+    await fs.writeFile(path.join(outside, 'keep.txt'), 'precious');
+    await fs.symlink(outside, path.join(dir, 'alpha'));
+    await expect(
+      createFsBundleWriter({ dir }).commit({ name: 'alpha', replace: false, files: files('alpha') }),
+    ).rejects.toMatchObject({ kind: 'exists' });
+    expect(await listNames(outside)).toEqual(['keep.txt']);
+  });
+
+  it('replace over a symlink swaps the link itself and never writes through it', async () => {
+    const outside = path.join(root, 'outside');
+    await fs.mkdir(outside);
+    await fs.writeFile(path.join(outside, 'keep.txt'), 'precious');
+    await fs.symlink(outside, path.join(dir, 'alpha'));
+    await createFsBundleWriter({ dir }).commit({ name: 'alpha', replace: true, files: files('alpha') });
+    expect((await fs.lstat(path.join(dir, 'alpha'))).isSymbolicLink()).toBe(false);
+    expect(await listNames(path.join(dir, 'alpha'))).toEqual(['SKILL.md']);
+    expect(await listNames(outside)).toEqual(['keep.txt']);
+    expect(await fs.readFile(path.join(outside, 'keep.txt'), 'utf8')).toBe('precious');
+  });
+
+  describe('exists', () => {
+    it('is false for a missing name, true for a directory, a file and a symlink', async () => {
+      const writer = createFsBundleWriter({ dir });
+      expect(await writer.exists('nope')).toBe(false);
+      await writer.commit({ name: 'alpha', replace: false, files: files('alpha') });
+      expect(await writer.exists('alpha')).toBe(true);
+      await fs.writeFile(path.join(dir, 'plain'), 'x');
+      expect(await writer.exists('plain')).toBe(true);
+      await fs.symlink(path.join(root, 'nowhere'), path.join(dir, 'dangling'));
+      expect(await writer.exists('dangling')).toBe(true);
+    });
+
+    it('classifies a non-ENOENT failure instead of reporting "missing"', async () => {
+      const failing: UploadFs = {
+        ...fs,
+        lstat: (async () => {
+          throw errno('EACCES');
+        }) as UploadFs['lstat'],
+      };
+      await expect(createFsBundleWriter({ dir, fs: failing }).exists('alpha')).rejects.toMatchObject({
+        kind: 'read-only',
+      });
+    });
+  });
 });
 
 describe('uploader + real registry', () => {
@@ -238,6 +389,7 @@ describe('uploader + real registry', () => {
       registry,
       parseFrontmatter: parseSkillFrontmatter,
       limits: { maxFiles: 50, maxTotalBytes: 1_000_000 },
+      scanActive: true,
     });
     return { registry, upload };
   }
@@ -292,7 +444,7 @@ describe('uploader + real registry', () => {
     expect(await upload(request('dup'))).toMatchObject({ ok: true });
     expect(await upload(request('dup'))).toMatchObject({ ok: false, status: 409, code: 'exists' });
     expect(await upload(request('dup', { 'v2.md': '2' }, true))).toMatchObject({ ok: true, state: 'served' });
-    expect(await listNames(path.join(dir, '.trash'))).toHaveLength(1);
+    expect(await listNames(path.join(dir, '.trash'))).toEqual([]);
   });
 
   it('lets exactly one of two concurrent same-name uploads win', async () => {
@@ -311,6 +463,75 @@ describe('uploader + real registry', () => {
     expect(registry.catalog().map((e) => e.path)).toEqual(['keep']);
   });
 
+  describe('several skill roots', () => {
+    let builtin: string;
+    beforeEach(async () => {
+      builtin = path.join(root, 'builtin');
+      await fs.mkdir(path.join(builtin, 'foo'), { recursive: true });
+      await fs.writeFile(path.join(builtin, 'foo/SKILL.md'), md('foo', 'builtin body\n'));
+    });
+
+    async function wireTwo(roots: readonly string[]) {
+      const source = createFsSkillSource({ roots });
+      const registry = await SkillRegistry.create({
+        source,
+        reviewStore: new MemoryReviewStore(),
+        scan: { enabled: true },
+      });
+      const upload = createSkillUploader({
+        writer: createFsBundleWriter({ dir }),
+        registry,
+        parseFrontmatter: parseSkillFrontmatter,
+        limits: { maxFiles: 50, maxTotalBytes: 1_000_000 },
+        scanActive: true,
+      });
+      return { registry, upload, source };
+    }
+
+    it('refuses a name already served from another root and keeps serving the original', async () => {
+      const { registry, upload } = await wireTwo([dir, builtin]);
+      for (const replace of [false, true]) {
+        const result = await upload(request('foo', {}, replace));
+        expect(result).toMatchObject({ ok: false, status: 409, code: 'exists-elsewhere' });
+        if (!result.ok) expect(result.message).not.toContain(root);
+      }
+      expect(await listNames(dir)).toEqual([]);
+      const served = registry.catalog().find((e) => e.path === 'foo');
+      expect(served).toBeDefined();
+      const data = await registry.readFile(served?.uri ?? '', 'SKILL.md');
+      expect(new TextDecoder().decode(data.bytes)).toContain('builtin body');
+    });
+
+    it('refuses the same way when the upload root is listed last', async () => {
+      const { upload } = await wireTwo([builtin, dir]);
+      expect(await upload(request('foo'))).toMatchObject({ ok: false, status: 409, code: 'exists-elsewhere' });
+      expect(await listNames(dir)).toEqual([]);
+    });
+
+    it('still lets a name that exists only in the upload root be replaced', async () => {
+      const { upload } = await wireTwo([dir, builtin]);
+      expect(await upload(request('mine'))).toMatchObject({ ok: true, state: 'served' });
+      expect(await upload(request('mine'))).toMatchObject({ ok: false, status: 409, code: 'exists' });
+      expect(await upload(request('mine', { 'v2.md': '2' }, true))).toMatchObject({ ok: true, state: 'served' });
+    });
+
+    it('FsSkillSource keeps the FIRST root for a duplicated name, matching the registry', async () => {
+      const first = path.join(root, 'first');
+      await fs.mkdir(path.join(first, 'foo'), { recursive: true });
+      await fs.writeFile(path.join(first, 'foo/SKILL.md'), md('foo', 'first body\n'));
+      const source = createFsSkillSource({ roots: [first, builtin] });
+      const registry = await SkillRegistry.create({
+        source,
+        reviewStore: new MemoryReviewStore(),
+        scan: { enabled: true },
+      });
+      const served = registry.catalog().find((e) => e.path === 'foo');
+      const data = await registry.readFile(served?.uri ?? '', 'SKILL.md');
+      expect(new TextDecoder().decode(data.bytes)).toContain('first body');
+      expect(registry.rejections.some((r) => r.path === 'foo' && r.reason === 'duplicate-uri')).toBe(true);
+    });
+  });
+
   it('reports a read-only mount as 503', async () => {
     const source = createFsSkillSource({ roots: [dir] });
     const registry = await SkillRegistry.create({ source, reviewStore: new MemoryReviewStore(), scan: { enabled: true } });
@@ -325,6 +546,7 @@ describe('uploader + real registry', () => {
       registry,
       parseFrontmatter: parseSkillFrontmatter,
       limits: { maxFiles: 50, maxTotalBytes: 1_000_000 },
+      scanActive: true,
     });
     expect(await upload(request('ro'))).toEqual({
       ok: false,

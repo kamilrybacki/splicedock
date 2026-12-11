@@ -153,7 +153,8 @@ export class FsSkillSource implements SkillSource {
       const entry = await this.buildEntry(absDir, relDir);
       if (entry) {
         entries.push(entry);
-        this.skillDirs.set(relDir, absDir);
+        // First root wins, matching the registry's duplicate-uri rule.
+        if (!this.skillDirs.has(relDir)) this.skillDirs.set(relDir, absDir);
       }
       return;
     }

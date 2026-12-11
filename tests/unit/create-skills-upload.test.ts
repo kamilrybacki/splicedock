@@ -25,7 +25,7 @@ function registry() {
 }
 
 function skills(over: Record<string, unknown> = {}, upload: Record<string, unknown> = { enabled: true }) {
-  return { enabled: true, dirs: ['/unused'], maxFiles: 10, maxTotalBytes: 3000, upload, ...over } as never;
+  return { enabled: true, dirs: ['/unused'], maxFiles: 10, maxTotalBytes: 3000, scan: { enabled: true }, upload, ...over } as never;
 }
 
 let root: string;
@@ -81,5 +81,43 @@ describe('createSkillsUpload', () => {
       files: [{ path: 'SKILL.md', b64: b64('---\nname: beta\ndescription: d\n---\n\nbody\n') }],
     });
     expect((await fs.stat(path.join(second, 'beta/SKILL.md'))).isFile()).toBe(true);
+  });
+
+  it('is undefined when there is nowhere to write (no dirs and no upload.dir)', () => {
+    expect(createSkillsUpload({ skills: skills({ dirs: [] }), registry: registry().port })).toBeUndefined();
+  });
+
+  it('takes upload.dir even when dirs is empty', () => {
+    const port = createSkillsUpload({
+      skills: skills({ dirs: [] }, { enabled: true, dir: root }),
+      registry: registry().port,
+    });
+    expect(port).toBeDefined();
+  });
+
+  it('wires the scan requirement: with scan off a non-clean bundle is refused, a clean one is served', async () => {
+    const reg = registry();
+    const port = createSkillsUpload({
+      skills: skills({ dirs: [root], scan: { enabled: false } }),
+      registry: reg.port,
+    });
+    const odd = await port?.upload({
+      name: 'odd',
+      replace: false,
+      files: [
+        { path: 'SKILL.md', b64: b64('---\nname: odd\ndescription: d\n---\n\nbody\n') },
+        { path: 'blob.bin', b64: Buffer.from([0, 1, 2, 255, 254, 0]).toString('base64') },
+      ],
+    });
+    expect(odd).toMatchObject({ ok: false, status: 422, code: 'scan_required' });
+    await expect(fs.stat(path.join(root, 'odd'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(reg.calls.refresh).toBe(0);
+
+    const clean = await port?.upload({
+      name: 'clean',
+      replace: false,
+      files: [{ path: 'SKILL.md', b64: b64('---\nname: clean\ndescription: d\n---\n\nbody\n') }],
+    });
+    expect(clean).toMatchObject({ ok: true, name: 'clean' });
   });
 });

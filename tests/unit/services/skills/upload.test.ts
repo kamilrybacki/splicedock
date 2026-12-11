@@ -37,6 +37,11 @@ function bundle(name: string, extra: Record<string, string> = {}): SkillUploadRe
 class FakeWriter implements SkillBundleWriter {
   commits: { name: string; replace: boolean; files: readonly BundleFile[] }[] = [];
   failWith: Error | undefined;
+  /** Names present under the upload root. */
+  existing = new Set<string>();
+  async exists(name: string): Promise<boolean> {
+    return this.existing.has(name);
+  }
   async commit(req: { name: string; replace: boolean; files: readonly BundleFile[] }): Promise<void> {
     if (this.failWith) throw this.failWith;
     this.commits.push(req);
@@ -52,7 +57,9 @@ function fakeRegistry(over: Partial<UploadRegistryPort> = {}): UploadRegistryPor
   } as UploadRegistryPort & { refresh: ReturnType<typeof vi.fn> };
 }
 
-function setup(over: { registry?: UploadRegistryPort; maxFiles?: number; maxTotalBytes?: number } = {}) {
+function setup(
+  over: { registry?: UploadRegistryPort; maxFiles?: number; maxTotalBytes?: number; scanActive?: boolean } = {},
+) {
   const writer = new FakeWriter();
   const registry = over.registry ?? fakeRegistry();
   const upload = createSkillUploader({
@@ -60,12 +67,13 @@ function setup(over: { registry?: UploadRegistryPort; maxFiles?: number; maxTota
     registry,
     parseFrontmatter: parseSkillFrontmatter,
     limits: { maxFiles: over.maxFiles ?? 10, maxTotalBytes: over.maxTotalBytes ?? 1024 },
+    scanActive: over.scanActive ?? true,
   });
   return { writer, registry, upload };
 }
 
 describe('validation (nothing touches the writer)', () => {
-  const cases: { label: string; req: () => SkillUploadRequest; code: string }[] = [
+  const cases: { label: string; req: () => SkillUploadRequest; code: string; status?: 400 | 422 }[] = [
     { label: 'traversal in file path', req: () => bundle('a', { '../evil': 'x' }), code: 'invalid_path' },
     { label: 'absolute file path', req: () => bundle('a', { '/etc/passwd': 'x' }), code: 'invalid_path' },
     { label: 'backslash file path', req: () => bundle('a', { 'a\\b': 'x' }), code: 'invalid_path' },
@@ -74,6 +82,33 @@ describe('validation (nothing touches the writer)', () => {
     { label: 'nested name', req: () => bundle('a/b'), code: 'invalid_name' },
     { label: 'uppercase name', req: () => bundle('Abc'), code: 'invalid_name' },
     { label: 'empty name', req: () => bundle(''), code: 'invalid_name' },
+    { label: 'NUL in name', req: () => bundle('a\0b'), code: 'invalid_name' },
+    { label: '65-char name', req: () => bundle('a'.repeat(65)), code: 'invalid_name' },
+    { label: 'double-hyphen name', req: () => bundle('a--b'), code: 'invalid_name' },
+    {
+      label: 'non-string base64',
+      req: () => ({ name: 'a', replace: false, files: [{ path: 'SKILL.md', b64: 42 as unknown as string }] }),
+      code: 'invalid_base64',
+    },
+    { label: 'no files at all', req: () => ({ name: 'a', replace: false, files: [] }), code: 'missing_skill_md' },
+    {
+      label: 'paths that differ only by case',
+      req: () => bundle('a', { 'Notes.md': '1', 'notes.md': '2' }),
+      code: 'path_collision',
+      status: 422,
+    },
+    {
+      label: 'paths that differ only by Unicode normalisation',
+      req: () => bundle('a', { 'caf\u00e9.md': '1', 'cafe\u0301.md': '2' }),
+      code: 'path_collision',
+      status: 422,
+    },
+    {
+      label: 'a file and a directory that collide after case folding',
+      req: () => bundle('a', { docs: '1', 'Docs/x.md': '2' }),
+      code: 'path_collision',
+      status: 422,
+    },
     {
       label: 'duplicate paths',
       req: () => ({ ...bundle('a'), files: [...bundle('a').files, { path: 'SKILL.md', b64: b64('x') }] }),
@@ -129,11 +164,11 @@ describe('validation (nothing touches the writer)', () => {
     },
   ];
 
-  for (const { label, req, code } of cases) {
-    it(`rejects ${label} with 400 ${code}`, async () => {
+  for (const { label, req, code, status = 400 } of cases) {
+    it(`rejects ${label} with ${status} ${code}`, async () => {
       const { upload, writer, registry } = setup();
       const result = await upload(req());
-      expect(result).toMatchObject({ ok: false, status: 400, code });
+      expect(result).toMatchObject({ ok: false, status, code });
       expect(writer.commits).toEqual([]);
       expect(registry.refresh).not.toHaveBeenCalled();
     });
@@ -185,9 +220,17 @@ describe('scanner gate', () => {
   });
 
   it('writes a suspicious bundle and reports the registry state (pending_review)', async () => {
-    const registry = fakeRegistry({
-      rejections: [{ path: 'odd', reason: 'pending_review', message: 'waiting for review' } as never],
-    });
+    // The registry only learns about the bundle once the uploader refreshes it.
+    let refreshed = false;
+    const registry = {
+      refresh: vi.fn(async () => {
+        refreshed = true;
+      }),
+      catalog: () => [],
+      get rejections() {
+        return refreshed ? [{ path: 'odd', reason: 'pending_review', message: 'waiting for review' }] : [];
+      },
+    } as unknown as UploadRegistryPort;
     const { upload, writer } = setup({ registry });
     const result = await upload({
       name: 'odd',
@@ -202,10 +245,123 @@ describe('scanner gate', () => {
   });
 });
 
+describe('scan requirement', () => {
+  const oddBundle = (): SkillUploadRequest => ({
+    name: 'odd',
+    replace: false,
+    files: [
+      { path: 'SKILL.md', b64: b64(md('odd')) },
+      { path: 'tool.bin', b64: b64(new Uint8Array([0, 1, 2, 255, 254, 0])) },
+    ],
+  });
+
+  it('refuses a suspicious bundle with 422 when the scanner is not active', async () => {
+    const { upload, writer, registry } = setup({ scanActive: false });
+    const result = await upload(oddBundle());
+    expect(result).toMatchObject({ ok: false, status: 422, code: 'scan_required' });
+    expect(writer.commits).toEqual([]);
+    expect(registry.refresh).not.toHaveBeenCalled();
+  });
+
+  it('still accepts a clean bundle when the scanner is not active', async () => {
+    const { upload, writer } = setup({ scanActive: false });
+    expect(await upload(bundle('ok'))).toMatchObject({ ok: true, verdict: 'clean' });
+    expect(writer.commits).toHaveLength(1);
+  });
+});
+
+describe('a name served from another root', () => {
+  const served = { path: 'foo', digest: 'sha256:' + 'a'.repeat(64) };
+
+  it.each([true, false])('refuses with 409 exists-elsewhere (replace=%s) and writes nothing', async (replace) => {
+    const registry = fakeRegistry({ catalog: () => [served as never] });
+    const { upload, writer } = setup({ registry });
+    const result = await upload({ ...bundle('foo'), replace });
+    expect(result).toMatchObject({ ok: false, status: 409, code: 'exists-elsewhere' });
+    if (!result.ok) expect(result.message).not.toMatch(/\//);
+    expect(writer.commits).toEqual([]);
+    expect(registry.refresh).not.toHaveBeenCalled();
+  });
+
+  it('also refuses a name the registry holds as a rejection', async () => {
+    const registry = fakeRegistry({ rejections: [{ path: 'foo', reason: 'blocked', message: 'm' } as never] });
+    const { upload, writer } = setup({ registry });
+    expect(await upload(bundle('foo'))).toMatchObject({ ok: false, status: 409, code: 'exists-elsewhere' });
+    expect(writer.commits).toEqual([]);
+  });
+
+  it('keeps the plain 409 exists when the name lives in the upload root and replace is off', async () => {
+    const registry = fakeRegistry({ catalog: () => [served as never] });
+    const { upload, writer } = setup({ registry });
+    writer.existing.add('foo');
+    expect(await upload(bundle('foo'))).toMatchObject({ ok: false, status: 409, code: 'exists' });
+    expect(writer.commits).toEqual([]);
+  });
+
+  it('allows replacing a name that lives in the upload root', async () => {
+    const registry = fakeRegistry({ catalog: () => [served as never] });
+    const { upload, writer } = setup({ registry });
+    writer.existing.add('foo');
+    expect(await upload({ ...bundle('foo'), replace: true })).toMatchObject({ ok: true });
+    expect(writer.commits).toHaveLength(1);
+  });
+
+  it('proceeds when the registry is not ready yet (catalog throws)', async () => {
+    const registry = fakeRegistry({
+      catalog: () => {
+        throw new Error('not ready');
+      },
+    });
+    const { upload, writer } = setup({ registry });
+    await upload(bundle('foo'));
+    expect(writer.commits).toHaveLength(1);
+  });
+});
+
+describe('outcome after the refresh', () => {
+  it.each([
+    ['blocked', 'blocked'],
+    ['duplicate-uri', 'rejected'],
+  ])('reports a %s registry rejection as state %s', async (reason, state) => {
+    let held: unknown[] = [];
+    const registry = {
+      refresh: vi.fn(async () => {
+        held = [{ path: 'a', reason, message: 'm' }];
+      }),
+      catalog: () => [],
+      get rejections() {
+        return held;
+      },
+    } as unknown as UploadRegistryPort;
+    const { upload } = setup({ registry });
+    const result = await upload(bundle('a'));
+    expect(result).toMatchObject({ ok: true, state, reason, message: 'm' });
+  });
+
+  it('degrades to unknown when reading the registry after the refresh throws', async () => {
+    let calls = 0;
+    const registry = fakeRegistry({
+      catalog: () => {
+        calls += 1;
+        if (calls > 1) throw new Error('registry torn down');
+        return [];
+      },
+    });
+    const { upload } = setup({ registry });
+    expect(await upload(bundle('a'))).toMatchObject({ ok: true, state: 'unknown' });
+  });
+});
+
 describe('write path and outcome', () => {
   it('commits decoded bytes (no client modes) and reports the served digest', async () => {
     const entry = { path: 'ok', digest: 'sha256:' + 'a'.repeat(64) };
-    const registry = fakeRegistry({ catalog: () => [entry as never] });
+    let refreshed = false;
+    const registry = fakeRegistry({
+      refresh: vi.fn(async () => {
+        refreshed = true;
+      }),
+      catalog: () => (refreshed ? [entry as never] : []),
+    });
     const { upload, writer } = setup({ registry });
     const request = bundle('ok', { 'refs/a.md': 'alpha' });
     const result = await upload(request);

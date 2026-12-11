@@ -471,8 +471,8 @@ export const skillsConfigSchema = z
       .prefault({}),
     // Upload of skill bundles from the admin WebUI. Off by default: it needs a
     // WRITABLE mount of the skills directory, which lets the gateway change
-    // content served to every agent. `dir` must be one of `dirs` (default: the
-    // first one).
+    // content served to every agent. Needs `scan.enabled` (suspicious uploads are
+    // held for review). `dir` must be one of `dirs` (default: the first one).
     upload: z
       .object({
         enabled: z.boolean().default(false),
@@ -484,6 +484,15 @@ export const skillsConfigSchema = z
   .strict()
   .superRefine((skills, ctx) => {
     if (!skills.upload.enabled) return;
+    // Without the scanner nothing can hold a suspicious upload for review, so it
+    // would be served at once. Refuse the combination at startup.
+    if (!skills.scan.enabled) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['upload', 'enabled'],
+        message: 'skills.upload.enabled requires skills.scan.enabled (uploads are scanned and held for review)',
+      });
+    }
     if (skills.dirs.length === 0) {
       ctx.addIssue({
         code: 'custom',

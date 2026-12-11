@@ -230,7 +230,8 @@ resync or Rescan.
 With `skills.upload.enabled: true` the Skills page gets an **Upload** form: pick a skill folder (its top-level
 `SKILL.md` is required, the folder name is the skill name) and optionally tick *Replace existing*. Upload is off
 by default; while it is off the route answers 404 and the form is hidden. Enabling it with an empty `skills.dirs`
-is a config error, and `skills.upload.dir` must be one of `skills.dirs`.
+is a config error, as is turning `skills.scan.enabled` off (uploads are scanned and held for review), and
+`skills.upload.dir` must be one of `skills.dirs`.
 
 - **Writable mount required.** Pods mount the skills directory read-only by default. Upload needs a writable
   mount, and fails closed with `503 skills directory is read-only; enable a writable mount` when the directory
@@ -244,16 +245,20 @@ is a config error, and `skills.upload.dir` must be one of `skills.dirs`.
   Paths must be relative and free of traversal, with no duplicates, no file/directory clashes, a top-level
   `SKILL.md`, at most `skills.maxFiles` files and `skills.maxTotalBytes` decoded bytes. Base64 is strict. File
   modes are never taken from the client: files are written `0644`, directories `0755`.
-- **Scanner gate.** The upload is scanned in memory first, and this gate runs regardless of `skills.scan.enabled`.
-  `dangerous` is refused with `422` and the findings, and nothing is written. `suspicious` is written and the
+- **Scanner gate.** The upload is scanned in memory first. Upload requires `skills.scan.enabled` (checked at
+  startup); if the scanner is somehow not active, the uploader refuses anything that is not `clean` with `422
+  scan_required`. `dangerous` is refused with `422` and the findings, and nothing is written. `suspicious` is written and the
   registry then holds it as `pending_review` through the normal approval flow. The registry's verdict and digest
   after the rescan are authoritative and are what the response reports.
 - **Atomic install.** The bundle is staged in `<dir>/.staging/<random>` and installed with an atomic `rename`,
   which is also the collision guard: an existing skill gives `409` unless *Replace existing* is set. A replace
   moves the old skill to `<dir>/.trash/<name>-<timestamp>-<random>` first, so the skill is briefly absent on
-  disk between the two renames (the old one is moved back if the install fails). `.trash` is never pruned
-  automatically. Dot-named directories (`.staging`, `.trash`) are skipped by discovery.
-- **Same name under another root.** The `409` collision guard only looks inside `skills.upload.dir`. If the name already exists under a different `skills.dirs` root, the registry keeps the copy from the root listed **first** in `skills.dirs` and rejects the other as `duplicate-uri`. So if `upload.dir` is listed after that root, the new upload is the one rejected; if it is listed before, the upload takes over and the skill that was being served stops being served. Check the Skills page rejections after uploading.
+  disk between the two renames. If the install fails, the old skill is moved back and the real error is
+  reported. After a successful replace the trashed copy is removed; it stays in `.trash` only if removal fails
+  (best effort, the upload still succeeds). Commits are serialized per skill name inside one process. There is
+  no cross-replica serialization: with several writers on a shared mount, the final `rename(2)` is the guard.
+  Dot-named directories (`.staging`, `.trash`) are skipped by discovery.
+- **Same name under another root.** Upload refuses a name that is already served from a `skills.dirs` root other than `skills.upload.dir`: `409 exists-elsewhere`, regardless of *Replace existing*, and nothing is written. Within `upload.dir` the usual `409 exists` / replace rules apply. Paths that collide after Unicode (NFC) and case folding, or where one path is a directory prefix of another after folding, are refused with `422 path_collision`.
 - After a successful write the catalog is rescanned and the other replicas are notified (`skills` invalidation).
   If the rescan fails, the files stay on disk, the response says `refreshFailed`, and **Rescan** recovers.
 

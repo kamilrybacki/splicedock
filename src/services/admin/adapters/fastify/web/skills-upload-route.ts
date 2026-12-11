@@ -28,7 +28,13 @@ const uploadBodySchema = z.object({
 export function bundleDigest(files: ReadonlyArray<{ path: string; b64: string }>): string {
   const hash = createHash('sha256');
   const sorted = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  for (const file of sorted) hash.update(`${file.path}\0${file.b64}\n`);
+  // Incremental updates: no per-file (let alone whole-bundle) concatenated string.
+  for (const file of sorted) {
+    hash.update(file.path);
+    hash.update('\0');
+    hash.update(file.b64);
+    hash.update('\n');
+  }
   return `sha256:${hash.digest('hex')}`;
 }
 

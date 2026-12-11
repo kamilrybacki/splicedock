@@ -14,7 +14,7 @@ import {
 } from './services/skills/upload.js';
 
 export interface SkillsUploadDeps {
-  readonly skills: Pick<SkillsConfig, 'enabled' | 'dirs' | 'maxFiles' | 'maxTotalBytes' | 'upload'>;
+  readonly skills: Pick<SkillsConfig, 'enabled' | 'dirs' | 'maxFiles' | 'maxTotalBytes' | 'upload' | 'scan'>;
   readonly registry: UploadRegistryPort | undefined;
 }
 
@@ -30,6 +30,7 @@ export function createSkillsUpload(deps: SkillsUploadDeps): SkillsUploadPort | u
     registry,
     parseFrontmatter: parseSkillFrontmatter,
     limits,
+    scanActive: skills.scan.enabled,
   });
   return { bodyLimit: uploadBodyLimit(limits), limits, upload };
 }

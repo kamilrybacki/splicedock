@@ -151,6 +151,31 @@ describe('profile skills', () => {
       expect(splicedockConfigSchema.safeParse({ skills: { upload: { enabled: true } } }).success).toBe(false);
     });
 
+    it('rejects enabled upload when the scanner is disabled, naming the setting', () => {
+      const r = splicedockConfigSchema.safeParse({
+        skills: { dirs: ['/a'], scan: { enabled: false }, upload: { enabled: true } },
+      });
+      expect(r.success).toBe(false);
+      if (!r.success) {
+        const issue = r.error.issues.find((i) => i.path.join('.') === 'skills.upload.enabled');
+        expect(issue?.message).toContain('skills.scan.enabled');
+      }
+    });
+
+    it('reports both problems when upload is enabled with no dirs and scan off', () => {
+      const r = splicedockConfigSchema.safeParse({
+        skills: { scan: { enabled: false }, upload: { enabled: true } },
+      });
+      expect(r.success).toBe(false);
+      if (!r.success) expect(r.error.issues.length).toBeGreaterThanOrEqual(2);
+    });
+
+    it('accepts scan disabled while upload is disabled', () => {
+      expect(
+        splicedockConfigSchema.safeParse({ skills: { dirs: ['/a'], scan: { enabled: false } } }).success,
+      ).toBe(true);
+    });
+
     it('rejects unknown upload keys', () => {
       expect(
         splicedockConfigSchema.safeParse({ skills: { dirs: ['/a'], upload: { enabled: true, mode: 0o777 } } })

@@ -21,11 +21,12 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
-- **Skill upload** from the admin Skills page (`skills.upload.enabled`, default off; `skills.upload.dir`, default the first of `skills.dirs`). `POST /admin/skills/upload` takes a skill folder as JSON, validates it before touching disk (safe name and paths, no duplicates, `SKILL.md` required, `maxFiles` and `maxTotalBytes`, strict base64, server-chosen file modes), scans it in memory (`dangerous` is refused with findings, `suspicious` is held as `pending_review`; this gate runs regardless of `skills.scan.enabled`), stages it and installs it with an atomic rename (`409` on collision, or replace into `.trash/`). It is session, CSRF and rate-limit protected and audit-logged. Upload needs a writable skills mount and returns `503` on a read-only one; see [operations](docs/operations.md).
+- **Skill upload** from the admin Skills page (`skills.upload.enabled`, default off; `skills.upload.dir`, default the first of `skills.dirs`). `POST /admin/skills/upload` takes a skill folder as JSON, validates it before touching disk (safe name and paths, no duplicates, `SKILL.md` required, `maxFiles` and `maxTotalBytes`, strict base64, server-chosen file modes), scans it in memory (`dangerous` is refused with findings, `suspicious` is held as `pending_review`; upload requires `skills.scan.enabled`, which is a config error otherwise, and the uploader refuses non-clean bundles with `422 scan_required` if the scanner is inactive), stages it and installs it with an atomic rename (`409` on collision, or replace via `.trash/`, which is emptied after a successful replace). A name already served from another `skills.dirs` root is refused with `409 exists-elsewhere`; paths colliding after case/NFC folding are refused with `422 path_collision`; commits are serialized per name in-process (no cross-replica lock; the final rename is the guard). It is session, CSRF and rate-limit protected and audit-logged. Upload needs a writable skills mount and returns `503` on a read-only one; see [operations](docs/operations.md).
 
 ### Changed
 
 - Skill discovery skips dot-named directories (`.staging`, `.trash`) so upload scratch space is never served.
+- When several `skills.dirs` roots hold the same skill name, the filesystem source now keeps the first root, matching the registry's `duplicate-uri` rule (it used to keep the last, so reads failed the integrity check).
 
 ## [6.0.1] - 2026-12-11
 

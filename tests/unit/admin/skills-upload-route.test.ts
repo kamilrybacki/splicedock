@@ -3,6 +3,7 @@ import Fastify from 'fastify';
 import rateLimit from '@fastify/rate-limit';
 import { ADMIN_SESSION_COOKIE, CSRF_HEADER, buildAdminTokenSet } from '../../../src/services/admin/adapters/fastify/auth.js';
 import { registerWebUiRoutes } from '../../../src/services/admin/adapters/fastify/web.js';
+import { bundleDigest } from '../../../src/services/admin/adapters/fastify/web/skills-upload-route.js';
 import type {
   SkillsUploadBody,
   SkillsUploadOutcome,
@@ -194,6 +195,73 @@ describe('POST /admin/skills/upload', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('treats an invalid session cookie as unauthenticated and never calls upload', async () => {
+    const { upload, value } = port();
+    const a = await build({ skillsUpload: value });
+    const res = await post(a, BODY, { cookie: `${ADMIN_SESSION_COOKIE}=not-a-real-token`, [CSRF_HEADER]: '1' });
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.location).toBe('/admin/login');
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it('attributes an Authelia-bypass upload (no cookie) to the "authelia" actor', async () => {
+    const SECRET = 'authelia-bypass-placeholder';
+    const { upload, value } = port();
+    const a = await build({ skillsUpload: value, autheliaBypassSecret: SECRET });
+    const { logger } = await import('../../../src/common/logger.js');
+    const spy = vi.spyOn(logger, 'info').mockImplementation((() => undefined) as never);
+    try {
+      const res = await post(a, BODY, { 'x-splicedock-authelia': SECRET, [CSRF_HEADER]: '1' });
+      expect(res.statusCode).toBe(200);
+      expect(upload).toHaveBeenCalledTimes(1);
+      const audit = spy.mock.calls.find(c => c[0] === 'Skills upload requested');
+      expect((audit?.[1] as { actor: string }).actor).toBe('authelia');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('maps a 503 (read-only skills dir) to the status and error envelope', async () => {
+    const { value } = port({ ok: false, status: 503, code: 'read_only', message: 'Skills directory is read-only' });
+    const publish = vi.fn(async () => undefined);
+    const a = await build({ skillsUpload: value, invalidation: { publish } });
+    const res = await post(a, BODY);
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toEqual({ ok: false, error: { code: 'read_only', message: 'Skills directory is read-only' } });
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['name of 257 chars', { ...BODY, name: 'a'.repeat(257) }],
+    ['path of 513 chars', { ...BODY, files: [{ path: 'a'.repeat(513), b64: 'AA==' }] }],
+    ['empty path', { ...BODY, files: [{ path: '', b64: 'AA==' }] }],
+  ])('rejects %s with 400', async (_label, payload) => {
+    const { upload, value } = port();
+    const a = await build({ skillsUpload: value });
+    const res = await post(a, payload);
+    expect(res.statusCode).toBe(400);
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it('accepts a name of 256 chars and a path of 512 chars (boundaries)', async () => {
+    const { upload, value } = port();
+    const a = await build({ skillsUpload: value });
+    const res = await post(a, { name: 'a'.repeat(256), files: [{ path: 'p'.repeat(512), b64: 'AA==' }] });
+    expect(res.statusCode).toBe(200);
+    expect(upload).toHaveBeenCalledTimes(1);
+  });
+
+  it('bundleDigest is order-independent and equals the sha256 of the sorted path/b64 records', async () => {
+    const { createHash } = await import('node:crypto');
+    const files = [{ path: 'b.md', b64: 'QkI=' }, { path: 'SKILL.md', b64: 'IyBoaQ==' }];
+    const expected = createHash('sha256')
+      .update('SKILL.md\0IyBoaQ==\n')
+      .update('b.md\0QkI=\n')
+      .digest('hex');
+    expect(bundleDigest(files)).toBe(`sha256:${expected}`);
+    expect(bundleDigest([...files].reverse())).toBe(`sha256:${expected}`);
   });
 
   it('serves a page that omits the upload form when disabled and shows it when enabled', async () => {

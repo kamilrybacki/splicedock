@@ -3,9 +3,12 @@
 // Everything is validated on the in-memory bundle BEFORE the writer port is
 // touched: names and paths, strict base64, sizes from the encoded length, the
 // SKILL.md frontmatter, then the content scanner as a pre-write gate (a
-// `dangerous` bundle is refused, a `suspicious` one is written and the registry
-// holds it for review through the normal approval flow). The writer owns the
-// atomic placement on disk; the registry's post-refresh state stays authoritative.
+// `dangerous` bundle is refused, a `suspicious` one is written and held by the
+// registry for review). Without an active scanner/review flow nothing could hold
+// a suspicious bundle, so any non-clean verdict is refused. A name the registry
+// already knows from another root is refused too: a second copy would displace
+// or be displaced by it. The writer owns the atomic placement on disk; the
+// registry's post-refresh state stays authoritative.
 
 import { createHash } from 'node:crypto';
 import { buildSkill } from './build.js';
@@ -38,6 +41,8 @@ export interface BundleCommit {
 /** Places a validated bundle under the upload root. The rename is the collision guard. */
 export interface SkillBundleWriter {
   commit(request: BundleCommit): Promise<void>;
+  /** Whether `name` is already present in THIS writer's root (not any other skill root). */
+  exists(name: string): Promise<boolean>;
 }
 
 export type SkillUploadErrorKind = 'exists' | 'read-only' | 'io';
@@ -67,6 +72,8 @@ export interface SkillUploaderDeps {
   registry: UploadRegistryPort;
   parseFrontmatter: (source: string) => unknown;
   limits: UploadLimits;
+  /** True when the scanner and review flow are active, i.e. a suspicious bundle is held, not served. */
+  scanActive: boolean;
 }
 
 export type SkillUploadState = 'served' | 'pending_review' | 'blocked' | 'rejected' | 'unknown';
@@ -115,12 +122,6 @@ function fail(
   return findings ? { ok: false, status, code, message, findings } : { ok: false, status, code, message };
 }
 
-/** Strict base64: canonical alphabet, padded, and round-trips exactly. */
-function isStrictBase64(value: string): boolean {
-  if (!BASE64_PATTERN.test(value) || value.length % 4 !== 0) return false;
-  return Buffer.from(value, 'base64').toString('base64') === value;
-}
-
 function decodedLength(value: string): number {
   const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0;
   return (value.length / 4) * 3 - padding;
@@ -155,6 +156,26 @@ function checkShape(request: SkillUploadRequest, limits: UploadLimits): SkillUpl
   if (!seen.has(SKILL_FILE_NAME)) {
     return fail(400, 'missing_skill_md', 'the bundle needs a top-level SKILL.md');
   }
+  return checkFoldedCollisions(seen);
+}
+
+/**
+ * Case-insensitive and normalising filesystems (macOS, Windows, some NFS exports)
+ * would merge paths that differ only by case or Unicode form. Refuse such bundles
+ * instead of letting the on-disk result depend on the host.
+ */
+function checkFoldedCollisions(paths: ReadonlySet<string>): SkillUploadFailure | undefined {
+  const folded = new Set<string>();
+  for (const path of paths) {
+    const key = path.normalize('NFC').toLowerCase();
+    if (folded.has(key)) {
+      return fail(422, 'path_collision', 'two paths differ only by letter case or Unicode form');
+    }
+    folded.add(key);
+  }
+  if (hasPathConflict(folded) !== undefined) {
+    return fail(422, 'path_collision', 'a path is used as both a file and a directory once letter case and Unicode form are ignored');
+  }
   return undefined;
 }
 
@@ -173,10 +194,12 @@ function decodeFiles(
     if (total > limits.maxTotalBytes) {
       return { ok: false, failure: fail(400, 'too_large', `bundle exceeds ${limits.maxTotalBytes} bytes`) };
     }
-    if (!isStrictBase64(file.b64)) {
+    // Decode once; a canonical string round-trips exactly, anything else is stray bits.
+    const bytes = Buffer.from(file.b64, 'base64');
+    if (bytes.toString('base64') !== file.b64) {
       return { ok: false, failure: fail(400, 'invalid_base64', `file content is not valid base64: ${file.path}`) };
     }
-    decoded.push({ path: file.path, bytes: new Uint8Array(Buffer.from(file.b64, 'base64')) });
+    decoded.push({ path: file.path, bytes });
   }
   return { ok: true, files: decoded };
 }
@@ -237,38 +260,92 @@ async function refreshAndReport(
   };
 }
 
+/** Names the registry already holds (served or rejected). Unreadable registry state counts as unknown. */
+function isKnownToRegistry(registry: UploadRegistryPort, name: string): boolean {
+  try {
+    return registry.catalog().some((entry) => entry.path === name)
+      || registry.rejections.some((entry) => entry.path === name);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Refuse a name served from a root other than the upload root (a second copy would
+ * displace or be displaced by it), and an existing upload-root name without `replace`.
+ */
+async function checkNameFree(deps: SkillUploaderDeps, request: SkillUploadRequest): Promise<SkillUploadFailure | undefined> {
+  if (!isKnownToRegistry(deps.registry, request.name)) return undefined;
+  try {
+    if (!(await deps.writer.exists(request.name))) {
+      return fail(
+        409,
+        'exists-elsewhere',
+        'a skill with this name is already served from another skills directory; it cannot be uploaded or replaced here',
+      );
+    }
+  } catch (error: unknown) {
+    return mapWriteError(error);
+  }
+  return request.replace ? undefined : mapWriteError(new SkillUploadError('exists'));
+}
+
+type Prepared =
+  | { ok: true; files: BundleFile[]; digests: { path: string; digest: string }[]; verdict: Verdict }
+  | { ok: false; failure: SkillUploadFailure };
+
+/** Validate, decode, build and scan the bundle in memory; nothing here touches the writer. */
+function prepare(deps: SkillUploaderDeps, request: SkillUploadRequest): Prepared {
+  const shape = checkShape(request, deps.limits);
+  if (shape) return { ok: false, failure: shape };
+  const decoded = decodeFiles(request.files, deps.limits);
+  if (!decoded.ok) return decoded;
+
+  const files = decoded.files;
+  const skillMd = files.find((file) => file.path === SKILL_FILE_NAME);
+  const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(skillMd?.bytes ?? new Uint8Array());
+  const digests = files.map((file) => ({ path: file.path, digest: sha256(file.bytes) }));
+  const built = buildSkill(
+    {
+      path: request.name,
+      frontmatter: deps.parseFrontmatter(text),
+      files: files.map((file, i) => ({ path: file.path, digest: digests[i]?.digest ?? '', size: file.bytes.length })),
+    },
+    deps.limits,
+  );
+  if (!built.ok) return { ok: false, failure: fail(400, 'invalid_skill', built.rejection.message) };
+
+  const scan = scanSkill(files, DEFAULT_RULES, { frontmatter: built.value.skill.frontmatter });
+  if (scan.verdict === 'dangerous') {
+    return { ok: false, failure: fail(422, 'dangerous', 'the scanner refused this bundle; nothing was written', scan.findings) };
+  }
+  if (!deps.scanActive && scan.verdict !== 'clean') {
+    return {
+      ok: false,
+      failure: fail(
+        422,
+        'scan_required',
+        'the content scanner is disabled, so a bundle with scanner findings cannot be held for review; nothing was written',
+        scan.findings,
+      ),
+    };
+  }
+  return { ok: true, files, digests, verdict: scan.verdict };
+}
+
 /** Build the upload use case over a writer port and the registry. */
 export function createSkillUploader(deps: SkillUploaderDeps): SkillUploader {
   return async (request) => {
-    const shape = checkShape(request, deps.limits);
-    if (shape) return shape;
-    const decoded = decodeFiles(request.files, deps.limits);
-    if (!decoded.ok) return decoded.failure;
-
-    const files = decoded.files;
-    const skillMd = files.find((file) => file.path === SKILL_FILE_NAME);
-    const frontmatter = deps.parseFrontmatter(Buffer.from(skillMd?.bytes ?? []).toString('utf8'));
-    const digests = files.map((file) => ({ path: file.path, digest: sha256(file.bytes) }));
-    const built = buildSkill(
-      {
-        path: request.name,
-        frontmatter,
-        files: files.map((file, i) => ({ path: file.path, digest: digests[i]?.digest ?? '', size: file.bytes.length })),
-      },
-      deps.limits,
-    );
-    if (!built.ok) return fail(400, 'invalid_skill', built.rejection.message);
-
-    const scan = scanSkill(files, DEFAULT_RULES, { frontmatter: built.value.skill.frontmatter });
-    if (scan.verdict === 'dangerous') {
-      return fail(422, 'dangerous', 'the scanner refused this bundle; nothing was written', scan.findings);
-    }
+    const prepared = prepare(deps, request);
+    if (!prepared.ok) return prepared.failure;
+    const taken = await checkNameFree(deps, request);
+    if (taken) return taken;
 
     try {
-      await deps.writer.commit({ name: request.name, replace: request.replace, files });
+      await deps.writer.commit({ name: request.name, replace: request.replace, files: prepared.files });
     } catch (error: unknown) {
       return mapWriteError(error);
     }
-    return refreshAndReport(deps, request.name, aggregateDigest(digests), scan.verdict);
+    return refreshAndReport(deps, request.name, aggregateDigest(prepared.digests), prepared.verdict);
   };
 }
