@@ -1,3 +1,7 @@
+<p align="center">
+  <strong>Splicedock saves you time? <a href="https://ko-fi.com/kamilrybacki">Buy me a coffee on Ko-fi ☕</a></strong>
+</p>
+
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/web/assets/splicedock-logo-dark.svg">
