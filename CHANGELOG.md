@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Admin **Skills** tab restyled to the Lovable design: KPI row (served, pending review, blocked or invalid, pod), expandable skill rows with search and a profile filter, a copy-URI button, pending-review and blocked cards, and a sticky upload panel with a folder picker that shows the selected file count and size. Display only: no new endpoints.
+
 ## [6.1.0] - 2026-12-11
 
 ### Added

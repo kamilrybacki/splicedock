@@ -5,18 +5,13 @@
 // Server text (error messages, finding excerpts) is only ever written with
 // textContent; nothing from a response is parsed as HTML.
 
-import { btn, panel } from '../ui.js';
+import { btn, icon, panel } from '../ui.js';
 import { escapeHtml } from '../components.js';
+import { formatBytes } from './skills-format.js';
 
 export interface SkillsUploadLimits {
   maxFiles: number;
   maxTotalBytes: number;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
 // 32766 = 3 * 10922: a multiple of 3 so independently encoded chunks concatenate
@@ -28,6 +23,7 @@ export const UPLOAD_SCRIPT = `(function () {
   var submit = document.getElementById('skills-upload-submit');
   var status = document.getElementById('skills-upload-status');
   var result = document.getElementById('skills-upload-result');
+  var selected = document.getElementById('skills-upload-selected');
   if (!input || !replace || !submit || !status || !result) return;
   var CHUNK = 32766;
   var maxFiles = Number(input.getAttribute('data-max-files')) || 0;
@@ -41,6 +37,20 @@ export const UPLOAD_SCRIPT = `(function () {
     result.appendChild(el);
     return el;
   }
+  function human(bytes) {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KiB';
+    return (bytes / 1048576).toFixed(1) + ' MiB';
+  }
+  input.addEventListener('change', function () {
+    if (!selected) return;
+    var files = input.files;
+    if (!files || files.length === 0) { selected.textContent = ''; return; }
+    var total = 0;
+    for (var i = 0; i < files.length; i += 1) total += files[i].size;
+    var folder = (files[0].webkitRelativePath || files[0].name).split('/')[0];
+    selected.textContent = folder + ' · ' + files.length + (files.length === 1 ? ' file' : ' files') + ' · ' + human(total);
+  });
   function fail(text) { status.textContent = text; submit.disabled = false; }
 
   function toBase64(bytes) {
@@ -119,13 +129,12 @@ export const UPLOAD_SCRIPT = `(function () {
 })();`;
 
 export function renderUploadPanel(limits: SkillsUploadLimits): string {
-  const body = `<p class="mb-2 text-xs text-muted-foreground">Pick a skill folder (it must contain a top-level SKILL.md; the folder name becomes the skill name). Limit: ${escapeHtml(String(limits.maxFiles))} files, ${escapeHtml(formatBytes(limits.maxTotalBytes))} total. Bundles the scanner rates dangerous are refused; suspicious ones are held for review.</p>
-<div class="flex flex-wrap items-center gap-3">
-<input id="skills-upload-files" type="file" webkitdirectory multiple data-max-files="${escapeHtml(String(limits.maxFiles))}" data-max-bytes="${escapeHtml(String(limits.maxTotalBytes))}" class="text-sm">
-<label class="flex items-center gap-1 text-xs text-muted-foreground"><input id="skills-upload-replace" type="checkbox"> Replace existing</label>
-${btn('Upload', { variant: 'outline', attrs: 'id="skills-upload-submit"' })}
-<span id="skills-upload-status" role="status" class="text-xs text-muted-foreground"></span>
-</div>
+  const body = `<p class="mb-3 text-xs text-muted-foreground">Pick a skill folder with a top-level SKILL.md; the folder name becomes the skill name. Limit: ${escapeHtml(String(limits.maxFiles))} files, ${escapeHtml(formatBytes(limits.maxTotalBytes))}. Dangerous bundles are refused; suspicious ones are held for review.</p>
+<input id="skills-upload-files" type="file" webkitdirectory multiple data-max-files="${escapeHtml(String(limits.maxFiles))}" data-max-bytes="${escapeHtml(String(limits.maxTotalBytes))}" class="sr-only">
+<label for="skills-upload-files" class="flex cursor-pointer flex-col items-center gap-1 border border-dashed border-border-strong p-5 text-center text-muted-foreground hover:bg-secondary">${icon('folderUp', 'size-6')}<span class="font-mono text-xs uppercase tracking-wider">Choose folder</span><span id="skills-upload-selected" class="break-all font-mono text-[11px] text-faint"></span></label>
+<label class="mt-3 flex items-center gap-2 text-xs text-muted-foreground"><input id="skills-upload-replace" type="checkbox"> Replace existing</label>
+<div class="mt-3 [&>button]:w-full">${btn('Upload', { variant: 'primary', attrs: 'id="skills-upload-submit"' })}</div>
+<span id="skills-upload-status" role="status" class="mt-2 block text-xs text-muted-foreground"></span>
 <div id="skills-upload-result" class="mt-2"></div>`;
-  return panel({ title: 'Upload skill', cls: 'mb-4', body });
+  return panel({ title: 'Upload skill', cls: 'self-start lg:sticky lg:top-20', body });
 }

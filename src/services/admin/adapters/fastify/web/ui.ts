@@ -42,6 +42,11 @@ const ICON_PATHS = {
   terminal: '<path d="M12 19h8"/><path d="m4 17 6-6-6-6"/>',
   terminalSquare: '<path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>',
   logOut: '<path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>',
+  chevronDown: '<path d="m6 9 6 6 6-6"/>',
+  folderUp:
+    '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="M12 10v6"/><path d="m9 13 3-3 3 3"/>',
+  refreshCw:
+    '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;
@@ -101,12 +106,17 @@ export function tagHtml(value: string, inner: string): string {
 export type KpiTone = 'deny' | 'warn' | undefined;
 const KPI_TONE = { deny: ' text-destructive', warn: ' text-warning' } as const;
 
-export function kpi(opts: { label: string; value: string | number; hint?: string; tone?: KpiTone }): string {
+/** `mono` renders the value as a truncated mono string (hostnames, ids) instead of a big number. */
+export function kpi(opts: { label: string; value: string | number; hint?: string; tone?: KpiTone; mono?: boolean }): string {
   const tone = opts.tone ? KPI_TONE[opts.tone] : '';
   const hint = opts.hint ? `<div class="mt-0.5 text-xs text-muted-foreground">${escapeHtml(opts.hint)}</div>` : '';
-  return `<div class="sd-card border-t-2 border-t-primary p-3.5">
+  const text = escapeHtml(String(opts.value));
+  const value = opts.mono
+    ? `<div class="mt-2 truncate font-mono text-lg font-semibold${tone}" title="${text}">${text}</div>`
+    : `<div class="mt-1 text-3xl font-bold tabular-nums${tone}">${text}</div>`;
+  return `<div class="sd-card min-w-0 border-t-2 border-t-primary p-3.5">
 <div class="font-mono text-[11px] uppercase tracking-wider text-faint">${escapeHtml(opts.label)}</div>
-<div class="mt-1 text-3xl font-bold tabular-nums${tone}">${escapeHtml(String(opts.value))}</div>${hint}
+${value}${hint}
 </div>`;
 }
 
