@@ -91,6 +91,17 @@ also consume tools only and never call `resources/*`.
    startup or the rest of the catalog, and a later refresh tolerates an upstream
    that has vanished. Refused upstream skills surface in the admin skills status
    alongside local rejections.
+10. **Announcing skills in `initialize`.** Access stays pull-based, but a model
+   that never looks never pulls. When a profile has a non-empty `skills` list and
+   at least one skill is visible, the `initialize` result carries `instructions`
+   naming those skills and pointing at `skills__list` / `skills__get`. Names
+   only: no descriptions, no bodies, no URIs, because this text is paid for on
+   every session. At most 40 names are shown, then `(+N more)`. Names come from
+   frontmatter, which can originate upstream, so they are reduced to printable
+   ASCII before they reach a prompt. The text is computed once per connection
+   (a `Server` is built per connection), so a skill added later shows up on the
+   next connection. No field is sent when skills are disabled, the profile has
+   no matching skill, or the registry is not ready yet.
 
 ## Out of scope (v1)
 
