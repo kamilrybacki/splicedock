@@ -6,6 +6,23 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [6.3.0] - 2026-12-12
+
+### Added
+
+- **`skill__learn`**: an MCP tool that lets an agent submit a skill draft (`name`, `description`, `body` and optional `.md`/`.txt` files). Offered only to profiles with `skill_learn: true` when `skills.learn.dir` is set, and only to authenticated callers. The server composes `SKILL.md` and its frontmatter itself, scans the draft, rejects secrets, and holds it as `pending_review` until a reviewer approves its exact digest. Limits: 10 files and 64 KB per draft, 50 open drafts and 30 calls per hour per profile (in memory, per process). Every authenticated call is audited without the draft content.
+- Agent-authored skill roots (ADR 0015): profile flags `skill_import` and `skill_learn`, and directories `skills.import.dir` and `skills.learn.dir`. A skill's origin (`operator`, `import`, `learn`) is derived only from the real directory it lives in. An agent-origin skill is never served on a clean scan alone; it needs an approved review for its exact digest, and is never served without a scanner and review store. Startup refuses an import or learn directory outside `skills.dirs`, equal directories, scanning switched off, or a flag without its directory. `skill__import` is not implemented yet.
+- Admin **Skills** page: a contents viewer for each skill and a **Withdraw** action.
+- The MCP `initialize` instructions now list the skill names visible to the profile.
+
+### Changed
+
+- The admin profile manifest endpoint accepts `skill_import` and `skill_learn`.
+
+### Fixed
+
+- CI: the npm smoke test retries the Node image pull.
+
 ## [6.2.0] - 2026-12-11
 
 ### Changed
