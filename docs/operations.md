@@ -173,6 +173,9 @@ result_files:
   (for example a periodic `find <dir> -type f -mtime +7 -delete`).
 - There is no host mount: read files with `kubectl exec` into a gateway pod and compare
   the SHA-256 with the reference.
+- Clients cannot read these files over MCP: Splicedock serves only `skill://` resources and has
+  no read tool. Profiles that hold a `result_files` tool get a "not available yet" note in the
+  `initialize` instructions saying so, so an agent does not try `readMcpResource` on the path.
 
 ## Code Mode LLM judge
 

@@ -35,6 +35,7 @@ import { clientLogFields } from './client/info.js';
 import { LEGACY_QUERY_TOKEN_ID, currentCaller, runWithCaller } from '../../../../common/request/context.js';
 import type { SkillRegistry } from '../../../skills/base.js';
 import { registerSkillHandlers, SKILLS_CAPABILITY, SKILLS_EXTENSION_ID } from './skills.js';
+import { composeInstructions, limitsInstructions, profileHasResultFiles } from './limits-instructions.js';
 import { skillsInstructions } from './skills-instructions.js';
 
 /** Install (or, with undefined, remove) the approvals__wait built-in. */
@@ -86,7 +87,12 @@ export function buildMcpServer(
   // Pull-based skills are invisible to a model that never looks, so the
   // initialize result names the ones this profile can read (names only).
   const skillGlobs = profileService.getSkillsForProfile?.(profile) ?? [];
-  const instructions = skills ? skillsInstructions(skills, skillGlobs) : undefined;
+  const instructions = composeInstructions([
+    skills ? skillsInstructions(skills, skillGlobs) : undefined,
+    limitsInstructions({
+      resultFiles: profileHasResultFiles(proxyConfigs, profileService.getToolsForProfile(profile)),
+    }),
+  ]);
   const server = new Server(
     { name: 'splicedock', version: PACKAGE_VERSION },
     {
