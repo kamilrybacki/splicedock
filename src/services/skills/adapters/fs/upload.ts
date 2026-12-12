@@ -13,8 +13,11 @@
 // Commits of the SAME name are serialized in-process by a per-name async mutex,
 // so two concurrent `replace` uploads cannot interleave their trash/install
 // steps and lose a rollback. `exists` joins the same queue, so it never reports
-// a name missing during the trash-to-install window of a replace. There is no cross-replica serialization: between
-// processes the final `rename(2)` stays the guard (a loser gets `exists`).
+// a name missing during the trash-to-install window of a replace. The mutex is
+// shared per directory (`mutexForDir`), so a withdraw of the same name queues
+// behind an in-flight replace instead of racing it. There is no cross-replica
+// serialization: between processes the final `rename(2)` stays the guard (a
+// loser gets `exists`).
 //
 // Modes are never taken from the client: files are 0644, directories 0755, set
 // with an explicit chmod because the process umask may strip bits.
@@ -41,11 +44,11 @@ export interface FsBundleWriterOptions {
 const STAGING = '.staging';
 const TRASH = '.trash';
 const FILE_MODE = 0o644;
-const DIR_MODE = 0o755;
-const READ_ONLY_CODES = new Set(['EROFS', 'EACCES', 'EPERM']);
+export const DIR_MODE = 0o755;
+export const READ_ONLY_CODES: ReadonlySet<string> = new Set(['EROFS', 'EACCES', 'EPERM']);
 const COLLISION_CODES = new Set(['ENOTEMPTY', 'EEXIST', 'ENOTDIR']);
 
-function codeOf(err: unknown): string | undefined {
+export function codeOf(err: unknown): string | undefined {
   if (typeof err === 'object' && err !== null && 'code' in err) {
     const code = (err as { code?: unknown }).code;
     return typeof code === 'string' ? code : undefined;
@@ -80,7 +83,8 @@ async function stageBundle(fs: UploadFs, stage: string, commit: BundleCommit): P
   }
 }
 
-async function moveToTrash(fs: UploadFs, dir: string, name: string): Promise<string | undefined> {
+/** Moves `<dir>/<name>` into `<dir>/.trash`; resolves to the absolute trash path, or undefined when absent. */
+export async function moveToTrash(fs: UploadFs, dir: string, name: string): Promise<string | undefined> {
   const trashDir = path.join(dir, TRASH);
   await fs.mkdir(trashDir, { recursive: true, mode: DIR_MODE });
   const candidate = path.join(trashDir, `${name}-${Date.now()}-${randomBytes(4).toString('hex')}`);
@@ -127,7 +131,7 @@ async function install(
 }
 
 /** Serializes async work per key within this process. A failure never blocks the next task. */
-class KeyedMutex {
+export class KeyedMutex {
   private readonly tails = new Map<string, Promise<void>>();
 
   async run<T>(key: string, task: () => Promise<T>): Promise<T> {
@@ -146,6 +150,18 @@ class KeyedMutex {
   }
 }
 
+const dirMutexes = new Map<string, KeyedMutex>();
+
+/** One mutex per writable root, shared by every writer and withdraw store of that directory. */
+export function mutexForDir(dir: string): KeyedMutex {
+  const key = path.resolve(dir);
+  const existing = dirMutexes.get(key);
+  if (existing !== undefined) return existing;
+  const created = new KeyedMutex();
+  dirMutexes.set(key, created);
+  return created;
+}
+
 async function present(fs: UploadFs, dir: string, name: string): Promise<boolean> {
   try {
     await fs.lstat(path.join(dir, name));
@@ -159,7 +175,7 @@ async function present(fs: UploadFs, dir: string, name: string): Promise<boolean
 export function createFsBundleWriter(options: FsBundleWriterOptions): SkillBundleWriter {
   const { dir } = options;
   const fs: UploadFs = options.fs ?? nodeFs;
-  const mutex = new KeyedMutex();
+  const mutex = mutexForDir(dir);
 
   async function place(commit: BundleCommit): Promise<void> {
     const stagingRoot = path.join(dir, STAGING);
