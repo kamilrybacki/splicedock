@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [6.3.1] - 2026-12-12
+
 ### Changed
 
 - Admin **Skills**: the "Pod" KPI card is now "Last scan" (when this catalog was last refreshed); the pod name moved to the card's hint.
