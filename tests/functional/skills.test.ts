@@ -18,10 +18,12 @@ import { buildSkillRegistry, installSkillsBuiltinTools } from '../../src/create-
 import { buildMcpServer } from '../../src/services/mcp/adapters/express/server.js';
 import { builtinTool, unregisterBuiltinTool } from '../../src/services/mcp/adapters/express/tools/builtin.js';
 import {
+  JSON_RPC_RESERVE_BYTES,
   SKILLS_BUNDLE_TOOL,
   SKILLS_GET_TOOL,
   SKILLS_LIST_TOOL,
   SKILLS_READ_TOOL,
+  wireSize,
 } from '../../src/services/mcp/adapters/express/tools/skills-builtin.js';
 import { ProfileRegistry } from '../../src/services/profiles/registry.js';
 import { ProfileService } from '../../src/services/profiles/base.js';
@@ -196,6 +198,37 @@ describe('skills over MCP from a real skills directory', () => {
       expect(single).toMatchObject({ path: 'references/notes.md', digest: notes.digest, bundleDigest: bundle.bundleDigest });
       const doc = await callJson(SKILLS_GET_TOOL, { uri: 'skill://alpha/SKILL.md' });
       expect(doc.bundleDigest).toBe(bundle.bundleDigest);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  it('counts the real tool result: wireSize equals the serialized client result plus the reserve', async () => {
+    await writeSkill('alpha', 'alpha', { 'SKILL.md': '---\nname: alpha\ndescription: Alpha\n---\nbody "quoted"\n' });
+
+    const registry = await buildSkillRegistry(config());
+    if (!registry) throw new Error('skills registry not built');
+    const profiles = profileService();
+    installSkillsBuiltinTools(registry, profiles);
+
+    const server = buildServer('full', profiles, registry);
+    const client = await connect(server);
+    try {
+      for (const [name, uri] of [
+        [SKILLS_BUNDLE_TOOL, 'skill://alpha/SKILL.md'],
+        [SKILLS_READ_TOOL, 'skill://alpha/SKILL.md'],
+      ] as const) {
+        const result = await runWithCaller({ profile: 'full', tokenId: 'token', authenticated: true }, () =>
+          client.callTool({ name, arguments: { uri } }),
+        );
+        expect(result.isError).toBeFalsy();
+        const text = (result.content as ReadonlyArray<{ text: string }>)[0]?.text ?? '';
+        // Nothing but `content` rides on the result (no structuredContent mirror), so the
+        // measured serialization is exactly what wireSize() models.
+        expect(Object.keys(result)).toEqual(['content']);
+        expect(Buffer.byteLength(JSON.stringify(result)) + JSON_RPC_RESERVE_BYTES).toBe(wireSize(text));
+      }
     } finally {
       await client.close();
       await server.close();
