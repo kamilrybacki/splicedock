@@ -99,6 +99,8 @@ export async function buildSkillRegistry(
     roots: config.dirs,
     maxFiles: config.maxFiles,
     maxTotalBytes: config.maxTotalBytes,
+    ...(config.import.dir === undefined ? {} : { importDir: config.import.dir }),
+    ...(config.learn.dir === undefined ? {} : { learnDir: config.learn.dir }),
   });
 
   const children: CompositeSkillSourceChild[] = [

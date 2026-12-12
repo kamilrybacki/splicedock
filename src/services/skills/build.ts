@@ -7,6 +7,7 @@ import {
   SKILL_FILE_NAME,
   skillFrontmatterSchema,
   type Skill,
+  type SkillOrigin,
   type SkillRejection,
   type SkillRejectionReason,
   type SkillResource,
@@ -19,6 +20,11 @@ export interface RegisteredSkill {
   path: string;
   skill: Skill;
   files: Map<string, SkillResource>;
+  /**
+   * Internal only: kept off `Skill` so the served wire shape of operator skills
+   * does not change. Always set from the source adapter, never from content.
+   */
+  origin: SkillOrigin;
 }
 
 export type BuildResult =
@@ -122,5 +128,5 @@ export function buildSkill(entry: SkillSourceEntry, limits: BuildLimits): BuildR
     frontmatter,
     resources,
   };
-  return { ok: true, value: { path, skill, files } };
+  return { ok: true, value: { path, skill, files, origin: entry.origin ?? 'operator' } };
 }

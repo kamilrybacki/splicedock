@@ -36,12 +36,14 @@ export function registerProfileRoutes(
     tools: entry.tools,
     skills: entry.skills ?? [],
     enable_code_mode: entry.enable_code_mode === true,
+    skill_import: entry.skill_import === true,
+    skill_learn: entry.skill_learn === true,
     policy: entry.policy ?? {},
   });
 
   const documentFromRow = (row: RuntimeProfileRow, fallback?: ProfileConfig): ManifestDocument => ({
     name: row.name,
-    manifest: row.manifest_yaml ?? dumpProfileManifest(fallback ?? { tools: row.tools, enable_code_mode: false, policy: {} }),
+    manifest: row.manifest_yaml ?? dumpProfileManifest(fallback ?? { tools: row.tools, enable_code_mode: false, skill_import: false, skill_learn: false, policy: {} }),
     revision: row.revision,
     updated_at: row.updated_at,
     updated_by: row.updated_by,

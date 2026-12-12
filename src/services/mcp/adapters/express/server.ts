@@ -113,6 +113,9 @@ export function buildMcpServer(
     // An absent registry registers no skill built-ins, so this only gates them
     // per profile (ADR 0012): skills configured means the fallback tools appear.
     hasSkills: (profileService.getSkillsForProfile?.(profile) ?? []).length > 0,
+    // ADR 0015: no tool uses these yet; absent accessors mean off.
+    skillImport: profileService.isSkillImportEnabled?.(profile) === true,
+    skillLearn: profileService.isSkillLearnEnabled?.(profile) === true,
   };
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: [
