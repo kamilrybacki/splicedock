@@ -31,8 +31,12 @@ const OK: LearnResult = {
   flags: [],
 };
 
-function stubLearner(result: LearnResult = OK): SkillLearner & { learn: ReturnType<typeof vi.fn> } {
-  return { learn: vi.fn(async () => result) };
+type StubLearner = SkillLearner & { learn: ReturnType<typeof vi.fn>; refuse: ReturnType<typeof vi.fn> };
+
+const REFUSED: LearnResult = { ok: false, code: 'invalid_input', message: 'refused' };
+
+function stubLearner(result: LearnResult = OK): StubLearner {
+  return { learn: vi.fn(async () => result), refuse: vi.fn(() => REFUSED) };
 }
 
 const VALID = { name: 'note', description: 'A note', body: '# Steps\nDo it.\n' };
@@ -117,6 +121,34 @@ describe('skill__learn calls', () => {
     expect(learner.learn).not.toHaveBeenCalled();
   });
 
+  it('charges and audits an authenticated boundary rejection through the learner', async () => {
+    const learner = stubLearner();
+    registerSkillLearnTool(learner);
+    const result = await call({ name: 'note', description: 'd' });
+    expect(result.isError).toBe(true);
+    expect(learner.refuse).toHaveBeenCalledTimes(1);
+    expect(learner.refuse).toHaveBeenCalledWith(
+      { profile: expect.any(String), tokenId: expect.any(String) },
+      'note',
+      expect.stringContaining('body'),
+    );
+  });
+
+  it('answers a boundary rejection that hit the call limit with 429', async () => {
+    const learner = stubLearner();
+    learner.refuse.mockReturnValue({ ok: false, code: 'quota_exceeded', message: 'too many', quota: 'rate_limited' });
+    registerSkillLearnTool(learner);
+    const result = await call({ name: 'note' });
+    expect(JSON.parse(textOf(result))).toMatchObject({ error: 'quota_exceeded', status: 429, quota: 'rate_limited' });
+  });
+
+  it('does not charge an unauthenticated caller for a malformed call', async () => {
+    const learner = stubLearner();
+    registerSkillLearnTool(learner);
+    await call({ name: 'note' }, false);
+    expect(learner.refuse).not.toHaveBeenCalled();
+  });
+
   it('reports a refusal as an error with its code, rule and line but no content', async () => {
     registerSkillLearnTool(
       stubLearner({
@@ -143,7 +175,7 @@ describe('skill__learn calls', () => {
   });
 
   it('does not leak a thrown error message', async () => {
-    registerSkillLearnTool({ learn: vi.fn(async () => { throw new Error('/secret/path boom'); }) });
+    registerSkillLearnTool({ ...stubLearner(), learn: vi.fn(async () => { throw new Error('/secret/path boom'); }) });
     const result = await call(VALID);
     expect(result.isError).toBe(true);
     expect(textOf(result)).not.toContain('/secret/path');

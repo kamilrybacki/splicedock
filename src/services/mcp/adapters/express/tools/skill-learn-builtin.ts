@@ -88,6 +88,11 @@ function shape(result: LearnResult): CompatibilityCallToolResult {
   return text(JSON.stringify(result));
 }
 
+/** The name the caller sent, for the audit line only; any other shape is dropped. */
+function rawName(args: unknown): unknown {
+  return typeof args === 'object' && args !== null ? (args as Record<string, unknown>).name : undefined;
+}
+
 function skillLearnTool(learner: SkillLearner): BuiltinTool {
   return {
     def: TOOL_DEF,
@@ -102,19 +107,16 @@ function skillLearnTool(learner: SkillLearner): BuiltinTool {
       if (!caller || !caller.authenticated) {
         return errorBody({ error: 'unauthenticated', message: 'skill__learn needs an authenticated caller' });
       }
+      const identity = { profile: caller.profile, tokenId: caller.tokenId };
       const parsed = learnArgsSchema.safeParse(args);
       if (!parsed.success) {
-        return errorBody({
-          error: 'invalid_input',
-          message: parsed.error.issues.map((issue) => `${issue.path.join('.') || 'arguments'}: ${issue.message}`).join('; '),
-        });
+        // Charged and audited like any other call, so malformed input is not free.
+        const message = parsed.error.issues.map((issue) => `${issue.path.join('.') || 'arguments'}: ${issue.message}`).join('; ');
+        return errorBody(failureBody(learner.refuse(identity, rawName(args), message)));
       }
       const { name, description, body, files } = parsed.data;
       try {
-        const result = await learner.learn(
-          { profile: caller.profile, tokenId: caller.tokenId },
-          { name, description, body, files: files ?? [] },
-        );
+        const result = await learner.learn(identity, { name, description, body, files: files ?? [] });
         return shape(result);
       } catch {
         // The cause may carry paths or content; the learner already logged what it could.

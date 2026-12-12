@@ -100,6 +100,13 @@ export interface SkillLearnerDeps {
 
 export interface SkillLearner {
   learn(caller: LearnCaller, draft: LearnDraft): Promise<LearnResult>;
+  /**
+   * Records a call the tool boundary refused as malformed. It is charged to the
+   * caller's call limit and audited like any other call, so malformed input
+   * cannot be sent for free or off the audit trail. `name` is whatever the
+   * caller sent as the name (any type); it is truncated and never trusted.
+   */
+  refuse(caller: LearnCaller, name: unknown, message: string): LearnFailure;
 }
 
 interface Prepared {
@@ -286,14 +293,21 @@ export function createSkillLearner(deps: SkillLearnerDeps): SkillLearner {
   return {
     async learn(caller, draft) {
       const result = await run(caller, draft);
-      deps.audit(auditEvent(caller, draft, result));
+      deps.audit(auditEvent(caller, draft?.name, result));
+      return result;
+    },
+    refuse(caller, name, message) {
+      const result = limiter.take(caller.profile)
+        ? fail('invalid_input', message)
+        : fail('quota_exceeded', 'too many skill__learn calls this hour; retry later', { quota: 'rate_limited' });
+      deps.audit(auditEvent(caller, name, result));
       return result;
     },
   };
 }
 
-function auditEvent(caller: LearnCaller, draft: LearnDraft, result: LearnResult): LearnAuditEvent {
-  const skill = typeof draft?.name === 'string' ? draft.name.slice(0, MAX_AUDIT_NAME_LENGTH) : '';
+function auditEvent(caller: LearnCaller, name: unknown, result: LearnResult): LearnAuditEvent {
+  const skill = typeof name === 'string' ? name.slice(0, MAX_AUDIT_NAME_LENGTH) : '';
   const base = { profile: caller.profile, tokenId: caller.tokenId, tool: LEARN_TOOL_NAME, skill } as const;
   if (result.ok) {
     return {

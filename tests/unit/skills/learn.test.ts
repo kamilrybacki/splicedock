@@ -243,6 +243,36 @@ describe('quotas', () => {
     expect((await learner.learn(CALLER, draft({ name: 'a3' }))).ok).toBe(true);
   });
 
+  it('frees the open-draft slot once the draft is approved', async () => {
+    await build({ maxOpenDrafts: 1 });
+    const first = (await learner.learn(CALLER, draft({ name: 'first' }))) as Extract<LearnResult, { ok: true }>;
+    expect(failure(await learner.learn(CALLER, draft({ name: 'second' }))).quota).toBe('drafts_full');
+    reviews.decide('first', first.digest, 'approved');
+    await registry.refresh();
+    expect((await learner.learn(CALLER, draft({ name: 'second' }))).ok).toBe(true);
+  });
+
+  it('frees the open-draft slot of a rejected draft that is still on disk', async () => {
+    await build({ maxOpenDrafts: 1 });
+    const first = (await learner.learn(CALLER, draft({ name: 'first' }))) as Extract<LearnResult, { ok: true }>;
+    reviews.decide('first', first.digest, 'rejected');
+    await registry.refresh();
+    expect(await draftsOnDisk()).toEqual(['first']);
+    expect((await learner.learn(CALLER, draft({ name: 'second' }))).ok).toBe(true);
+  });
+
+  it('charges and audits a call refused at the tool boundary', async () => {
+    await build({ maxCallsPerHour: 2 });
+    const refused = learner.refuse(CALLER, 'bad name', 'body: too long');
+    expect(refused).toMatchObject({ ok: false, code: 'invalid_input', message: 'body: too long' });
+    expect(audit).toEqual([
+      expect.objectContaining({ profile: 'agent-a', tool: 'skill__learn', outcome: 'invalid_input', quota: 'ok' }),
+    ]);
+    learner.refuse(CALLER, 'x', 'y');
+    expect(learner.refuse(CALLER, 'x', 'y')).toMatchObject({ code: 'quota_exceeded', quota: 'rate_limited' });
+    expect(audit.at(-1)).toMatchObject({ outcome: 'quota_exceeded', quota: 'rate_limited' });
+  });
+
   it('counts invalid and refused calls against the call limit', async () => {
     await build({ maxCallsPerHour: 1 });
     await learner.learn(CALLER, draft({ name: '../bad' }));

@@ -248,8 +248,13 @@ taken; each is listed here.
 - **Quotas, in memory per process.** 50 open drafts and 30 calls per hour, per profile.
   The window resets on restart, and a restart also resets the draft ledger, which is
   rebuilt from the drafts on disk. Drafts whose owner is unknown (written before the
-  restart) count against every profile. Every call, including invalid or refused ones,
-  is charged to the call limit. A promise-chain mutex serialises the check-and-write
+  restart) count against every profile. Only drafts still waiting for a decision count
+  toward the 50: once a draft is approved, or rejected (even if its directory is still on
+  disk), it frees its slot. Every call from an authenticated caller is charged to the
+  call limit, including calls the tool boundary rejects as malformed (these go through
+  `learner.refuse`, which charges and audits them). An unauthenticated call is refused
+  before any profile is known, so it is neither charged nor audited by the learner (a
+  gap: there is no trustworthy profile to charge). A promise-chain mutex serialises the check-and-write
   section, so two concurrent calls cannot both pass the cap.
 - **429.** An MCP tool result has no HTTP status. `quota_exceeded` is returned as
   `isError` with `{"error":"quota_exceeded","status":429,"quota":...}` in the text.
@@ -260,7 +265,7 @@ taken; each is listed here.
   holds it as `pending_review` (origin `learn`) and fires the existing `onReviewNeeded`
   path. If the refresh or the row check fails the answer says `not_confirmed`/
   `refreshFailed` instead of claiming a review exists. No review is ever decided here.
-- **Audit.** Every call logs `Skills learn requested` with profile, token id, tool,
+- **Audit.** Every call from an authenticated caller (including boundary rejections) logs `Skills learn requested` with profile, token id, tool,
   skill name (cut to 64 chars), digest, scan verdict, quota decision and outcome. Skill
   content is never logged.
 
