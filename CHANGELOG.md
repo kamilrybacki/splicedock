@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [6.4.0] - 2026-12-12
+
 ### Added
 
 - Skill usage statistics. A read of a skill's `SKILL.md` over MCP `resources/read` is now counted: in Prometheus as `splicedock_skill_reads_total{skill, profile, outcome}`, and in a persistent `skill_usage` table (hourly buckets, 30 days) that is shared by all replicas.
