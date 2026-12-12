@@ -61,6 +61,14 @@ heuristic (ADR 0013), so it cannot be the only gate.
    ranges, plus operator-configured extra hosts), not by an allowlist. Any public
    host is therefore reachable, which is why the human review of decision 3 is
    mandatory and the reviewer sees the fetched URL.
+   Because a denylist is the only guard, where it runs matters. The check is made on
+   the resolved IP address that the socket actually connects to (the address is
+   pinned for the request), never on the hostname alone, so DNS rebinding cannot
+   swap it afterwards. It is repeated for every redirect hop, which matters because
+   GitHub path and tarball imports normally redirect to a different host. The
+   ranges cover IPv6 as well as IPv4: `::1`, `fc00::/7`, `fe80::/10` and
+   IPv4-mapped `::ffff:0:0/96`, and non-dotted IPv4 literals (decimal, octal, hex)
+   are normalised before the check.
    Three source formats are supported: a URL to a single `SKILL.md`, a path inside a
    GitHub repository, and a tarball or zip of a repository. Archives are unpacked in
    memory by the server with the usual guards: no entry outside the target (zip
