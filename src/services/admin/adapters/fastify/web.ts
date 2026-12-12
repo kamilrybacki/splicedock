@@ -28,6 +28,8 @@ import { renderMetricsPage } from './web/pages/metrics.js';
 import { renderConfigPage } from './web/pages/config.js';
 import { renderSkillsPage } from './web/pages/skills.js';
 import { registerSkillsUploadRoute } from './web/skills-upload-route.js';
+import { registerSkillsContentsRoutes } from './web/skills-contents-route.js';
+import { registerSkillsWithdrawRoute } from './web/skills-withdraw-route.js';
 import { escapeHtml } from './web/components.js';
 import { pageHead, panel } from './web/ui.js';
 import { renderApprovalsPage, renderApprovalDetail } from './web/pages/approvals.js';
@@ -179,7 +181,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     reply.type('text/html').send(renderPage({
       title: 'Skills',
       navKey: 'skills',
-      body: renderSkillsPage({ ...(catalog ? { catalog } : {}), ...(opts.skillsUpload ? { upload: opts.skillsUpload.limits } : {}) }),
+      body: renderSkillsPage({ ...(catalog ? { catalog } : {}), ...(opts.skillsContents ? { contents: true } : {}), ...(opts.skillsWithdraw ? { withdraw: true } : {}), ...(opts.skillsUpload ? { upload: opts.skillsUpload.limits } : {}) }),
       pendingCount: await pendingCount(),
     }));
   });
@@ -214,6 +216,8 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
   });
 
   if (opts.skillsUpload) registerSkillsUploadRoute(app, opts, authCtx, opts.skillsUpload);
+  if (opts.skillsContents) registerSkillsContentsRoutes(app, authCtx, opts.skillsContents);
+  if (opts.skillsWithdraw) registerSkillsWithdrawRoute(app, opts, authCtx, opts.skillsWithdraw);
 
   app.get<{ Querystring: { status?: string; id?: string } }>('/admin/approvals', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
