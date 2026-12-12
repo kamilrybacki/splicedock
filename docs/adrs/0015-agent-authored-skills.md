@@ -250,7 +250,10 @@ taken; each is listed here.
   rebuilt from the drafts on disk. Drafts whose owner is unknown (written before the
   restart) count against every profile. Only drafts still waiting for a decision count
   toward the 50: once a draft is approved, or rejected (even if its directory is still on
-  disk), it frees its slot. Every call from an authenticated caller is charged to the
+  disk), it frees its slot. This is the one ambiguity resolved the permissive way, on the
+  plain meaning of "open"; the name stays burned (the writer refuses an existing
+  directory) and disk growth is bounded by 30 calls/hour x 64 KB per profile until an
+  operator cleans up. Every call from an authenticated caller is charged to the
   call limit, including calls the tool boundary rejects as malformed (these go through
   `learner.refuse`, which charges and audits them). An unauthenticated call is refused
   before any profile is known, so it is neither charged nor audited by the learner (a

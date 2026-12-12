@@ -281,9 +281,9 @@ export function createSkillLearner(deps: SkillLearnerDeps): SkillLearner {
     if (!limiter.take(caller.profile)) {
       return fail('quota_exceeded', 'too many skill__learn calls this hour; retry later', { quota: 'rate_limited' });
     }
-    const prepared = prepare(draft);
-    if ('ok' in prepared) return prepared;
     try {
+      const prepared = prepare(draft);
+      if ('ok' in prepared) return prepared;
       return await serialize(() => commitDraft(caller, prepared));
     } catch {
       return fail('unavailable', 'the draft could not be processed; try again later');

@@ -119,7 +119,7 @@ function skillLearnTool(learner: SkillLearner): BuiltinTool {
         const result = await learner.learn(identity, { name, description, body, files: files ?? [] });
         return shape(result);
       } catch {
-        // The cause may carry paths or content; the learner already logged what it could.
+        // The cause may carry paths or content, so it is not echoed; the learner audits its own failures.
         return errorBody({ error: 'unavailable', message: 'skill__learn failed; try again later' });
       }
     },

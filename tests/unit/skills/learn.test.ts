@@ -7,6 +7,7 @@ import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { LearnDraft } from '../../../src/services/skills/learn-bundle.js';
 import { createFsBundleWriter } from '../../../src/services/skills/adapters/fs/upload.js';
 import { createFsSkillSource } from '../../../src/services/skills/adapters/fs/index.js';
 import { SkillRegistry } from '../../../src/services/skills/base.js';
@@ -259,6 +260,14 @@ describe('quotas', () => {
     await registry.refresh();
     expect(await draftsOnDisk()).toEqual(['first']);
     expect((await learner.learn(CALLER, draft({ name: 'second' }))).ok).toBe(true);
+  });
+
+  it('audits and answers unavailable when processing throws unexpectedly', async () => {
+    await build();
+    const broken = { name: 'broken', description: 'd', body: 'b', files: null } as unknown as LearnDraft;
+    const result = await learner.learn(CALLER, broken);
+    expect(result).toMatchObject({ ok: false, code: 'unavailable' });
+    expect(audit).toEqual([expect.objectContaining({ skill: 'broken', outcome: 'unavailable' })]);
   });
 
   it('charges and audits a call refused at the tool boundary', async () => {
