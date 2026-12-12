@@ -127,11 +127,16 @@ heuristic (ADR 0013), so it cannot be the only gate.
 8. **Limits.** Defaults, all configurable:
    - 50 open drafts per profile (new skills plus proposals); beyond that the tool
      answers `429 quota_exceeded`.
-   - 30 calls per hour (the scope, session or profile, is an open question).
+   - 30 calls per hour, counted per profile. A session limit would not hold, because
+     a reconnect starts a new session.
    - A draft that nobody decided in 14 days is deleted. Expiry is not a decision: it
      leaves no terminal row, so the same bytes may be submitted again and are
      requested afresh (ADR 0013 decision 6 already replaces an expired request). A
      person's rejection stays terminal for that digest.
+   - Archive import (decision 4) defaults: at most 20 MB downloaded, 2,000 entries,
+     2 MB per entry and 50 MB expanded in total. Exceeding any cap aborts the import.
+     These guard the unpacker; the skill itself is still held to the text-only limit
+     below.
    - Text only: `SKILL.md` plus `.md` and `.txt` files, at most 10 files and 64 KB in
      total. No scripts, archives, binaries or `package.json`. A skill with executable
      content can still only enter through an operator (ADR 0014).
@@ -159,10 +164,8 @@ heuristic (ADR 0013), so it cannot be the only gate.
 
 ## Open questions
 
-- Should the hourly limit be per session or per profile? A reconnect starts a new
-  session, so a per-session limit does not really hold.
-- The 50-draft and 30-per-hour defaults are guesses; revisit with real numbers.
-- Which entry-count and expanded-size caps does archive import use?
+None. The numbers above (50 drafts, 30 calls per hour, the archive caps) are defaults
+to revisit with real usage.
 
 ## Out of scope
 
