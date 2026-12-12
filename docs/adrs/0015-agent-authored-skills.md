@@ -41,7 +41,14 @@ heuristic (ADR 0013), so it cannot be the only gate.
    (`import` or `learn`). For these origins a `clean` verdict is not enough: the
    skill is held as `pending_review` and the existing `skill_review` flow (ADR 0013)
    decides. `dangerous` is refused as before. An agent never approves anything,
-   including its own skill. Automatic approval for chosen sources may be added later,
+   including its own skill.
+
+   Enforcement is in the registry, not only in the tool. `origin` is derived on the
+   server from the root directory a skill is found in (`imported/`, `learned/`); it
+   is never a front-matter field or a tool argument. Every catalog refresh applies
+   "agent origin means `pending_review` even when `clean`" to those roots, so a
+   skill that was written by the tool and later found by a refresh is not served
+   under the ordinary `clean` rule of ADR 0013. Automatic approval for chosen sources may be added later,
    once there is data on how many drafts people actually reject.
 
 4. **Import is fetched by the server.** The agent passes a URL (and optionally a
@@ -82,7 +89,14 @@ heuristic (ADR 0013), so it cannot be the only gate.
      (a dot-directory, so it is never served). The live version keeps being served.
    - Approval installs the proposal atomically (stage, `rename(2)`, as in
      ADR 0014); rejection or expiry deletes it.
+   - A proposal is reviewed under the **live** skill path plus the proposal's own
+     aggregate digest, not under its `.proposals/...` path. After the `rename(2)` the
+     live path therefore already has the approved row for the installed digest, and
+     the skill does not drop to `pending_review`.
    - One open proposal per skill; a newer one replaces the older one.
+   - Names are unique across all roots (the `409 exists-elsewhere` rule of ADR 0014).
+     A learned or imported skill can never take the name of an operator skill, so it
+     cannot shadow or impersonate one.
    - A tool may only propose changes to skills of its own origin. Uploaded skills and
      skills of the other tool are read-only for it.
    - The reviewer sees a diff against the live version, not the whole text.
@@ -91,8 +105,11 @@ heuristic (ADR 0013), so it cannot be the only gate.
    - 20 open drafts per profile (new skills plus proposals); beyond that the tool
      answers `429 quota_exceeded`.
    - 10 calls per hour per session.
-   - A draft that nobody decided in 14 days is deleted. The `skill_reviews` row
-     stays, so the same digest is not requested again (ADR 0013 decision 6).
+   - A draft that nobody decided in 14 days is deleted and its `skill_reviews` row
+     is set to `rejected` with reason `expired`. ADR 0013 decision 6 treats only
+     approved and rejected as terminal (an expired approval request is replaced), so
+     the row must be rejected for the same digest not to be requested again. The
+     agent can still submit changed bytes, which have a new digest.
    - Text only: `SKILL.md` plus `.md` and `.txt` files, at most 10 files and 64 KB in
      total. No scripts, archives, binaries or `package.json`. A skill with executable
      content can still only enter through an operator (ADR 0014).
@@ -124,6 +141,14 @@ heuristic (ADR 0013), so it cannot be the only gate.
 - Is 20 drafts per profile and 10 calls per hour the right start for this workload?
 - Which existing secret patterns can be reused (see `src/services/policy/args/preview.ts`
   and the egress guard in other homelab repos), and do they fit a text-file scan?
+- Is "expired means rejected for that digest" (decision 8) the right call, or should
+  an expired draft be allowed back unchanged?
+- The hourly limit is per session, and a reconnect starts a new session. Should it
+  be per profile or per identity to actually hold?
+- The patterns in `preview.ts` were written for masking. As a hard block, the
+  long-token rule would reject sha256 digests and commit hashes, and the key-name
+  list would reject any skill that merely mentions a token. They need retuning
+  before they can serve as the hard tier.
 - Does the learn tool need the originating session id in the review UI, so a reviewer
   can find the session that produced a draft?
 
