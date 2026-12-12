@@ -40,7 +40,7 @@ describe('renderSkillsPage', () => {
     expect(html).toContain('ops');
   });
 
-  it('shows the pod, the last refresh time and a this-pod-only note', () => {
+  it('shows the last scan time, the pod as a hint and a this-pod-only note', () => {
     const html = renderSkillsPage({ catalog: catalog() });
     expect(html).toContain('splicedock-0');
     expect(html).toContain('2026-12-11');
