@@ -22,6 +22,9 @@ import {
   SKILL_FILE_NAME,
   isSafeDirectoryPath,
   isSafeRelativePath,
+  originOfPath,
+  type AgentRoots,
+  type SkillOrigin,
   type SkillSource,
   type SkillSourceDirEntry,
   type SkillSourceEntry,
@@ -38,6 +41,13 @@ export interface FsSkillSourceOptions {
   maxFiles?: number;
   /** Per-skill total byte cap; default 16 MiB. */
   maxTotalBytes?: number;
+  /**
+   * The agent-authored roots (ADR 0015). A skill whose real directory lies under
+   * one is tagged `import` / `learn`, whichever configured root walked it. Both
+   * should also be listed in `roots` to be scanned.
+   */
+  importDir?: string;
+  learnDir?: string;
   /** Called once per skill the adapter refuses, for the operator's log. */
   onSkip?: (skillPath: string, reason: FsSkillSkipReason) => void;
 }
@@ -79,6 +89,8 @@ export class FsSkillSource implements SkillSource {
   private readonly maxTotalBytes: number;
   private readonly onSkip?: (skillPath: string, reason: FsSkillSkipReason) => void;
   private readonly skillDirs = new Map<string, string>();
+  private readonly agentDirs: { importDir?: string; learnDir?: string };
+  private agentRoots: AgentRoots = {};
 
   constructor(options: FsSkillSourceOptions) {
     if (!Array.isArray(options.roots)) throw new TypeError('roots must be an array');
@@ -86,10 +98,15 @@ export class FsSkillSource implements SkillSource {
     this.maxFiles = positiveInteger(options.maxFiles, DEFAULT_MAX_FILES, 'maxFiles');
     this.maxTotalBytes = positiveInteger(options.maxTotalBytes, DEFAULT_MAX_TOTAL_BYTES, 'maxTotalBytes');
     this.onSkip = options.onSkip;
+    this.agentDirs = {
+      ...(options.importDir === undefined ? {} : { importDir: options.importDir }),
+      ...(options.learnDir === undefined ? {} : { learnDir: options.learnDir }),
+    };
   }
 
   async scan(): Promise<readonly SkillSourceEntry[]> {
     this.skillDirs.clear();
+    this.agentRoots = await this.realAgentRoots();
     const entries: SkillSourceEntry[] = [];
     for (const root of await this.realRoots()) {
       await this.discover(root, '', entries);
@@ -238,7 +255,44 @@ export class FsSkillSource implements SkillSource {
     }
     if (skillMd === undefined) return undefined;
 
-    return { path: relDir, frontmatter: parseSkillFrontmatter(skillMd), files: hashed };
+    const origin = await this.originOf(absDir);
+    return {
+      path: relDir,
+      frontmatter: parseSkillFrontmatter(skillMd),
+      files: hashed,
+      ...(origin === 'operator' ? {} : { origin }),
+    };
+  }
+
+  /**
+   * Origin by where the skill directory really lives, never by which root was
+   * walked or what the skill says about itself. If the real path cannot be
+   * resolved while an agent root is configured, fail closed to the stricter tag.
+   */
+  private async originOf(absDir: string): Promise<SkillOrigin> {
+    if (this.agentRoots.importDir === undefined && this.agentRoots.learnDir === undefined) return 'operator';
+    try {
+      return originOfPath(await fs.realpath(absDir), this.agentRoots);
+    } catch {
+      return this.agentRoots.learnDir === undefined ? 'import' : 'learn';
+    }
+  }
+
+  /** The configured agent dirs resolved to real paths; missing ones are dropped. */
+  private async realAgentRoots(): Promise<AgentRoots> {
+    const resolve = async (dir: string | undefined): Promise<string | undefined> => {
+      if (dir === undefined) return undefined;
+      try {
+        return await fs.realpath(path.resolve(dir));
+      } catch {
+        return undefined;
+      }
+    };
+    const [importDir, learnDir] = await Promise.all([resolve(this.agentDirs.importDir), resolve(this.agentDirs.learnDir)]);
+    return {
+      ...(importDir === undefined ? {} : { importDir }),
+      ...(learnDir === undefined ? {} : { learnDir }),
+    };
   }
 
   /** Configured roots resolved to real absolute paths; missing ones are dropped. */

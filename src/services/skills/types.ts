@@ -26,6 +26,12 @@ export const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/;
  */
 export const SKILL_DISPLAY_NAME_META = 'io.modelcontextprotocol.skills/displayName';
 
+/**
+ * Which configured root a skill came from. `import` and `learn` are the agent
+ * authored roots (ADR 0015); everything else is `operator`.
+ */
+export type SkillOrigin = 'operator' | 'import' | 'learn';
+
 /** The required part of a SKILL.md frontmatter; every other key passes through. */
 export const skillFrontmatterSchema = z
   .object({
@@ -77,6 +83,11 @@ export interface SkillSourceFile {
 export interface SkillSourceEntry {
   /** Skill directory path in the namespace, e.g. `acme/billing/refunds`. */
   path: string;
+  /**
+   * Where the skill was loaded from (ADR 0015). Set only by the source adapter,
+   * from the configured root; absent means `operator`. Never read from content.
+   */
+  origin?: SkillOrigin;
   /** Parsed SKILL.md frontmatter, unvalidated; the registry checks it. */
   frontmatter: unknown;
   /** Every file in the skill, SKILL.md included. */

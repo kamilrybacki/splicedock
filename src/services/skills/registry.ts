@@ -28,6 +28,7 @@ import {
   type SkillSourceDirEntry,
 } from './types.js';
 import { buildSkill, type RegisteredSkill } from './build.js';
+import { agentReviewOutcome, isAgentOrigin, unreviewableAgentRejection } from './origin.js';
 import { toCatalogEntry, type SkillCatalogEntry } from './catalog.js';
 import { DEFAULT_RULES, aggregateDigest, parseFindings, scanSkill, verdictOf, type Finding } from './scan/index.js';
 import {
@@ -396,6 +397,11 @@ export class SkillRegistry {
           blockedPaths.add(value.path);
           continue;
         }
+      } else if (isAgentOrigin(value.origin)) {
+        // No scanner or store: agent skills have no review path, so never serve them.
+        rejections.push(unreviewableAgentRejection(value.path, value.skill.uri));
+        blockedPaths.add(value.path);
+        continue;
       }
       built.push(value);
     }
@@ -521,7 +527,14 @@ export class SkillRegistry {
     }
 
     if (verdict === 'dangerous') return refuse('blocked', findings);
-    if (verdict === 'clean') return undefined;
+    if (verdict === 'clean' && !isAgentOrigin(entry.origin)) return undefined;
+    if (verdict === 'clean') {
+      const outcome = agentReviewOutcome(row.status);
+      if (outcome === 'serve') return undefined;
+      if (outcome === 'block') return refuse('blocked', findings);
+      await this.requestReview(entry.path, digest, findings, budget);
+      return refuse('pending_review', findings);
+    }
 
     // Suspicious or unrecognised: an explicit approval is the only way through.
     // A read failure means integrity could not be confirmed, so it never serves
