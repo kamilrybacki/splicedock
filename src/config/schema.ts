@@ -300,6 +300,11 @@ export const profileSchema = z.object({
   // Built-in workflow executor. Unlike ordinary tools, this is a profile flag:
   // neither '*' nor naming code_mode__execute in tools enables it.
   enable_code_mode: z.boolean().default(false),
+  // Agent-authored skills (ADR 0015). Profile flags, default off. A true flag
+  // needs the matching `skills.import.dir` / `skills.learn.dir`; the loader
+  // refuses the config otherwise. The tools themselves arrive in a later slice.
+  skill_import: z.boolean().default(false),
+  skill_learn: z.boolean().default(false),
   // Tool name -> access policy. An entry replaces `policy_defaults.<tool>`
   // for this profile as a whole.
   policy: accessPolicyMapSchema.default({}),
@@ -444,6 +449,75 @@ export const observabilitySchema = z
     },
   });
 
+const agentRootSchema = z
+  .object({ dir: z.string().min(1).optional() })
+  .strict()
+  .prefault({});
+
+interface SkillsRefineInput {
+  readonly dirs: readonly string[];
+  readonly scan: { readonly enabled: boolean };
+  readonly upload: { readonly enabled: boolean; readonly dir?: string | undefined };
+  readonly import: { readonly dir?: string | undefined };
+  readonly learn: { readonly dir?: string | undefined };
+}
+
+function refineUpload(skills: SkillsRefineInput, ctx: z.RefinementCtx): void {
+  if (!skills.upload.enabled) return;
+  // Without the scanner nothing can hold a suspicious upload for review, so it
+  // would be served at once. Refuse the combination at startup.
+  if (!skills.scan.enabled) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['upload', 'enabled'],
+      message: 'skills.upload.enabled requires skills.scan.enabled (uploads are scanned and held for review)',
+    });
+  }
+  if (skills.dirs.length === 0) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['upload', 'enabled'],
+      message: 'skills.upload.enabled requires at least one entry in skills.dirs',
+    });
+    return;
+  }
+  const { dir } = skills.upload;
+  if (dir !== undefined && !skills.dirs.includes(dir)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['upload', 'dir'],
+      message: 'skills.upload.dir must be one of skills.dirs',
+    });
+  }
+}
+
+function refineAgentRoots(skills: SkillsRefineInput, ctx: z.RefinementCtx): void {
+  const roots = [
+    { key: 'import', dir: skills.import.dir },
+    { key: 'learn', dir: skills.learn.dir },
+  ] as const;
+  for (const { key, dir } of roots) {
+    if (dir === undefined) continue;
+    if (!skills.dirs.includes(dir)) {
+      ctx.addIssue({ code: 'custom', path: [key, 'dir'], message: `skills.${key}.dir must be one of skills.dirs` });
+    }
+    if (!skills.scan.enabled) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [key, 'dir'],
+        message: `skills.${key}.dir requires skills.scan.enabled (agent-authored skills are held for review)`,
+      });
+    }
+  }
+  if (skills.import.dir !== undefined && skills.import.dir === skills.learn.dir) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['learn', 'dir'],
+      message: 'skills.import.dir and skills.learn.dir must differ',
+    });
+  }
+}
+
 // Skills over MCP (SEP-2640 / ADR 0012): serve SKILL.md directories as
 // `skill://` resources, gated per profile. Disabled by default, so an operator
 // opts in and names the roots to scan. Limits mirror the extension caps.
@@ -480,35 +554,17 @@ export const skillsConfigSchema = z
       })
       .strict()
       .prefault({}),
+    // Agent-authored skill roots (ADR 0015). A skill's origin comes only from
+    // the root it was loaded from: `import.dir` -> import, `learn.dir` -> learn.
+    // Each must be one of `dirs`, the two must differ, and `scan.enabled` must
+    // be on: such skills are always held for review, even when the scan is clean.
+    import: agentRootSchema,
+    learn: agentRootSchema,
   })
   .strict()
   .superRefine((skills, ctx) => {
-    if (!skills.upload.enabled) return;
-    // Without the scanner nothing can hold a suspicious upload for review, so it
-    // would be served at once. Refuse the combination at startup.
-    if (!skills.scan.enabled) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['upload', 'enabled'],
-        message: 'skills.upload.enabled requires skills.scan.enabled (uploads are scanned and held for review)',
-      });
-    }
-    if (skills.dirs.length === 0) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['upload', 'enabled'],
-        message: 'skills.upload.enabled requires at least one entry in skills.dirs',
-      });
-      return;
-    }
-    const { dir } = skills.upload;
-    if (dir !== undefined && !skills.dirs.includes(dir)) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['upload', 'dir'],
-        message: 'skills.upload.dir must be one of skills.dirs',
-      });
-    }
+    refineUpload(skills, ctx);
+    refineAgentRoots(skills, ctx);
   })
   .prefault({});
 

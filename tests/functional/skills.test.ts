@@ -46,6 +46,8 @@ function config(overrides: Partial<SkillsConfig> = {}): SkillsConfig {
     maxFiles: 512,
     maxTotalBytes: 16_777_216,
     ttlMs: 300_000,
+    import: {},
+    learn: {},
     ...overrides,
   };
 }
@@ -222,6 +224,46 @@ describe('skills over MCP from a real skills directory', () => {
     }
   });
 
+  it('names the visible skills in the initialize instructions, names only', async () => {
+    await writeSkill('alpha', 'alpha', { 'SKILL.md': '---\nname: alpha\ndescription: Secret alpha description\n---\nbody' });
+    await writeSkill('beta', 'beta', { 'SKILL.md': '---\nname: beta\ndescription: Beta\n---\nbody' });
+
+    const registry = await buildSkillRegistry(config());
+    if (!registry) throw new Error('skills registry not built');
+    const profiles = profileService();
+    installSkillsBuiltinTools(registry, profiles);
+
+    const server = buildServer('full', profiles, registry);
+    const client = await connect(server);
+    try {
+      const instructions = client.getInstructions();
+      expect(instructions).toContain('alpha, beta');
+      expect(instructions).toContain('skills__get');
+      expect(instructions).not.toContain('Secret alpha description');
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  it('sends no instructions to a profile without matching skills', async () => {
+    await writeSkill('alpha', 'alpha', { 'SKILL.md': '---\nname: alpha\ndescription: Alpha\n---\nbody' });
+
+    const registry = await buildSkillRegistry(config());
+    if (!registry) throw new Error('skills registry not built');
+    const profiles = profileService();
+    installSkillsBuiltinTools(registry, profiles);
+
+    const server = buildServer('locked', profiles, registry);
+    const client = await connect(server);
+    try {
+      expect(client.getInstructions()).toBeUndefined();
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   it('registers no skills capability or tools when disabled', async () => {
     await writeSkill('alpha', 'alpha', { 'SKILL.md': '---\nname: alpha\ndescription: Alpha\n---\nbody' });
 
@@ -239,6 +281,7 @@ describe('skills over MCP from a real skills directory', () => {
       const capabilities = client.getServerCapabilities();
       expect(capabilities?.resources).toBeUndefined();
       expect(capabilities?.experimental).toBeUndefined();
+      expect(client.getInstructions()).toBeUndefined();
       await expect(client.listResources()).rejects.toMatchObject({ code: -32601 });
     } finally {
       await client.close();

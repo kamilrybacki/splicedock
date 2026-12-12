@@ -69,6 +69,8 @@ function config(overrides: Partial<SkillsConfig> = {}): SkillsConfig {
     maxTotalBytes: 16_777_216,
     ttlMs: 300_000,
     upstreams: false,
+    import: {},
+    learn: {},
     ...overrides,
   };
 }

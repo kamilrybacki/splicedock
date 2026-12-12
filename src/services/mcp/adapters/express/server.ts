@@ -35,6 +35,7 @@ import { clientLogFields } from './client/info.js';
 import { LEGACY_QUERY_TOKEN_ID, currentCaller, runWithCaller } from '../../../../common/request/context.js';
 import type { SkillRegistry } from '../../../skills/base.js';
 import { registerSkillHandlers, SKILLS_CAPABILITY, SKILLS_EXTENSION_ID } from './skills.js';
+import { skillsInstructions } from './skills-instructions.js';
 
 /** Install (or, with undefined, remove) the approvals__wait built-in. */
 export function setApprovalWaitHandler(handler: ApprovalWaitHandler | undefined): void {
@@ -82,9 +83,14 @@ export function buildMcpServer(
 ): Server {
   if (!credentials) throw new Error('buildMcpServer requires a credential broker');
   const broker: CredentialBroker = credentials;
+  // Pull-based skills are invisible to a model that never looks, so the
+  // initialize result names the ones this profile can read (names only).
+  const skillGlobs = profileService.getSkillsForProfile?.(profile) ?? [];
+  const instructions = skills ? skillsInstructions(skills, skillGlobs) : undefined;
   const server = new Server(
     { name: 'splicedock', version: PACKAGE_VERSION },
     {
+      ...(instructions === undefined ? {} : { instructions }),
       capabilities: skills
         ? {
             tools: {},
@@ -99,7 +105,7 @@ export function buildMcpServer(
     // ADR 0012: an absent profile `skills` key serves no skills. The config
     // loader already normalizes it to an empty list; `?? []` covers callers
     // that build profiles in memory.
-    registerSkillHandlers(server, skills, profileService.getSkillsForProfile?.(profile) ?? []);
+    registerSkillHandlers(server, skills, skillGlobs);
   }
 
   const builtinAccess = {
@@ -107,6 +113,9 @@ export function buildMcpServer(
     // An absent registry registers no skill built-ins, so this only gates them
     // per profile (ADR 0012): skills configured means the fallback tools appear.
     hasSkills: (profileService.getSkillsForProfile?.(profile) ?? []).length > 0,
+    // ADR 0015: no tool uses these yet; absent accessors mean off.
+    skillImport: profileService.isSkillImportEnabled?.(profile) === true,
+    skillLearn: profileService.isSkillLearnEnabled?.(profile) === true,
   };
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: [

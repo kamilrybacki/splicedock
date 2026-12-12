@@ -225,3 +225,21 @@ describe('selectSkillUpstreams', () => {
     expect(names).toEqual(['beta']);
   });
 });
+
+describe('composite source keeps adapter-set origin (ADR 0015)', () => {
+  it('passes origin through when it rebuilds entries, and leaves it absent otherwise', async () => {
+    const files = [{ path: 'SKILL.md', digest: `sha256:${'a'.repeat(64)}`, size: 1 }];
+    const fsLike = {
+      scan: async () => [
+        { path: 'agent', frontmatter: { name: 'agent', description: 'd' }, files, origin: 'learn' as const },
+        { path: 'plain', frontmatter: { name: 'plain', description: 'd' }, files },
+      ],
+      readFile: async () => new Uint8Array(),
+      listDir: async () => [],
+    };
+    const source = createCompositeSkillSource([{ namespace: null, source: fsLike, label: 'filesystem' }]);
+    const entries = await source.scan();
+    expect(entries.find((entry) => entry.path === 'agent')?.origin).toBe('learn');
+    expect(Object.prototype.hasOwnProperty.call(entries.find((entry) => entry.path === 'plain'), 'origin')).toBe(false);
+  });
+});

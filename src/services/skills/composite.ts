@@ -79,6 +79,8 @@ export function createCompositeSkillSource(
               path: prefixPath(child.namespace, entry.path),
               frontmatter: entry.frontmatter,
               files: entry.files,
+              // Adapter-set (ADR 0015): dropping it would relabel an agent skill as operator.
+              ...(entry.origin === undefined ? {} : { origin: entry.origin }),
             }));
           } catch (err) {
             onError?.(child.label, err);

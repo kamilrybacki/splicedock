@@ -97,6 +97,26 @@ function applyProfileSkillsDefault(config: SplicedockConfig): SplicedockConfig {
   return { ...config, profiles };
 }
 
+/**
+ * Fail closed on agent-authored skills (ADR 0015): a profile that turns on
+ * `skill_import` / `skill_learn` needs the matching root configured, else the
+ * flag would grant a capability with nowhere safe to write.
+ */
+function validateAgentSkillFlags(config: SplicedockConfig): SplicedockConfig {
+  const flags = [
+    { flag: 'skill_import', key: 'import', dir: config.skills.import.dir },
+    { flag: 'skill_learn', key: 'learn', dir: config.skills.learn.dir },
+  ] as const;
+  for (const [name, profile] of Object.entries(config.profiles)) {
+    for (const { flag, key, dir } of flags) {
+      if (profile[flag] && dir === undefined) {
+        throw new Error(`profiles.${name}.${flag} is true but skills.${key}.dir is not configured`);
+      }
+    }
+  }
+  return config;
+}
+
 /** Validate an already-parsed config document. Parsing (YAML) and reading the
  *  file live in the composition root; `env` is the process environment. */
 /** Validate a parsed config. `cliProfiles` must be the registry the runtime
@@ -106,5 +126,5 @@ export function validateConfig(parsed: unknown, env: ConfigEnv, cliProfiles: Cli
     throw new Error('Config is empty or contains only comments');
   }
   const config = applyProfileSkillsDefault(splicedockConfigSchema.parse(parsed));
-  return validateCredentialBindings(validateAccessPolicies(config, env, cliProfiles));
+  return validateAgentSkillFlags(validateCredentialBindings(validateAccessPolicies(config, env, cliProfiles)));
 }

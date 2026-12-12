@@ -107,6 +107,48 @@ export interface SkillsUploadPort {
   upload(body: SkillsUploadBody): Promise<SkillsUploadOutcome>;
 }
 
+type SkillsFailureStatus = 400 | 404 | 409 | 500 | 503;
+
+/** Failure shared by the contents and withdraw ports; mirrored from the skills service. */
+export interface SkillsPortFailure {
+  ok: false;
+  status: SkillsFailureStatus;
+  code: string;
+  message: string;
+}
+
+export type SkillsContentsListOutcome =
+  | { ok: true; path: string; files: { path: string; size: number }[]; more: number }
+  | SkillsPortFailure;
+
+export type SkillsContentsReadOutcome =
+  | { ok: true; path: string; file: string; kind: 'text'; size: number; text: string }
+  | { ok: true; path: string; file: string; kind: 'binary'; size: number }
+  | { ok: true; path: string; file: string; kind: 'too_large'; size: number; limit: number }
+  | SkillsPortFailure;
+
+/** Read-only view of a served skill's files. Present whenever skills are wired. */
+export interface SkillsContentsPort {
+  list(path: string): Promise<SkillsContentsListOutcome>;
+  read(path: string, file: string): Promise<SkillsContentsReadOutcome>;
+}
+
+export type SkillsWithdrawOutcome =
+  | {
+      ok: true;
+      name: string;
+      trashEntry: string;
+      state: 'withdrawn' | 'still_served';
+      message?: string;
+      refreshFailed?: boolean;
+    }
+  | SkillsPortFailure;
+
+/** Recoverable withdraw (move to the root's `.trash`). Present only when upload is enabled. */
+export interface SkillsWithdrawPort {
+  withdraw(name: string): Promise<SkillsWithdrawOutcome>;
+}
+
 export interface WebUiOptions {
   expectedToken: string;
   /** All accepted admin tokens (legacy + named). Defaults to just `expectedToken`. */
@@ -167,6 +209,10 @@ export interface WebUiOptions {
   refreshSkills?: () => Promise<SkillsRefreshResult>;
   /** Skill bundle upload; omitted (route 404, form hidden) when disabled. */
   skillsUpload?: SkillsUploadPort;
+  /** Read-only contents viewer; omitted (routes 404, panel hidden) when skills are not wired. */
+  skillsContents?: SkillsContentsPort;
+  /** Withdraw a served skill (recoverable); omitted (route 404, button hidden) when disabled. */
+  skillsWithdraw?: SkillsWithdrawPort;
   /** Announces a rescan to sibling replicas (Postgres only). */
   invalidation?: InvalidationPublisher;
   grantsEnabled?: boolean;

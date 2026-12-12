@@ -6,6 +6,7 @@ export * from './paths.js';
 export * from './review.js';
 export * from './review-approvals.js';
 export * from './scan/index.js';
+export * from './origin.js';
 export * from './registry.js';
 export * from './catalog.js';
 export * from './composite.js';
