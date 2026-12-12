@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Admin **Skills** Rescan failed with `HTTP 415`. Behind an HTTP/2 proxy an empty `POST` reaches Fastify 5 chunked and without a content type, and Fastify rejects it before the handler runs. The shared admin `fetch` wrapper now gives every bodyless same-origin `POST` a `{}` JSON body, which also fixes logout and the swipe consent link.
+
 ## [6.3.0] - 2026-12-12
 
 ### Added

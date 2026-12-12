@@ -21,6 +21,14 @@ export const SHARED_SCRIPTS: string = `
         var h = new Headers(init.headers || (input && input.headers) || undefined);
         h.set('x-splicedock-csrf', '1');
         init = Object.assign({}, init, { headers: h });
+        // A bodyless POST reaches Fastify 5 chunked behind an HTTP/2 proxy, and with
+        // no content type it answers 415 before the handler runs (Rescan, logout).
+        // An empty JSON object is harmless: the bodyless admin routes (no body schema)
+        // never read it. Applies to any bodyless non-GET, e.g. DELETE, not only POST.
+        if (init.body == null && typeof input === 'string' && !h.has('content-type')) {
+          h.set('content-type', 'application/json');
+          init.body = '{}';
+        }
       }
     }
     return origFetch(input, init);
