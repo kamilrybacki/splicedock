@@ -45,3 +45,17 @@ describe('skill usage store', () => {
     expect(await store.listSkillUsage(0)).toEqual([]);
   });
 });
+
+describe('skill usage store: node-postgres row shapes', () => {
+  it('coerces BIGINT columns that arrive as strings into numbers', async () => {
+    const { listSkillUsage } = await import('../../../src/services/database/adapters/skill-usage-store.js');
+    const fakeDb = {
+      prepare: () => ({
+        all: async () => [{ skill: 'alpha', profile: 'dev', hour: '490000', reads: '42', last_ts: '1765530900000' }],
+      }),
+    };
+    const rows = await listSkillUsage(fakeDb as never, 0);
+    expect(rows).toEqual([{ skill: 'alpha', profile: 'dev', hour: 490000, reads: 42, last_ts: 1765530900000 }]);
+    expect(typeof rows[0]?.reads).toBe('number');
+  });
+});
