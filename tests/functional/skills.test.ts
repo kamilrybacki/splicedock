@@ -46,6 +46,8 @@ function config(overrides: Partial<SkillsConfig> = {}): SkillsConfig {
     maxFiles: 512,
     maxTotalBytes: 16_777_216,
     ttlMs: 300_000,
+    import: {},
+    learn: {},
     ...overrides,
   };
 }
