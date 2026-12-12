@@ -29,6 +29,7 @@ import { PodResolver } from './services/upstreams/adapters/dns/pods.js';
 import { McpUpstreamManager } from './services/upstreams/base.js';
 import { selectSkillUpstreams, parseFindings, SkillReviewCoordinator } from './services/skills/base.js';
 import { createSkillObserver } from './services/skills/observability.js';
+import { SkillUsageRecorder } from './services/skills/usage.js';
 import { repositorySkillReviewStore } from './services/skills/adapters/repository/store.js';
 import type { McpProxyToolConfig } from './config/types.js';
 import { AuditBuffer } from './services/audit/base.js';
@@ -201,7 +202,11 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
       audit: (event) => logger.info('Skills learn requested', { ...event }),
     }),
   );
+  // Per-skill read counts: persisted hourly buckets shared by every replica.
+  const skillUsage = skills === undefined ? undefined : new SkillUsageRecorder({ store, metrics: reg.metrics });
+  skillUsage?.start();
   const mcpServer = createMcpServer({
+    skillUsage,
     argsGuard: argsGuardSlot.guard,
     codeModeGate: codeModeGateSlot.gate,
     traceReview: traceReviewSlot.review,
@@ -215,7 +220,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   await loadRuntimeTools(store, toolRegistry, toolService, logger, config.server.cli_whitelist);
   await upstreams.syncFromStore();
   await loadRuntimeProfiles(store, profileRegistry, logger, yamlManifestCodec);
-  return { store, upstreams, skills, skillReviews, skillDrivers: skillUpstreams.drivers, stopTokenSweep, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
+  return { store, upstreams, skills, skillUsage, skillReviews, skillDrivers: skillUpstreams.drivers, stopTokenSweep, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
 }
 
 type Persistence = Awaited<ReturnType<typeof openPersistence>>;
@@ -286,6 +291,7 @@ async function startAdminServer(config: Config, reg: Registries, db: Persistence
       store: db.store, mcpUpstreams: db.upstreams, breaker: svc.breaker, shadow: svc.shadow,
       pushStore: svc.pushStore, pushNotifier: svc.pushNotifier, invalidation: db.invalidationBus,
       credentials: reg.credentials,
+      skillUsage: db.skillUsage,
       skillsCatalog: createSkillsCatalog({ skills: db.skills, store: db.store, profiles: reg.profileRegistry, pod: hostname() }),
       refreshSkills: skillRegistry === undefined ? undefined : async () => {
         await skillRegistry.refresh();
@@ -331,7 +337,7 @@ function installShutdown(env: NodeJS.ProcessEnv, reg: Registries, db: Persistenc
   registerShutdown({
     mcpServer: db.mcpServer,
     drainTimeoutMs: drainTimeoutMs(env),
-    stops: [() => adminServer.close(), () => db.cacheSync.stop(), () => db.invalidationBus.stop(), () => svc.toolMetrics.stop(), () => svc.approvalService.stop(), () => Promise.all(db.skillDrivers.map((driver) => driver.disconnect().catch(() => undefined))), () => reg.credentials.close(), db.stopTokenSweep, () => db.store.close(), stopTracing],
+    stops: [() => adminServer.close(), () => db.cacheSync.stop(), () => db.invalidationBus.stop(), () => svc.toolMetrics.stop(), () => svc.approvalService.stop(), () => Promise.all(db.skillDrivers.map((driver) => driver.disconnect().catch(() => undefined))), () => reg.credentials.close(), db.stopTokenSweep, () => db.skillUsage?.stop(), () => db.store.close(), stopTracing],
   });
 }
 

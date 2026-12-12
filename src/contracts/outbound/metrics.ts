@@ -34,6 +34,11 @@ export interface MetricsPort {
   approvals: CounterPort<'tool' | 'event'>;
   /** Skill scanner and review outcomes; `event` is a fixed enum, never a skill name. */
   skillEvents: CounterPort<'event'>;
+  /**
+   * SKILL.md reads. `skill` is the registry path ("unknown" when the URI maps to
+   * no visible skill), `outcome` a fixed enum; neither carries a raw URI.
+   */
+  skillReads: CounterPort<'skill' | 'profile' | 'outcome'>;
   profileSelection: CounterPort<'source'>;
   auth: CounterPort<'result'>;
   tokenLifecycle: CounterPort<'event'>;

@@ -103,6 +103,7 @@ Label values are bounded. `tool` is a registered tool name and `upstream` is the
 | `splicedock_approvals_total` | counter | `tool`, `event` |
 | `splicedock_approvals_pending` | gauge | none |
 | `splicedock_skill_events_total` | counter | `event` |
+| `splicedock_skill_reads_total` | counter | `skill`, `profile`, `outcome` |
 | `splicedock_approval_grant_used_total` | counter | `tool`, `verb` |
 | `splicedock_consent_total` | counter | `level`, `event` |
 | `splicedock_consent_latency_seconds` | histogram | `level` |
@@ -131,7 +132,20 @@ Counters reset on restart, so use `rate()` or `increase()`, never raw values.
 `splicedock_skill_events_total` counts skill scanner hold-backs and review decisions. `event` is one of
 `scan_blocked`, `scan_pending_review`, `review_approved`, `review_rejected`. A scan event is counted once
 per skill content digest, not once per refresh. The deduplication set lives in memory and is bounded
-(it resets after 10,000 entries), so the guarantee is per process and best effort. The label never carries a skill name.
+(it resets after 10,000 entries), so the guarantee is per process and best effort. This metric's label never carries a skill name.
+
+`splicedock_skill_reads_total` counts reads of a skill's `SKILL.md` over MCP `resources/read`. Reading a supporting
+file, listing a skill directory, or calling `skills/get` does not count. `skill` is the skill's registry path
+(for example `acme/refunds`), so cardinality is bounded by the catalog size. A URI that names no known skill is counted
+under `skill="unknown"`, so a client cannot create new series by guessing paths. `outcome` is one of `ok`, `not_found`,
+`integrity`, `not_ready`. The counter is per pod, so sum it across replicas in the query, for example
+`sum by (skill) (increase(splicedock_skill_reads_total{outcome="ok"}[24h]))`.
+
+The admin **Overview** and **Skills** pages show the same reads (`outcome="ok"` only) from a database table,
+`skill_usage`, so the figures survive restarts and add up across replicas. Each pod batches its counts in memory and
+writes them every 30 seconds in hourly buckets, which are pruned after 30 days. A pod that is killed before its next
+write loses up to 30 seconds of reads. A commit whose acknowledgement is lost can count one batch twice. Both errors
+are small and accepted; use the Prometheus counter when you need exact rates.
 
 ## Logs
 

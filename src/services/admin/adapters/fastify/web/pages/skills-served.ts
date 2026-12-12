@@ -6,9 +6,9 @@
 
 import { btn, FIELD, icon, panel, tag } from '../ui.js';
 import { escapeHtml } from '../components.js';
-import { formatBytes } from './skills-format.js';
+import { formatBytes, formatTimestamp } from './skills-format.js';
 import { contentsShell, withdrawButton, type SkillsContentsFeatures } from './skills-contents.js';
-import type { SkillsCatalogServed } from '../types.js';
+import type { SkillsCatalogServed, SkillUsageView } from '../types.js';
 
 const SHORT_DIGEST_LENGTH = 19; // "sha256:" + 12 hex chars
 
@@ -51,10 +51,22 @@ function profileTags(profiles: ReadonlyArray<string>): string {
   return profiles.map(name => tag('', name)).join(' ');
 }
 
-function metaLine(skill: SkillsCatalogServed): string {
+/** Shared usage map keyed by skill path; undefined hides the figures entirely. */
+export type SkillUsageMap = ReadonlyMap<string, SkillUsageView>;
+
+function usageSpans(skill: SkillsCatalogServed, usage: SkillUsageMap | undefined): string {
+  if (usage === undefined) return '';
+  const stat = usage.get(skill.path);
+  const reads = stat?.reads24h ?? 0;
+  const label = `${reads.toLocaleString('en')} ${reads === 1 ? 'read' : 'reads'} · 24h`;
+  const last = `last read ${stat === undefined ? 'never' : formatTimestamp(stat.lastRead)}`;
+  return `<span>${escapeHtml(label)}</span><span>${escapeHtml(last)}</span>`;
+}
+
+function metaLine(skill: SkillsCatalogServed, usage: SkillUsageMap | undefined): string {
   const files = `${skill.fileCount} ${skill.fileCount === 1 ? 'file' : 'files'} · ${formatBytes(skill.totalBytes)}`;
   const profiles = skill.profiles.length === 0 ? 'no profile' : `profiles: ${skill.profiles.join(', ')}`;
-  return `<div class="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[11px] text-faint"><span class="break-all">${escapeHtml(skill.uri)}</span><span>${escapeHtml(files)}</span><span class="break-all">${escapeHtml(profiles)}</span></div>`;
+  return `<div class="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[11px] text-faint"><span class="break-all">${escapeHtml(skill.uri)}</span><span>${escapeHtml(files)}</span><span class="break-all">${escapeHtml(profiles)}</span>${usageSpans(skill, usage)}</div>`;
 }
 
 function expandedPanel(skill: SkillsCatalogServed, features: SkillsContentsFeatures): string {
@@ -71,7 +83,7 @@ ${features.contents ? contentsShell(skill) : ''}
 </div>`;
 }
 
-function servedRow(skill: SkillsCatalogServed, features: SkillsContentsFeatures): string {
+function servedRow(skill: SkillsCatalogServed, features: SkillsContentsFeatures, usage: SkillUsageMap | undefined): string {
   const searchText = `${skill.name} ${skill.description}`.toLowerCase();
   return `<li data-skill-name="${escapeHtml(skill.name)}" data-skill-text="${escapeHtml(searchText)}" data-skill-profiles="${escapeHtml(JSON.stringify(skill.profiles))}">
 <details class="group">
@@ -80,7 +92,7 @@ function servedRow(skill: SkillsCatalogServed, features: SkillsContentsFeatures)
 <span class="min-w-0 flex-1">
 <span class="flex flex-wrap items-baseline gap-x-2 gap-y-1"><span class="break-all font-mono text-sm font-bold text-foreground">${escapeHtml(skill.name)}</span><span class="font-mono text-[11px] text-faint" title="Aggregate content digest">${escapeHtml(skill.digest.slice(0, SHORT_DIGEST_LENGTH))}</span>${tag('allow', 'served')}</span>
 <span class="mt-1 line-clamp-2 block break-words text-sm text-muted-foreground">${escapeHtml(skill.description)}</span>
-${metaLine(skill)}
+${metaLine(skill, usage)}
 </span>
 </summary>
 ${expandedPanel(skill, features)}
@@ -102,10 +114,14 @@ function filterBar(skills: ReadonlyArray<SkillsCatalogServed>): string {
 
 const NO_FEATURES: SkillsContentsFeatures = { contents: false, withdraw: false };
 
-export function servedPanel(served: ReadonlyArray<SkillsCatalogServed>, features: SkillsContentsFeatures = NO_FEATURES): string {
+export function servedPanel(
+  served: ReadonlyArray<SkillsCatalogServed>,
+  features: SkillsContentsFeatures = NO_FEATURES,
+  usage?: SkillUsageMap,
+): string {
   const body = served.length === 0
     ? '<p class="text-sm text-muted-foreground">No skills are being served by this pod.</p>'
-    : `${filterBar(served)}<ul class="divide-y divide-border-strong">${served.map(skill => servedRow(skill, features)).join('')}</ul>
+    : `${filterBar(served)}<ul class="divide-y divide-border-strong">${served.map(skill => servedRow(skill, features, usage)).join('')}</ul>
 <p id="skills-no-match" hidden class="py-3 text-sm text-muted-foreground">No skills match.</p>`;
   return panel({ title: `Served skills · ${escapeHtml(String(served.length))}`, body });
 }

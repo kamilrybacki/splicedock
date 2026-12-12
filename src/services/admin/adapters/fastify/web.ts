@@ -21,6 +21,7 @@ import { renderPage } from './web/layout.js';
 import { renderLoginPage } from './web/pages/login.js';
 import { renderToolsPage } from './web/pages/tools.js';
 import { renderOverviewPage } from './web/pages/overview.js';
+import type { OverviewSkills } from './web/pages/overview-skills.js';
 import { renderToolDetail } from './web/pages/tools/detail/index.js';
 import { renderToolNewPage } from './web/pages/tool-new.js';
 import { renderMonitorPage, parseDecisionFilter } from './web/pages/monitor.js';
@@ -34,7 +35,7 @@ import { escapeHtml } from './web/components.js';
 import { pageHead, panel } from './web/ui.js';
 import { renderApprovalsPage, renderApprovalDetail } from './web/pages/approvals.js';
 import { MANIFEST, SERVICE_WORKER, ICON_SIZES, renderIconPng } from './web/pwa.js';
-import type { SkillsCatalog, WebUiOptions } from './web/types.js';
+import type { SkillUsageView, SkillsCatalog, WebUiOptions } from './web/types.js';
 
 export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): void {
   const authCtx = buildSessionCtx(opts);
@@ -104,6 +105,29 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     return (await pendingRows())?.length ?? 0;
   }
 
+  /** Per-skill reads; undefined (never throws) when the usage lookup fails. */
+  async function skillUsage(): Promise<ReadonlyMap<string, SkillUsageView> | undefined> {
+    if (!opts.skillUsage) return undefined;
+    try {
+      return await opts.skillUsage.stats();
+    } catch (error) {
+      logger.warn('skill usage unavailable', { error: error instanceof Error ? error.message : String(error) });
+      return undefined;
+    }
+  }
+  /** Overview block; null when skills are not wired or the catalog failed. */
+  async function skillsOverview(): Promise<OverviewSkills | null> {
+    if (!opts.skillsCatalog) return null;
+    try {
+      const catalog = await opts.skillsCatalog();
+      if (!catalog.enabled) return null;
+      return { served: catalog.served.length, usage: await skillUsage() };
+    } catch (error) {
+      logger.warn('skills catalog unavailable', { error: error instanceof Error ? error.message : String(error) });
+      return null;
+    }
+  }
+
   app.get('/admin/', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
     const [{ policies, recent_denies, metrics }, recent, pending] = await Promise.all([
@@ -115,6 +139,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
       recent,
       recentDenies: recent_denies,
       pending,
+      skills: await skillsOverview(),
     });
     reply.type('text/html').send(renderPage({ title: 'Overview', navKey: 'overview', body, pendingCount: pending?.length ?? 0 }));
   });
@@ -178,10 +203,11 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     } catch (error) {
       logger.warn('skills catalog unavailable', { error: error instanceof Error ? error.message : String(error) });
     }
+    const usage = catalog?.enabled ? await skillUsage() : undefined;
     reply.type('text/html').send(renderPage({
       title: 'Skills',
       navKey: 'skills',
-      body: renderSkillsPage({ ...(catalog ? { catalog } : {}), ...(opts.skillsContents ? { contents: true } : {}), ...(opts.skillsWithdraw ? { withdraw: true } : {}), ...(opts.skillsUpload ? { upload: opts.skillsUpload.limits } : {}) }),
+      body: renderSkillsPage({ ...(catalog ? { catalog } : {}), ...(usage ? { usage } : {}), ...(opts.skillsContents ? { contents: true } : {}), ...(opts.skillsWithdraw ? { withdraw: true } : {}), ...(opts.skillsUpload ? { upload: opts.skillsUpload.limits } : {}) }),
       pendingCount: await pendingCount(),
     }));
   });

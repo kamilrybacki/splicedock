@@ -34,6 +34,7 @@ import { resolveBoundProfile, type ProfileTokenLookup } from '../../base.js';
 import { clientLogFields } from './client/info.js';
 import { LEGACY_QUERY_TOKEN_ID, currentCaller, runWithCaller } from '../../../../common/request/context.js';
 import type { SkillRegistry } from '../../../skills/base.js';
+import type { SkillReadEvent } from '../../../skills/usage.js';
 import { registerSkillHandlers, SKILLS_CAPABILITY, SKILLS_EXTENSION_ID } from './skills.js';
 import { composeInstructions, limitsInstructions, profileHasResultFiles } from './limits-instructions.js';
 import { skillsInstructions } from './skills-instructions.js';
@@ -81,6 +82,8 @@ export function buildMcpServer(
    * deployment that does not use skills behaves exactly as before.
    */
   skills?: SkillRegistry,
+  /** Counts SKILL.md reads; absent when usage stats are off. */
+  skillUsage?: { record(event: SkillReadEvent): void },
 ): Server {
   if (!credentials) throw new Error('buildMcpServer requires a credential broker');
   const broker: CredentialBroker = credentials;
@@ -111,7 +114,12 @@ export function buildMcpServer(
     // ADR 0012: an absent profile `skills` key serves no skills. The config
     // loader already normalizes it to an empty list; `?? []` covers callers
     // that build profiles in memory.
-    registerSkillHandlers(server, skills, skillGlobs);
+    registerSkillHandlers(
+      server,
+      skills,
+      skillGlobs,
+      skillUsage && { record: (read) => skillUsage.record({ ...read, profile }) },
+    );
   }
 
   const builtinAccess = {
@@ -401,6 +409,8 @@ export interface McpExpressAppOptions {
   traceReview?: TraceReview;
   /** Skills catalog; absent means no Skills extension. */
   skills?: SkillRegistry;
+  /** Counts SKILL.md reads; absent when usage stats are off. */
+  skillUsage?: { record(event: SkillReadEvent): void };
 }
 
 /**
@@ -489,6 +499,7 @@ export function createMcpExpressApp(
       options.codeModeGate,
       options.traceReview,
       options.skills,
+      options.skillUsage,
     );
     // Closing the HTTP response must abort SDK request handlers, including waits.
     const onDisconnect = () => { void server.close().catch(logCloseFailure); };

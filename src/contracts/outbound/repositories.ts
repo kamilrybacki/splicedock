@@ -204,6 +204,24 @@ export interface MetricsRepository {
   listMetricsSnapshots(): Promise<MetricsSnapshotRow[]>;
 }
 
+/** One per-hour bucket of SKILL.md reads for a skill/profile pair. */
+export interface SkillUsageRow {
+  /** Skill registry path, never the frontmatter name. */
+  skill: string;
+  profile: string;
+  /** Absolute hour index (epoch ms / 3_600_000). */
+  hour: number;
+  reads: number;
+  last_ts: number;
+}
+
+/** Additive usage store; every replica writes deltas into the shared buckets. */
+export interface SkillUsageRepository {
+  addSkillUsage(rows: readonly SkillUsageRow[]): Promise<void>;
+  listSkillUsage(sinceHour: number): Promise<SkillUsageRow[]>;
+  pruneSkillUsage(beforeHour: number): Promise<void>;
+}
+
 export interface ApprovalRepository extends SqlDatabaseProvider {
   insertApproval(row: ApprovalRowInsert): Promise<void>;
   findPendingFor(

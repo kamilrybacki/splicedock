@@ -10,7 +10,7 @@ import { btn, icon, kpi, pageHead, panel } from '../ui.js';
 import { formatBytes, formatTimestamp } from './skills-format.js';
 import { blockedPanel, pendingPanel } from './skills-review.js';
 import { contentsScript, type SkillsContentsFeatures } from './skills-contents.js';
-import { SERVED_SCRIPT, servedPanel } from './skills-served.js';
+import { SERVED_SCRIPT, servedPanel, type SkillUsageMap } from './skills-served.js';
 import { UPLOAD_SCRIPT, renderUploadPanel, type SkillsUploadLimits } from './skills-upload.js';
 import type { SkillsCatalog } from '../types.js';
 
@@ -22,6 +22,8 @@ export interface SkillsPageInput {
   contents?: boolean;
   /** Show the recoverable Withdraw action in each served row. */
   withdraw?: boolean;
+  /** Reads per skill path; omitted hides the usage figures. */
+  usage?: SkillUsageMap;
 }
 
 const PENDING_REASON = 'pending_review';
@@ -96,19 +98,19 @@ function disabledNotice(): string {
   });
 }
 
-function listColumn(catalog: SkillsCatalog, features: SkillsContentsFeatures): string {
+function listColumn(catalog: SkillsCatalog, features: SkillsContentsFeatures, usage: SkillUsageMap | undefined): string {
   const pending = catalog.rejections.filter(r => r.reason === PENDING_REASON);
   const blocked = catalog.rejections.filter(r => r.reason !== PENDING_REASON);
-  return `${pendingPanel(pending)}${servedPanel(catalog.served, features)}${blockedPanel(blocked)}`;
+  return `${pendingPanel(pending)}${servedPanel(catalog.served, features, usage)}${blockedPanel(blocked)}`;
 }
 
-function catalogBody(catalog: SkillsCatalog | undefined, upload: SkillsUploadLimits | undefined, features: SkillsContentsFeatures): string {
+function catalogBody(catalog: SkillsCatalog | undefined, upload: SkillsUploadLimits | undefined, features: SkillsContentsFeatures, usage: SkillUsageMap | undefined): string {
   if (catalog === undefined) return `${unavailableNotice()}${upload ? `<div class="mt-6 max-w-md">${renderUploadPanel(upload)}</div>` : ''}`;
   const pending = catalog.rejections.filter(r => r.reason === PENDING_REASON).length;
   const blocked = catalog.rejections.length - pending;
   const head = `${kpiRow(catalog, pending, blocked)}${podNotice()}`;
   if (!catalog.enabled) return `${head}${disabledNotice()}${upload ? `<div class="mt-6 max-w-md">${renderUploadPanel(upload)}</div>` : ''}`;
-  const lists = `<div class="min-w-0 space-y-6">${listColumn(catalog, features)}</div>`;
+  const lists = `<div class="min-w-0 space-y-6">${listColumn(catalog, features, usage)}</div>`;
   if (!upload) return `${head}${lists}`;
   return `${head}<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">${lists}${renderUploadPanel(upload)}</div>`;
 }
@@ -121,7 +123,7 @@ export function renderSkillsPage(input: SkillsPageInput = {}): string {
   return `<section id="skills-page">
 ${pageHead('Skills', 'Skill packages served over MCP, their review state and which profiles can use them.', rescanAction())}
 ${rescanStatus()}
-${catalogBody(input.catalog, input.upload, features)}
+${catalogBody(input.catalog, input.upload, features, input.usage)}
 </section>
 <script>${RESCAN_SCRIPT}</script>
 <script>${SERVED_SCRIPT}</script>${featureScript}${showUpload ? `\n<script>${UPLOAD_SCRIPT}</script>` : ''}`;

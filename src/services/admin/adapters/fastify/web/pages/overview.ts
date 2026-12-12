@@ -7,6 +7,7 @@
 
 import { escapeHtml } from '../components.js';
 import { clock, icon, kpi, linkBtn, pageHead, panel, panelLink, sparkline, tag } from '../ui.js';
+import { skillsKpi, skillsPanel, type OverviewSkills } from './overview-skills.js';
 
 export interface OverviewMetric {
   tool: string;
@@ -39,6 +40,8 @@ export interface OverviewInput {
   recentDenies: ReadonlyArray<{ ts: number | string; tool: string; rule?: string }>;
   /** null when the approval service is not wired. */
   pending: ReadonlyArray<OverviewPending> | null;
+  /** Skills served and their 24h reads; null/absent when skills are not wired. */
+  skills?: OverviewSkills | null;
 }
 
 const HOURS = 24;
@@ -71,11 +74,12 @@ function kpis(input: OverviewInput, buckets: ReadonlyArray<number>): string {
   const decided = allow + deny;
   const rate = decided === 0 ? '—' : `${((deny / decided) * 100).toFixed(1)}%`;
   const calls24 = buckets.reduce((a, b) => a + b, 0);
-  return `<div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+  return `<div class="grid grid-cols-2 gap-3 lg:grid-cols-5">
 ${kpi({ label: 'Calls · 24h', value: fmt(calls24), hint: `${input.toolNames.length} tools registered` })}
 ${kpi({ label: 'Allowed', value: fmt(allow), hint: 'since metrics start' })}
 ${kpi({ label: 'Deny rate', value: rate, tone: 'deny', hint: `${fmt(deny)} blocked` })}
 ${pendingKpi(input.pending)}
+${skillsKpi(input.skills)}
 </div>`;
 }
 
@@ -171,5 +175,8 @@ ${toolsPanel(input)}
 <div class="mt-4 grid gap-4 lg:grid-cols-2">
 ${decisionPanel(input)}
 ${deniesPanel(input)}
+</div>
+<div class="mt-4">
+${skillsPanel(input.skills)}
 </div>`;
 }
