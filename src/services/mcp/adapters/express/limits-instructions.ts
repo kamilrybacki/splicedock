@@ -41,7 +41,7 @@ export function profileHasResultFiles(
 const RESULT_FILES_NOTE =
   'Not available yet: some tool results are saved as files inside the Splicedock server and come back as JSON with kind "splicedock.result_file" and a path. ' +
   'That path is not readable through MCP resources (Splicedock serves only skill:// resources, so readMcpResource on a file:// path fails) and there is no tool to read it. ' +
-  'Use size_bytes and sha256 from the reference, read the file with shell access to the server if you have it, or ask the operator.';
+  'Read the path directly only if that directory is mounted where you run; otherwise use size_bytes and sha256 from the reference, shell access to the server, or ask the operator.';
 
 /** The "not available yet" line for one profile, or undefined when nothing applies. */
 export function limitsInstructions(context: LimitsContext): string | undefined {
