@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The MCP `initialize` instructions now say that result files (`result_files`) cannot be read over MCP, for profiles that hold a tool which writes them. Agents no longer try `readMcpResource` on a `file://` path and fail with a confusing client error (`Server "splicedock" does not support resources`).
+
 ## [6.3.1] - 2026-12-12
 
 ### Changed
