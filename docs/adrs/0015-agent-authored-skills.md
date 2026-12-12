@@ -56,8 +56,20 @@ heuristic (ADR 0013), so it cannot be the only gate.
    real: the URL, the time and the `sha256` of what was fetched are stored with the
    review row and shown to the reviewer. The fetch is https only, blocks private,
    loopback and link-local addresses (including after DNS resolution and on every
-   redirect), and has a redirect limit, a timeout and a byte cap. Whether hosts are
-   restricted by an allowlist is an open question.
+   redirect), and has a redirect limit, a timeout and a byte cap. Hosts are
+   restricted by a denylist only (private, loopback, link-local and cloud-metadata
+   ranges, plus operator-configured extra hosts), not by an allowlist. Any public
+   host is therefore reachable, which is why the human review of decision 3 is
+   mandatory and the reviewer sees the fetched URL.
+   Three source formats are supported: a URL to a single `SKILL.md`, a path inside a
+   GitHub repository, and a tarball or zip of a repository. Archives are unpacked in
+   memory by the server with the usual guards: no entry outside the target (zip
+   slip), no symlinks or hard links, no device files, and caps on entry count,
+   per-entry size and total expanded size (decompression bombs). The text-only rule
+   of decision 8 is then applied to the selected skill directory. If it contains any
+   other file, the import is refused with the list of offending paths. The gateway
+   does not drop files silently, because a skill with some files removed is a
+   different skill.
    `skill__learn` has no `source_url`; an agent cannot label its own text as coming
    from the internet. A skill that summarises a page is a `learn` skill and may cite
    the URL in its text only.
@@ -70,7 +82,10 @@ heuristic (ADR 0013), so it cannot be the only gate.
    - Soft finding, draft created: private IP ranges, internal host names, e-mail
      addresses, home-directory paths. These are shown to the reviewer as findings.
    The gateway never redacts silently (ADR 0013: the gateway never edits a skill).
-   Existing secret patterns in the codebase should be reused rather than copied.
+   The hard tier gets its own patterns, tuned for blocking. The masking patterns in
+   `src/services/policy/args/preview.ts` are a starting point only: used as they are,
+   the long-token rule would reject sha256 digests and commit hashes, and the
+   key-name list would reject any skill that merely mentions a token.
 
 6. **Separate directories.** Imported and learned skills live in their own roots,
    `imported/` and `learned/`, apart from the upload directory. Discovery skips
@@ -102,14 +117,13 @@ heuristic (ADR 0013), so it cannot be the only gate.
    - The reviewer sees a diff against the live version, not the whole text.
 
 8. **Limits.** Defaults, all configurable:
-   - 20 open drafts per profile (new skills plus proposals); beyond that the tool
+   - 50 open drafts per profile (new skills plus proposals); beyond that the tool
      answers `429 quota_exceeded`.
-   - 10 calls per hour per session.
-   - A draft that nobody decided in 14 days is deleted and its `skill_reviews` row
-     is set to `rejected` with reason `expired`. ADR 0013 decision 6 treats only
-     approved and rejected as terminal (an expired approval request is replaced), so
-     the row must be rejected for the same digest not to be requested again. The
-     agent can still submit changed bytes, which have a new digest.
+   - 30 calls per hour (the scope, session or profile, is an open question).
+   - A draft that nobody decided in 14 days is deleted. Expiry is not a decision: it
+     leaves no terminal row, so the same bytes may be submitted again and are
+     requested afresh (ADR 0013 decision 6 already replaces an expired request). A
+     person's rejection stays terminal for that digest.
    - Text only: `SKILL.md` plus `.md` and `.txt` files, at most 10 files and 64 KB in
      total. No scripts, archives, binaries or `package.json`. A skill with executable
      content can still only enter through an operator (ADR 0014).
@@ -118,7 +132,9 @@ heuristic (ADR 0013), so it cannot be the only gate.
 
 9. **Audit.** Every call logs the profile, session, tool, skill name, digest, scan
    verdict and the quota decision (`Skills import requested`, `Skills learn
-   requested`). Skill content is never logged.
+   requested`). Skill content is never logged. The session id is also stored with the
+   review row and shown in the review UI, so a reviewer can find the session that
+   produced a draft.
 
 ## Consequences
 
@@ -135,22 +151,10 @@ heuristic (ADR 0013), so it cannot be the only gate.
 
 ## Open questions
 
-- Host allowlist for `skill__import`, or a denylist only?
-- Which repository formats does import support in the first version: a single
-  `SKILL.md` URL only, or also a GitHub path or tarball?
-- Is 20 drafts per profile and 10 calls per hour the right start for this workload?
-- Which existing secret patterns can be reused (see `src/services/policy/args/preview.ts`
-  and the egress guard in other homelab repos), and do they fit a text-file scan?
-- Is "expired means rejected for that digest" (decision 8) the right call, or should
-  an expired draft be allowed back unchanged?
-- The hourly limit is per session, and a reconnect starts a new session. Should it
-  be per profile or per identity to actually hold?
-- The patterns in `preview.ts` were written for masking. As a hard block, the
-  long-token rule would reject sha256 digests and commit hashes, and the key-name
-  list would reject any skill that merely mentions a token. They need retuning
-  before they can serve as the hard tier.
-- Does the learn tool need the originating session id in the review UI, so a reviewer
-  can find the session that produced a draft?
+- Should the hourly limit be per session or per profile? A reconnect starts a new
+  session, so a per-session limit does not really hold.
+- The 50-draft and 30-per-hour defaults are guesses; revisit with real numbers.
+- Which entry-count and expanded-size caps does archive import use?
 
 ## Out of scope
 
