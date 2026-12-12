@@ -211,3 +211,78 @@ Config and the origin invariant only; no tool is registered.
   `upsertRuntimeProfile(name, tools)` adapter has no callers and builds a tools-only
   profile, so it writes both flags as false, as it already does for its other fields.
   The sqlite-backed suites for these paths could not run on Node 20 (see the report).
+
+## Slice 2 implementation notes
+
+`skill__learn` only. `skill__import`, updates of a learned skill and the diff/proposals
+UI are later slices. Where the ADR left two designs open, the more restrictive one was
+taken; each is listed here.
+
+- **Layout.** Pure modules: `learn-bundle.ts` (compose and validate), `learn-secrets.ts`
+  (hard/soft screening), `learn-quota.ts` (call limiter, draft ledger). Use case:
+  `learn.ts`. Tool boundary: `tools/skill-learn-builtin.ts`. Wiring:
+  `create-skills-learn.ts`, called from `main.ts`. `registry.ts` was not touched.
+- **Availability.** The tool exists only when a learner is wired (`skills.learn.dir`
+  set, skills enabled, `skills.scan.enabled`) and is offered to a profile only when its
+  `skill_learn` flag is true. A `tools:` allowance or `hasSkills` never exposes it. The
+  gate is re-checked at call time by the server.
+- **The server composes SKILL.md.** The agent sends `name`, `description`, `body` and
+  optional `files`. Frontmatter is built server-side, so a description cannot add keys.
+  There is no `source_url` and the schema is strict: unknown properties are refused.
+- **Text only.** `SKILL.md` plus `.md`/`.txt`, at most 10 files and 64 KB in total.
+- **Secrets.** A hard secret rejects the call with no draft; the answer carries rule id,
+  file and line, never the matched text. A soft finding creates the draft, pre-seeded as
+  a `suspicious` pending review row (finding excerpt left empty so the matched text is
+  not stored). Nothing is redacted silently.
+- **Names.** A learned skill never takes the name of an operator skill. The collision
+  check folds NFC + lowercase over the catalog, rejected paths, drafts on disk and
+  `writer.exists`. If any of those cannot be read, the call fails closed
+  (`unavailable`); an error from `writer.exists` counts as a collision. The name
+  grammar is already lowercase-only, so the fold is defence in depth.
+- **Existing learned name: refused (`exists`).** Updating a learned skill is slice 4.
+- **Digest rules.** Same bytes as a `rejected` row: refused as terminal
+  (`rejected_digest`). Same bytes as an `approved` row: refused (`already_reviewed`).
+  The ADR could have served those at once; refusing means unreviewed-by-this-call bytes
+  are never served immediately. Same bytes still pending: success (`already_pending`),
+  no second write.
+- **Quotas, in memory per process.** 50 open drafts and 30 calls per hour, per profile.
+  The window resets on restart, and a restart also resets the draft ledger, which is
+  rebuilt from the drafts on disk. Drafts whose owner is unknown (written before the
+  restart) count against every profile. Only drafts still waiting for a decision count
+  toward the 50: once a draft is approved, or rejected (even if its directory is still on
+  disk), it frees its slot. This is the one ambiguity resolved the permissive way, on the
+  plain meaning of "open"; the name stays burned (the writer refuses an existing
+  directory) and disk growth is bounded by 30 calls/hour x 64 KB per profile until an
+  operator cleans up. Every call from an authenticated caller is charged to the
+  call limit, including calls the tool boundary rejects as malformed (these go through
+  `learner.refuse`, which charges and audits them). An unauthenticated call is refused
+  before any profile is known, so it is neither charged nor audited by the learner (a
+  gap: there is no trustworthy profile to charge). A promise-chain mutex serialises the check-and-write
+  section, so two concurrent calls cannot both pass the cap.
+- **429.** An MCP tool result has no HTTP status. `quota_exceeded` is returned as
+  `isError` with `{"error":"quota_exceeded","status":429,"quota":...}` in the text.
+- **Authentication.** The tool refuses a call with no caller or an unauthenticated
+  caller (the spoofable `?profile=` path), so quotas and drafts cannot be attributed to
+  a profile an attacker chose.
+- **Review.** After the write the learner refreshes the registry, which scans the draft,
+  holds it as `pending_review` (origin `learn`) and fires the existing `onReviewNeeded`
+  path. If the refresh or the row check fails the answer says `not_confirmed`/
+  `refreshFailed` instead of claiming a review exists. No review is ever decided here.
+- **Audit.** Every call from an authenticated caller (including boundary rejections) logs `Skills learn requested` with profile, token id, tool,
+  skill name (cut to 64 chars), digest, scan verdict, quota decision and outcome. Skill
+  content is never logged.
+
+### Gaps and findings
+
+- **No session id.** The MCP transport is stateless (`server.ts`) and `skill_reviews`
+  has no session or profile column, so the "store the session id with the review row"
+  item is **not done**. It needs a session concept plus a column and a migration for
+  both sqlite and postgres; the schema was not widened. The audit logs the token id as
+  the nearest stable identifier.
+- **Review rows are keyed by (path, digest) with no origin.** If an operator skill
+  `foo` was approved at digest D and is later removed, a learn submission of the same
+  bytes under `foo` would find an approved row. The learner refuses that case
+  (`already_reviewed`), so nothing is served on the strength of the old row. The key
+  itself should carry the origin before slice 3 or 4.
+- **Cross-process quotas.** With several replicas each process enforces its own limits;
+  a shared counter is a follow-up if that matters.

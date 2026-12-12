@@ -44,6 +44,8 @@ import { createSkillsCatalog } from './create-skills-catalog.js';
 import { createSkillsUpload } from './create-skills-upload.js';
 import { createSkillsContents } from './create-skills-contents.js';
 import { createSkillsWithdraw } from './create-skills-withdraw.js';
+import { createSkillsLearn } from './create-skills-learn.js';
+import { registerSkillLearnTool } from './services/mcp/adapters/express/tools/skill-learn-builtin.js';
 import { createArgsGuardSlot, createCodeModeGateSlot, createTraceReviewSlot, createJudgeGate, createJudgeTraceReviewer, createToolArgsGuard, createToolHooks } from './create-hooks.js';
 import { loadJudgeConfig, loadSkillsJudgeConfig } from './services/code-mode/judge.js';
 import { createSkillSemanticReview } from './create-skill-judge.js';
@@ -188,6 +190,17 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   });
   if (skills !== undefined) skillReviews.bindRegistry(skills);
   installSkillsBuiltinTools(skills, profileService);
+  // skill__learn (ADR 0015): registered only when a learn root is configured;
+  // each profile still needs `skill_learn: true` for the tool to be offered.
+  registerSkillLearnTool(
+    createSkillsLearn({
+      skills: config.skills,
+      registry: skills,
+      reviews: repositorySkillReviewStore(store),
+      // Skill content is never logged: only identifiers, digest and verdicts.
+      audit: (event) => logger.info('Skills learn requested', { ...event }),
+    }),
+  );
   const mcpServer = createMcpServer({
     argsGuard: argsGuardSlot.guard,
     codeModeGate: codeModeGateSlot.gate,
