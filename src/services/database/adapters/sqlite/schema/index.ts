@@ -13,6 +13,7 @@ import { migrateApprovalBroker } from './broker.js';
 import { migrateBreakerState } from './breaker.js';
 import { migrateShadowLog } from './shadow.js';
 import { migrateSkillReviews } from './skill-reviews.js';
+import { migrateSkillUsage } from './skill-usage.js';
 
 export async function migrateSqlite(db: SqlDb): Promise<void> {
   await db.exec(SCHEMA);
@@ -29,4 +30,5 @@ export async function migrateSqlite(db: SqlDb): Promise<void> {
   await migrateBreakerState(db);
   await migrateShadowLog(db);
   await migrateSkillReviews(db);
+  await migrateSkillUsage(db);
 }

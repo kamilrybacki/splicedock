@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Skill usage statistics. A read of a skill's `SKILL.md` over MCP `resources/read` is now counted: in Prometheus as `splicedock_skill_reads_total{skill, profile, outcome}`, and in a persistent `skill_usage` table (hourly buckets, 30 days) that is shared by all replicas.
+- Admin **Overview**: a "Skill reads · 24h" KPI card and a "Skills · last 24h" panel with the five most-read skills. Both show "skills not enabled" when the gateway has no skill catalog.
+- Admin **Skills**: each skill shows its reads in the last 24 hours and when it was last read.
+
 ## [6.3.2] - 2026-12-12
 
 ### Added

@@ -29,6 +29,19 @@ export interface SkillsStatus {
   rejections: Array<{ path: string; reason: string; findings?: SkillReviewFindingView[] }>;
 }
 
+/** Reads of one skill over the last 24 hours (shared across replicas). */
+export interface SkillUsageView {
+  reads24h: number;
+  /** Epoch ms of the newest recorded read. */
+  lastRead: number;
+}
+
+/** Read side of the skill usage recorder; supplied by the composition root. */
+export interface SkillUsagePort {
+  /** Usage per skill path; skills never read are absent. */
+  stats(): Promise<ReadonlyMap<string, SkillUsageView>>;
+}
+
 /** One served skill, with the profiles whose `skills` globs let them use it. */
 export interface SkillsCatalogServed {
   name: string;
@@ -205,6 +218,8 @@ export interface WebUiOptions {
   skillsStatus?: () => SkillsStatus | Promise<SkillsStatus>;
   /** Full skills catalog for the Skills page; absent when skills are not wired. */
   skillsCatalog?: () => SkillsCatalog | Promise<SkillsCatalog>;
+  /** Per-skill read counts for the Overview and Skills pages; absent when skills are not wired. */
+  skillUsage?: SkillUsagePort;
   /** Rescans the skills source on this pod (the composition root calls the registry). */
   refreshSkills?: () => Promise<SkillsRefreshResult>;
   /** Skill bundle upload; omitted (route 404, form hidden) when disabled. */

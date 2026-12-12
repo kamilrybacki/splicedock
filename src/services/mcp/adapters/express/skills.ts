@@ -33,6 +33,8 @@ import {
   type SkillRegistry,
   type SkillResource,
 } from '../../../skills/base.js';
+import type { SkillReadOutcome } from '../../../skills/usage.js';
+import { logger } from '../../../../common/logger.js';
 
 /** The extension id, advertised under `capabilities.experimental`. */
 export const SKILLS_EXTENSION_ID = 'io.modelcontextprotocol/skills';
@@ -124,6 +126,17 @@ function skillPathOf(uri: string): string | undefined {
  * SKILL.md and every supporting file resolve this way; a URI matching no
  * visible skill is not found.
  */
+/** Where `resources/read` outcomes are counted; the caller binds the profile. */
+export interface SkillUsageSink {
+  record(read: { skill: string | undefined; outcome: SkillReadOutcome }): void;
+}
+
+function outcomeOf(error: unknown): SkillReadOutcome {
+  if (error instanceof SkillIntegrityError) return 'integrity';
+  if (error instanceof SkillRegistryNotReadyError) return 'not_ready';
+  return 'not_found';
+}
+
 function findOwningSkill(
   catalog: SkillCatalog,
   profileGlobs: readonly string[],
@@ -158,7 +171,16 @@ export function registerSkillHandlers(
   server: Server,
   catalog: SkillCatalog,
   profileGlobs: readonly string[],
+  usage?: SkillUsageSink,
 ): void {
+  const count = (skill: string | undefined, outcome: SkillReadOutcome): void => {
+    try {
+      usage?.record({ skill, outcome });
+    } catch (error) {
+      // Usage accounting must never break a skill read.
+      logger.warn('skill usage record failed', { error: error instanceof Error ? error.message : String(error) });
+    }
+  };
   const cache = { ttlMs: catalog.ttlMs, cacheScope: 'private' as const };
 
   server.setRequestHandler(ListResourcesRequestSchema, async (request) => {
@@ -173,15 +195,20 @@ export function registerSkillHandlers(
 
   server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
     const uri = request.params.uri;
+    let skill: string | undefined;
     try {
       const owner = findOwningSkill(catalog, profileGlobs, uri);
       if (!owner) throw new SkillNotFoundError(uri);
+      skill = skillPathOf(owner.skill.uri);
       const data: SkillFileData = await catalog.readFile(owner.skill.uri, owner.file, profileGlobs);
       const contents = isTextMimeType(data.mimeType)
         ? [{ uri, mimeType: data.mimeType, text: new TextDecoder().decode(data.bytes) }]
         : [{ uri, mimeType: data.mimeType, blob: Buffer.from(data.bytes).toString('base64') }];
+      // Only a skill's own SKILL.md counts as a use; supporting files do not.
+      if (owner.file === SKILL_FILE_NAME) count(skill, 'ok');
       return { contents };
     } catch (error) {
+      count(skill, outcomeOf(error));
       throw toMcpError(error, uri);
     }
   });

@@ -15,6 +15,7 @@ import type { ProfileAccess } from './services/profiles/base.js';
 import type { SkillsConfig } from './config/types.js';
 import { createFsSkillSource } from './services/skills/adapters/fs/index.js';
 import type { SkillScanOutcome } from './services/skills/base.js';
+import type { SkillUsageRecorder } from './services/skills/usage.js';
 import { createUpstreamSkillSource } from './services/skills/adapters/upstream/index.js';
 import {
   SkillRegistry,
@@ -61,6 +62,8 @@ export interface McpDeps {
   readonly codeModeGate?: (code: string) => Promise<ArgsGuardOutcome>;
   readonly traceReview?: TraceReview;
   readonly skills?: SkillRegistry;
+  /** Counts SKILL.md reads; absent when skills are off. */
+  readonly skillUsage?: SkillUsageRecorder;
 }
 
 /** Wrap a source so each scan first clears that upstream's stale refusals. */
@@ -210,6 +213,7 @@ export function createMcpServer(deps: McpDeps): Server {
       codeModeGate: deps.codeModeGate,
       traceReview: deps.traceReview,
       skills: deps.skills,
+      skillUsage: deps.skillUsage,
     },
   );
   return createServer(app);

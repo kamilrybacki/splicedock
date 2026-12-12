@@ -41,7 +41,7 @@ import type { PushSubscriptionStore } from '../../../database/adapters/push/stor
 import type { PushNotifier } from '../../../approvals/adapters/push/web/notifier.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
 import type { InvalidationPublisher } from '../../../../contracts/outbound/invalidation/bus.js';
-import type { SkillReviewFindingView, SkillReviewView, SkillsCatalog, SkillsRefreshResult, SkillsStatus, SkillsUploadPort, SkillsContentsPort, SkillsWithdrawPort } from './web/types.js';
+import type { SkillReviewFindingView, SkillReviewView, SkillUsagePort, SkillsCatalog, SkillsRefreshResult, SkillsStatus, SkillsUploadPort, SkillsContentsPort, SkillsWithdrawPort } from './web/types.js';
 import { parseFindings } from '../../../skills/base.js';
 
 export interface AdminExtras {
@@ -68,6 +68,8 @@ export interface AdminExtras {
   skillsStatus?: () => SkillsStatus | Promise<SkillsStatus>;
   /** Catalog for the Skills page. Supplied by the composition root so the admin layer never imports the skills service. */
   skillsCatalog?: () => SkillsCatalog | Promise<SkillsCatalog>;
+  /** Per-skill read counts shown on the Overview and Skills pages. */
+  skillUsage?: SkillUsagePort;
   /** Rescans skills on disk (POST /admin/skills/refresh). */
   refreshSkills?: () => Promise<SkillsRefreshResult>;
   /** Skill bundle upload (POST /admin/skills/upload); absent when disabled. */
@@ -258,6 +260,7 @@ export async function createAdminServer(
       metricsHourly: () => extras.toolMetrics.hourlyHistory(),
       skillsStatus: extras.skillsStatus,
       skillsCatalog: extras.skillsCatalog,
+      skillUsage: extras.skillUsage,
       refreshSkills: extras.refreshSkills,
       skillsUpload: extras.skillsUpload,
       skillsContents: extras.skillsContents,

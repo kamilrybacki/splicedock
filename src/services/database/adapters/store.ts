@@ -19,6 +19,7 @@ import { displayArgv } from '../../policy/args/preview.js';
 // changes in a transaction via `db.transaction(...)`.
 
 import Database from 'better-sqlite3';
+import { addSkillUsage, listSkillUsage, pruneSkillUsage } from './skill-usage-store.js';
 import { applyMetricsDelta, listMetricsRows, readMetricsRow, upsertMetricsRow } from './metrics-store.js';
 import { PgDb } from './postgres/db.js';
 import type {
@@ -26,6 +27,7 @@ import type {
   PolicyOverrideRepository, PolicyOverrideRow, ProfileTokenRepository, ProfileTokenRow, RuntimeFingerprint,
   RuntimeFingerprintSource, RuntimeProfileRepository, RuntimeProfileRow, RuntimeProfileWriteResult, RuntimeToolRepository,
   RuntimeToolRow, SkillReviewDecision, SkillReviewRepository, SkillReviewRow, SkillReviewStatus,
+  SkillUsageRepository, SkillUsageRow,
 } from '../../../contracts/outbound/repositories.js';
 export type {
   ApprovalRow, ApprovalRowInsert, MetricsDelta, MetricsSnapshotRow, PolicyOverrideRow, ProfileTokenRow,
@@ -79,6 +81,7 @@ export class SplicedockStore
     MetricsRepository,
     ApprovalRepository,
     SkillReviewRepository,
+    SkillUsageRepository,
     RuntimeFingerprintSource
 {
   private touchIntervalMs = 60000;
@@ -837,6 +840,18 @@ export class SplicedockStore
 
   addMetricsDelta(d: MetricsDelta): Promise<MetricsSnapshotRow> {
     return applyMetricsDelta(this.db, d);
+  }
+
+  addSkillUsage(rows: readonly SkillUsageRow[]): Promise<void> {
+    return addSkillUsage(this.db, rows);
+  }
+
+  listSkillUsage(sinceHour: number): Promise<SkillUsageRow[]> {
+    return listSkillUsage(this.db, sinceHour);
+  }
+
+  pruneSkillUsage(beforeHour: number): Promise<void> {
+    return pruneSkillUsage(this.db, beforeHour);
   }
 
   upsertMetricsSnapshot(snapshot: Omit<MetricsSnapshotRow, 'updated_at'>): Promise<void> {
