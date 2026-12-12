@@ -23,8 +23,9 @@ export const SHARED_SCRIPTS: string = `
         init = Object.assign({}, init, { headers: h });
         // A bodyless POST reaches Fastify 5 chunked behind an HTTP/2 proxy, and with
         // no content type it answers 415 before the handler runs (Rescan, logout).
-        // An empty JSON object is a body every admin route accepts and ignores.
-        if (init.body === undefined && typeof input === 'string' && !h.has('content-type')) {
+        // An empty JSON object is harmless: the bodyless admin routes (no body schema)
+        // never read it. Applies to any bodyless non-GET, e.g. DELETE, not only POST.
+        if (init.body == null && typeof input === 'string' && !h.has('content-type')) {
           h.set('content-type', 'application/json');
           init.body = '{}';
         }

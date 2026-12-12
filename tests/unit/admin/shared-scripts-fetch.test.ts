@@ -47,6 +47,13 @@ describe('shared admin fetch wrapper', () => {
     expect(calls[0]?.init.body).toBe('{}');
   });
 
+  it('treats an explicit null body like a missing one', async () => {
+    const { fetch, calls } = loadWrappedFetch();
+    await fetch('/admin/skills/refresh', { method: 'POST', body: null });
+    expect(calls[0]?.init.body).toBe('{}');
+    expect(calls[0]?.init.headers?.get('content-type')).toBe('application/json');
+  });
+
   it('leaves a POST that already has a body and content type untouched', async () => {
     const { fetch, calls } = loadWrappedFetch();
     await fetch('/admin/x', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: 'hello' });
