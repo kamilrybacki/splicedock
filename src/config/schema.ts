@@ -528,6 +528,10 @@ export const skillsConfigSchema = z
     maxFiles: z.number().int().positive().default(512),
     maxTotalBytes: z.number().int().positive().default(16_777_216),
     ttlMs: z.number().int().positive().default(300_000),
+    // Cap on one skills__read / skills__bundle response, in bytes on the wire
+    // (base64 and JSON escaping included; ADR 0016). Larger responses fail with an
+    // explicit error that points at skills__read.
+    maxResponseBytes: z.number().int().positive().default(1_048_576),
     // Opt-in to skills published by upstream MCP servers. false = off,
     // true = every upstream, an array = only the named upstreams.
     upstreams: z.union([z.boolean(), z.array(z.string().min(1))]).default(false),

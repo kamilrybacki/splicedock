@@ -202,6 +202,28 @@ describe('skills over MCP from a real skills directory', () => {
     }
   });
 
+  it('applies the configured skills.maxResponseBytes to the fallback tools', async () => {
+    await writeSkill('alpha', 'alpha', { 'SKILL.md': '---\nname: alpha\ndescription: Alpha\n---\nbody' });
+
+    const registry = await buildSkillRegistry(config());
+    if (!registry) throw new Error('skills registry not built');
+    const profiles = profileService();
+    installSkillsBuiltinTools(registry, profiles, 600);
+
+    const server = buildServer('full', profiles, registry);
+    const client = await connect(server);
+    try {
+      const result = await runWithCaller({ profile: 'full', tokenId: 'token', authenticated: true }, () =>
+        client.callTool({ name: SKILLS_BUNDLE_TOOL, arguments: { uri: 'skill://alpha/SKILL.md' } }),
+      );
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toMatch(/response too large.*limit 600/);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   it('serves nothing to a profile whose globs do not match', async () => {
     await writeSkill('alpha', 'alpha', { 'SKILL.md': '---\nname: alpha\ndescription: Alpha\n---\nbody' });
 

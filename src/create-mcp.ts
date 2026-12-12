@@ -174,17 +174,20 @@ export async function buildSkillRegistry(
 /**
  * Install (or remove, when skills are off) the `skills__list` / `skills__get` /
  * `skills__read` / `skills__bundle` fallback tools, gated by each caller profile's skill globs. The tools share
- * the same registry and gating as the resource path.
+ * the same registry and gating as the resource path. `maxResponseBytes` (config
+ * `skills.maxResponseBytes`) caps one `skills__read` / `skills__bundle` response on the wire.
  */
 export function installSkillsBuiltinTools(
   registry: SkillRegistry | undefined,
   profileAccess: ProfileAccess,
+  maxResponseBytes?: number,
 ): void {
   registerSkillsBuiltinTools(
     registry === undefined
       ? undefined
       : {
           registry,
+          ...(maxResponseBytes === undefined ? {} : { maxResponseBytes }),
           profileGlobs: (profile) =>
             profile === undefined ? undefined : profileAccess.getSkillsForProfile?.(profile),
         },

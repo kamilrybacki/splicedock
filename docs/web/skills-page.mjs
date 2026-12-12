@@ -19,6 +19,7 @@ export function skillsSections({ terminal, table, paragraph }) {
       ['<code>skills.upstreams</code>', '<code>false</code>', '<code>true</code> proxies skills from every <code>mcp_proxy</code> upstream; a list selects upstreams by name. Upstream content is fetched and re-hashed by the gateway.'],
       ['<code>skills.maxFiles</code>', '<code>512</code>', 'Per-skill file cap. A skill over the cap is not served.'],
       ['<code>skills.maxTotalBytes</code>', '<code>16777216</code>', 'Per-skill byte cap (16 MiB), enforced while walking.'],
+      ['<code>skills.maxResponseBytes</code>', '<code>1048576</code>', 'Cap on one <code>skills__read</code> / <code>skills__bundle</code> response, counted on the wire (base64 and JSON escaping included, plus 512 bytes for the JSON-RPC wrapper). Larger responses fail with an error that points at <code>skills__read</code>.'],
       ['<code>skills.ttlMs</code>', '<code>300000</code>', 'Freshness hint returned to clients. It does not schedule a rescan; the catalog is scanned at startup, after each review decision and on <strong>Rescan</strong> in the admin UI.'],
       ['<code>skills.upload.enabled</code>', '<code>false</code>', 'Adds an <strong>Upload</strong> form to the admin Skills page (<code>POST /admin/skills/upload</code>). Needs a writable skills mount; see <a href="#upload">Uploading from the admin UI</a>.'],
       ['<code>skills.upload.dir</code>', 'first of <code>dirs</code>', 'Root that uploads are written into. Must be one of <code>skills.dirs</code>.'],

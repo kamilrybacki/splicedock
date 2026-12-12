@@ -29,7 +29,17 @@ beforeAll(async () => {
   addr = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 });
 
-afterAll(() => { server.close(); });
+// The mint script falls back to ~/.vault-token and ~/.vault-ansible.yml. Point HOME
+// at an empty directory so the result does not depend on the workstation running the test.
+const realHome = process.env['HOME'];
+const emptyHome = mkdtempSync(join(tmpdir(), 'splicedock-mint-home-'));
+beforeAll(() => { process.env['HOME'] = emptyHome; });
+
+afterAll(() => {
+  server.close();
+  if (realHome === undefined) delete process.env['HOME']; else process.env['HOME'] = realHome;
+  rmSync(emptyHome, { recursive: true, force: true });
+});
 
 beforeEach(() => {
   recorded = [];

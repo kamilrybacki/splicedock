@@ -75,9 +75,12 @@ response.
 
 ### Size limit
 
-The limit applies to the **UTF-8 byte length of the tool-result text** (the JSON
-document above), so base64 overhead (4 bytes per 3) and the metadata count. The
-JSON-RPC envelope around it is not counted. Default 1 MiB. Both tools compute the
+The limit applies to the **size on the wire**: the UTF-8 length of the
+`{"content":[{"type":"text","text":…}]}` result, where the JSON document above is
+a string and is escaped a second time, plus a fixed 512-byte allowance for the
+JSON-RPC envelope (`jsonrpc`, `id`, `result`; the `id` is client-chosen, so the
+allowance is generous rather than measured). Base64 overhead (4 bytes per 3) and
+metadata count too. It is set by `skills.maxResponseBytes`, default 1 MiB. Both tools compute the
 exact encoded size from the manifest **before reading any file**; over the limit
 they fail with `response too large: <n> bytes encoded, limit <m>` and an explicit
 fallback:
@@ -117,5 +120,5 @@ anything: files are returned as data.
 
 - Any client can mirror a skill with one call and check it later with `bundleDigest`.
 - Base64 costs 33% on the wire; a large skill needs the per-file path.
-- The limit is on the result text, so a client with a smaller transport limit should lower it (`maxResponseBytes` is a code-level knob, not yet a config key).
+- The limit is on the wire size, so a client with a smaller transport limit should lower `skills.maxResponseBytes`.
 - `skills__get` grows by one field; clients that ignore unknown fields are unaffected.

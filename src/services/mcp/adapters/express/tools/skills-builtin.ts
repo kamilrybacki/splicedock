@@ -32,11 +32,19 @@ export const SKILLS_READ_TOOL = 'skills__read';
 export const SKILLS_BUNDLE_TOOL = 'skills__bundle';
 
 /**
- * Default cap on the text of a `skills__read` / `skills__bundle` result: the
- * UTF-8 bytes of the serialized JSON, base64 overhead included. It does not
- * count the JSON-RPC envelope around the tool result.
+ * Default cap on a `skills__read` / `skills__bundle` response (`skills.maxResponseBytes`).
+ * It counts what goes on the wire: the UTF-8 bytes of the serialized tool result
+ * (base64 overhead and the JSON string escaping of the body included) plus
+ * {@link JSON_RPC_RESERVE_BYTES} for the JSON-RPC wrapper around it.
  */
 export const DEFAULT_MAX_RESPONSE_BYTES = 1024 * 1024;
+
+/**
+ * Fixed allowance for `{"jsonrpc":"2.0","id":...,"result":...}` around the tool
+ * result. The id is chosen by the client, so this is a generous constant (the
+ * wrapper itself is ~40 bytes), not a measurement.
+ */
+export const JSON_RPC_RESERVE_BYTES = 512;
 const MAX_URI_LENGTH = 4096;
 
 /** Globs matched against a skill path, name and URI for one caller profile. */
@@ -49,7 +57,10 @@ export interface SkillsBuiltinAccess {
    * ungated; returning undefined means the profile may see no skills.
    */
   readonly profileGlobs?: SkillProfileGlobs;
-  /** Cap on the `skills__read` / `skills__bundle` result text, in UTF-8 bytes. */
+  /**
+   * Cap on a `skills__read` / `skills__bundle` response in UTF-8 bytes on the
+   * wire (see {@link DEFAULT_MAX_RESPONSE_BYTES}); `skills.maxResponseBytes`.
+   */
   readonly maxResponseBytes?: number;
 }
 
@@ -170,6 +181,16 @@ function maxBytes(access: SkillsBuiltinAccess): number {
 const base64Length = (size: number): number => Math.ceil(size / 3) * 4;
 const utf8Length = (value: string): number => Buffer.byteLength(value, 'utf8');
 
+/**
+ * Bytes this body costs on the wire: the tool result as serialized (the body is a
+ * JSON string inside it, so its quotes and backslashes are escaped again) plus
+ * the JSON-RPC wrapper allowance. Base64 content has no escapes, so the cost of a
+ * body with file content is the cost of the body without it plus the base64 length.
+ */
+export function wireSize(body: string): number {
+  return utf8Length(JSON.stringify(text(body))) + JSON_RPC_RESERVE_BYTES;
+}
+
 /** Per-file metadata in the shape both tools return; `content` is added by the caller. */
 function fileMeta(file: SkillManifestFile): Record<string, unknown> {
   return { path: file.path, uri: file.uri, mimeType: file.mimeType, size: file.size, digest: file.digest, encoding: 'base64' };
@@ -184,10 +205,10 @@ function tooLarge(uri: string, encoded: number, limit: number, advice: string): 
   );
 }
 
-/** Exact encoded size of a bundle response: base64 has no JSON escapes, so it is arithmetic. */
+/** Exact wire size of a bundle response: base64 has no JSON escapes, so it is arithmetic. */
 function bundleResponseSize(manifest: SkillManifest, envelope: Record<string, unknown>): number {
   const skeleton = { ...envelope, files: manifest.files.map((file) => ({ ...fileMeta(file), content: '' })) };
-  return utf8Length(JSON.stringify(skeleton)) + manifest.files.reduce((sum, file) => sum + base64Length(file.size), 0);
+  return wireSize(JSON.stringify(skeleton)) + manifest.files.reduce((sum, file) => sum + base64Length(file.size), 0);
 }
 
 function skillsReadTool(access: SkillsBuiltinAccess): BuiltinTool {
@@ -217,7 +238,8 @@ function skillsReadTool(access: SkillsBuiltinAccess): BuiltinTool {
         const { skill, bundleDigest, file } = await access.registry.bundles().readResource(uri, globsFor(access), {
           // Nothing is read when the content alone cannot fit.
           precheck: (entry) => {
-            if (base64Length(entry.size) > limit) throw tooLarge(entry.uri, base64Length(entry.size), limit, advice);
+            const floor = base64Length(entry.size) + JSON_RPC_RESERVE_BYTES;
+            if (floor > limit) throw tooLarge(entry.uri, floor, limit, advice);
           },
         });
         const body = JSON.stringify({
@@ -227,7 +249,7 @@ function skillsReadTool(access: SkillsBuiltinAccess): BuiltinTool {
           bundleDigest,
           content: Buffer.from(file.bytes).toString('base64'),
         });
-        const size = utf8Length(body);
+        const size = wireSize(body);
         if (size > limit) throw tooLarge(file.uri, size, limit, advice);
         return text(body);
       } catch (error) {
@@ -271,7 +293,7 @@ function skillsBundleTool(access: SkillsBuiltinAccess): BuiltinTool {
           ...bundleEnvelope(bundle.skill, bundle.bundleDigest, bundle),
           files: bundle.files.map((file) => ({ ...fileMeta(file), content: Buffer.from(file.bytes).toString('base64') })),
         });
-        const size = utf8Length(body);
+        const size = wireSize(body);
         if (size > limit) throw tooLarge(bundle.skill.uri, size, limit, advice);
         return text(body);
       } catch (error) {

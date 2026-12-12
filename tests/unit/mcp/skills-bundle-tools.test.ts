@@ -9,6 +9,7 @@ import { aggregateDigest } from '../../../src/services/skills/scan/index.js';
 import { runWithCaller } from '../../../src/common/request/context.js';
 import { builtinTool, unregisterBuiltinTool } from '../../../src/services/mcp/adapters/express/tools/builtin.js';
 import {
+  JSON_RPC_RESERVE_BYTES,
   SKILLS_BUNDLE_TOOL,
   SKILLS_GET_TOOL,
   SKILLS_LIST_TOOL,
@@ -239,6 +240,9 @@ describe('skills__bundle', () => {
 
 describe('response size limit', () => {
   const big = (n: number): Uint8Array => new Uint8Array(n).fill(65);
+  /** What the client actually receives for a result: the serialized tool result plus the JSON-RPC allowance. */
+  const wire = (resultText: string): number =>
+    Buffer.byteLength(JSON.stringify({ content: [{ type: 'text', text: resultText }] }), 'utf8') + JSON_RPC_RESERVE_BYTES;
 
   it('refuses an oversized bundle before reading any file and points at skills__read', async () => {
     const h = await harness({ ...demoFiles(), 'assets/big.bin': big(3000) }, { maxResponseBytes: 2000 });
@@ -268,7 +272,8 @@ describe('response size limit', () => {
     const h = await harness({ ...demoFiles(), 'assets/mid.bin': big(1500) }, { maxResponseBytes: 1800 });
     const out = await h.call(SKILLS_READ_TOOL, { uri: 'skill://demo/assets/mid.bin' });
     expect(out.isError).toBe(true);
-    expect(out.text).toMatch(/2000 bytes encoded/);
+    // 1500 raw bytes -> 2000 base64 bytes, plus the JSON-RPC allowance.
+    expect(out.text).toContain(`${2000 + JSON_RPC_RESERVE_BYTES} bytes encoded`);
   });
 
   it('is exact at the boundary, including non-ASCII paths: size passes, size-1 fails', async () => {
@@ -276,7 +281,7 @@ describe('response size limit', () => {
     const open = await harness(files);
     const ok = await open.call(SKILLS_BUNDLE_TOOL, { uri: DEMO_URI });
     expect(ok.isError).toBe(false);
-    const exact = Buffer.byteLength(ok.text, 'utf8');
+    const exact = wire(ok.text);
     // The non-ASCII path makes the byte length differ from the UTF-16 length.
     expect(exact).toBeGreaterThan(ok.text.length);
 
@@ -293,7 +298,7 @@ describe('response size limit', () => {
   it('is exact at the boundary for skills__read too', async () => {
     const open = await harness();
     const ok = await open.call(SKILLS_READ_TOOL, { uri: 'skill://demo/references/a.md' });
-    const exact = Buffer.byteLength(ok.text, 'utf8');
+    const exact = wire(ok.text);
     expect(
       (await (await harness(demoFiles(), { maxResponseBytes: exact })).call(SKILLS_READ_TOOL, { uri: 'skill://demo/references/a.md' }))
         .isError,
@@ -302,6 +307,37 @@ describe('response size limit', () => {
       (await (await harness(demoFiles(), { maxResponseBytes: exact - 1 })).call(SKILLS_READ_TOOL, { uri: 'skill://demo/references/a.md' }))
         .isError,
     ).toBe(true);
+  });
+
+  it('counts the JSON string escaping of the body, not only its length', async () => {
+    // Every quote in the body is escaped again inside the tool-result text, so the
+    // wire size is larger than the body: a limit equal to the body length must refuse.
+    const open = await harness();
+    const ok = await open.call(SKILLS_BUNDLE_TOOL, { uri: DEMO_URI });
+    const bodyBytes = Buffer.byteLength(ok.text, 'utf8');
+    expect(wire(ok.text)).toBeGreaterThan(bodyBytes + JSON_RPC_RESERVE_BYTES);
+    const h = await harness(demoFiles(), { maxResponseBytes: bodyBytes + JSON_RPC_RESERVE_BYTES });
+    const out = await h.call(SKILLS_BUNDLE_TOOL, { uri: DEMO_URI });
+    expect(out.isError).toBe(true);
+    expect(h.source.reads).toEqual([]);
+  });
+
+  it('counts the JSON-RPC wrapper allowance: a limit at or below it fits nothing', async () => {
+    const h = await harness(demoFiles(), { maxResponseBytes: JSON_RPC_RESERVE_BYTES });
+    for (const tool of [SKILLS_BUNDLE_TOOL, SKILLS_READ_TOOL]) {
+      const out = await h.call(tool, { uri: tool === SKILLS_BUNDLE_TOOL ? DEMO_URI : 'skill://demo/references/a.md' });
+      expect(out.isError).toBe(true);
+    }
+    expect(h.source.reads).toEqual([]);
+  });
+
+  it('escapes quotes in paths exactly at the boundary', async () => {
+    const files = { ...demoFiles(), 'references/q"b.md': 'x\n' };
+    const ok = await (await harness(files)).call(SKILLS_BUNDLE_TOOL, { uri: DEMO_URI });
+    expect(ok.isError).toBe(false);
+    const exact = wire(ok.text);
+    expect((await (await harness(files, { maxResponseBytes: exact })).call(SKILLS_BUNDLE_TOOL, { uri: DEMO_URI })).isError).toBe(false);
+    expect((await (await harness(files, { maxResponseBytes: exact - 1 })).call(SKILLS_BUNDLE_TOOL, { uri: DEMO_URI })).isError).toBe(true);
   });
 
   it('defaults to a 1 MiB limit', async () => {
