@@ -206,4 +206,8 @@ Config and the origin invariant only; no tool is registered.
   pending: neither is served. This is a denial, not a bypass. List the agent roots
   after operator roots, and revisit before the tools land.
 - **Known limit, seeding.** `seedProfilesFromConfig` does not merge the new flags into
-  profiles that were already seeded. Flags set in the admin UI are preserved.
+  profiles that were already seeded from config. Flags written through the manifest
+  save path (`saveRuntimeProfile`) are stored with the manifest. The legacy
+  `upsertRuntimeProfile(name, tools)` adapter has no callers and builds a tools-only
+  profile, so it writes both flags as false, as it already does for its other fields.
+  The sqlite-backed suites for these paths could not run on Node 20 (see the report).
