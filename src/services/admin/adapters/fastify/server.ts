@@ -41,7 +41,7 @@ import type { PushSubscriptionStore } from '../../../database/adapters/push/stor
 import type { PushNotifier } from '../../../approvals/adapters/push/web/notifier.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
 import type { InvalidationPublisher } from '../../../../contracts/outbound/invalidation/bus.js';
-import type { SkillReviewFindingView, SkillReviewView, SkillsCatalog, SkillsRefreshResult, SkillsStatus, SkillsUploadPort } from './web/types.js';
+import type { SkillReviewFindingView, SkillReviewView, SkillsCatalog, SkillsRefreshResult, SkillsStatus, SkillsUploadPort, SkillsContentsPort, SkillsWithdrawPort } from './web/types.js';
 import { parseFindings } from '../../../skills/base.js';
 
 export interface AdminExtras {
@@ -72,6 +72,9 @@ export interface AdminExtras {
   refreshSkills?: () => Promise<SkillsRefreshResult>;
   /** Skill bundle upload (POST /admin/skills/upload); absent when disabled. */
   skillsUpload?: SkillsUploadPort;
+  /** Read-only Contents viewer + recoverable withdraw (Skills page); absent when disabled. */
+  skillsContents?: SkillsContentsPort;
+  skillsWithdraw?: SkillsWithdrawPort;
 }
 
 /** Constant-time bearer check (length guard first: timingSafeEqual throws on unequal lengths). */
@@ -257,6 +260,8 @@ export async function createAdminServer(
       skillsCatalog: extras.skillsCatalog,
       refreshSkills: extras.refreshSkills,
       skillsUpload: extras.skillsUpload,
+      skillsContents: extras.skillsContents,
+      skillsWithdraw: extras.skillsWithdraw,
       invalidation: extras.invalidation,
       grantsEnabled: extras.approvalService?.grants.enabled,
       approvalsList: extras.approvalService

@@ -7,6 +7,7 @@
 import { btn, FIELD, icon, panel, tag } from '../ui.js';
 import { escapeHtml } from '../components.js';
 import { formatBytes } from './skills-format.js';
+import { contentsShell, withdrawButton, type SkillsContentsFeatures } from './skills-contents.js';
 import type { SkillsCatalogServed } from '../types.js';
 
 const SHORT_DIGEST_LENGTH = 19; // "sha256:" + 12 hex chars
@@ -56,7 +57,7 @@ function metaLine(skill: SkillsCatalogServed): string {
   return `<div class="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[11px] text-faint"><span class="break-all">${escapeHtml(skill.uri)}</span><span>${escapeHtml(files)}</span><span class="break-all">${escapeHtml(profiles)}</span></div>`;
 }
 
-function expandedPanel(skill: SkillsCatalogServed): string {
+function expandedPanel(skill: SkillsCatalogServed, features: SkillsContentsFeatures): string {
   const copy = btn(`${icon('copy')}<span data-copy-label>Copy URI</span>`, {
     variant: 'outline',
     attrs: `data-copy-uri="${escapeHtml(skill.uri)}"`,
@@ -65,11 +66,12 @@ function expandedPanel(skill: SkillsCatalogServed): string {
 <p class="break-words text-sm text-foreground">${escapeHtml(skill.description)}</p>
 <div><div class="font-mono text-[11px] uppercase tracking-wider text-faint">Available to profiles</div><div class="mt-1 flex flex-wrap items-center gap-1">${profileTags(skill.profiles)}</div></div>
 <div><div class="font-mono text-[11px] uppercase tracking-wider text-faint">Location</div><div class="mt-1 break-all font-mono text-xs text-muted-foreground">${escapeHtml(skill.path)}</div></div>
-<div class="flex flex-wrap gap-2">${copy}</div>
+${features.contents ? contentsShell(skill) : ''}
+<div class="flex flex-wrap gap-2">${copy}${features.withdraw ? withdrawButton(skill) : ''}</div>
 </div>`;
 }
 
-function servedRow(skill: SkillsCatalogServed): string {
+function servedRow(skill: SkillsCatalogServed, features: SkillsContentsFeatures): string {
   const searchText = `${skill.name} ${skill.description}`.toLowerCase();
   return `<li data-skill-name="${escapeHtml(skill.name)}" data-skill-text="${escapeHtml(searchText)}" data-skill-profiles="${escapeHtml(JSON.stringify(skill.profiles))}">
 <details class="group">
@@ -81,7 +83,7 @@ function servedRow(skill: SkillsCatalogServed): string {
 ${metaLine(skill)}
 </span>
 </summary>
-${expandedPanel(skill)}
+${expandedPanel(skill, features)}
 </details>
 </li>`;
 }
@@ -98,10 +100,12 @@ function filterBar(skills: ReadonlyArray<SkillsCatalogServed>): string {
 </div>`;
 }
 
-export function servedPanel(served: ReadonlyArray<SkillsCatalogServed>): string {
+const NO_FEATURES: SkillsContentsFeatures = { contents: false, withdraw: false };
+
+export function servedPanel(served: ReadonlyArray<SkillsCatalogServed>, features: SkillsContentsFeatures = NO_FEATURES): string {
   const body = served.length === 0
     ? '<p class="text-sm text-muted-foreground">No skills are being served by this pod.</p>'
-    : `${filterBar(served)}<ul class="divide-y divide-border-strong">${served.map(servedRow).join('')}</ul>
+    : `${filterBar(served)}<ul class="divide-y divide-border-strong">${served.map(skill => servedRow(skill, features)).join('')}</ul>
 <p id="skills-no-match" hidden class="py-3 text-sm text-muted-foreground">No skills match.</p>`;
   return panel({ title: `Served skills · ${escapeHtml(String(served.length))}`, body });
 }
