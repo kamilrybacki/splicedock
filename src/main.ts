@@ -89,7 +89,10 @@ async function buildRegistries(config: Config): Promise<Registries> {
   const toolRegistry = new ToolRegistry();
   const profileRegistry = new ProfileRegistry();
   const toolService = new ToolService(toolRegistry);
-  const profileService = new ProfileService(profileRegistry, toolRegistry);
+  const profileService = new ProfileService(profileRegistry, toolRegistry, {
+    import: config.skills.enabled && config.skills.import.dir !== undefined,
+    learn: config.skills.enabled && config.skills.learn.dir !== undefined,
+  });
 
   return { metrics, availablePassthroughs, toolRegistry, profileRegistry, toolService, profileService, credentials };
 }

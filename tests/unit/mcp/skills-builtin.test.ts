@@ -94,12 +94,12 @@ describe('skills builtin tools', () => {
     registerSkillsBuiltinTools({ registry: await registry() });
     expect(builtinTool(SKILLS_LIST_TOOL)?.listPosition).toBe('tail');
 
-    const only = (name: string) => ({ isToolAllowed: (n: string) => n === name, hasSkills: false });
+    const only = (name: string) => ({ isToolAllowed: (n: string) => n === name, hasSkills: false, skillImport: false, skillLearn: false });
     const tail = listedBuiltinTools('tail', only(SKILLS_LIST_TOOL));
     expect(tail.map((def) => def.name)).toEqual([SKILLS_LIST_TOOL]);
-    expect(listedBuiltinTools('tail', { isToolAllowed: () => false, hasSkills: false })).toEqual([]);
+    expect(listedBuiltinTools('tail', { isToolAllowed: () => false, hasSkills: false, skillImport: false, skillLearn: false })).toEqual([]);
     expect(
-      listedBuiltinTools('tail', { isToolAllowed: () => false, hasSkills: true }).map((def) => def.name),
+      listedBuiltinTools('tail', { isToolAllowed: () => false, hasSkills: true, skillImport: false, skillLearn: false }).map((def) => def.name),
     ).toEqual([SKILLS_LIST_TOOL, SKILLS_GET_TOOL]);
   });
 

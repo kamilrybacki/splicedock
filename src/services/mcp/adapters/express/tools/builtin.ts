@@ -20,6 +20,10 @@ export interface BuiltinProfileAccess {
   readonly isToolAllowed: (name: string) => boolean;
   /** Whether the profile serves at least one skill (non-empty `skills:`). */
   readonly hasSkills: boolean;
+  /** Whether the profile may import skills (flag set and a root configured). */
+  readonly skillImport: boolean;
+  /** Whether the profile may learn skills (flag set and a root configured). */
+  readonly skillLearn: boolean;
 }
 
 export interface BuiltinTool {
