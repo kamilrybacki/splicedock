@@ -34,14 +34,15 @@ function catalog(over: Partial<SkillsCatalog> = {}): SkillsCatalog {
 }
 
 describe('skills page — Lovable layout', () => {
-  it('renders a KPI row: served with total size, pending, blocked and pod with refresh time', () => {
+  it('renders a KPI row: served with total size, pending, blocked and the last scan time', () => {
     const html = renderSkillsPage({ catalog: catalog() });
     expect(html).toMatch(/Served<\/div>\s*<div[^>]*>2</);
     expect(html).toContain('1.0 MiB');
     expect(html).toMatch(/Pending review<\/div>\s*<div[^>]*>1</);
     expect(html).toMatch(/Blocked \/ invalid<\/div>\s*<div[^>]*>1</);
-    expect(html).toContain('splicedock-abc');
-    expect(html).toContain('refreshed 2026-12-11 15:32:20 UTC');
+    expect(html).toMatch(/Last scan<\/div>\s*<div[^>]*>2026-12-11 15:32:20 UTC</);
+    expect(html).not.toMatch(/>Pod<\/div>/);
+    expect(html).toContain('pod splicedock-abc');
   });
 
   it('puts the this-pod-only notice behind a warning left border', () => {

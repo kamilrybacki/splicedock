@@ -76,7 +76,7 @@ function kpiRow(catalog: SkillsCatalog, pending: number, blocked: number): strin
 ${kpi({ label: 'Served', value: catalog.served.length, hint: `${formatBytes(totalBytes)} total` })}
 ${kpi({ label: 'Pending review', value: pending, hint: 'awaiting a decision', tone: pending > 0 ? 'warn' : undefined })}
 ${kpi({ label: 'Blocked / invalid', value: blocked, hint: 'not served', tone: blocked > 0 ? 'deny' : undefined })}
-${kpi({ label: 'Pod', value: catalog.pod, hint: `refreshed ${formatTimestamp(catalog.lastRefreshedAt)}`, mono: true })}
+${kpi({ label: 'Last scan', value: formatTimestamp(catalog.lastRefreshedAt), hint: `pod ${catalog.pod}`, mono: true })}
 </div>`;
 }
 
