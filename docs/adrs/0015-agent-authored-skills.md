@@ -1,0 +1,135 @@
+# ADR 0015: Agent-authored skills (`skill__import`, `skill__learn`)
+
+**Date:** 2026-12-12
+**Status:** Proposed. Design only; nothing is implemented. Builds on ADR 0012 (skills over MCP), ADR 0013 (scanning and review) and ADR 0014 (admin upload).
+
+## Context
+
+Agents can read skills (ADR 0012) and an operator can add them from the admin UI
+(ADR 0014). Agents cannot add skills themselves. Two cases are worth supporting:
+
+- **Import:** pull a skill from the internet, for example a `SKILL.md` or a path in a
+  public repository.
+- **Learn:** turn something the agent worked out during a session into a skill that
+  later sessions, and other agents, can use.
+
+Both put agent-written bytes into a store that is served to other agents, so they
+change the trust model. ADR 0013 serves a `clean` skill without review, which is
+right for operator-supplied content and wrong here: one agent that read a hostile
+page could write a skill that the scanner cannot tell apart from a good one, and
+every agent whose profile matches would then be served it. A single poisoned
+session would turn into a standing instruction for the fleet. The scanner is a
+heuristic (ADR 0013), so it cannot be the only gate.
+
+## Decision
+
+1. **Two tools, not one.** `skill__import` takes a URL and the server fetches it.
+   `skill__learn` takes content the agent supplies. They differ in provenance, risk,
+   rate and who should be allowed to call them, so they are separate tools with
+   separate schemas, gates, limits and audit events.
+
+2. **Opt-in per profile, and only per profile.** A profile enables each tool
+   separately (`skills.import` / `skills.learn`, both default off). The tool appears
+   in `tools/list` only for a profile that enables it. There is no global switch.
+   Config validation refuses a profile that enables either tool unless
+   `skills.scan.enabled` is on, the approval flow is available and the target
+   directory is writable, so the missing global flag does not mean missing gates.
+   Being allowed to write does not imply being allowed to read: what a profile
+   sees is still decided by its `skills:` globs.
+
+3. **Agent-authored skills always need a human.** A skill carries an `origin`
+   (`import` or `learn`). For these origins a `clean` verdict is not enough: the
+   skill is held as `pending_review` and the existing `skill_review` flow (ADR 0013)
+   decides. `dangerous` is refused as before. An agent never approves anything,
+   including its own skill. Automatic approval for chosen sources may be added later,
+   once there is data on how many drafts people actually reject.
+
+4. **Import is fetched by the server.** The agent passes a URL (and optionally a
+   path inside a repository). The server fetches, so the provenance it records is
+   real: the URL, the time and the `sha256` of what was fetched are stored with the
+   review row and shown to the reviewer. The fetch is https only, blocks private,
+   loopback and link-local addresses (including after DNS resolution and on every
+   redirect), and has a redirect limit, a timeout and a byte cap. Whether hosts are
+   restricted by an allowlist is an open question.
+   `skill__learn` has no `source_url`; an agent cannot label its own text as coming
+   from the internet. A skill that summarises a page is a `learn` skill and may cite
+   the URL in its text only.
+
+5. **Hard secrets are rejected, soft ones are flagged, nothing is rewritten.**
+   Both tools scan for credentials before a draft exists.
+   - Hard block, no draft: private keys, well-known token prefixes, JWTs, values
+     assigned to names like `password`, `token`, `secret`, `api_key`, and credentials
+     in URLs. The agent is told the rule and the line number, never the matched text.
+   - Soft finding, draft created: private IP ranges, internal host names, e-mail
+     addresses, home-directory paths. These are shown to the reviewer as findings.
+   The gateway never redacts silently (ADR 0013: the gateway never edits a skill).
+   Existing secret patterns in the codebase should be reused rather than copied.
+
+6. **Separate directories.** Imported and learned skills live in their own roots,
+   `imported/` and `learned/`, apart from the upload directory. Discovery skips
+   dot-named directories (ADR 0014), so these are ordinary roots in `skills.dirs`,
+   not hidden folders. Profiles select them with globs such as `learned/*`.
+   A tool may only write to its own root, and only ever creates or proposes changes
+   to skills it created.
+
+7. **Updates are proposals beside the live version.** A skill is identified by its
+   aggregate digest (ADR 0013), so overwriting an approved skill would change its
+   digest, drop it to `pending_review` and take it away from every agent until a
+   person decides. That would let a proposal, or a hostile agent, switch a working
+   skill off. Instead:
+   - A new skill with no live version follows the normal `pending_review` path.
+   - A change to an existing skill is written to `<root>/.proposals/<name>/<id>`
+     (a dot-directory, so it is never served). The live version keeps being served.
+   - Approval installs the proposal atomically (stage, `rename(2)`, as in
+     ADR 0014); rejection or expiry deletes it.
+   - One open proposal per skill; a newer one replaces the older one.
+   - A tool may only propose changes to skills of its own origin. Uploaded skills and
+     skills of the other tool are read-only for it.
+   - The reviewer sees a diff against the live version, not the whole text.
+
+8. **Limits.** Defaults, all configurable:
+   - 20 open drafts per profile (new skills plus proposals); beyond that the tool
+     answers `429 quota_exceeded`.
+   - 10 calls per hour per session.
+   - A draft that nobody decided in 14 days is deleted. The `skill_reviews` row
+     stays, so the same digest is not requested again (ADR 0013 decision 6).
+   - Text only: `SKILL.md` plus `.md` and `.txt` files, at most 10 files and 64 KB in
+     total. No scripts, archives, binaries or `package.json`. A skill with executable
+     content can still only enter through an operator (ADR 0014).
+   - An operator can delete any agent-authored skill from the admin UI. Agents
+     cannot delete anything.
+
+9. **Audit.** Every call logs the profile, session, tool, skill name, digest, scan
+   verdict and the quota decision (`Skills import requested`, `Skills learn
+   requested`). Skill content is never logged.
+
+## Consequences
+
+- No agent-written byte is served without a person approving it. The cost is a click
+  per new skill or proposal, bounded by the quotas above.
+- A poisoned session can still fill its profile's quota with junk drafts. That costs
+  the reviewer attention, not safety, and the quota caps it.
+- Proposals (decision 7) are the biggest piece of work: the review decision hook
+  must install a proposal, and the admin approvals UI needs a diff view.
+- The server now makes outbound fetches on an agent's behalf, which is a new SSRF
+  surface. The guard in decision 4 is part of the feature, not a follow-up.
+- Reviewer fatigue is the weakest point. The scanner, secret rules and diffs reduce
+  what a person must read; they do not remove the need to read it.
+
+## Open questions
+
+- Host allowlist for `skill__import`, or a denylist only?
+- Which repository formats does import support in the first version: a single
+  `SKILL.md` URL only, or also a GitHub path or tarball?
+- Is 20 drafts per profile and 10 calls per hour the right start for this workload?
+- Which existing secret patterns can be reused (see `src/services/policy/args/preview.ts`
+  and the egress guard in other homelab repos), and do they fit a text-file scan?
+- Does the learn tool need the originating session id in the review UI, so a reviewer
+  can find the session that produced a draft?
+
+## Out of scope
+
+- Automatic approval of any agent-authored skill.
+- Executable or binary skill content from an agent.
+- Deleting or editing skills by agents.
+- Importing from upstream MCP servers (that is the upstream proxy of ADR 0012).
