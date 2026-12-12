@@ -14,6 +14,8 @@ describe('top-level skills config', () => {
       upstreams: false,
       scan: { enabled: true, onSuspicious: 'review', semantic: false },
       upload: { enabled: false },
+      import: {},
+      learn: {},
     });
   });
 
@@ -37,6 +39,8 @@ describe('top-level skills config', () => {
       upstreams: false,
       scan: { enabled: true, onSuspicious: 'review', semantic: false },
       upload: { enabled: false },
+      import: {},
+      learn: {},
     });
   });
 
