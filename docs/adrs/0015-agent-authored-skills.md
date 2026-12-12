@@ -29,11 +29,17 @@ heuristic (ADR 0013), so it cannot be the only gate.
    separate schemas, gates, limits and audit events.
 
 2. **Opt-in per profile, and only per profile.** A profile enables each tool
-   separately (`skills.import` / `skills.learn`, both default off). The tool appears
-   in `tools/list` only for a profile that enables it. There is no global switch.
-   Config validation refuses a profile that enables either tool unless
-   `skills.scan.enabled` is on, the approval flow is available and the target
-   directory is writable, so the missing global flag does not mean missing gates.
+   separately with the profile flags `skill_import` and `skill_learn` (both default
+   off). The tool appears in `tools/list` only for a profile that enables it. There is
+   no global on/off switch; the global config only names the roots,
+   `skills.import.dir` and `skills.learn.dir` (each must be one of `skills.dirs`, the
+   two must differ). Config validation refuses a set dir unless `skills.scan.enabled`
+   is on, and refuses a profile flag whose matching dir is not configured. The access
+   object handed to built-in tools (`skillImport`, `skillLearn`) is also false when
+   the root is not configured, so a runtime or admin profile cannot grant a tool for
+   a root that does not exist. Approval availability and a writable target directory
+   are checked when the tools are registered (a later slice), so the missing global
+   flag does not mean missing gates.
    Being allowed to write does not imply being allowed to read: what a profile
    sees is still decided by its `skills:` globs.
 
@@ -98,7 +104,9 @@ heuristic (ADR 0013), so it cannot be the only gate.
 6. **Separate directories.** Imported and learned skills live in their own roots,
    `imported/` and `learned/`, apart from the upload directory. Discovery skips
    dot-named directories (ADR 0014), so these are ordinary roots in `skills.dirs`,
-   not hidden folders. Profiles select them with globs such as `learned/*`.
+   not hidden folders. Skill paths are relative to their root, so a profile glob selects
+   on the path inside the root and cannot name the root itself; the roots are told apart
+   by origin (see Slice 1 notes), not by a path prefix.
    A tool may only write to its own root, and only ever creates or proposes changes
    to skills it created.
 
@@ -173,3 +181,29 @@ to revisit with real usage.
 - Executable or binary skill content from an agent.
 - Deleting or editing skills by agents.
 - Importing from upstream MCP servers (that is the upstream proxy of ADR 0012).
+
+## Slice 1 implementation notes
+
+Config and the origin invariant only; no tool is registered.
+
+- **Origin lives on the registry entry, not on `Skill`.** `Skill` is served on the
+  wire, so `origin` (`operator` | `import` | `learn`) is kept on `RegisteredSkill`.
+  A wire-shape test pins this.
+- **Origin comes from where the skill directory really is.** The fs source tags a skill
+  by realpath containment in `skills.import.dir` / `skills.learn.dir`, never from
+  frontmatter, arguments or file content. A failing realpath takes the stricter tag.
+  A root nested inside another root cannot be used to escape the tag.
+- **Agent skills are always held.** An import or learn skill that scans `clean` is
+  `pending_review` until an approved row for (path, aggregate digest) exists. A
+  `rejected` row blocks it. `dangerous` stays refused. If scanning or the review store
+  is not wired, an agent-origin skill is not served (fail closed). `onSuspicious`
+  does not apply to agent skills.
+- **Operator-origin behaviour is unchanged.**
+- **Known limit, shadowing.** The fs source is first-root-wins for the same relative
+  path, and the duplicate-uri check runs before review. An agent skill whose root is
+  listed first in `skills.dirs` and whose path equals an operator skill wins the uri
+  slot, so the operator skill is rejected as `duplicate-uri` and the agent skill stays
+  pending: neither is served. This is a denial, not a bypass. List the agent roots
+  after operator roots, and revisit before the tools land.
+- **Known limit, seeding.** `seedProfilesFromConfig` does not merge the new flags into
+  profiles that were already seeded. Flags set in the admin UI are preserved.
