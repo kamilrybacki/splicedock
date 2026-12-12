@@ -6,6 +6,11 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`skills__read` and `skills__bundle`**: read-only MCP tools that return a skill's files over plain tool calls, for any Agent Skills client. `skills__read` takes one resource uri from the manifest; `skills__bundle` takes a skill's `SKILL.md` uri and returns every file. Both return exact bytes as base64 with `size`, `digest` and a `bundleDigest`. The result text is limited to 1 MiB including encoding overhead; a bundle over the limit fails before any file is read and points at `skills__read` per file. A refresh during a read gives a retryable `skill changed while it was being read` error, never a partial or mixed bundle. A bundle whose manifest includes a file of a held-back nested skill fails with `bundle unavailable`. Visibility, scanning and review, and integrity checks come from the skill registry. See ADR 0016.
+- **`skills__get` returns `bundleDigest`**: a SHA-256 of the whole manifest, the same value as the catalog and review digest (sorted `[path, digest]` pairs, compact JSON, UTF-8). Existing fields are unchanged.
+
 ## [6.4.0] - 2026-12-12
 
 ### Added

@@ -17,8 +17,10 @@ import {
   unregisterBuiltinTool,
 } from '../../../src/services/mcp/adapters/express/tools/builtin.js';
 import {
+  SKILLS_BUNDLE_TOOL,
   SKILLS_GET_TOOL,
   SKILLS_LIST_TOOL,
+  SKILLS_READ_TOOL,
   registerSkillsBuiltinTools,
 } from '../../../src/services/mcp/adapters/express/tools/skills-builtin.js';
 import { runWithCaller } from '../../../src/common/request/context.js';
@@ -81,6 +83,8 @@ const parse = (result: { content: Array<{ type: string; text?: string }> }): unk
 afterEach(() => {
   unregisterBuiltinTool(SKILLS_LIST_TOOL);
   unregisterBuiltinTool(SKILLS_GET_TOOL);
+  unregisterBuiltinTool(SKILLS_READ_TOOL);
+  unregisterBuiltinTool(SKILLS_BUNDLE_TOOL);
 });
 
 describe('skills builtin tools', () => {
@@ -100,7 +104,7 @@ describe('skills builtin tools', () => {
     expect(listedBuiltinTools('tail', { isToolAllowed: () => false, hasSkills: false, skillImport: false, skillLearn: false })).toEqual([]);
     expect(
       listedBuiltinTools('tail', { isToolAllowed: () => false, hasSkills: true, skillImport: false, skillLearn: false }).map((def) => def.name),
-    ).toEqual([SKILLS_LIST_TOOL, SKILLS_GET_TOOL]);
+    ).toEqual([SKILLS_LIST_TOOL, SKILLS_GET_TOOL, SKILLS_READ_TOOL, SKILLS_BUNDLE_TOOL]);
   });
 
   it('lists name, description and uri for every permitted skill', async () => {

@@ -42,7 +42,7 @@ export function skillsSections({ terminal, table, paragraph }) {
     ['client', 'Client usage', '<ul>' +
       '<li>Read skills with <code>resources/list</code> and <code>resources/read</code> at <code>skill://&lt;path&gt;/SKILL.md</code>.</li>' +
       '<li><code>skills/list</code> returns the catalog; <code>skills/get</code> returns frontmatter and a manifest of uri, digest and size.</li>' +
-      '<li>Tool-only clients call <code>skills__list</code> and <code>skills__get</code>.</li></ul>'],
+      '<li>Tool-only clients call <code>skills__list</code> and <code>skills__get</code>; <code>skills__read</code> and <code>skills__bundle</code> return file contents as base64, with a <code>bundleDigest</code> of the whole manifest.</li></ul>'],
     ['observe', 'Metrics and audit', paragraph('Every hold-back and every review decision increments <code>splicedock_skill_events_total{event}</code> with <code>event</code> one of <code>scan_blocked</code>, <code>scan_pending_review</code>, <code>review_approved</code>, <code>review_rejected</code>. Each also writes a log line, <code>skill scan outcome</code> or <code>skill review decision</code>, with the skill path, digest and rule ids. Findings content never appears in either.')],
     ['faq', 'Why is my skill missing?', '<ul>' +
       '<li><code>skills.enabled</code> is off, or the profile has no matching glob.</li>' +

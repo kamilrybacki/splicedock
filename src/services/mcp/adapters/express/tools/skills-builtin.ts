@@ -2,17 +2,22 @@
 // tools only still need to discover and read skills. `skills__list` and
 // `skills__get` return the same catalog data the resource path serves, through
 // the same SkillRegistry core, so profile gating, limits and integrity checks
-// have one implementation. Registration is optional: without a registry (or a
-// skill source) neither tool exists.
+// have one implementation. `skills__read` and `skills__bundle` add lossless
+// (base64) access to single files and to a whole skill; both are read-only and
+// go through the registry's atomic, manifest-bound readers. Registration is
+// optional: without a registry (or a skill source) none of the tools exists.
 
 import type { CompatibilityCallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { currentCaller } from '../../../../../common/request/context.js';
 import {
-  SKILL_FILE_NAME,
+  SkillChangedError,
   SkillError,
   SkillNotFoundError,
   SkillRegistry,
+  SkillResponseTooLargeError,
   type Skill,
+  type SkillManifest,
+  type SkillManifestFile,
 } from '../../../../skills/base.js';
 import {
   registerBuiltinTool,
@@ -23,6 +28,16 @@ import {
 
 export const SKILLS_LIST_TOOL = 'skills__list';
 export const SKILLS_GET_TOOL = 'skills__get';
+export const SKILLS_READ_TOOL = 'skills__read';
+export const SKILLS_BUNDLE_TOOL = 'skills__bundle';
+
+/**
+ * Default cap on the text of a `skills__read` / `skills__bundle` result: the
+ * UTF-8 bytes of the serialized JSON, base64 overhead included. It does not
+ * count the JSON-RPC envelope around the tool result.
+ */
+export const DEFAULT_MAX_RESPONSE_BYTES = 1024 * 1024;
+const MAX_URI_LENGTH = 4096;
 
 /** Globs matched against a skill path, name and URI for one caller profile. */
 export type SkillProfileGlobs = (profile: string | undefined) => readonly string[] | undefined;
@@ -34,6 +49,8 @@ export interface SkillsBuiltinAccess {
    * ungated; returning undefined means the profile may see no skills.
    */
   readonly profileGlobs?: SkillProfileGlobs;
+  /** Cap on the `skills__read` / `skills__bundle` result text, in UTF-8 bytes. */
+  readonly maxResponseBytes?: number;
 }
 
 /**
@@ -57,12 +74,9 @@ function errorFor(error: unknown): CompatibilityCallToolResult {
   // Unknown and ungated URIs share one message, so a caller learns nothing
   // about skills served to other profiles.
   if (error instanceof SkillNotFoundError) return errorText('unknown skill or resource');
+  if (error instanceof SkillChangedError) return errorText(error.message);
   if (error instanceof SkillError) return errorText(error.message);
   return errorText('skills are unavailable');
-}
-
-function findskill(access: SkillsBuiltinAccess, uri: string): Skill {
-  return access.registry.get(uri, globsFor(access));
 }
 
 /** Every permitted skill, following registry pagination to the end. */
@@ -120,26 +134,164 @@ function skillsGetTool(access: SkillsBuiltinAccess): BuiltinTool {
     listPosition: 'tail',
     availableFor: (access) => skillsToolAvailable(SKILLS_GET_TOOL, access),
     async call(args) {
-      const uri = args.uri;
-      if (typeof uri !== 'string' || uri.length === 0) return errorText('invalid input: uri is required');
+      const uri = uriArg(args);
+      if (uri === undefined) return errorText('invalid input: uri is required');
       try {
-        const skill = findskill(access, uri);
-        const { bytes } = await access.registry.readFile(uri, SKILL_FILE_NAME, globsFor(access));
-        const content = new TextDecoder().decode(bytes);
+        // SKILL.md and bundleDigest come from one snapshot of the manifest.
+        const { skill, bundleDigest, bytes } = await access.registry.bundles().readDocument(uri, globsFor(access));
         return text(
           JSON.stringify({
             uri: skill.uri,
             name: skill.frontmatter.name,
             description: skill.frontmatter.description,
-            content,
+            content: new TextDecoder().decode(bytes),
             frontmatter: skill.frontmatter,
             resources: skill.resources,
+            bundleDigest,
           }),
         );
       } catch (error) {
         return errorFor(error);
       }
     },
+  };
+}
+
+function uriArg(args: Record<string, unknown>): string | undefined {
+  const uri = args.uri;
+  return typeof uri === 'string' && uri.length > 0 && uri.length <= MAX_URI_LENGTH ? uri : undefined;
+}
+
+function maxBytes(access: SkillsBuiltinAccess): number {
+  const limit = access.maxResponseBytes;
+  return typeof limit === 'number' && Number.isSafeInteger(limit) && limit > 0 ? limit : DEFAULT_MAX_RESPONSE_BYTES;
+}
+
+const base64Length = (size: number): number => Math.ceil(size / 3) * 4;
+const utf8Length = (value: string): number => Buffer.byteLength(value, 'utf8');
+
+/** Per-file metadata in the shape both tools return; `content` is added by the caller. */
+function fileMeta(file: SkillManifestFile): Record<string, unknown> {
+  return { path: file.path, uri: file.uri, mimeType: file.mimeType, size: file.size, digest: file.digest, encoding: 'base64' };
+}
+
+function tooLarge(uri: string, encoded: number, limit: number, advice: string): SkillResponseTooLargeError {
+  return new SkillResponseTooLargeError(
+    uri,
+    encoded,
+    limit,
+    `response too large: ${encoded} bytes encoded, limit ${limit}. ${advice}`,
+  );
+}
+
+/** Exact encoded size of a bundle response: base64 has no JSON escapes, so it is arithmetic. */
+function bundleResponseSize(manifest: SkillManifest, envelope: Record<string, unknown>): number {
+  const skeleton = { ...envelope, files: manifest.files.map((file) => ({ ...fileMeta(file), content: '' })) };
+  return utf8Length(JSON.stringify(skeleton)) + manifest.files.reduce((sum, file) => sum + base64Length(file.size), 0);
+}
+
+function skillsReadTool(access: SkillsBuiltinAccess): BuiltinTool {
+  const def: Tool = {
+    name: SKILLS_READ_TOOL,
+    description:
+      'Read one file of a skill by its resource uri from the skill manifest (skills__get "resources"). Returns metadata, the manifest bundleDigest and the exact bytes base64-encoded.',
+    inputSchema: {
+      type: 'object',
+      properties: { uri: { type: 'string', minLength: 1, maxLength: MAX_URI_LENGTH } },
+      required: ['uri'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  };
+  return {
+    def,
+    listPosition: 'tail',
+    availableFor: (access) => skillsToolAvailable(SKILLS_READ_TOOL, access),
+    async call(args) {
+      const uri = uriArg(args);
+      if (uri === undefined) return errorText('invalid input: uri is required');
+      const limit = maxBytes(access);
+      const advice =
+        'This file cannot be returned through tools; read it with resources/read on its skill:// uri if your client supports it.';
+      try {
+        const { skill, bundleDigest, file } = await access.registry.bundles().readResource(uri, globsFor(access), {
+          // Nothing is read when the content alone cannot fit.
+          precheck: (entry) => {
+            if (base64Length(entry.size) > limit) throw tooLarge(entry.uri, base64Length(entry.size), limit, advice);
+          },
+        });
+        const body = JSON.stringify({
+          uri: file.uri,
+          skill: { uri: skill.uri, name: skill.frontmatter.name },
+          ...fileMeta(file),
+          bundleDigest,
+          content: Buffer.from(file.bytes).toString('base64'),
+        });
+        const size = utf8Length(body);
+        if (size > limit) throw tooLarge(file.uri, size, limit, advice);
+        return text(body);
+      } catch (error) {
+        return errorFor(error);
+      }
+    },
+  };
+}
+
+function skillsBundleTool(access: SkillsBuiltinAccess): BuiltinTool {
+  const def: Tool = {
+    name: SKILLS_BUNDLE_TOOL,
+    description:
+      'Fetch every file of one skill (by its SKILL.md uri) in one call: per-file metadata, base64 content and the bundleDigest of the whole manifest. Fails explicitly when the encoded response exceeds the size limit; then use skills__get for the manifest and skills__read per file.',
+    inputSchema: {
+      type: 'object',
+      properties: { uri: { type: 'string', minLength: 1, maxLength: MAX_URI_LENGTH } },
+      required: ['uri'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  };
+  return {
+    def,
+    listPosition: 'tail',
+    availableFor: (access) => skillsToolAvailable(SKILLS_BUNDLE_TOOL, access),
+    async call(args) {
+      const uri = uriArg(args);
+      if (uri === undefined) return errorText('invalid input: uri is required');
+      const limit = maxBytes(access);
+      const advice = 'Fetch the manifest with skills__get and read the files one at a time with skills__read.';
+      try {
+        const bundle = await access.registry.bundles().readBundle(uri, globsFor(access), {
+          // Exact size from the manifest, before any file is read.
+          precheck: (manifest) => {
+            const size = bundleResponseSize(manifest, bundleEnvelope(manifest.skill, manifest.bundleDigest, manifest));
+            if (size > limit) throw tooLarge(manifest.skill.uri, size, limit, advice);
+          },
+        });
+        const body = JSON.stringify({
+          ...bundleEnvelope(bundle.skill, bundle.bundleDigest, bundle),
+          files: bundle.files.map((file) => ({ ...fileMeta(file), content: Buffer.from(file.bytes).toString('base64') })),
+        });
+        const size = utf8Length(body);
+        if (size > limit) throw tooLarge(bundle.skill.uri, size, limit, advice);
+        return text(body);
+      } catch (error) {
+        return errorFor(error);
+      }
+    },
+  };
+}
+
+function bundleEnvelope(
+  skill: Skill,
+  bundleDigest: string,
+  totals: { readonly files: readonly unknown[]; readonly totalBytes: number },
+): Record<string, unknown> {
+  return {
+    uri: skill.uri,
+    name: skill.frontmatter.name,
+    bundleDigest,
+    fileCount: totals.files.length,
+    totalBytes: totals.totalBytes,
   };
 }
 
@@ -151,8 +303,12 @@ export function registerSkillsBuiltinTools(access: SkillsBuiltinAccess | undefin
   if (!access) {
     unregisterBuiltinTool(SKILLS_LIST_TOOL);
     unregisterBuiltinTool(SKILLS_GET_TOOL);
+    unregisterBuiltinTool(SKILLS_READ_TOOL);
+    unregisterBuiltinTool(SKILLS_BUNDLE_TOOL);
     return;
   }
   registerBuiltinTool(skillsListTool(access));
   registerBuiltinTool(skillsGetTool(access));
+  registerBuiltinTool(skillsReadTool(access));
+  registerBuiltinTool(skillsBundleTool(access));
 }

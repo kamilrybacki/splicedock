@@ -172,8 +172,8 @@ export async function buildSkillRegistry(
 }
 
 /**
- * Install (or remove, when skills are off) the `skills__list` / `skills__get`
- * fallback tools, gated by each caller profile's skill globs. The tools share
+ * Install (or remove, when skills are off) the `skills__list` / `skills__get` /
+ * `skills__read` / `skills__bundle` fallback tools, gated by each caller profile's skill globs. The tools share
  * the same registry and gating as the resource path.
  */
 export function installSkillsBuiltinTools(

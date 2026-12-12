@@ -343,6 +343,13 @@ in the admin skills summary.
   A profile with a non-empty `skills:` list gets them automatically; no `skills__*` entry in
   `tools:` is needed. A profile without skills does not see them, unless its `tools:` list names
   `skills__*` explicitly. The `skills:` globs still decide which skills are visible.
+- `skills__get` also returns `bundleDigest`: a SHA-256 of the whole manifest, equal to the review
+  digest. Two more read-only tools fetch files without resources support: `skills__read` (one file by
+  its manifest uri) and `skills__bundle` (every file of one skill). Both return exact bytes as base64
+  with `size`, `digest` and `bundleDigest`. The result text is capped at 1 MiB including base64
+  overhead; above it, `skills__bundle` fails before reading and points at `skills__read`. A refresh
+  during a read gives a retryable error, never a mixed bundle. Algorithm, vector and shapes:
+  [ADR 0016](docs/adrs/0016-skill-bundle-tools.md).
 
 **SDK caveat.** The `@modelcontextprotocol/sdk` `^1.12` dependency predates base protocol
 2026-07-28 and has no typed support for the extension. Splicedock registers custom handlers
