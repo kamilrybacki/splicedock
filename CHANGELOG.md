@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [6.5.1] - 2026-12-13
+
+### Fixed
+
+- Skills served by an upstream MCP server now reach the catalog when the upstream declares the skills extension under `capabilities.extensions["io.modelcontextprotocol/skills"]`, as SEP-2640 specifies. Splicedock read only `capabilities.experimental`, so an upstream such as Stylemanach was treated as having no skills. The client now accepts either location and declares the extension in both when it connects. Upstream skills still need `skills.upstreams` (`true`, or a list of upstream names) to be exposed.
+
 ## [6.5.0] - 2026-12-13
 
 ### Added
