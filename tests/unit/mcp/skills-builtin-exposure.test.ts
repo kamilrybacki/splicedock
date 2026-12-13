@@ -5,8 +5,10 @@ import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { buildMcpServer, setApprovalWaitHandler } from '../../../src/services/mcp/adapters/express/server.js';
 import { unregisterBuiltinTool } from '../../../src/services/mcp/adapters/express/tools/builtin.js';
 import {
+  SKILLS_BUNDLE_TOOL,
   SKILLS_GET_TOOL,
   SKILLS_LIST_TOOL,
+  SKILLS_READ_TOOL,
   registerSkillsBuiltinTools,
 } from '../../../src/services/mcp/adapters/express/tools/skills-builtin.js';
 import { ProfileRegistry } from '../../../src/services/profiles/registry.js';
@@ -68,6 +70,8 @@ afterEach(() => {
   setApprovalWaitHandler(undefined);
   unregisterBuiltinTool(SKILLS_LIST_TOOL);
   unregisterBuiltinTool(SKILLS_GET_TOOL);
+  unregisterBuiltinTool(SKILLS_READ_TOOL);
+  unregisterBuiltinTool(SKILLS_BUNDLE_TOOL);
 });
 
 describe('skills builtin exposure follows the profile skills list', () => {
@@ -75,10 +79,21 @@ describe('skills builtin exposure follows the profile skills list', () => {
     expect(await listedNames('with-skills')).toEqual(expect.arrayContaining([SKILLS_LIST_TOOL, SKILLS_GET_TOOL]));
   });
 
+  it('lists skills__read and skills__bundle next to them, marked read-only', async () => {
+    const names = await listedNames('with-skills');
+    expect(names).toEqual(expect.arrayContaining([SKILLS_READ_TOOL, SKILLS_BUNDLE_TOOL]));
+    const tools = await withClient('with-skills', async (client) => (await client.listTools()).tools);
+    for (const name of [SKILLS_READ_TOOL, SKILLS_BUNDLE_TOOL]) {
+      expect(tools.find((tool) => tool.name === name)?.annotations?.readOnlyHint).toBe(true);
+    }
+  });
+
   it('hides them from a profile without a skills key', async () => {
     const names = await listedNames('no-skills');
     expect(names).not.toContain(SKILLS_LIST_TOOL);
     expect(names).not.toContain(SKILLS_GET_TOOL);
+    expect(names).not.toContain(SKILLS_READ_TOOL);
+    expect(names).not.toContain(SKILLS_BUNDLE_TOOL);
   });
 
   it('hides them from a profile with an empty skills list', async () => {
@@ -93,6 +108,12 @@ describe('skills builtin exposure follows the profile skills list', () => {
     const result = await callText('no-skills', SKILLS_GET_TOOL, { id: 'x' });
     expect(result.isError).toBe(true);
     expect(result.text).toContain("Tool 'skills__get' not found for profile 'no-skills'");
+  });
+
+  it.each([SKILLS_READ_TOOL, SKILLS_BUNDLE_TOOL])('rejects a call to %s on a profile without skills', async (name) => {
+    const result = await callText('no-skills', name, { uri: 'skill://x/SKILL.md' });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain(`Tool '${name}' not found for profile 'no-skills'`);
   });
 
   it('rejects a call to skills__list on a profile with an empty skills list', async () => {

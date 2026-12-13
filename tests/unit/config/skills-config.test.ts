@@ -11,6 +11,7 @@ describe('top-level skills config', () => {
       maxFiles: 512,
       maxTotalBytes: 16_777_216,
       ttlMs: 300_000,
+      maxResponseBytes: 1_048_576,
       upstreams: false,
       scan: { enabled: true, onSuspicious: 'review', semantic: false },
       upload: { enabled: false },
@@ -36,12 +37,20 @@ describe('top-level skills config', () => {
       maxFiles: 10,
       maxTotalBytes: 2048,
       ttlMs: 1000,
+      maxResponseBytes: 1_048_576,
       upstreams: false,
       scan: { enabled: true, onSuspicious: 'review', semantic: false },
       upload: { enabled: false },
       import: {},
       learn: {},
     });
+  });
+
+  it('accepts a positive integer maxResponseBytes and rejects anything else', () => {
+    expect(splicedockConfigSchema.parse({ skills: { maxResponseBytes: 4096 } }).skills.maxResponseBytes).toBe(4096);
+    for (const bad of [0, -1, 1.5, '1024']) {
+      expect(splicedockConfigSchema.safeParse({ skills: { maxResponseBytes: bad } }).success).toBe(false);
+    }
   });
 
   it('rejects an empty dir entry', () => {

@@ -5,7 +5,6 @@
 // caller's profile globs on every read. It never touches the filesystem; the
 // adapter is a SkillSource port.
 
-import { createHash } from 'node:crypto';
 import { minimatch } from 'minimatch';
 import {
   DEFAULT_MAX_FILES,
@@ -14,7 +13,6 @@ import {
   DEFAULT_TTL_MS,
   SKILL_DISPLAY_NAME_META,
   SKILL_FILE_NAME,
-  SkillIntegrityError,
   SkillInvalidCursorError,
   SkillNotFoundError,
   SkillRegistryNotReadyError,
@@ -28,6 +26,7 @@ import {
   type SkillSourceDirEntry,
 } from './types.js';
 import { buildSkill, type RegisteredSkill } from './build.js';
+import { SkillBundleReader, createBundleHost, verifyResourceBytes } from './bundle.js';
 import { agentReviewOutcome, isAgentOrigin, unreviewableAgentRejection } from './origin.js';
 import { toCatalogEntry, type SkillCatalogEntry } from './catalog.js';
 import { DEFAULT_RULES, aggregateDigest, parseFindings, scanSkill, verdictOf, type Finding } from './scan/index.js';
@@ -229,6 +228,13 @@ export class SkillRegistry {
   private followUp: Promise<readonly SkillRejection[]> | undefined;
   private latest: Promise<readonly SkillRejection[]> | undefined;
   private refreshedAt: number | undefined;
+  private readonly bundleReader = new SkillBundleReader(createBundleHost({
+    catalog: () => ({ byUri: this.byUri, byPath: this.byPath }),
+    allows: (globs, skill) => this.allows(globs, skill),
+    isBlocked: (path) => this.isBlockedPath(path),
+    readSource: (skillPath, file) => this.source.readFile(skillPath, file),
+    refreshing: () => this.inFlight !== undefined,
+  }));
 
   constructor(options: SkillRegistryOptions) {
     this.source = options.source;
@@ -700,17 +706,14 @@ export class SkillRegistry {
     } catch {
       throw new SkillNotFoundError(resource.uri);
     }
-    if (bytes.byteLength !== resource.size) {
-      throw new SkillIntegrityError(
-        resource.uri,
-        `size mismatch for ${resource.uri}: expected ${resource.size}, got ${bytes.byteLength}`,
-      );
-    }
-    const digest = `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
-    if (digest !== resource.digest) {
-      throw new SkillIntegrityError(resource.uri, `digest mismatch for ${resource.uri}`);
-    }
+    verifyResourceBytes(resource, bytes);
     return { bytes, mimeType: mimeTypeForPath(file) };
+  }
+
+  /** Atomic manifest-bound reads (see bundle.ts); globs are passed per call like `get()`. */
+  bundles(): SkillBundleReader {
+    this.ensureReady();
+    return this.bundleReader;
   }
 
   /**

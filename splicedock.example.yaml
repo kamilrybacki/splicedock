@@ -47,6 +47,7 @@ server:
 #   maxFiles: 512               # per-skill file cap
 #   maxTotalBytes: 16777216     # per-skill byte cap (16 MiB)
 #   ttlMs: 300000               # freshness hint on skills/list and skills/get
+#   maxResponseBytes: 1048576   # cap on one skills__read / skills__bundle response (1 MiB, on the wire)
 #   # Proxy skills published by upstream MCP servers (off by default). true = all
 #   # mcp_proxy upstreams; or a list of their tool names. Each is namespaced, so
 #   # an upstream skill reads as skill://<upstream>/<path>/SKILL.md.

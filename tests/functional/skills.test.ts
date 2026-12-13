@@ -17,13 +17,21 @@ import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { buildSkillRegistry, installSkillsBuiltinTools } from '../../src/create-mcp.js';
 import { buildMcpServer } from '../../src/services/mcp/adapters/express/server.js';
 import { builtinTool, unregisterBuiltinTool } from '../../src/services/mcp/adapters/express/tools/builtin.js';
-import { SKILLS_GET_TOOL, SKILLS_LIST_TOOL } from '../../src/services/mcp/adapters/express/tools/skills-builtin.js';
+import {
+  JSON_RPC_RESERVE_BYTES,
+  SKILLS_BUNDLE_TOOL,
+  SKILLS_GET_TOOL,
+  SKILLS_LIST_TOOL,
+  SKILLS_READ_TOOL,
+  wireSize,
+} from '../../src/services/mcp/adapters/express/tools/skills-builtin.js';
 import { ProfileRegistry } from '../../src/services/profiles/registry.js';
 import { ProfileService } from '../../src/services/profiles/base.js';
 import { ToolRegistry } from '../../src/services/tools/registry.js';
 import type { SkillRegistry } from '../../src/services/skills/base.js';
 import type { SkillsConfig } from '../../src/config/types.js';
 import { unusedBroker } from '../helpers/broker.js';
+import { runWithCaller } from '../../src/common/request/context.js';
 
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 
@@ -112,6 +120,8 @@ beforeEach(async () => {
 afterEach(async () => {
   unregisterBuiltinTool(SKILLS_LIST_TOOL);
   unregisterBuiltinTool(SKILLS_GET_TOOL);
+  unregisterBuiltinTool(SKILLS_READ_TOOL);
+  unregisterBuiltinTool(SKILLS_BUNDLE_TOOL);
   await fs.rm(root, { recursive: true, force: true });
 });
 
@@ -166,6 +176,81 @@ describe('skills over MCP from a real skills directory', () => {
 
       const resources = await client.listResources();
       expect(resources.resources.map((resource) => resource.uri)).toContain('skill://alpha/SKILL.md');
+
+      // The builtin fallback tools serve the same bytes, losslessly, from the same registry.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test helper over untyped tool JSON
+      type Json = Record<string, any>;
+      const callJson = async (name: string, args: Record<string, unknown>): Promise<Json> => {
+        const result = await runWithCaller({ profile: 'full', tokenId: 'token', authenticated: true }, () =>
+          client.callTool({ name, arguments: args }),
+        );
+        expect(result.isError ? JSON.stringify(result.content) : 'ok').toBe('ok');
+        const content = result.content as ReadonlyArray<{ type: string; text?: string }>;
+        return JSON.parse(content[0]?.text ?? 'null') as Json;
+      };
+      const bundle = await callJson(SKILLS_BUNDLE_TOOL, { uri: 'skill://alpha/SKILL.md' });
+      expect(bundle.bundleDigest).toMatch(DIGEST);
+      expect(bundle.files.map((file: { path: string }) => file.path)).toEqual(['SKILL.md', 'references/notes.md']);
+      const notes = bundle.files.find((file: { path: string }) => file.path === 'references/notes.md');
+      expect(Buffer.from(notes.content, 'base64').toString('utf8')).toBe('notes from disk');
+
+      const single = await callJson(SKILLS_READ_TOOL, { uri: 'skill://alpha/references/notes.md' });
+      expect(single).toMatchObject({ path: 'references/notes.md', digest: notes.digest, bundleDigest: bundle.bundleDigest });
+      const doc = await callJson(SKILLS_GET_TOOL, { uri: 'skill://alpha/SKILL.md' });
+      expect(doc.bundleDigest).toBe(bundle.bundleDigest);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  it('counts the real tool result: wireSize equals the serialized client result plus the reserve', async () => {
+    await writeSkill('alpha', 'alpha', { 'SKILL.md': '---\nname: alpha\ndescription: Alpha\n---\nbody "quoted"\n' });
+
+    const registry = await buildSkillRegistry(config());
+    if (!registry) throw new Error('skills registry not built');
+    const profiles = profileService();
+    installSkillsBuiltinTools(registry, profiles);
+
+    const server = buildServer('full', profiles, registry);
+    const client = await connect(server);
+    try {
+      for (const [name, uri] of [
+        [SKILLS_BUNDLE_TOOL, 'skill://alpha/SKILL.md'],
+        [SKILLS_READ_TOOL, 'skill://alpha/SKILL.md'],
+      ] as const) {
+        const result = await runWithCaller({ profile: 'full', tokenId: 'token', authenticated: true }, () =>
+          client.callTool({ name, arguments: { uri } }),
+        );
+        expect(result.isError).toBeFalsy();
+        const text = (result.content as ReadonlyArray<{ text: string }>)[0]?.text ?? '';
+        // Nothing but `content` rides on the result (no structuredContent mirror), so the
+        // measured serialization is exactly what wireSize() models.
+        expect(Object.keys(result)).toEqual(['content']);
+        expect(Buffer.byteLength(JSON.stringify(result)) + JSON_RPC_RESERVE_BYTES).toBe(wireSize(text));
+      }
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  it('applies the configured skills.maxResponseBytes to the fallback tools', async () => {
+    await writeSkill('alpha', 'alpha', { 'SKILL.md': '---\nname: alpha\ndescription: Alpha\n---\nbody' });
+
+    const registry = await buildSkillRegistry(config());
+    if (!registry) throw new Error('skills registry not built');
+    const profiles = profileService();
+    installSkillsBuiltinTools(registry, profiles, 600);
+
+    const server = buildServer('full', profiles, registry);
+    const client = await connect(server);
+    try {
+      const result = await runWithCaller({ profile: 'full', tokenId: 'token', authenticated: true }, () =>
+        client.callTool({ name: SKILLS_BUNDLE_TOOL, arguments: { uri: 'skill://alpha/SKILL.md' } }),
+      );
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toMatch(/response too large.*limit 600/);
     } finally {
       await client.close();
       await server.close();

@@ -190,7 +190,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
       : undefined,
   });
   if (skills !== undefined) skillReviews.bindRegistry(skills);
-  installSkillsBuiltinTools(skills, profileService);
+  installSkillsBuiltinTools(skills, profileService, config.skills.maxResponseBytes);
   // skill__learn (ADR 0015): registered only when a learn root is configured;
   // each profile still needs `skill_learn: true` for the tool to be offered.
   registerSkillLearnTool(

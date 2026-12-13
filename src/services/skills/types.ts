@@ -203,3 +203,39 @@ export class SkillRegistryNotReadyError extends SkillError {
     super(message);
   }
 }
+
+/**
+ * The skill changed (or was withdrawn, blocked or un-gated) while a multi-step
+ * read was running. Nothing is returned: a caller retries against the new state
+ * instead of ever receiving a partial or mixed bundle.
+ */
+export class SkillChangedError extends SkillError {
+  constructor(
+    readonly uri: string,
+    message = `skill changed while it was being read: ${uri}; retry the call`,
+  ) {
+    super(message);
+  }
+}
+
+/** A tool response would exceed its size limit once encoded for transport. */
+export class SkillResponseTooLargeError extends SkillError {
+  constructor(
+    readonly uri: string,
+    readonly encodedBytes: number,
+    readonly limitBytes: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** A whole-skill bundle cannot be served in full (it contains scanner-held files). */
+export class SkillBundleUnavailableError extends SkillError {
+  constructor(
+    readonly uri: string,
+    message = `bundle unavailable for ${uri}: part of this skill is held back by the scanner; read files one by one`,
+  ) {
+    super(message);
+  }
+}

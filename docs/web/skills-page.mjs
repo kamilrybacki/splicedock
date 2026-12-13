@@ -19,6 +19,7 @@ export function skillsSections({ terminal, table, paragraph }) {
       ['<code>skills.upstreams</code>', '<code>false</code>', '<code>true</code> proxies skills from every <code>mcp_proxy</code> upstream; a list selects upstreams by name. Upstream content is fetched and re-hashed by the gateway.'],
       ['<code>skills.maxFiles</code>', '<code>512</code>', 'Per-skill file cap. A skill over the cap is not served.'],
       ['<code>skills.maxTotalBytes</code>', '<code>16777216</code>', 'Per-skill byte cap (16 MiB), enforced while walking.'],
+      ['<code>skills.maxResponseBytes</code>', '<code>1048576</code>', 'Cap on one <code>skills__read</code> / <code>skills__bundle</code> response, counted on the wire (base64 and JSON escaping included, plus 512 bytes for the JSON-RPC wrapper). Larger responses fail with an error that points at <code>skills__read</code>.'],
       ['<code>skills.ttlMs</code>', '<code>300000</code>', 'Freshness hint returned to clients. It does not schedule a rescan; the catalog is scanned at startup, after each review decision and on <strong>Rescan</strong> in the admin UI.'],
       ['<code>skills.upload.enabled</code>', '<code>false</code>', 'Adds an <strong>Upload</strong> form to the admin Skills page (<code>POST /admin/skills/upload</code>). Needs a writable skills mount; see <a href="#upload">Uploading from the admin UI</a>.'],
       ['<code>skills.upload.dir</code>', 'first of <code>dirs</code>', 'Root that uploads are written into. Must be one of <code>skills.dirs</code>.'],
@@ -42,7 +43,7 @@ export function skillsSections({ terminal, table, paragraph }) {
     ['client', 'Client usage', '<ul>' +
       '<li>Read skills with <code>resources/list</code> and <code>resources/read</code> at <code>skill://&lt;path&gt;/SKILL.md</code>.</li>' +
       '<li><code>skills/list</code> returns the catalog; <code>skills/get</code> returns frontmatter and a manifest of uri, digest and size.</li>' +
-      '<li>Tool-only clients call <code>skills__list</code> and <code>skills__get</code>.</li></ul>'],
+      '<li>Tool-only clients call <code>skills__list</code> and <code>skills__get</code>; <code>skills__read</code> and <code>skills__bundle</code> return file contents as base64, with a <code>bundleDigest</code> of the whole manifest.</li></ul>'],
     ['observe', 'Metrics and audit', paragraph('Every hold-back and every review decision increments <code>splicedock_skill_events_total{event}</code> with <code>event</code> one of <code>scan_blocked</code>, <code>scan_pending_review</code>, <code>review_approved</code>, <code>review_rejected</code>. Each also writes a log line, <code>skill scan outcome</code> or <code>skill review decision</code>, with the skill path, digest and rule ids. Findings content never appears in either.')],
     ['faq', 'Why is my skill missing?', '<ul>' +
       '<li><code>skills.enabled</code> is off, or the profile has no matching glob.</li>' +

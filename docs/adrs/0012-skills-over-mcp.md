@@ -48,6 +48,7 @@ also consume tools only and never call `resources/*`.
    A profile with a non-empty `skills:` list sees them automatically (`BuiltinTool.availableFor`),
    so skills are configured in one place. A profile without skills still sees them if its
    `tools:` list allows `skills__*` explicitly; otherwise they are hidden and refused.
+   `skills__read` and `skills__bundle` (file contents) were added later; see ADR 0016.
    (Amended: the first release required `skills__*` in `tools:` as well.)
 4. **Per-profile gating.** Each profile gets a `skills` list of globs matched against the
    skill path. A profile sees (list, get, read, directory read, fallback tools) only

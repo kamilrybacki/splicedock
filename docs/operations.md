@@ -210,6 +210,7 @@ Skills over MCP are off by default (ADR 0012). Scanning and review are described
 | `skills.upstreams` | `false` | `true` or a list of names proxies skills from `mcp_proxy` upstreams. |
 | `skills.maxFiles` | `512` | Per-skill file cap; larger skills are not served. |
 | `skills.maxTotalBytes` | `16777216` | Per-skill byte cap, enforced while walking. |
+| `skills.maxResponseBytes` | `1048576` | Cap on one `skills__read` / `skills__bundle` response, counted on the wire (base64 and JSON escaping included, plus 512 bytes for the JSON-RPC wrapper). Larger responses fail with an error that points at `skills__read`. |
 | `skills.ttlMs` | `300000` | Freshness hint returned to clients (how long they may cache the catalog). It does not schedule a rescan. |
 | `skills.upload.enabled` | `false` | Show the admin **Upload** form and register `POST /admin/skills/upload`. Needs a writable skills mount (below). |
 | `skills.upload.dir` | first of `dirs` | Root that uploads are written into. Must be one of `dirs`. |

@@ -165,7 +165,8 @@ Skills (ADR 0012) are directories with a `SKILL.md`, served to MCP clients as
   `capabilities.experimental["io.modelcontextprotocol/skills"]`.
 - **Builtin fallback** (`.../express/tools/skills-builtin.ts`): `skills__list` and
   `skills__get` are `BuiltinTool`s that return the same payload for clients that
-  only consume tools. They exist only when a registry is wired in. Each is
+  only consume tools; `skills__read` and `skills__bundle` add whole-file reads
+  (base64, size-limited, snapshot-consistent; ADR 0016). They exist only when a registry is wired in. Each is
   available to a profile through `BuiltinTool.availableFor`: when the profile
   has a non-empty `skills:` list, or when its `tools:` allowlist matches the
   tool name. The profile `skills:` globs still filter which skills are visible.
