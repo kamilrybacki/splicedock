@@ -5,7 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { ServerCapabilities } from '@modelcontextprotocol/sdk/types.js';
-import { SKILLS_EXTENSION_ID } from '../../../../contracts/outbound/upstreams/skills.js';
+import { skillsClientCapabilities } from './skills.js';
 import { createHash } from 'node:crypto';
 import { resolveAuthValue } from '../../../secrets/adapters/vault/resolver.js';
 import { resolveCredentialSource } from '../../../secrets/adapters/resolution.js';
@@ -140,11 +140,11 @@ export class McpProxyDriver {
 
   async connect(): Promise<void> {
     const host = this.pinnedPodIp ?? this.config.service_dns;
-    // Declare the skills extension so an upstream that serves skills negotiates
+    // Declare the skills extension (extensions + experimental) so an upstream that serves skills negotiates
     // it on connect; a server without it simply ignores the unknown capability.
     const client = new Client(
       { name: 'splicedock', version: PACKAGE_VERSION },
-      { capabilities: { experimental: { [SKILLS_EXTENSION_ID]: {} } } },
+      { capabilities: skillsClientCapabilities() },
     );
     const hasAuth = this.config.auth !== undefined && this.config.auth.type !== 'none';
     // The upstream child is spawned per HTTP session and reads its credential
