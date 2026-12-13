@@ -36,10 +36,54 @@ function extensionCapabilities(): ServerCapabilities {
 }
 
 describe('skillsClientCapabilities', () => {
-  it('declares the extension under experimental', () => {
+  it('declares the extension under both extensions and experimental', () => {
     expect(skillsClientCapabilities()).toEqual({
+      extensions: { [SKILLS_EXTENSION_ID]: {} },
       experimental: { [SKILLS_EXTENSION_ID]: {} },
     });
+  });
+});
+
+describe('McpUpstreamSkillClient capability negotiation', () => {
+  // SEP-2640 servers declare the extension under `capabilities.extensions`;
+  // older ones under `capabilities.experimental`. Both must be honoured.
+  const specCapabilities: ServerCapabilities = {
+    tools: { listChanged: false },
+    resources: {},
+    extensions: { [SKILLS_EXTENSION_ID]: { directoryRead: false } },
+  };
+
+  it('supports an upstream that declares the extension under extensions', () => {
+    const client = createUpstreamSkillClient(
+      hostFor({ request: vi.fn(), readResource: vi.fn() }, specCapabilities),
+      'upstream',
+    );
+    expect(client.supportsSkills()).toBe(true);
+  });
+
+  it('lists skills from an upstream that declares the extension under extensions', async () => {
+    const request = vi.fn().mockResolvedValue({
+      skills: [{ uri: 'skill://design-element-widget/SKILL.md' }],
+    });
+    const client = createUpstreamSkillClient(
+      hostFor({ request, readResource: vi.fn() }, specCapabilities),
+      'stylemanach',
+    );
+    await expect(client.listSkills()).resolves.toEqual([
+      { uri: 'skill://design-element-widget/SKILL.md', resources: [] },
+    ]);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not support an upstream that declares neither location', async () => {
+    const request = vi.fn();
+    const client = createUpstreamSkillClient(
+      hostFor({ request, readResource: vi.fn() }, { tools: {}, extensions: { 'other/ext': {} } }),
+      'upstream',
+    );
+    expect(client.supportsSkills()).toBe(false);
+    await expect(client.listSkills()).resolves.toEqual([]);
+    expect(request).not.toHaveBeenCalled();
   });
 });
 

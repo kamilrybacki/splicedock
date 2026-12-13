@@ -5,9 +5,10 @@
 // run outside the driver's Code Mode reviewed-call guard, so they cannot be
 // mistaken for a replayed tool call.
 //
-// The extension is negotiated through `capabilities.experimental`. When the
-// server does not advertise it, `listSkills()` returns an empty list and
-// nothing is requested; an actual upstream failure is wrapped in a typed error
+// The extension is negotiated through `capabilities.extensions` (where SEP-2640
+// puts it) or `capabilities.experimental` (older servers). When the server
+// advertises it in neither, `listSkills()` returns an empty list and nothing
+// is requested; an actual upstream failure is wrapped in a typed error
 // so a caller can tell "no skills" apart from "the upstream is broken".
 
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -27,9 +28,23 @@ export interface McpSkillHost {
   runWithClient<T>(fn: (client: Client) => Promise<T>): Promise<T>;
 }
 
-/** Client capabilities that declare the skills extension to an upstream. */
+/**
+ * Client capabilities that declare the skills extension to an upstream. Sent
+ * under both `extensions` (SEP-2640) and `experimental` (older servers).
+ */
 export function skillsClientCapabilities(): ClientCapabilities {
-  return { experimental: { [SKILLS_EXTENSION_ID]: {} } };
+  return {
+    extensions: { [SKILLS_EXTENSION_ID]: {} },
+    experimental: { [SKILLS_EXTENSION_ID]: {} },
+  };
+}
+
+/** True when the server advertises the skills extension in either location. */
+function advertisesSkills(capabilities: ServerCapabilities | undefined): boolean {
+  return (
+    capabilities?.extensions?.[SKILLS_EXTENSION_ID] !== undefined ||
+    capabilities?.experimental?.[SKILLS_EXTENSION_ID] !== undefined
+  );
 }
 
 const skillsListResultSchema = z.object({
@@ -54,13 +69,13 @@ export class McpUpstreamSkillClient implements UpstreamSkillClient {
 
   supportsSkills(): boolean {
     if (this.supported) return true;
-    return this.host.getServerCapabilities()?.experimental?.[SKILLS_EXTENSION_ID] !== undefined;
+    return advertisesSkills(this.host.getServerCapabilities());
   }
 
   async listSkills(): Promise<readonly UpstreamSkillSummary[]> {
     return this.guard('list skills', () =>
       this.host.runWithClient(async (client) => {
-        if (this.host.getServerCapabilities()?.experimental?.[SKILLS_EXTENSION_ID] === undefined) {
+        if (!advertisesSkills(this.host.getServerCapabilities())) {
           this.supported = false;
           return [];
         }
