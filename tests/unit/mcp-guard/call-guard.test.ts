@@ -81,4 +81,11 @@ describe('call guard', () => {
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally { vi.unstubAllGlobals(); }
   });
+  it('denies when the arguments exceed the inspection limits (incomplete coverage)', async () => {
+    const g = mk(fakeRepo().repo);
+    const deep = { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: 'sk-ant-api03-secretsecretsecretsecret' } } } } } } } } } };
+    const wide = Array.from({ length: 2500 }, (_, i) => `v${i}`);
+    expect(await g.checkCall({ caller, subjectKey: KEY, args: deep })).toMatchObject({ allowed: false, reason: 'outbound-uninspectable' });
+    expect(await g.checkCall({ caller, subjectKey: KEY, args: wide })).toMatchObject({ allowed: false, reason: 'outbound-uninspectable' });
+  });
 });

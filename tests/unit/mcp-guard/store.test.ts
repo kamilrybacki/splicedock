@@ -45,6 +45,7 @@ describe('mcp guard store (sqlite)', () => {
   });
 
   it('decides a review exactly once', async () => {
+    await repo.advanceGeneration('s', 'd', 1);
     const r = await repo.openReview('s', 'd', 'f', 1);
     expect(r.status).toBe('pending');
     expect(await repo.decideReview('s', 'd', 'f', 'approved', 'op', 2)).toBe(true);

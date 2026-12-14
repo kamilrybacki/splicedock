@@ -21,6 +21,7 @@ describe('review service', () => {
   afterEach(() => raw.close());
 
   it('lists only pending reviews', async () => {
+    await repo.advanceGeneration('mcp_proxy:b', 'd9', 2);
     await repo.openReview('mcp_proxy:b', 'd9', 'f9', 2);
     await repo.decideReview('mcp_proxy:b', 'd9', 'f9', 'rejected', 'x', 3);
     const svc = createReviewService({ repo, now });
@@ -51,5 +52,11 @@ describe('review service', () => {
     const svc = createReviewService({ repo, now });
     expect(await svc.decide({ subjectKey: 'zz', subjectDigest: 'd', findingsDigest: 'f', status: 'approved', by: 'a' })).toBe('not-found');
     await expect(svc.decide({ subjectKey: 'mcp_proxy:a', subjectDigest: 'd1', findingsDigest: 'f1', status: 'approved', by: ' ' })).rejects.toThrow(/approver/);
+  });
+
+  it('refuses a decision atomically when the subject digest moved on', async () => {
+    await repo.advanceGeneration('mcp_proxy:a', 'd2', 5);
+    expect(await repo.decideReview('mcp_proxy:a', 'd1', 'f1', 'approved', 'alice', 6)).toBe(false);
+    expect((await repo.getReview('mcp_proxy:a', 'd1', 'f1'))?.status).toBe('pending');
   });
 });

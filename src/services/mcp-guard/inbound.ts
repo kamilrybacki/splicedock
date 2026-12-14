@@ -20,5 +20,10 @@ export function inspectResult(result: unknown, limits: InboundLimits): InboundVe
     bytes += Buffer.byteLength(JSON.stringify(part), 'utf8');
     if (bytes > limits.maxBytes) return { ok: false, reason: 'result-too-large' };
   }
+  const structured = (result as { structuredContent?: unknown }).structuredContent;
+  if (structured !== undefined) {
+    bytes += Buffer.byteLength(JSON.stringify(structured) ?? '', 'utf8');
+    if (bytes > limits.maxBytes) return { ok: false, reason: 'result-too-large' };
+  }
   return { ok: true };
 }

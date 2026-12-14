@@ -51,6 +51,11 @@ async function mergeFacts(
   try { return { ...facts, ...(await extra()) }; } catch { return facts; }
 }
 
+async function stillAdmitted(repo: McpGuardRepository, key: string, digest: string, generation: number): Promise<boolean> {
+  const g = await repo.getGeneration(key);
+  return g !== null && g.subjectDigest === digest && g.generation === generation && g.admittedGeneration === generation;
+}
+
 export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
   const { repo, plan } = deps;
   return {
@@ -91,7 +96,11 @@ export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
 
       let admitted = false;
       if (decision.action === 'admit') {
-        admitted = wasAdmitted || (await repo.admitIfCurrent(input.subjectKey, digest, gen.generation, deps.newId(), now));
+        // An already-admitted subject is re-confirmed against the live row so a revocation that
+        // landed after the first read is never reported as admitted.
+        admitted = wasAdmitted
+          ? await stillAdmitted(repo, input.subjectKey, digest, gen.generation)
+          : await repo.admitIfCurrent(input.subjectKey, digest, gen.generation, deps.newId(), now);
       } else if (decision.action === 'hold') {
         await repo.openReview(input.subjectKey, digest, findingsDigest, now);
       }

@@ -11,7 +11,7 @@ export interface GuardCaller {
 
 export type CallVerdict =
   | { readonly allowed: true }
-  | { readonly allowed: false; readonly reason: 'anonymous-caller' | 'guard-unavailable' | 'not-admitted' | 'sensitive-session' | 'sensitivity-unavailable' | 'outbound-secret'; readonly ruleIds?: readonly string[] };
+  | { readonly allowed: false; readonly reason: 'anonymous-caller' | 'guard-unavailable' | 'not-admitted' | 'sensitive-session' | 'sensitivity-unavailable' | 'outbound-secret' | 'outbound-uninspectable'; readonly ruleIds?: readonly string[] };
 
 /** Fixed enum of operational signals: safe as a metric label (never carries caller or subject data). */
 export type GuardEvent =
@@ -22,6 +22,7 @@ export type GuardEvent =
   | 'deny_sensitive_session'
   | 'deny_sensitivity_unavailable'
   | 'deny_outbound_secret'
+  | 'deny_outbound_uninspectable'
   | 'deny_result_too_large'
   | 'deny_unsupported_content';
 
@@ -51,13 +52,21 @@ export interface CallGuard {
 const MAX_DEPTH = 8;
 const MAX_STRINGS = 2000;
 
-function collectStrings(value: unknown, out: string[], depth = 0): void {
-  if (out.length >= MAX_STRINGS || depth > MAX_DEPTH) return;
-  if (typeof value === 'string') out.push(value);
-  else if (Array.isArray(value)) for (const v of value) collectStrings(v, out, depth + 1);
-  else if (value !== null && typeof value === 'object') {
-    for (const [k, v] of Object.entries(value)) { out.push(k); collectStrings(v, out, depth + 1); }
+/** Collects every string; false when a limit was hit, i.e. coverage is incomplete. */
+function collectStrings(value: unknown, out: string[], depth = 0): boolean {
+  if (out.length >= MAX_STRINGS || depth > MAX_DEPTH) return false;
+  if (typeof value === 'string') { out.push(value); return true; }
+  let complete = true;
+  if (Array.isArray(value)) {
+    for (const v of value) complete = collectStrings(v, out, depth + 1) && complete;
+  } else if (value !== null && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) {
+      if (out.length >= MAX_STRINGS) return false;
+      out.push(k);
+      complete = collectStrings(v, out, depth + 1) && complete;
+    }
   }
+  return complete;
 }
 
 const keyOf = (c: GuardCaller) => ({ profile: c.profile, agent: c.agent ?? '', tokenId: c.tokenId ?? '' });
@@ -105,7 +114,7 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
       return { allowed: false, reason: 'sensitivity-unavailable' };
     }
     const strings: string[] = [];
-    collectStrings(args, strings);
+    if (!collectStrings(args, strings)) return { allowed: false, reason: 'outbound-uninspectable' };
     const ruleIds = new Set<string>();
     try {
       for (const s of strings) for (const id of await secrets.match(s)) ruleIds.add(id);

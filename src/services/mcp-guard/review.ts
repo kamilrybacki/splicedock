@@ -37,7 +37,10 @@ export function createReviewService(opts: ReviewServiceOptions): ReviewService {
       const gen = await opts.repo.getGeneration(input.subjectKey);
       if (!gen || gen.subjectDigest !== input.subjectDigest) return 'stale';
       const ok = await opts.repo.decideReview(input.subjectKey, input.subjectDigest, input.findingsDigest, input.status, by, now());
-      return ok ? 'decided' : 'already-decided';
+      if (ok) return 'decided';
+      // The conditional update lost: either another decision won or the subject moved on meanwhile.
+      const after = await opts.repo.getReview(input.subjectKey, input.subjectDigest, input.findingsDigest);
+      return after && after.status !== 'pending' ? 'already-decided' : 'stale';
     },
   };
 }

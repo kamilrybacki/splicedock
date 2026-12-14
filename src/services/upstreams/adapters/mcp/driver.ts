@@ -373,10 +373,11 @@ export class McpProxyDriver {
       subjectKey: `mcp_proxy:${this.config.name}`,
       manifest,
       sections: {
-        identity: { name: this.config.name },
+        // Endpoint and auth scope are part of the admitted subject; credential values never are.
+        identity: { name: this.config.name, service_dns: this.config.service_dns, port: this.config.port, transport: this.config.transport ?? 'streamable_http' },
         capabilities: JSON.parse(JSON.stringify(this.serverCapabilities ?? {})),
         execution: {},
-        policy: {},
+        policy: { auth: this.config.auth?.type ?? 'none', ...(this.config.auth?.type === 'header' ? { authHeader: this.config.auth.name } : {}) },
       },
       facts: { manifest: JSON.parse(JSON.stringify(manifest)) },
     });

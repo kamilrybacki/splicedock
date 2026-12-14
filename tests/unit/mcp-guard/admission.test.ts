@@ -78,4 +78,17 @@ describe('admission service', () => {
     expect(out.admitted).toBe(false);
     expect(out.decision?.action).toBe('deny');
   });
+
+  it('does not report admitted when a revocation lands after the admitted check', async () => {
+    const s0 = svc(true);
+    const first = await s0.admit(input());
+    await repo.decideReview('mcp:svc', first.subjectDigest!, first.findingsDigest!, 'approved', 'op', 1);
+    expect((await s0.admit(input())).admitted).toBe(true);
+    const racing: McpGuardRepository = {
+      ...repo,
+      isAdmitted: async (k, d) => { const r = await repo.isAdmitted(k, d); await repo.revoke(k, 999); return r; },
+    };
+    const out = await createAdmissionService({ repo: racing, enabled: true, plan: emptyPlan, now: () => 500, newId: () => 'zz' }).admit(input());
+    expect(out.admitted).toBe(false);
+  });
 });

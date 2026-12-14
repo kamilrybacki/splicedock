@@ -63,4 +63,14 @@ describe('McpProxyDriver guard hook', () => {
     expect(mockListPrompts).not.toHaveBeenCalled();
     expect(driver.getToolDefs().map(t => t.name)).toEqual(['up__a']);
   });
+
+  it('binds endpoint and auth scope (never secret values) into the admission subject', async () => {
+    const admit = vi.fn().mockResolvedValue({ admitted: true });
+    const withAuth = { ...config, transport: 'sse', auth: { type: 'bearer', token: { from: 'env:SECRET_TOKEN' } } } as unknown as McpProxyToolConfig;
+    await new McpProxyDriver(withAuth, unusedBroker(), '10.0.0.5', undefined, { admit }).connect();
+    const sections = admit.mock.calls[0]![0].sections;
+    expect(sections.identity).toMatchObject({ name: 'up', service_dns: 'up.svc', port: 8000, transport: 'sse' });
+    expect(sections.policy).toMatchObject({ auth: 'bearer' });
+    expect(JSON.stringify(sections)).not.toContain('SECRET_TOKEN');
+  });
 });

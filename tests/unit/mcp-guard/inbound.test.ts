@@ -20,4 +20,7 @@ describe('inbound result inspection', () => {
   it('counts multi-byte text by bytes', () => {
     expect(inspectResult({ content: [{ type: 'text', text: 'ł'.repeat(60) }] }, limits)).toMatchObject({ ok: false, reason: 'result-too-large' });
   });
+  it('counts structuredContent toward the byte budget', () => {
+    expect(inspectResult({ content: [], structuredContent: { x: 'x'.repeat(500) } }, limits)).toEqual({ ok: false, reason: 'result-too-large' });
+  });
 });

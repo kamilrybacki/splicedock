@@ -141,9 +141,10 @@ export function createMcpGuardStore(db: SqlDb): McpGuardRepository {
       const res = await db
         .prepare(
           `UPDATE mcp_reviews SET status = ?, decided_by = ?, decided_at = ?
-            WHERE subject_key = ? AND subject_digest = ? AND findings_digest = ? AND status = 'pending'`,
+            WHERE subject_key = ? AND subject_digest = ? AND findings_digest = ? AND status = 'pending'
+              AND EXISTS (SELECT 1 FROM mcp_generations g WHERE g.subject_key = ? AND g.subject_digest = ?)`,
         )
-        .run(status, by, now, subjectKey, subjectDigest, findingsDigest);
+        .run(status, by, now, subjectKey, subjectDigest, findingsDigest, subjectKey, subjectDigest);
       return res.changes === 1;
     },
 
