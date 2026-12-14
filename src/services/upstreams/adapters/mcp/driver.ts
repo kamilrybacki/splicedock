@@ -110,6 +110,8 @@ export function proxyDriverNamespace(key: string): string {
   return key.split(DRIVER_KEY_SEPARATOR)[0]!;
 }
 
+interface ManifestTool { name: string; description?: string; inputSchema: McpToolDef['inputSchema'] }
+
 export class McpProxyDriver {
   private readonly reviewedCall = new AsyncLocalStorage<{ url: string; params: { name: string; arguments: Record<string, unknown> }; sent: boolean }>();
   private client: Client | null = null;
@@ -356,34 +358,41 @@ export class McpProxyDriver {
   private async refreshTools(): Promise<void> {
     if (!this.client) return;
     const client = this.client;
+    if (!this.guard) {
+      // Guard off: the original single listTools call, no pagination drain, no prompts.
+      const { tools } = await client.listTools();
+      this.publishTools(tools as unknown as ReadonlyArray<ManifestTool>);
+      return;
+    }
     const manifest = await collectManifest({
       listTools: p => client.listTools(p) as never,
       listPrompts: p => client.listPrompts(p) as never,
       hasPrompts: this.serverCapabilities?.prompts !== undefined,
     });
-    if (this.guard) {
-      const outcome = await this.guard.admit({
-        subjectKey: `mcp_proxy:${this.config.name}`,
-        manifest,
-        sections: {
-          identity: { name: this.config.name },
-          capabilities: JSON.parse(JSON.stringify(this.serverCapabilities ?? {})),
-          execution: {},
-          policy: {},
-        },
-        facts: { manifest: JSON.parse(JSON.stringify(manifest)) },
-      });
-      if (!outcome.admitted) {
-        // Fail closed: an unadmitted manifest exposes nothing.
-        this.knownTools.clear();
-        this.toolDefs = [];
-        return;
-      }
+    const outcome = await this.guard.admit({
+      subjectKey: `mcp_proxy:${this.config.name}`,
+      manifest,
+      sections: {
+        identity: { name: this.config.name },
+        capabilities: JSON.parse(JSON.stringify(this.serverCapabilities ?? {})),
+        execution: {},
+        policy: {},
+      },
+      facts: { manifest: JSON.parse(JSON.stringify(manifest)) },
+    });
+    if (!outcome.admitted) {
+      // Fail closed: an unadmitted manifest exposes nothing.
+      this.knownTools.clear();
+      this.toolDefs = [];
+      return;
     }
+    this.publishTools(manifest.tools as unknown as ReadonlyArray<ManifestTool>);
+  }
+
+  private publishTools(tools: ReadonlyArray<ManifestTool>): void {
     this.knownTools.clear();
     const namespaceHint = this.config.description ? `[${this.config.name}: ${this.config.description}] ` : '';
-    this.toolDefs = manifest.tools.map(raw => {
-      const tool = raw as unknown as { name: string; description?: string; inputSchema: McpToolDef['inputSchema'] };
+    this.toolDefs = tools.map(tool => {
       this.knownTools.add(tool.name);
       return {
         name: `${this.config.name}__${tool.name}`,

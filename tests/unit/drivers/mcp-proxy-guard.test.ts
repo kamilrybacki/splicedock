@@ -3,13 +3,15 @@ import type { McpProxyToolConfig } from '../../../src/config/types.js';
 import { unusedBroker } from '../../helpers/broker.js';
 
 const mockListTools = vi.fn();
+const mockListPrompts = vi.fn();
 const MockClient = vi.fn().mockImplementation(function () {
   return {
     connect: vi.fn().mockResolvedValue(undefined),
     listTools: mockListTools,
+    listPrompts: mockListPrompts,
     callTool: vi.fn(),
     close: vi.fn().mockResolvedValue(undefined),
-    getServerCapabilities: () => ({}),
+    getServerCapabilities: () => ({ prompts: {} }),
   };
 });
 vi.mock('@modelcontextprotocol/sdk/client/index.js', () => ({ Client: MockClient }));
@@ -27,6 +29,7 @@ describe('McpProxyDriver guard hook', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockListTools.mockResolvedValue({ tools: [{ name: 'a', inputSchema: { type: 'object' } }] });
+    mockListPrompts.mockResolvedValue({ prompts: [] });
   });
 
   it('exposes the tools when admission allows, keyed by mcp_proxy:<name>', async () => {
@@ -48,5 +51,16 @@ describe('McpProxyDriver guard hook', () => {
     const driver = new McpProxyDriver(config, unusedBroker(), '10.0.0.5');
     await driver.connect();
     expect(driver.getToolDefs()).toHaveLength(1);
+  });
+
+  it('without a guard discovery is a single unpaginated listTools and never lists prompts', async () => {
+    mockListTools.mockResolvedValue({ tools: [{ name: 'a', inputSchema: { type: 'object' } }], nextCursor: 'more' });
+    mockListPrompts.mockRejectedValue(new Error('prompts unsupported'));
+    const driver = new McpProxyDriver(config, unusedBroker(), '10.0.0.5');
+    await driver.connect();
+    expect(mockListTools).toHaveBeenCalledTimes(1);
+    expect(mockListTools).toHaveBeenCalledWith();
+    expect(mockListPrompts).not.toHaveBeenCalled();
+    expect(driver.getToolDefs().map(t => t.name)).toEqual(['up__a']);
   });
 });
