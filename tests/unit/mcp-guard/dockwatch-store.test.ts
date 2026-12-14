@@ -32,6 +32,19 @@ describe('dockwatch store (sqlite)', () => {
     expect(await repo.acquireLease('urlhaus', 'b', 100, 0)).toBe(true);
   });
 
+  it('publishSnapshot bulk-inserts across chunk boundaries, drops duplicates and keeps every distinct row', async () => {
+    await repo.acquireLease('osv', 'a', 1000, 0);
+    const n = 2500;
+    const indicators = Array.from({ length: n }, (_, i) => ({ kind: 'host', value: `h${i}.example`, severity: 'high' }));
+    const assertions = Array.from({ length: n }, (_, i) => ({ advisoryId: `MAL-${i}`, packageKey: `npm:p${i}`, withdrawn: i % 2 === 0 }));
+    const snap = await repo.publishSnapshot(pub({ indicators: [...indicators, ...indicators.slice(0, 300)], assertions: [...assertions, ...assertions.slice(0, 300)] }), 1000);
+    expect(snap?.revision).toBe(1);
+    expect(await repo.listIndicators('osv', 1)).toHaveLength(n);
+    const stored = await repo.listAssertions('osv', 1);
+    expect(stored).toHaveLength(n);
+    expect(stored.filter((a) => a.withdrawn)).toHaveLength(n / 2);
+  });
+
   it('findIndicators returns only matching (kind, value) rows at the given revision', async () => {
     await repo.acquireLease('osv', 'a', 1000, 0);
     await repo.publishSnapshot(pub({ indicators: [

@@ -44,4 +44,18 @@ describe.skipIf(!TEST_PG_DSN)(TEST_PG_DSN ? 'event log queries (Postgres)' : `ev
     expect(typeof rows[0]?.createdAt).toBe('number');
     expect(await repo.listRecentAssessments(1)).toHaveLength(1);
   });
+
+  it('publishSnapshot bulk-inserts a large feed with duplicates', { timeout: 120_000 }, async () => {
+    const repo = createDockwatchStore(db);
+    await repo.acquireLease('bulk', 'a', 60_000, 0);
+    const n = Number(process.env['DW_BULK_N'] ?? 20_000);
+    const indicators = Array.from({ length: n }, (_, i) => ({ kind: 'host', value: `h${i}.example`, severity: 'high' }));
+    const started = Date.now();
+    const snap = await repo.publishSnapshot({ source: 'bulk', holder: 'a', runId: 'rb', now: 10, indicators: [...indicators, ...indicators.slice(0, 500)], assertions: [] }, 60_000);
+    const took = Date.now() - started;
+    expect(snap?.revision).toBe(1);
+    expect(await repo.listIndicators('bulk', 1)).toHaveLength(n);
+    // Wall-clock is machine-dependent; the old row-by-row path took minutes at 394k rows, the bulk path ~20 s.
+    expect(took).toBeLessThan(120_000);
+  });
 });

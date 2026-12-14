@@ -10,6 +10,8 @@ import type { SqlDb } from '../base.js';
 type N = number | string;
 const num = (v: N): number => Number(v);
 const FIND_CHUNK = 500;
+/** Bound parameters per bulk INSERT: under Postgres' 65535 and SQLite's 32766 (3.32+) variable limits. */
+const MAX_PARAMS = 30_000;
 
 interface SnapRaw { source: string; revision: N; run_id: string; published_at: N }
 const toSnap = (r: SnapRaw): SnapshotRow => ({
@@ -34,6 +36,20 @@ export function createDockwatchStore(db: SqlDb): DockwatchRepository {
       )
       .run(source, holder, now + ttlMs, now);
     return res.changes === 1;
+  };
+
+  /** Multi-row INSERT in chunks (a 400k-row feed one row at a time holds the lease lock for minutes). Duplicates are ignored. */
+  const insertChunked = async (
+    head: string,
+    width: number,
+    rows: ReadonlyArray<ReadonlyArray<string | number>>,
+  ): Promise<void> => {
+    const perChunk = Math.floor(MAX_PARAMS / width);
+    const marks = `(${Array.from({ length: width }, () => '?').join(', ')})`;
+    for (let i = 0; i < rows.length; i += perChunk) {
+      const chunk = rows.slice(i, i + perChunk);
+      await db.prepare(`${head} ${chunk.map(() => marks).join(', ')} ON CONFLICT DO NOTHING`).run(...chunk.flat());
+    }
   };
 
   return {
@@ -78,14 +94,16 @@ export function createDockwatchStore(db: SqlDb): DockwatchRepository {
         await db
           .prepare('INSERT INTO dockwatch_snapshots (source, revision, run_id, published_at) VALUES (?, ?, ?, ?)')
           .run(input.source, revision, input.runId, input.now);
-        const ind = db.prepare(
-          'INSERT INTO dockwatch_indicators (source, revision, kind, value, severity) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING',
+        await insertChunked(
+          'INSERT INTO dockwatch_indicators (source, revision, kind, value, severity) VALUES',
+          5,
+          input.indicators.map((i) => [input.source, revision, i.kind, i.value, i.severity] as const),
         );
-        for (const i of input.indicators) await ind.run(input.source, revision, i.kind, i.value, i.severity);
-        const asr = db.prepare(
-          'INSERT INTO dockwatch_assertions (source, revision, advisory_id, package_key, withdrawn) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING',
+        await insertChunked(
+          'INSERT INTO dockwatch_assertions (source, revision, advisory_id, package_key, withdrawn) VALUES',
+          5,
+          input.assertions.map((a) => [input.source, revision, a.advisoryId, a.packageKey, a.withdrawn ? 1 : 0] as const),
         );
-        for (const a of input.assertions) await asr.run(input.source, revision, a.advisoryId, a.packageKey, a.withdrawn ? 1 : 0);
         await db
           .prepare('INSERT INTO dockwatch_changes (source, revision, kind, created_at) VALUES (?, ?, ?, ?)')
           .run(input.source, revision, 'snapshot', input.now);
