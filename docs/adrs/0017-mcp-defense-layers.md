@@ -323,6 +323,20 @@ Deliver brokered network access, package builders and additional runtimes indepe
 - **Not measured.** Feed volume, index memory, refresh lag and call-path cost in this section have no pilot numbers: no real feed or load run has been done, and none are claimed. 
 - **Measured (2026-12-14).** `tests/unit/mcp-guard` ran against a real Postgres 16 (21 files, 166 tests passed; the Postgres suites now call `ensureSchema()` first). v8 coverage over the guard, Dockwatch and store code: guard core about 96% statements / 88.5% branches; stores 94-98%; Dockwatch scheduler and OSV provider about 93% (functional feed test). Re-measured with `tests/unit/mcp-guard` plus the functional feed test over `src/services/dockwatch/**`: 94.93% statements / 83.83% branches / 92.85% functions / 96.77% lines; `replay.ts` is covered by `tests/unit/mcp-guard/replay.test.ts`. These are test-coverage numbers, not pilot or load numbers.
 
+## Phase 1 cross-vendor review (Codex, read-only, 2026-12-14)
+
+An independent review of `main...HEAD` found no gap in anonymous-caller denial or core isolation. Fixed in this branch: guard-off discovery (single `listTools`), guard-off exposure of review routes and replay capture, and Dockwatch delta merge clearing indicators still asserted by another advisory (over-retains until the next full refresh, because assertions carry no version).
+
+Open, not fixed in Phase 1 (Phase 1 ships dark, so none is reachable with `mcp_guard.enabled=false`); each must be closed before the guard is enabled:
+
+1. Dispatch and result release use the namespace's current admission, not the call's admitted generation.
+2. The activation gate has no Dockwatch snapshot check, and no freshness/revision binding at dispatch or release.
+3. The production subject digest omits endpoint and authorization scope.
+4. A revocation can be undone by an old approved review on the next refresh (`wasAdmitted` race; admission reference uses a second ID).
+5. Payload inspection accepts incomplete coverage (outbound depth/string limit still allows; inbound ignores `structuredContent`; no secret scan on results).
+6. Review decisions are not atomic against a superseded candidate (needs a 409).
+7. Review routes bypass the operator consent flow (`system:mcp-review`, expiry); the list omits findings.
+
 ## Consequences
 
 The operator pays for explicit baseline reviews, occasional full-server pauses and shared authorization state on the call path. The benefit is a reproducible answer to which interface was approved, which evidence justified access and when access ended. Availability depends on the review store and required Dockwatch evidence. The first release intentionally excludes network-dependent managed servers and unguarded protocol extensions.
