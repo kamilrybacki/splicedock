@@ -331,7 +331,7 @@ Also fixed after the review: an allowed call carries the generation it was admit
 
 Still open, not fixed in Phase 1 (Phase 1 ships dark, so none is reachable with `mcp_guard.enabled=false`); each must be closed before the guard is enabled:
 
-1. Dockwatch freshness is checked at admission only (`mcp_guard.indicator_sources` / `indicator_max_age_ms`, opt-in; empty sources leave the gate off). Admission is not re-checked at dispatch or release when a snapshot later goes stale, and admissions are not bound to a snapshot revision. No feed is shipped that populates the snapshots.
+1. Dockwatch freshness (`mcp_guard.indicator_sources` / `indicator_max_age_ms`, opt-in; empty sources leave the gate off) is checked at admission, at dispatch (`evidence-stale` denial) and at result release; a failing check fails closed. Admissions are still not bound to a snapshot revision, so a snapshot that is current but newer than the one assessed is not re-assessed. No feed is shipped that populates the snapshots.
 2. Review routes no longer bypass the consent flow: a decision request opens a `mcp_review` system approval (HTTP 202) and only an approved approval applies the decision through `ReviewService.decide`, which re-checks the subject, findings and generation digests (stale decisions are rejected). Remaining caveat: the admin layer has no permission model, so any authenticated admin can open a request; approval itself is the gate.
 
 ## Consequences

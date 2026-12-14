@@ -192,6 +192,8 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     repo: guardRepo, enabled: config.mcp_guard.enabled, now: Date.now,
     ttlMs: config.mcp_guard.sensitivity_ttl_ms, secrets: createPatternSecretMatcher(),
     onEvent: event => metrics.mcpGuardEvents.inc({ event }),
+    evidenceFresh: indicatorSources.length === 0 ? undefined : async () =>
+      (await indicatorSnapshotFacts(dockwatchRepo, indicatorSources, config.mcp_guard.indicator_max_age_ms, Date.now())).current,
   });
   // Guard off: no review API and no replay capture (behaviour identical to before).
   const mcpReviewService = config.mcp_guard.enabled ? createReviewService({ repo: guardRepo }) : undefined;

@@ -11,7 +11,7 @@ export interface GuardCaller {
 
 export type CallVerdict =
   | { readonly allowed: true; readonly generation?: number }
-  | { readonly allowed: false; readonly reason: 'anonymous-caller' | 'guard-unavailable' | 'not-admitted' | 'sensitive-session' | 'sensitivity-unavailable' | 'outbound-secret' | 'outbound-uninspectable'; readonly ruleIds?: readonly string[] };
+  | { readonly allowed: false; readonly reason: 'anonymous-caller' | 'guard-unavailable' | 'not-admitted' | 'sensitive-session' | 'sensitivity-unavailable' | 'outbound-secret' | 'outbound-uninspectable' | 'evidence-stale'; readonly ruleIds?: readonly string[] };
 
 /** Fixed enum of operational signals: safe as a metric label (never carries caller or subject data). */
 export type GuardEvent =
@@ -21,6 +21,7 @@ export type GuardEvent =
   | 'deny_not_admitted'
   | 'deny_sensitive_session'
   | 'deny_sensitivity_unavailable'
+  | 'deny_evidence_stale'
   | 'deny_outbound_secret'
   | 'deny_outbound_uninspectable'
   | 'deny_result_secret'
@@ -36,6 +37,8 @@ export interface CallGuardDeps {
   /** How long a sensitive read taints a (profile, agent, token) key. */
   readonly ttlMs: number;
   readonly secrets: SecretMatcher;
+  /** Opt-in: whether the evidence the admission relied on is still current. Checked at dispatch and release; a throw fails closed. */
+  readonly evidenceFresh?: () => Promise<boolean>;
   /** Upper bound for one upstream result; defaults to 1 MiB. */
   readonly maxResultBytes?: number;
 }
@@ -101,7 +104,16 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
   };
   return {
     // A storage failure hides the tool: failing closed, never open.
-    isAdmitted: async (subjectKey, generation) => !deps.enabled || admittedGeneration(subjectKey, generation).then(g => g !== null, () => false),
+    isAdmitted: async (subjectKey, generation) => {
+      if (!deps.enabled) return true;
+      try {
+        if ((await admittedGeneration(subjectKey, generation)) === null) return false;
+        // Release (a generation is given) re-checks freshness; the tools/list filter does not.
+        return generation === undefined || !deps.evidenceFresh || (await deps.evidenceFresh());
+      } catch {
+        return false;
+      }
+    },
     async checkResult(result) {
       if (!deps.enabled) return null;
       const v = inspectResult(result, { maxBytes: deps.maxResultBytes ?? 1_048_576 });
@@ -130,6 +142,13 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
       if (generation === null) return { allowed: false, reason: 'not-admitted' };
     } catch {
       return { allowed: false, reason: 'guard-unavailable' };
+    }
+    if (deps.evidenceFresh) {
+      try {
+        if (!(await deps.evidenceFresh())) return { allowed: false, reason: 'evidence-stale' };
+      } catch {
+        return { allowed: false, reason: 'guard-unavailable' };
+      }
     }
     try {
       if (await repo.isSensitive(keyOf(caller), deps.now())) return { allowed: false, reason: 'sensitive-session' };

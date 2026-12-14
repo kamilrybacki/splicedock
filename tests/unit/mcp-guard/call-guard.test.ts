@@ -105,3 +105,24 @@ describe('call guard', () => {
     expect(await g.checkCall({ caller, subjectKey: KEY, args: wide })).toMatchObject({ allowed: false, reason: 'outbound-uninspectable' });
   });
 });
+
+describe('call guard evidence freshness (dispatch and release)', () => {
+  const withFresh = (evidenceFresh: () => Promise<boolean>) =>
+    createCallGuard({ repo: fakeRepo().repo, enabled: true, now: () => 1000, ttlMs: 500, secrets: createPatternSecretMatcher(), evidenceFresh });
+  it('denies a call when the evidence snapshot has gone stale', async () => {
+    expect(await withFresh(async () => false).checkCall({ caller, subjectKey: KEY, args: {} })).toMatchObject({ allowed: false, reason: 'evidence-stale' });
+  });
+  it('fails closed when the freshness check throws', async () => {
+    const g = withFresh(async () => { throw new Error('down'); });
+    expect(await g.checkCall({ caller, subjectKey: KEY, args: {} })).toMatchObject({ allowed: false, reason: 'guard-unavailable' });
+  });
+  it('allows a call while the evidence is fresh', async () => {
+    expect(await withFresh(async () => true).checkCall({ caller, subjectKey: KEY, args: {} })).toMatchObject({ allowed: true });
+  });
+  it('re-checks at result release (generation given) but not for the tools/list filter', async () => {
+    const stale = withFresh(async () => false);
+    expect(await stale.isAdmitted(KEY, 1)).toBe(false);
+    expect(await stale.isAdmitted(KEY)).toBe(true);
+    expect(await withFresh(async () => { throw new Error('x'); }).isAdmitted(KEY, 1)).toBe(false);
+  });
+});
