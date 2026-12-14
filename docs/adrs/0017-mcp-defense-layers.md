@@ -323,6 +323,19 @@ Deliver brokered network access, package builders and additional runtimes indepe
 - **Not measured.** Feed volume, index memory, refresh lag and call-path cost in this section have no pilot numbers: no real feed or load run has been done, and none are claimed. 
 - **Measured (2026-12-14).** `tests/unit/mcp-guard` ran against a real Postgres 16 (re-run 2026-12-14 after the consent-flow change: 23 files, 180 tests passed, none skipped; the Postgres suites now call `ensureSchema()` first). v8 coverage over the guard, Dockwatch and store code: guard core about 96% statements / 88.5% branches; stores 94-98%; Dockwatch scheduler and OSV provider about 93% (functional feed test). Re-measured with `tests/unit/mcp-guard` plus the functional feed test over `src/services/dockwatch/**`: 94.93% statements / 83.83% branches / 92.85% functions / 96.77% lines; `replay.ts` is covered by `tests/unit/mcp-guard/replay.test.ts`. These are test-coverage numbers, not pilot or load numbers.
 
+## Shipped OSINT feed providers (2026-12-14)
+
+Configured under `mcp_guard.feeds` (each entry also adds its source to the indicator sources; `feed_refresh_ms`, default 1 h). A snapshot publish triggers a re-probe, and the required `indicator-match` check denies (`critical`) a subject whose host or package is listed. Missing or incomplete matching fails closed.
+
+| Provider | Source id | Kind | Notes |
+|---|---|---|---|
+| OSV | `osv:<eco>` | package | Malicious-package (`MAL-`) records. |
+| threat.cafe | `threatcafe` | package | Only `known_bad` verdicts. The Ed25519 signature is verified over the **raw bytes** before parsing, against a **pinned** public key and `key_id` (`public_key_pem`, `key_id`); an expired or unsigned feed is rejected. License CC-BY-4.0: attribute threat.cafe. |
+| CERT.pl | `certpl:domains` | host | Keyless phishing/malware domain list; entries with a `DeleteDate` are dropped. |
+| URLhaus (abuse.ch) | `urlhaus:hosts` | host | Needs a free abuse.ch Auth-Key (legacy exports return 410 since 2026-10-21). The key is read from the env var named by `auth_key_env`, sent as a header, never stored in config or logs. **Unverified against the live API** (no key was available); the endpoint path is an assumption. Skipped with a warning when the key is absent. |
+
+A smoke test (`tests/functional/osint-smoke.test.ts`) serves a CERT.pl-shaped feed over local HTTP through the real provider, scheduler and admission gate: listed hosts and their subdomains are denied; unlisted and delisted hosts are not.
+
 ## Phase 1 cross-vendor review (Codex, read-only, 2026-12-14)
 
 An independent review of `main...HEAD` found no gap in anonymous-caller denial or core isolation. Fixed in this branch: guard-off discovery (single `listTools`), guard-off exposure of review routes and replay capture, and Dockwatch delta merge clearing indicators still asserted by another advisory (over-retains until the next full refresh, because assertions carry no version).
@@ -331,7 +344,7 @@ Also fixed after the review: an allowed call carries the generation it was admit
 
 Still open, not fixed in Phase 1 (Phase 1 ships dark, so none is reachable with `mcp_guard.enabled=false`); each must be closed before the guard is enabled:
 
-1. Dockwatch freshness (`mcp_guard.indicator_sources` / `indicator_max_age_ms`, opt-in; empty sources leave the gate off) is checked at admission, at dispatch (`evidence-stale` denial) and at result release; a failing check fails closed. Each admission also records the snapshot revision of every required source (`mcp_generations.admitted_evidence`, e.g. `a@7,b@2`). A call or release whose current revision differs, or whose admission recorded none, is denied as `evidence-stale` until the subject is re-assessed, which re-binds the token by compare-and-set. A denial nudges a debounced (60 s) re-probe so the re-assessment happens without waiting for the next refresh cycle. Admissions made before this column existed carry no token and are re-assessed once the gate is on. No feed is shipped that populates the snapshots.
+1. Dockwatch freshness (`mcp_guard.indicator_sources` / `indicator_max_age_ms`, opt-in; empty sources leave the gate off) is checked at admission, at dispatch (`evidence-stale` denial) and at result release; a failing check fails closed. Each admission also records the snapshot revision of every required source (`mcp_generations.admitted_evidence`, e.g. `a@7,b@2`). A call or release whose current revision differs, or whose admission recorded none, is denied as `evidence-stale` until the subject is re-assessed, which re-binds the token by compare-and-set. A denial nudges a debounced (60 s) re-probe so the re-assessment happens without waiting for the next refresh cycle. Admissions made before this column existed carry no token and are re-assessed once the gate is on. Feeds that populate the snapshots are described in the next section.
 2. Review routes no longer bypass the consent flow: a decision request opens a `mcp_review` system approval (HTTP 202) and only an approved approval applies the decision through `ReviewService.decide`, which re-checks the subject, findings and generation digests (stale decisions are rejected). Remaining caveat: the admin layer has no permission model, so any authenticated admin can open a request; approval itself is the gate.
 
 ## Consequences

@@ -68,6 +68,7 @@ import { createBreaker, createShadow } from './create-observers.js';
 import { builtinCliProfiles } from './builtin-backends.js';
 import { createAccessPolicyValidator, createFilePolicySource, type PolicyDefaultsRef } from './services/policy/access.js';
 import { proxyConfigsOf, registerFileTools, resolveAvailablePassthroughs } from './create-tools.js';
+import { buildFeedProviders, startFeedLoop } from './dockwatch-feeds.js';
 import { drainTimeoutMs, registerShutdown } from './shutdown.js';
 
 const CONFIG_PATH = process.env['SPLICEDOCK_CONFIG'] ?? '/etc/splicedock/splicedock.yaml';
@@ -178,7 +179,8 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const dbTarget = resolveDbTarget(env);
   const store = await SplicedockStore.open(dbTarget);
   const guardRepo = createMcpGuardStore(store.consentDatabase());
-  const indicatorSources = config.mcp_guard.indicator_sources;
+  const feeds = buildFeedProviders(config.mcp_guard.feeds, env, (u, init) => fetch(u, init));
+  const indicatorSources = [...new Set([...config.mcp_guard.indicator_sources, ...feeds.providers.map((p) => p.source)])];
   const dockwatchRepo = createDockwatchStore(store.consentDatabase());
   admissionSlot.bind(createAdmissionService({
     repo: guardRepo, enabled: config.mcp_guard.enabled,
@@ -192,6 +194,9 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   }));
   // Discovery ran before the store existed and was refused while the guard was unbound.
   if (config.mcp_guard.enabled) await refreshService.probeOnce();
+  const stopFeeds = config.mcp_guard.enabled && feeds.providers.length > 0
+    ? startFeedLoop({ repo: dockwatchRepo, built: feeds, intervalMs: config.mcp_guard.feed_refresh_ms, holder: `${hostname()}:${process.pid}`, onPublished: () => refreshService.probeOnce() })
+    : () => undefined;
   let lastReprobe = 0;
   const callGuard = createCallGuard({
     repo: guardRepo, enabled: config.mcp_guard.enabled, now: Date.now,
@@ -284,7 +289,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   await loadRuntimeTools(store, toolRegistry, toolService, logger, config.server.cli_whitelist);
   await upstreams.syncFromStore();
   await loadRuntimeProfiles(store, profileRegistry, logger, yamlManifestCodec);
-  return { store, mcpReviews, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, skillDrivers: skillUpstreams.drivers, stopTokenSweep, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
+  return { store, mcpReviews, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
 }
 
 type Persistence = Awaited<ReturnType<typeof openPersistence>>;
@@ -406,7 +411,7 @@ function installShutdown(env: NodeJS.ProcessEnv, reg: Registries, db: Persistenc
   registerShutdown({
     mcpServer: db.mcpServer,
     drainTimeoutMs: drainTimeoutMs(env),
-    stops: [() => adminServer.close(), () => db.cacheSync.stop(), () => db.invalidationBus.stop(), () => svc.toolMetrics.stop(), () => svc.approvalService.stop(), () => Promise.all(db.skillDrivers.map((driver) => driver.disconnect().catch(() => undefined))), () => reg.credentials.close(), db.stopTokenSweep, () => db.skillUsage?.stop(), () => db.store.close(), stopTracing],
+    stops: [() => adminServer.close(), () => db.cacheSync.stop(), () => db.invalidationBus.stop(), () => svc.toolMetrics.stop(), () => svc.approvalService.stop(), () => Promise.all(db.skillDrivers.map((driver) => driver.disconnect().catch(() => undefined))), () => reg.credentials.close(), db.stopTokenSweep, db.stopFeeds, () => db.skillUsage?.stop(), () => db.store.close(), stopTracing],
   });
 }
 

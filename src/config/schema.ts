@@ -585,6 +585,21 @@ export const splicedockConfigSchema = z.object({
     indicator_sources: z.array(z.string().min(1)).default([]),
     /** Max age of the newest snapshot of each indicator source. */
     indicator_max_age_ms: z.number().int().positive().default(86_400_000),
+    /** Built-in Dockwatch feed providers; their sources join `indicator_sources` automatically. */
+    feeds: z.array(z.discriminatedUnion('type', [
+      z.object({ type: z.literal('certpl'), base_url: z.url().default('https://hole.cert.pl') }),
+      z.object({
+        type: z.literal('threatcafe'), base_url: z.url().default('https://threat.cafe'),
+        /** Pinned Ed25519 SPKI PEM; never fetched from the feed origin. */
+        public_key_pem: z.string().min(1), key_id: z.string().min(1),
+      }),
+      z.object({
+        type: z.literal('urlhaus'), base_url: z.url().default('https://urlhaus-api.abuse.ch'),
+        /** Env var holding the abuse.ch Auth-Key; the key itself never lives in config. */
+        auth_key_env: z.string().min(1).default('SPLICEDOCK_URLHAUS_AUTH_KEY'),
+      }),
+    ])).default([]),
+    feed_refresh_ms: z.number().int().min(60_000).default(3_600_000),
   }).prefault({}),
   skills: skillsConfigSchema,
   server: z
