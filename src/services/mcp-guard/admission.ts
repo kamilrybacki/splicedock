@@ -34,10 +34,21 @@ export interface AdmissionDeps {
   readonly plan: Plan;
   readonly now: () => number;
   readonly newId: () => string;
+  /** Extra facts merged under the caller's (e.g. Dockwatch snapshot currency). */
+  readonly extraFacts?: () => Promise<Readonly<Record<string, JsonValue>>>;
 }
 
 export interface AdmissionService {
   admit(input: AdmissionInput): Promise<AdmissionOutcome>;
+}
+
+/** A throwing supplier adds no facts, so any check that needs them reports failed coverage. */
+async function mergeFacts(
+  facts: Readonly<Record<string, JsonValue>>,
+  extra: AdmissionDeps['extraFacts'],
+): Promise<Readonly<Record<string, JsonValue>>> {
+  if (!extra) return facts;
+  try { return { ...facts, ...(await extra()) }; } catch { return facts; }
 }
 
 export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
@@ -54,7 +65,7 @@ export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
       const gen = await repo.advanceGeneration(input.subjectKey, digest, now);
       const wasAdmitted = gen.admittedGeneration !== null && (await repo.isAdmitted(input.subjectKey, digest));
 
-      const run = evaluateChecks(plan, input.facts);
+      const run = evaluateChecks(plan, await mergeFacts(input.facts, deps.extraFacts));
       const summary = summarize(run.signals, plan.policy);
       const judgePlan = planJudge(summary, plan.policy);
       const judge = { status: judgePlan.request ? 'skipped' : 'disabled' } as const;

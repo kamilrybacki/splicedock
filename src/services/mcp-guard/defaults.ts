@@ -49,15 +49,29 @@ function manifestHygiene(facts: Readonly<Record<string, JsonValue>>): CheckResul
 
 const CHECK: CheckDescriptor = { id: 'manifest-hygiene', version: 1, phase: 1, required: true, run: manifestHygiene };
 
-export function buildDefaultPlan(): Plan {
+function indicatorSnapshot(facts: Readonly<Record<string, JsonValue>>): CheckResult {
+  const f = facts['indicatorSnapshot'];
+  const current = f !== null && typeof f === 'object' && !Array.isArray(f) && f['current'] === true;
+  return { coverage: current ? 'complete' : 'failed', signals: [] };
+}
+
+const SNAPSHOT_CHECK: CheckDescriptor = { id: 'indicator-snapshot', version: 1, phase: 1, required: true, run: indicatorSnapshot };
+
+export interface DefaultPlanOptions {
+  /** Hold the route until the required Dockwatch snapshots are current. Off unless Dockwatch is wired. */
+  readonly requireIndicatorSnapshot?: boolean;
+}
+
+export function buildDefaultPlan(options: DefaultPlanOptions = {}): Plan {
+  const snap = options.requireIndicatorSnapshot === true;
   return compilePlan(
     {
       weights: { 'hidden-text': 5, injection: 5 },
       categoryCaps: {},
       reviewThreshold: 5,
-      requiredChecks: ['manifest-hygiene'],
+      requiredChecks: snap ? ['manifest-hygiene', 'indicator-snapshot'] : ['manifest-hygiene'],
       judge: { enabled: false, required: false },
     },
-    { checks: [CHECK], gates: [] },
+    { checks: snap ? [CHECK, SNAPSHOT_CHECK] : [CHECK], gates: [] },
   );
 }
