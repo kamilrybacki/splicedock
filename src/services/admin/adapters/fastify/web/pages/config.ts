@@ -12,7 +12,8 @@
 
 import { FIELD, btnCls, icon, pageHead, panel, tag } from '../ui.js';
 import { escapeHtml } from '../components.js';
-import type { FeatureToggleView, SkillsStatus } from '../types.js';
+import type { FeatureToggleView, SecretFieldView, SkillsStatus } from '../types.js';
+import { secretsPanel } from './config-secrets.js';
 
 // CodeMirror renders its own DOM, so its chrome is styled by selector.
 const EDITOR_STYLES = `
@@ -166,11 +167,12 @@ function featuresPanel(features: readonly FeatureToggleView[]): string {
 
 export interface ConfigPageInput {
   features?: readonly FeatureToggleView[];
+  secrets?: readonly SecretFieldView[];
   skillsStatus?: SkillsStatus;
 }
 
 export function renderConfigPage(input: ConfigPageInput = {}): string {
-  const skills = (input.features ? featuresPanel(input.features) : '') + (input.skillsStatus ? skillsPanel(input.skillsStatus) : '');
+  const skills = (input.features ? featuresPanel(input.features) : '') + (input.secrets ? secretsPanel(input.secrets) : '') + (input.skillsStatus ? skillsPanel(input.skillsStatus) : '');
   return `<style>${EDITOR_STYLES}</style>
 <section id="profiles-page">
 ${pageHead('Config', 'Agent profiles: edit manifests with optimistic revision checks. YAML is validated by the server before it is saved.')}

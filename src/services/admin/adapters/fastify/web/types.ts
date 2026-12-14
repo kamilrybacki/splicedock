@@ -192,9 +192,36 @@ export interface FeatureTogglesPort {
   set(key: string, enabled: boolean, actor: string): Promise<{ ok: true } | { ok: false; reason: 'unknown' | 'unavailable' }>;
 }
 
+/**
+ * Write-only operator secrets (Config → Features). The value is accepted by `set` and never
+ * returned: a view carries only where the effective value comes from.
+ */
+export interface SecretFieldView {
+  readonly id: string;
+  readonly label: string;
+  readonly description: string;
+  /** Env var that, when set, overrides the stored value. */
+  readonly envName: string;
+  readonly state: 'env' | 'ui' | 'unreadable' | 'missing';
+  readonly envSet: boolean;
+  readonly uiStored: 'set' | 'unreadable' | 'none';
+  /** False when a value cannot be stored on this gateway (no admin token to derive the key from). */
+  readonly available: boolean;
+  readonly updatedAt: number | null;
+  readonly updatedBy: string | null;
+}
+
+export interface FeatureSecretsPort {
+  list(): Promise<readonly SecretFieldView[]>;
+  set(id: string, value: string, actor: string): Promise<{ ok: true } | { ok: false; reason: 'unknown' | 'invalid' | 'unavailable' }>;
+  clear(id: string, actor: string): Promise<{ ok: true } | { ok: false; reason: 'unknown' | 'unavailable' }>;
+}
+
 export interface WebUiOptions {
   /** Runtime feature toggles (Config → Features). */
   featureToggles?: FeatureTogglesPort;
+  /** Write-only operator secrets (Config → Features). */
+  featureSecrets?: FeatureSecretsPort;
   /** Dockwatch feed health; absent when no feeds are configured. */
   dockwatch?: DockwatchWebPort;
   expectedToken: string;

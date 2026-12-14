@@ -33,12 +33,13 @@ import { renderDockwatchPage, type DockwatchPageState } from './web/pages/dockwa
 import { registerSkillsUploadRoute } from './web/skills-upload-route.js';
 import { registerSkillsContentsRoutes } from './web/skills-contents-route.js';
 import { registerFeatureToggleRoute } from './web/features-route.js';
+import { registerSecretRoutes } from './web/secrets-route.js';
 import { registerSkillsWithdrawRoute } from './web/skills-withdraw-route.js';
 import { escapeHtml } from './web/components.js';
 import { pageHead, panel } from './web/ui.js';
 import { renderApprovalsPage, renderApprovalDetail } from './web/pages/approvals.js';
 import { MANIFEST, SERVICE_WORKER, ICON_SIZES, renderIconPng } from './web/pwa.js';
-import type { FeatureTogglesPort, SkillUsageView, SkillsCatalog, WebUiOptions } from './web/types.js';
+import type { FeatureSecretsPort, FeatureTogglesPort, SkillUsageView, SkillsCatalog, WebUiOptions } from './web/types.js';
 
 export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): void {
   const authCtx = buildSessionCtx(opts);
@@ -196,10 +197,16 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     } catch (error) {
       logger.warn('feature toggles unavailable', { error: error instanceof Error ? error.message : String(error) });
     }
+    let secrets: Awaited<ReturnType<FeatureSecretsPort['list']>> | undefined;
+    try {
+      secrets = await opts.featureSecrets?.list();
+    } catch (error) {
+      logger.warn('feature secrets unavailable', { error: error instanceof Error ? error.message : String(error) });
+    }
     reply.type('text/html').send(renderPage({
       title: 'Config',
       navKey: 'config',
-      body: renderConfigPage({ ...(skillsStatus ? { skillsStatus } : {}), ...(features ? { features } : {}) }),
+      body: renderConfigPage({ ...(skillsStatus ? { skillsStatus } : {}), ...(features ? { features } : {}), ...(secrets ? { secrets } : {}) }),
       pendingCount: await pendingCount(),
     }));
   });
@@ -274,6 +281,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
   });
 
   if (opts.featureToggles) registerFeatureToggleRoute(app, authCtx, opts.featureToggles);
+  if (opts.featureSecrets) registerSecretRoutes(app, authCtx, opts.featureSecrets);
   if (opts.skillsUpload) registerSkillsUploadRoute(app, opts, authCtx, opts.skillsUpload);
   if (opts.skillsContents) registerSkillsContentsRoutes(app, authCtx, opts.skillsContents);
   if (opts.skillsWithdraw) registerSkillsWithdrawRoute(app, opts, authCtx, opts.skillsWithdraw);
