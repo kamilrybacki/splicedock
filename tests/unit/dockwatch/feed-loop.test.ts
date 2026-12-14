@@ -57,6 +57,17 @@ describe('startFeedLoop', () => {
     stop();
   });
 
+  it('retries soon when another replica holds the lease, instead of waiting out the interval', async () => {
+    let calls = 0;
+    await repo.acquireLease('s', 'other-replica', 30_000, Date.now());
+    const provider = { source: 's', fetchFeed: async () => { calls++; throw new Error('nope'); } } as unknown as FeedProvider;
+    const stop = startFeedLoop({ repo, built: { providers: [provider], secrets: [] }, intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(0);
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(calls).toBeGreaterThan(0);
+    stop();
+  });
   it('kick() runs the feed now (idle timer reset) instead of waiting out the interval', async () => {
     let calls = 0;
     const provider = { source: 's', fetchFeed: async () => { calls++; throw new Error('nope'); } } as unknown as FeedProvider;
