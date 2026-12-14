@@ -12,7 +12,8 @@ interface RefreshLogger {
 
 export class ToolRefreshService {
   private timer?: ReturnType<typeof setInterval>;
-  private running = false;
+  private running?: Promise<void>;
+  private followUp?: Promise<void>;
 
   constructor(
     private readonly configs: McpProxyToolConfig[],
@@ -24,9 +25,25 @@ export class ToolRefreshService {
     private readonly openUpstream: UpstreamToolListerFactory,
   ) {}
 
-  /** Run a single discovery pass across all upstream configs. Safe to call at startup. */
-  async probeOnce(): Promise<void> {
-    await this.tick();
+  /**
+   * Run a discovery pass across all upstream configs. A request that arrives while a pass is
+   * running (e.g. a snapshot was just published) is never dropped: exactly one follow-up pass is
+   * queued, and every such caller resolves when it finishes.
+   */
+  probeOnce(): Promise<void> {
+    if (!this.running) return this.run();
+    const running = this.running;
+    this.followUp ??= running.catch(() => undefined).then(() => {
+      this.followUp = undefined;
+      return this.run();
+    });
+    return this.followUp;
+  }
+
+  private run(): Promise<void> {
+    const p = this.pass().finally(() => { if (this.running === p) this.running = undefined; });
+    this.running = p;
+    return p;
   }
 
   /** Discover one upstream now (used when an upstream is added or edited at runtime). */
@@ -50,15 +67,15 @@ export class ToolRefreshService {
     }
   }
 
+  /** Timer path: skip while a pass is running (the next tick comes soon anyway). */
   private async tick(): Promise<void> {
     if (this.running) return;
-    this.running = true;
-    try {
-      for (const cfg of this.configs) {
-        await this.refreshUpstream(cfg);
-      }
-    } finally {
-      this.running = false;
+    await this.run();
+  }
+
+  private async pass(): Promise<void> {
+    for (const cfg of this.configs) {
+      await this.refreshUpstream(cfg);
     }
   }
 

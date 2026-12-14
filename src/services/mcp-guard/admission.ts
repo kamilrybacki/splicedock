@@ -79,6 +79,10 @@ export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
       const gen = await repo.advanceGeneration(input.subjectKey, digest, now);
       const wasAdmitted = gen.admittedGeneration !== null && (await repo.isAdmitted(input.subjectKey, digest));
 
+      // Read the revision BEFORE the facts: the verdict then reflects this revision or a newer one,
+      // and the admission is bound to this (never a newer, unevaluated) one. A snapshot published
+      // meanwhile mismatches at the call guard, which forces a re-assessment.
+      const evidence = await currentEvidence();
       const run = evaluateChecks(plan, await mergeFacts(input.facts, deps.extraFacts));
       const summary = summarize(run.signals, plan.policy);
       const judgePlan = planJudge(summary, plan.policy);
@@ -109,7 +113,6 @@ export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
       if (decision.action === 'admit') {
         // An already-admitted subject is re-confirmed against the live row so a revocation that
         // landed after the first read is never reported as admitted.
-        const evidence = await currentEvidence();
         admitted = wasAdmitted
           ? (await stillAdmitted(repo, input.subjectKey, digest, gen.generation)) &&
             (await repo.refreshEvidence(input.subjectKey, digest, gen.generation, evidence))

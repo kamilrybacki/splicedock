@@ -72,4 +72,29 @@ describe('ToolRefreshService', () => {
     expect(mockDriver.disconnect).toHaveBeenCalled();
     expect(mockMetrics.refreshFailures.inc).toHaveBeenCalledWith({ upstream: 'seq' });
   });
+
+  it('a probe requested while one is running is queued, not dropped, and coalesced to one follow-up', async () => {
+    let release!: () => void;
+    mockDriver.listTools.mockImplementationOnce(() => new Promise((r) => { release = () => r([]); }));
+    const first = svc.probeOnce();
+    await vi.waitFor(() => expect(mockDriver.listTools).toHaveBeenCalledTimes(1));
+    const second = svc.probeOnce(); // e.g. a snapshot was just published
+    const third = svc.probeOnce();
+    expect(mockDriver.listTools).toHaveBeenCalledTimes(1);
+    release();
+    await Promise.all([first, second, third]);
+    expect(mockDriver.listTools).toHaveBeenCalledTimes(2); // exactly one follow-up pass
+  });
+
+  it('the follow-up pass has finished when its caller is resolved', async () => {
+    let release!: () => void;
+    mockDriver.listTools.mockImplementationOnce(() => new Promise((r) => { release = () => r([]); }));
+    const first = svc.probeOnce();
+    await vi.waitFor(() => expect(mockDriver.listTools).toHaveBeenCalledTimes(1));
+    const second = svc.probeOnce();
+    release();
+    await second;
+    expect(mockDriver.listTools).toHaveBeenCalledTimes(2);
+    await first;
+  });
 });
