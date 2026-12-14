@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { createAdmissionService } from './services/mcp-guard/admission.js';
 import { buildDefaultPlan } from './services/mcp-guard/defaults.js';
+import { createCallGuard } from './services/mcp-guard/call-guard.js';
+import { createPatternSecretMatcher } from './services/mcp-guard/secret-patterns.js';
 import { createReviewService } from './services/mcp-guard/review.js';
 import { createMcpGuardStore } from './services/database/adapters/mcp-guard-store.js';
 import { hostname } from 'node:os';
@@ -174,6 +176,10 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   }));
   // Discovery ran before the store existed and was refused while the guard was unbound.
   if (config.mcp_guard.enabled) await refreshService.probeOnce();
+  const callGuard = createCallGuard({
+    repo: guardRepo, enabled: config.mcp_guard.enabled, now: Date.now,
+    ttlMs: config.mcp_guard.sensitivity_ttl_ms, secrets: createPatternSecretMatcher(),
+  });
   const mcpReviews = createReviewService({ repo: guardRepo });
   const upstreams = new McpUpstreamManager(proxyConfigs, toolRegistry, refreshService, store, logger);
   await seedProfilesFromConfig(store, config.profiles, logger, yamlManifestCodec);
@@ -222,6 +228,8 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const mcpServer = createMcpServer({
     skillUsage,
     guard: admissionSlot.service,
+    callGuard,
+    sensitiveNamespaces: config.mcp_guard.sensitive_namespaces,
     argsGuard: argsGuardSlot.guard,
     codeModeGate: codeModeGateSlot.gate,
     traceReview: traceReviewSlot.review,

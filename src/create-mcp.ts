@@ -1,3 +1,4 @@
+import type { CallGuard } from './services/mcp-guard/call-guard.js';
 import type { AdmissionService } from './services/mcp-guard/admission.js';
 import { createServer, type Server } from 'node:http';
 import type { McpProxyToolConfig, SplicedockConfig } from './config/types.js';
@@ -67,6 +68,8 @@ export interface McpDeps {
   readonly skillUsage?: SkillUsageRecorder;
   /** MCP Guard admission for lazily connected remote upstreams. */
   readonly guard?: AdmissionService;
+  readonly callGuard?: CallGuard;
+  readonly sensitiveNamespaces?: readonly string[];
 }
 
 /** Wrap a source so each scan first clears that upstream's stale refusals. */
@@ -221,6 +224,8 @@ export function createMcpServer(deps: McpDeps): Server {
       skills: deps.skills,
       skillUsage: deps.skillUsage,
       guard: deps.guard,
+      callGuard: deps.callGuard,
+      sensitiveNamespaces: deps.sensitiveNamespaces,
     },
   );
   return createServer(app);

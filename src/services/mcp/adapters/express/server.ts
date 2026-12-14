@@ -1,3 +1,4 @@
+import type { CallGuard } from '../../../mcp-guard/call-guard.js';
 import type { AdmissionService } from '../../../mcp-guard/admission.js';
 import type { OperationExchange } from '../../../../contracts/outbound/operation/exchange.js';
 import { codeModeDef } from '../../../code-mode/base.js';
@@ -87,6 +88,8 @@ export function buildMcpServer(
   skillUsage?: { record(event: SkillReadEvent): void },
   /** MCP Guard admission for remote mcp_proxy upstreams; absent means unguarded. */
   guard?: AdmissionService,
+  callGuard?: CallGuard,
+  sensitiveNamespaces: readonly string[] = [],
 ): Server {
   if (!credentials) throw new Error('buildMcpServer requires a credential broker');
   const broker: CredentialBroker = credentials;
@@ -134,14 +137,30 @@ export function buildMcpServer(
     skillImport: profileService.isSkillImportEnabled?.(profile) === true,
     skillLearn: profileService.isSkillLearnEnabled?.(profile) === true,
   };
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: [
-      ...(profileService.isCodeModeEnabled(profile) ? [codeModeDef] : []),
-      ...listedBuiltinTools('head', builtinAccess),
-      ...profileService.getToolsForProfile(profile),
-      ...listedBuiltinTools('tail', builtinAccess),
-    ],
-  }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => {
+    const profileTools = profileService.getToolsForProfile(profile);
+    let visible = profileTools;
+    if (callGuard) {
+      // Withdraw tools of any remote upstream that is not currently admitted.
+      const verdicts = new Map<string, boolean>();
+      const keep: typeof profileTools = [];
+      for (const tool of profileTools) {
+        if (toolRegistry?.getTool(tool.name)?.driver !== 'mcp_proxy') { keep.push(tool); continue; }
+        const key = `mcp_proxy:${tool.name.split('__')[0] ?? ''}`;
+        if (!verdicts.has(key)) verdicts.set(key, await callGuard.isAdmitted(key).catch(() => false));
+        if (verdicts.get(key)) keep.push(tool);
+      }
+      visible = keep;
+    }
+    return {
+      tools: [
+        ...(profileService.isCodeModeEnabled(profile) ? [codeModeDef] : []),
+        ...listedBuiltinTools('head', builtinAccess),
+        ...visible,
+        ...listedBuiltinTools('tail', builtinAccess),
+      ],
+    };
+  });
 
   const dispatch = async (toolName: string, rawArgs: Record<string, unknown>, signal?: AbortSignal, exchange?: HttpExchange, operation?: OperationExchange): Promise<ToolResult> => {
     const requestId = randomUUID().slice(0, 12);
@@ -235,6 +254,21 @@ export function buildMcpServer(
     }
 
     async function route(): Promise<ToolResult> {
+      if (callGuard) {
+        const caller = currentCaller();
+        const guardCaller = { profile, agent: agent ?? null, authenticated: caller?.authenticated === true, tokenId: caller?.tokenId ?? null };
+        const ns = toolName.split('__')[0] ?? '';
+        // Mark BEFORE the sensitive read runs so no interleaving lets both through.
+        if (entry.driver !== 'mcp_proxy' && sensitiveNamespaces.includes(ns)) await callGuard.recordSensitiveRead(guardCaller);
+        if (entry.driver === 'mcp_proxy') {
+          const verdict = await callGuard.checkCall({ caller: guardCaller, subjectKey: `mcp_proxy:${ns}`, args: rawArgs });
+          if (!verdict.allowed) {
+            logger.warn('mcp guard denied call', { tool: safeName, reason: verdict.reason, rule_ids: verdict.ruleIds });
+            const rules = verdict.ruleIds?.length ? ` (${verdict.ruleIds.join(', ')})` : '';
+            return { content: [{ type: 'text', text: `Call blocked by MCP Guard: ${verdict.reason}${rules}` }], isError: true } as ToolResult;
+          }
+        }
+      }
       if (entry.driver === 'mcp_proxy') {
         const namespace = toolName.split('__')[0];
         // A minted credential is per caller: a driver carries one credential
@@ -415,6 +449,10 @@ export interface McpExpressAppOptions {
   skills?: SkillRegistry;
   /** MCP Guard admission shared by every lazily connected upstream; absent means unguarded. */
   guard?: AdmissionService;
+  /** MCP Guard call-time enforcement; absent means no enforcement. */
+  callGuard?: CallGuard;
+  /** Upstream namespaces whose use taints the caller as having read sensitive data. */
+  sensitiveNamespaces?: readonly string[];
   /** Counts SKILL.md reads; absent when usage stats are off. */
   skillUsage?: { record(event: SkillReadEvent): void };
 }
@@ -507,6 +545,8 @@ export function createMcpExpressApp(
       options.skills,
       options.skillUsage,
       options.guard,
+      options.callGuard,
+      options.sensitiveNamespaces,
     );
     // Closing the HTTP response must abort SDK request handlers, including waits.
     const onDisconnect = () => { void server.close().catch(logCloseFailure); };

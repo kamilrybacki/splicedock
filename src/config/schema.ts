@@ -575,7 +575,13 @@ export const skillsConfigSchema = z
 export const splicedockConfigSchema = z.object({
   observability: observabilitySchema,
   // MCP Guard (ADR 0017). Off by default: with it off, behaviour is identical to before.
-  mcp_guard: z.object({ enabled: z.boolean().default(false) }).prefault({}),
+  mcp_guard: z.object({
+    enabled: z.boolean().default(false),
+    /** Upstream namespaces whose tools taint the caller as having read sensitive data. */
+    sensitive_namespaces: z.array(z.string()).default([]),
+    /** How long a sensitive read blocks untrusted dispatch for that caller. */
+    sensitivity_ttl_ms: z.number().int().positive().default(3_600_000),
+  }).prefault({}),
   skills: skillsConfigSchema,
   server: z
     .object({

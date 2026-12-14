@@ -1,0 +1,65 @@
+import { describe, expect, it } from 'vitest';
+import { createCallGuard } from '../../../src/services/mcp-guard/call-guard.js';
+import { createPatternSecretMatcher } from '../../../src/services/mcp-guard/secret-patterns.js';
+import type { McpGuardRepository, SensitivityKey } from '../../../src/contracts/outbound/mcp-guard.js';
+
+const caller = { profile: 'p', agent: 'a', authenticated: true, tokenId: 't1' };
+const KEY = 'mcp_proxy:up';
+
+function fakeRepo(over: Partial<{ admitted: boolean; digest: string | null; sensitive: boolean | 'throw' }> = {}) {
+  const marks: SensitivityKey[] = [];
+  const o = { admitted: true, digest: 'd1', sensitive: false as boolean | 'throw', ...over };
+  const repo = {
+    getGeneration: async () => (o.digest === null ? null : { subjectDigest: o.digest, generation: 1 }),
+    isAdmitted: async () => o.admitted,
+    isSensitive: async () => { if (o.sensitive === 'throw') throw new Error('db down'); return o.sensitive; },
+    markSensitive: async (k: SensitivityKey) => { marks.push(k); },
+  } as unknown as McpGuardRepository;
+  return { repo, marks };
+}
+const mk = (repo: McpGuardRepository, enabled = true) =>
+  createCallGuard({ repo, enabled, now: () => 1000, ttlMs: 500, secrets: createPatternSecretMatcher() });
+
+describe('call guard', () => {
+  it('allows everything when disabled, touching no state', async () => {
+    const { repo } = fakeRepo({ admitted: false });
+    expect(await mk(repo, false).checkCall({ caller: { ...caller, authenticated: false, tokenId: null }, subjectKey: KEY, args: {} })).toEqual({ allowed: true });
+  });
+  it('denies anonymous callers', async () => {
+    const g = mk(fakeRepo().repo);
+    expect(await g.checkCall({ caller: { ...caller, authenticated: false }, subjectKey: KEY, args: {} })).toMatchObject({ allowed: false, reason: 'anonymous-caller' });
+    expect(await g.checkCall({ caller: { ...caller, tokenId: null }, subjectKey: KEY, args: {} })).toMatchObject({ allowed: false, reason: 'anonymous-caller' });
+  });
+  it('denies a revoked or unknown subject', async () => {
+    expect(await mk(fakeRepo({ admitted: false }).repo).checkCall({ caller, subjectKey: KEY, args: {} })).toMatchObject({ allowed: false, reason: 'not-admitted' });
+    expect(await mk(fakeRepo({ digest: null }).repo).checkCall({ caller, subjectKey: KEY, args: {} })).toMatchObject({ allowed: false, reason: 'not-admitted' });
+  });
+  it('denies after a sensitive read and when the flag cannot be read', async () => {
+    expect(await mk(fakeRepo({ sensitive: true }).repo).checkCall({ caller, subjectKey: KEY, args: {} })).toMatchObject({ allowed: false, reason: 'sensitive-session' });
+    expect(await mk(fakeRepo({ sensitive: 'throw' }).repo).checkCall({ caller, subjectKey: KEY, args: {} })).toMatchObject({ allowed: false, reason: 'sensitivity-unavailable' });
+  });
+  it('blocks outbound secrets reporting rule ids only', async () => {
+    const secret = 'sk-' + 'a'.repeat(30);
+    const r = await mk(fakeRepo().repo).checkCall({ caller, subjectKey: KEY, args: { nested: [{ v: secret }] } });
+    expect(r).toMatchObject({ allowed: false, reason: 'outbound-secret' });
+    expect(JSON.stringify(r)).not.toContain(secret);
+  });
+  it('allows a clean admitted call', async () => {
+    expect(await mk(fakeRepo().repo).checkCall({ caller, subjectKey: KEY, args: { q: 'hello' } })).toEqual({ allowed: true });
+  });
+  it('marks sensitivity with a TTL keyed by profile, agent and token', async () => {
+    const { repo, marks } = fakeRepo();
+    const res = await mk(repo).recordSensitiveRead(caller);
+    expect(res).toBe(true);
+    expect(marks).toEqual([{ profile: 'p', agent: 'a', tokenId: 't1' }]);
+  });
+  it('cannot mark an anonymous caller (so it is denied instead)', async () => {
+    expect(await mk(fakeRepo().repo).recordSensitiveRead({ ...caller, tokenId: null })).toBe(false);
+  });
+  it('reports admission for the tools/list filter, true when disabled', async () => {
+    expect(await mk(fakeRepo().repo).isAdmitted(KEY)).toBe(true);
+    expect(await mk(fakeRepo({ admitted: false }).repo).isAdmitted(KEY)).toBe(false);
+    expect(await mk(fakeRepo({ digest: null }).repo).isAdmitted(KEY)).toBe(false);
+    expect(await mk(fakeRepo({ admitted: false }).repo, false).isAdmitted(KEY)).toBe(true);
+  });
+});

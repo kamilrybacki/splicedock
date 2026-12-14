@@ -1,0 +1,135 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { ProfileService } from '../../../src/services/profiles/base.js';
+import { ToolRegistry } from '../../../src/services/tools/registry.js';
+import { ProfileRegistry } from '../../../src/services/profiles/registry.js';
+import type { McpProxyToolConfig } from '../../../src/config/types.js';
+import { unusedBroker } from '../../helpers/broker.js';
+
+const handlers = new Map<string, (req: unknown) => unknown>();
+const built = vi.hoisted(() => ({ configs: [] as Array<{ name: string; auth?: unknown }>, connectError: null as Error | null }));
+
+vi.mock('@modelcontextprotocol/sdk/server/index.js', () => ({
+  Server: vi.fn().mockImplementation(function () {
+    return {
+      setRequestHandler: vi.fn((schema: string, handler: (req: unknown) => unknown) => {
+        handlers.set(schema, handler);
+      }),
+      connect: vi.fn(),
+      getClientVersion: vi.fn(() => undefined),
+    };
+  }),
+}));
+
+vi.mock('@modelcontextprotocol/sdk/types.js', () => ({
+  ListToolsRequestSchema: 'ListToolsRequestSchema',
+  CallToolRequestSchema: 'CallToolRequestSchema',
+}));
+
+vi.mock('@modelcontextprotocol/sdk/server/sse.js', () => ({
+  SSEServerTransport: vi.fn(),
+}));
+
+vi.mock('../../../src/services/upstreams/adapters/mcp/driver.js', () => ({
+  proxyDriverKey: (namespace: string, identity?: { profile: string; agent: string | null }) =>
+    identity === undefined
+      ? namespace
+      : `${namespace}\u0000${identity.profile}\u0000${identity.agent === null ? '0' : `1${identity.agent}`}`,
+  usesMintedCredential: (auth?: { value?: unknown; token?: unknown }) =>
+    auth !== undefined && JSON.stringify(auth).includes('"mint"'),
+  proxyDriverNamespace: (key: string) => key.split('\u0000')[0],
+  McpProxyDriver: class {
+    constructor(public readonly config: { name: string; auth?: unknown }) {
+      built.configs.push(config);
+    }
+    async connect(): Promise<void> {
+      if (built.connectError) throw built.connectError;
+    }
+    async callTool(): Promise<unknown> {
+      return { content: [{ type: 'text', text: 'ok' }] };
+    }
+  },
+}));
+
+const { buildMcpServer } = await import('../../../src/services/mcp/adapters/express/server.js');
+
+
+const calls: unknown[] = [];
+const { runWithCaller } = await import('../../../src/common/request/context.js');
+
+function mkTool(reg: ToolRegistry, id: string, driver: 'mcp_proxy' | 'cli') {
+  reg.addFileTool({
+    id, driver, source: 'file',
+    config: driver === 'mcp_proxy'
+      ? ({ type: 'mcp_proxy', name: id.split('__')[0], service_dns: 'x.svc', port: 8000, transport: 'streamable_http', refresh_interval_ms: 600000 } as McpProxyToolConfig)
+      : ({ type: 'cli', name: id } as never),
+    mcpDef: { name: id, description: 'd', inputSchema: { type: 'object' as const } },
+  } as never);
+}
+
+function setup(guard: unknown, sensitive: string[] = []) {
+  handlers.clear();
+  const toolRegistry = new ToolRegistry();
+  mkTool(toolRegistry, 'up__echo', 'mcp_proxy');
+  mkTool(toolRegistry, 'down__echo', 'mcp_proxy');
+  mkTool(toolRegistry, 'vault__read', 'cli');
+  const pr = new ProfileRegistry();
+  pr.addFileProfile('p', { tools: ['up__*', 'down__*', 'vault__*'] });
+  const cfgs = [
+    { type: 'mcp_proxy', name: 'up', service_dns: 'x.svc', port: 8000, transport: 'streamable_http', refresh_interval_ms: 600000 },
+  ] as McpProxyToolConfig[];
+  buildMcpServer('p', new ProfileService(pr, toolRegistry), new Map(), toolRegistry, [], cfgs, { resolve: async () => ['10.0.0.1'] } as never,
+    null, undefined, unusedBroker(), undefined, undefined, undefined, undefined, undefined, undefined, undefined, guard as never, sensitive);
+}
+const call = (name: string, args: unknown = {}) =>
+  runWithCaller({ profile: 'p', tokenId: 't1', authenticated: true } as never, () =>
+    (handlers.get('CallToolRequestSchema') as (r: unknown, e: unknown) => Promise<{ content: Array<{ text: string }>; isError?: boolean }>)(
+      { params: { name, arguments: args } }, { signal: undefined }));
+
+describe('express call guard enforcement', () => {
+  beforeEach(() => { calls.length = 0; });
+
+  it('blocks an mcp_proxy call with the guard verdict and never connects', async () => {
+    const checkCall = vi.fn(async () => ({ allowed: false, reason: 'sensitive-session' }));
+    setup({ checkCall, recordSensitiveRead: vi.fn(), isAdmitted: async () => true });
+    const r = await call('up__echo');
+    expect(r.isError).toBe(true);
+    expect(r.content[0]!.text).toContain('sensitive-session');
+    expect(checkCall).toHaveBeenCalledWith(expect.objectContaining({ subjectKey: 'mcp_proxy:up', caller: expect.objectContaining({ tokenId: 't1', authenticated: true }) }));
+  });
+
+  it('marks the caller sensitive before a sensitive-namespace read', async () => {
+    const order: string[] = [];
+    const recordSensitiveRead = vi.fn(async () => { order.push('mark'); return true; });
+    setup({ checkCall: async () => ({ allowed: true }), recordSensitiveRead, isAdmitted: async () => true }, ['vault']);
+    await call('vault__read').catch(() => { order.push('ran'); });
+    expect(recordSensitiveRead).toHaveBeenCalledTimes(1);
+    expect(order[0]).toBe('mark');
+  });
+
+  it('does not mark for mcp_proxy tools or non-sensitive namespaces', async () => {
+    const recordSensitiveRead = vi.fn(async () => true);
+    setup({ checkCall: async () => ({ allowed: false, reason: 'x' }), recordSensitiveRead, isAdmitted: async () => true }, ['vault']);
+    await call('up__echo');
+    expect(recordSensitiveRead).not.toHaveBeenCalled();
+  });
+
+  it('withdraws tools of unadmitted upstreams from tools/list, keeps the rest', async () => {
+    setup({ checkCall: async () => ({ allowed: true }), recordSensitiveRead: async () => true, isAdmitted: async (k: string) => k === 'mcp_proxy:up' });
+    const res = (await (handlers.get('ListToolsRequestSchema') as () => Promise<{ tools: Array<{ name: string }> }>)()).tools.map((t) => t.name);
+    expect(res).toContain('up__echo');
+    expect(res).not.toContain('down__echo');
+    expect(res).toContain('vault__read');
+  });
+
+  it('fails closed on tools/list when admission lookup throws', async () => {
+    setup({ checkCall: async () => ({ allowed: true }), recordSensitiveRead: async () => true, isAdmitted: async () => { throw new Error('db'); } });
+    const res = (await (handlers.get('ListToolsRequestSchema') as () => Promise<{ tools: Array<{ name: string }> }>)()).tools.map((t) => t.name);
+    expect(res).not.toContain('up__echo');
+  });
+
+  it('lists every tool when no guard is configured', async () => {
+    setup(undefined);
+    const res = (await (handlers.get('ListToolsRequestSchema') as () => Promise<{ tools: Array<{ name: string }> }>)()).tools.map((t) => t.name);
+    expect(res).toEqual(expect.arrayContaining(['up__echo', 'down__echo', 'vault__read']));
+  });
+});
