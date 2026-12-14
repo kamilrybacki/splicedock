@@ -1,0 +1,151 @@
+// MCP Guard persistence (ADR 0017). Dialect-neutral SQL: the admission
+// compare-and-set is a single conditional UPDATE, which both SQLite and
+// Postgres (read committed, row re-check) evaluate atomically.
+
+import type {
+  AssessmentInsert, GenerationRow, McpGuardRepository, ReviewRow, ReviewStatus, SensitivityKey,
+} from '../../../contracts/outbound/mcp-guard.js';
+import type { SqlDb } from '../base.js';
+
+interface GenRaw {
+  subject_key: string; subject_digest: string; generation: number | string;
+  admitted_generation: number | string | null; admitted_assessment_id: string | null; updated_at: number | string;
+}
+interface ReviewRaw {
+  subject_key: string; subject_digest: string; findings_digest: string; status: string;
+  decided_by: string | null; decided_at: number | string | null; created_at: number | string;
+}
+
+const num = (v: number | string): number => Number(v);
+
+function toGen(r: GenRaw): GenerationRow {
+  return {
+    subjectKey: r.subject_key,
+    subjectDigest: r.subject_digest,
+    generation: num(r.generation),
+    admittedGeneration: r.admitted_generation === null ? null : num(r.admitted_generation),
+    admittedAssessmentId: r.admitted_assessment_id,
+    updatedAt: num(r.updated_at),
+  };
+}
+
+function toReview(r: ReviewRaw): ReviewRow {
+  return {
+    subjectKey: r.subject_key,
+    subjectDigest: r.subject_digest,
+    findingsDigest: r.findings_digest,
+    status: r.status as ReviewStatus,
+    decidedBy: r.decided_by,
+    decidedAt: r.decided_at === null ? null : num(r.decided_at),
+    createdAt: num(r.created_at),
+  };
+}
+
+export function createMcpGuardStore(db: SqlDb): McpGuardRepository {
+  const getGeneration = async (subjectKey: string): Promise<GenerationRow | null> => {
+    const r = (await db.prepare('SELECT * FROM mcp_generations WHERE subject_key = ?').get(subjectKey)) as GenRaw | undefined;
+    return r ? toGen(r) : null;
+  };
+  const getReview = async (k: string, d: string, f: string): Promise<ReviewRow | null> => {
+    const r = (await db
+      .prepare('SELECT * FROM mcp_reviews WHERE subject_key = ? AND subject_digest = ? AND findings_digest = ?')
+      .get(k, d, f)) as ReviewRaw | undefined;
+    return r ? toReview(r) : null;
+  };
+
+  return {
+    getGeneration,
+    getReview,
+
+    async advanceGeneration(subjectKey, subjectDigest, now) {
+      // Same digest again is a no-op (no spurious revocation); a new digest bumps.
+      await db
+        .prepare(
+          `INSERT INTO mcp_generations (subject_key, subject_digest, generation, updated_at)
+           VALUES (?, ?, 1, ?)
+           ON CONFLICT(subject_key) DO UPDATE SET
+             generation = CASE WHEN mcp_generations.subject_digest = excluded.subject_digest
+                               THEN mcp_generations.generation ELSE mcp_generations.generation + 1 END,
+             subject_digest = excluded.subject_digest,
+             updated_at = excluded.updated_at`,
+        )
+        .run(subjectKey, subjectDigest, now);
+      const row = await getGeneration(subjectKey);
+      if (!row) throw new Error(`mcp_generations row missing for ${subjectKey}`);
+      return row;
+    },
+
+    async admitIfCurrent(subjectKey, subjectDigest, generation, assessmentId, now) {
+      return db.transaction(async () => {
+        const res = await db
+          .prepare(
+            `UPDATE mcp_generations
+                SET admitted_generation = generation, admitted_assessment_id = ?, updated_at = ?
+              WHERE subject_key = ? AND generation = ? AND subject_digest = ?`,
+          )
+          .run(assessmentId, now, subjectKey, generation, subjectDigest);
+        if (res.changes === 0) return false;
+        await db
+          .prepare(
+            `INSERT INTO mcp_admissions (subject_key, subject_digest, generation, assessment_id, admitted_at)
+             VALUES (?, ?, ?, ?, ?)`,
+          )
+          .run(subjectKey, subjectDigest, generation, assessmentId, now);
+        return true;
+      })();
+    },
+
+    async isAdmitted(subjectKey, subjectDigest) {
+      const g = await getGeneration(subjectKey);
+      return g !== null && g.subjectDigest === subjectDigest && g.admittedGeneration === g.generation;
+    },
+
+    async insertAssessment(a: AssessmentInsert) {
+      await db
+        .prepare(
+          `INSERT INTO mcp_assessments (id, subject_key, subject_digest, generation, verdict, action, findings_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(a.id, a.subjectKey, a.subjectDigest, a.generation, a.verdict, a.action, a.findingsJson, a.createdAt);
+    },
+
+    async openReview(subjectKey, subjectDigest, findingsDigest, now) {
+      await db
+        .prepare(
+          `INSERT INTO mcp_reviews (subject_key, subject_digest, findings_digest, status, created_at)
+           VALUES (?, ?, ?, 'pending', ?) ON CONFLICT DO NOTHING`,
+        )
+        .run(subjectKey, subjectDigest, findingsDigest, now);
+      const row = await getReview(subjectKey, subjectDigest, findingsDigest);
+      if (!row) throw new Error('mcp_reviews row missing after open');
+      return row;
+    },
+
+    async decideReview(subjectKey, subjectDigest, findingsDigest, status, by, now) {
+      const res = await db
+        .prepare(
+          `UPDATE mcp_reviews SET status = ?, decided_by = ?, decided_at = ?
+            WHERE subject_key = ? AND subject_digest = ? AND findings_digest = ? AND status = 'pending'`,
+        )
+        .run(status, by, now, subjectKey, subjectDigest, findingsDigest);
+      return res.changes === 1;
+    },
+
+    async markSensitive(k: SensitivityKey, expiresAt) {
+      await db
+        .prepare(
+          `INSERT INTO mcp_sensitivity (profile, agent, token_id, expires_at) VALUES (?, ?, ?, ?)
+           ON CONFLICT(profile, agent, token_id) DO UPDATE SET expires_at = CASE WHEN excluded.expires_at > mcp_sensitivity.expires_at
+                              THEN excluded.expires_at ELSE mcp_sensitivity.expires_at END`,
+        )
+        .run(k.profile, k.agent, k.tokenId, expiresAt);
+    },
+
+    async isSensitive(k: SensitivityKey, now) {
+      const r = await db
+        .prepare('SELECT expires_at FROM mcp_sensitivity WHERE profile = ? AND agent = ? AND token_id = ?')
+        .get(k.profile, k.agent, k.tokenId);
+      return r !== undefined && r !== null && num((r as { expires_at: number | string }).expires_at) > now;
+    },
+  };
+}

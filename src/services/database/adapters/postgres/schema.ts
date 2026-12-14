@@ -105,6 +105,25 @@ CREATE TABLE IF NOT EXISTS skill_usage (
   skill TEXT NOT NULL, profile TEXT NOT NULL, hour BIGINT NOT NULL, reads BIGINT NOT NULL DEFAULT 0,
   last_ts BIGINT NOT NULL, PRIMARY KEY (skill, profile, hour));
 CREATE INDEX IF NOT EXISTS skill_usage_hour ON skill_usage (hour);
+CREATE TABLE IF NOT EXISTS mcp_generations (
+  subject_key TEXT PRIMARY KEY, subject_digest TEXT NOT NULL, generation BIGINT NOT NULL,
+  admitted_generation BIGINT, admitted_assessment_id TEXT, updated_at BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS mcp_assessments (
+  id TEXT PRIMARY KEY, subject_key TEXT NOT NULL, subject_digest TEXT NOT NULL, generation BIGINT NOT NULL,
+  verdict TEXT NOT NULL, action TEXT NOT NULL, findings_json TEXT NOT NULL, created_at BIGINT NOT NULL);
+CREATE INDEX IF NOT EXISTS mcp_assessments_subject ON mcp_assessments (subject_key, created_at);
+CREATE TABLE IF NOT EXISTS mcp_reviews (
+  subject_key TEXT NOT NULL, subject_digest TEXT NOT NULL, findings_digest TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending', decided_by TEXT, decided_at BIGINT, created_at BIGINT NOT NULL,
+  PRIMARY KEY (subject_key, subject_digest, findings_digest));
+CREATE TABLE IF NOT EXISTS mcp_admissions (
+  id BIGSERIAL PRIMARY KEY, subject_key TEXT NOT NULL, subject_digest TEXT NOT NULL,
+  generation BIGINT NOT NULL, assessment_id TEXT NOT NULL, admitted_at BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS mcp_subject_indicators (
+  subject_key TEXT NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (subject_key, kind, value));
+CREATE TABLE IF NOT EXISTS mcp_sensitivity (
+  profile TEXT NOT NULL, agent TEXT NOT NULL, token_id TEXT NOT NULL, expires_at BIGINT NOT NULL,
+  PRIMARY KEY (profile, agent, token_id));
 `;
 
 /**

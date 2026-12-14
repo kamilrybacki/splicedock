@@ -1,0 +1,55 @@
+// Persistence port for MCP Guard (ADR 0017). Dialect-neutral; implemented in database/adapters.
+
+export type ReviewStatus = 'pending' | 'approved' | 'rejected';
+
+export interface GenerationRow {
+  readonly subjectKey: string;
+  readonly subjectDigest: string;
+  readonly generation: number;
+  readonly admittedGeneration: number | null;
+  readonly admittedAssessmentId: string | null;
+  readonly updatedAt: number;
+}
+
+export interface AssessmentInsert {
+  readonly id: string;
+  readonly subjectKey: string;
+  readonly subjectDigest: string;
+  readonly generation: number;
+  readonly verdict: string;
+  readonly action: string;
+  readonly findingsJson: string;
+  readonly createdAt: number;
+}
+
+export interface ReviewRow {
+  readonly subjectKey: string;
+  readonly subjectDigest: string;
+  readonly findingsDigest: string;
+  readonly status: ReviewStatus;
+  readonly decidedBy: string | null;
+  readonly decidedAt: number | null;
+  readonly createdAt: number;
+}
+
+export interface SensitivityKey {
+  readonly profile: string;
+  readonly agent: string;
+  readonly tokenId: string;
+}
+
+export interface McpGuardRepository {
+  /** Records the subject digest and advances the generation (revokes any admission). */
+  advanceGeneration(subjectKey: string, subjectDigest: string, now: number): Promise<GenerationRow>;
+  getGeneration(subjectKey: string): Promise<GenerationRow | null>;
+  /** Compare-and-set: admits only if (digest, generation) are still current. */
+  admitIfCurrent(subjectKey: string, subjectDigest: string, generation: number, assessmentId: string, now: number): Promise<boolean>;
+  isAdmitted(subjectKey: string, subjectDigest: string): Promise<boolean>;
+  insertAssessment(row: AssessmentInsert): Promise<void>;
+  openReview(subjectKey: string, subjectDigest: string, findingsDigest: string, now: number): Promise<ReviewRow>;
+  /** pending -> approved|rejected exactly once. */
+  decideReview(subjectKey: string, subjectDigest: string, findingsDigest: string, status: 'approved' | 'rejected', by: string, now: number): Promise<boolean>;
+  getReview(subjectKey: string, subjectDigest: string, findingsDigest: string): Promise<ReviewRow | null>;
+  markSensitive(key: SensitivityKey, expiresAt: number): Promise<void>;
+  isSensitive(key: SensitivityKey, now: number): Promise<boolean>;
+}
