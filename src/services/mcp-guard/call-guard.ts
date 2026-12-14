@@ -85,9 +85,11 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
   const { repo, secrets } = deps;
   /** The admitted generation, or null. When `expected` is given the generation must still be that one. */
   const admittedGeneration = async (subjectKey: string, expected?: number): Promise<{ generation: number; evidence: string | null } | null> => {
+    // ONE read: generation, digest and admission come from the same row, so a revoke plus a re-admit
+    // between two reads cannot make a released result pass as admitted.
     const gen = await repo.getGeneration(subjectKey);
     if (gen === null || (expected !== undefined && gen.generation !== expected)) return null;
-    if (!(await repo.isAdmitted(subjectKey, gen.subjectDigest))) return null;
+    if (gen.admittedGeneration !== gen.generation) return null;
     return { generation: gen.generation, evidence: gen.admittedEvidence ?? null };
   };
   /** True when the admission is bound to the revision that is current now. Throws when unreadable. */

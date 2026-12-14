@@ -10,8 +10,7 @@ function fakeRepo(over: Partial<{ admitted: boolean; digest: string | null; sens
   const marks: SensitivityKey[] = [];
   const o = { admitted: true, digest: 'd1', sensitive: false as boolean | 'throw', evidence: null as string | null, ...over };
   const repo = {
-    getGeneration: async () => (o.digest === null ? null : { subjectDigest: o.digest, generation: 1, admittedEvidence: o.evidence }),
-    isAdmitted: async () => o.admitted,
+    getGeneration: async () => (o.digest === null ? null : { subjectDigest: o.digest, generation: 1, admittedGeneration: o.admitted ? 1 : null, admittedEvidence: o.evidence }),
     isSensitive: async () => { if (o.sensitive === 'throw') throw new Error('db down'); return o.sensitive; },
     markSensitive: async (k: SensitivityKey) => { marks.push(k); },
   } as unknown as McpGuardRepository;
@@ -86,6 +85,18 @@ describe('call guard', () => {
     expect(v).toEqual({ allowed: true, generation: 1 });
     expect(await g.isAdmitted(KEY, 1)).toBe(true);
     expect(await g.isAdmitted(KEY, 0)).toBe(false);
+  });
+  it('decides from ONE read of the row: a revoke + re-admit between two reads cannot pass the release check', async () => {
+    const base = fakeRepo().repo;
+    // The row as this guard read it: generation 1, not admitted. A separate digest-only read would
+    // already see the re-admission (generation 2) and wrongly say yes.
+    const racing = { ...base, isAdmitted: async () => true } as unknown as McpGuardRepository;
+    const g = mk({
+      ...racing,
+      getGeneration: async () => ({ subjectDigest: 'd1', generation: 1, admittedGeneration: null, admittedEvidence: null }),
+    } as unknown as McpGuardRepository);
+    expect(await g.isAdmitted(KEY, 1)).toBe(false);
+    expect(await g.isAdmitted(KEY)).toBe(false);
   });
   it('makes no external request on the call path, even from a freshly built guard (empty RAM)', async () => {
     const fetchSpy = vi.fn(async () => { throw new Error('network used on call path'); });
