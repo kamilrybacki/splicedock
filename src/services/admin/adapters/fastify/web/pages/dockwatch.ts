@@ -17,6 +17,7 @@ export interface DockwatchPageSource {
 export type DockwatchPageState =
   | { readonly kind: 'not_configured' }
   | { readonly kind: 'error'; readonly message: string }
+  | { readonly kind: 'disabled' }
   | {
       readonly kind: 'ok';
       readonly maxAgeMs: number;
@@ -77,6 +78,9 @@ const REFRESH = linkBtn('/admin/dockwatch', `${icon('refreshCw')} Refresh`, 'out
 export function renderDockwatchPage(state: DockwatchPageState): string {
   if (state.kind === 'not_configured') {
     return `${head()}${panel({ title: 'Status', body: '<p class="font-semibold">Dockwatch not configured</p><p class="mt-1 text-sm text-muted-foreground">No Dockwatch feeds are configured on this gateway.</p>' })}`;
+  }
+  if (state.kind === 'disabled') {
+    return `${head()}${panel({ title: 'Status', body: `<p class="font-semibold text-warning">Dockwatch enforcement is off</p><p class="mt-1 text-sm text-muted-foreground">Remote MCP proxies are admitted without indicator checks (fail-open). Feed health is not enforced.</p><div class="mt-3">${linkBtn('/admin/config', 'Open Config → Features', 'outline')}</div>` })}`;
   }
   if (state.kind === 'error') {
     return `${head()}${panel({ title: 'Status', body: `<p class="font-semibold text-destructive">Dockwatch unavailable</p><p class="mt-1 text-sm text-muted-foreground">${escapeHtml(state.message)}</p><div class="mt-3">${linkBtn('/admin/dockwatch', 'Retry', 'outline')}</div>` })}`;

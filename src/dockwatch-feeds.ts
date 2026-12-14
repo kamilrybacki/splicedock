@@ -43,7 +43,11 @@ export interface FeedLoopDeps {
   /** Called after a snapshot was published, so the guard can re-evaluate admissions. */
   readonly onPublished: () => Promise<unknown>;
   readonly now?: () => number;
+  /** Runtime switch; when it resolves false the tick is skipped and re-checked shortly. */
+  readonly enabled?: () => Promise<boolean>;
 }
+
+export const DISABLED_RECHECK_MS = 15_000;
 
 /** Runs every provider now and then each interval; returns a stop function. */
 export function startFeedLoop(d: FeedLoopDeps): () => void {
@@ -52,6 +56,7 @@ export function startFeedLoop(d: FeedLoopDeps): () => void {
   const now = d.now ?? Date.now;
   const tick = async (provider: FeedProvider): Promise<number> => {
     try {
+      if (d.enabled && !(await d.enabled().catch(() => true))) return Math.min(d.intervalMs, DISABLED_RECHECK_MS);
       const out = await runFeed({ repo: d.repo, provider, holder: d.holder, now, leaseTtlMs: Math.max(d.intervalMs, 600_000), runId: randomUUID(), secrets: d.built.secrets });
       if (out.status === 'published') await d.onPublished().catch(() => undefined);
       if (out.status === 'failed' || out.status === 'aborted') logger.warn('dockwatch feed run did not publish', { source: provider.source, status: out.status, reason: out.reason });

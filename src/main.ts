@@ -7,8 +7,9 @@ import { createPatternSecretMatcher } from './services/mcp-guard/secret-patterns
 import { createReviewService } from './services/mcp-guard/review.js';
 import { createReviewApprovals, type ReviewApprovals } from './services/mcp-guard/review-approvals.js';
 import type { McpReviewPort } from './services/admin/adapters/fastify/routes/mcp-reviews.js';
-import { indicatorMatchFacts, subjectFromFacts } from './services/mcp-guard/indicator-match.js';
-import { indicatorEvidenceToken, indicatorSnapshotFacts } from './services/mcp-guard/snapshot-facts.js';
+import { gateIndicatorHooks } from './dockwatch-gate.js';
+import { createRuntimeFlags, DOCKWATCH_ENFORCEMENT, DOCKWATCH_FEEDS, type RuntimeFlags } from './services/runtime-settings/index.js';
+import { createRuntimeSettingsStore } from './services/database/adapters/runtime-settings-store.js';
 import { createDockwatchStore } from './services/database/adapters/dockwatch-store.js';
 import { createMcpGuardStore } from './services/database/adapters/mcp-guard-store.js';
 import { hostname } from 'node:os';
@@ -48,6 +49,7 @@ import type { McpProxyToolConfig } from './config/types.js';
 import { AuditBuffer } from './services/audit/base.js';
 import { ToolMetrics } from './services/metrics/base.js';
 import { PolicyStore } from './services/policy/base.js';
+import type { FeatureTogglesPort } from './services/admin/adapters/fastify/web/types.js';
 import { createAdminServer } from './services/admin/adapters/fastify/server.js';
 import { createConfigReloader } from './services/admin/config-reload.js';
 import { setApprovalWaitHandler } from './services/mcp/adapters/express/server.js';
@@ -183,29 +185,37 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const feeds = buildFeedProviders(config.mcp_guard.feeds, env, (u, init) => fetch(u, init));
   const indicatorSources = [...new Set([...config.mcp_guard.indicator_sources, ...feeds.providers.map((p) => p.source)])];
   const dockwatchRepo = createDockwatchStore(store.consentDatabase());
+  // Runtime switches (admin UI → Config → Features); flipping re-assesses admissions at once.
+  const flags = createRuntimeFlags({
+    repo: createRuntimeSettingsStore(store.consentDatabase()),
+    onChange: (key, enabled) => {
+      logger.warn('runtime feature toggled', { key, enabled });
+      return refreshService.probeOnce();
+    },
+  });
+  const gate = indicatorSources.length === 0 ? undefined : gateIndicatorHooks({
+    repo: dockwatchRepo, sources: indicatorSources, maxAgeMs: config.mcp_guard.indicator_max_age_ms,
+    enabled: () => flags.isEnabled(DOCKWATCH_ENFORCEMENT),
+  });
   admissionSlot.bind(createAdmissionService({
     repo: guardRepo, enabled: config.mcp_guard.enabled,
     plan: buildDefaultPlan({ requireIndicatorSnapshot: indicatorSources.length > 0 }),
     now: Date.now, newId: randomUUID,
-    evidence: indicatorSources.length === 0 ? undefined : () => indicatorEvidenceToken(dockwatchRepo, indicatorSources),
-    extraFacts: indicatorSources.length === 0 ? undefined : async (facts) => ({
-      indicatorMatches: await indicatorMatchFacts(dockwatchRepo, indicatorSources, subjectFromFacts(facts)),
-      indicatorSnapshot: await indicatorSnapshotFacts(dockwatchRepo, indicatorSources, config.mcp_guard.indicator_max_age_ms, Date.now()),
-    }),
+    evidence: gate?.evidence,
+    extraFacts: gate?.extraFacts,
   }));
   // Discovery ran before the store existed and was refused while the guard was unbound.
   if (config.mcp_guard.enabled) await refreshService.probeOnce();
   const stopFeeds = config.mcp_guard.enabled && feeds.providers.length > 0
-    ? startFeedLoop({ repo: dockwatchRepo, built: feeds, intervalMs: config.mcp_guard.feed_refresh_ms, holder: `${hostname()}:${process.pid}`, onPublished: () => refreshService.probeOnce() })
+    ? startFeedLoop({ repo: dockwatchRepo, built: feeds, intervalMs: config.mcp_guard.feed_refresh_ms, enabled: () => flags.isEnabled(DOCKWATCH_FEEDS), holder: `${hostname()}:${process.pid}`, onPublished: () => refreshService.probeOnce() })
     : () => undefined;
   let lastReprobe = 0;
   const callGuard = createCallGuard({
     repo: guardRepo, enabled: config.mcp_guard.enabled, now: Date.now,
     ttlMs: config.mcp_guard.sensitivity_ttl_ms, secrets: createPatternSecretMatcher(),
     onEvent: event => metrics.mcpGuardEvents.inc({ event }),
-    evidenceFresh: indicatorSources.length === 0 ? undefined : async () =>
-      (await indicatorSnapshotFacts(dockwatchRepo, indicatorSources, config.mcp_guard.indicator_max_age_ms, Date.now())).current,
-    currentEvidence: indicatorSources.length === 0 ? undefined : () => indicatorEvidenceToken(dockwatchRepo, indicatorSources),
+    evidenceFresh: gate?.evidenceFresh,
+    currentEvidence: gate?.evidence,
     // A newer snapshot denies until re-assessed: re-probe (debounced) so the admission is re-bound.
     onEvidenceStale: () => {
       const t = Date.now();
@@ -292,7 +302,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   await loadRuntimeProfiles(store, profileRegistry, logger, yamlManifestCodec);
   const dockwatch: DockwatchStatusPort | undefined = indicatorSources.length === 0 ? undefined
     : buildDockwatchStatusPort(dockwatchRepo, indicatorSources, config.mcp_guard.indicator_max_age_ms);
-  return { store, mcpReviews, dockwatch, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
+  return { store, mcpReviews, dockwatch, flags, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
 }
 
 type Persistence = Awaited<ReturnType<typeof openPersistence>>;
@@ -356,6 +366,22 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
 type PolicyServices = Awaited<ReturnType<typeof buildPolicyServices>>;
 
 /** Admin API entry adapter. */
+/** Adapts RuntimeFlags to the admin's structural port; Dockwatch toggles only act when feeds/sources exist. */
+function createFeatureTogglesPort(flags: RuntimeFlags, dockwatchPresent: boolean): FeatureTogglesPort {
+  const available = (key: string): boolean => dockwatchPresent || !(key === DOCKWATCH_ENFORCEMENT || key === DOCKWATCH_FEEDS);
+  return {
+    list: async () => (await flags.list()).map((f) => ({
+      key: f.key, label: f.label, description: f.description, warning: f.warning,
+      enabled: f.enabled, available: available(f.key), updatedAt: f.updatedAt, updatedBy: f.updatedBy,
+    })),
+    set: async (key, enabled, actor) => {
+      if (!available(key)) return { ok: false, reason: 'unavailable' };
+      const r = await flags.set(key, enabled, actor);
+      return r.ok ? { ok: true } : { ok: false, reason: 'unknown' };
+    },
+  };
+}
+
 async function startAdminServer(config: Config, reg: Registries, db: Persistence, svc: PolicyServices) {
   // proxyDrivers map is empty (no shared connections); the status route lists
   // zero upstreams but tool counts still reflect the refresh-populated registry.
@@ -365,6 +391,7 @@ async function startAdminServer(config: Config, reg: Registries, db: Persistence
     {
       auditBuffer: svc.auditBuffer, toolMetrics: svc.toolMetrics, policyStore: svc.policyStore, cliProfiles: builtinCliProfiles, approvalService: svc.approvalService,
       mcpReviews: db.mcpReviews, dockwatch: db.dockwatch,
+      featureToggles: createFeatureTogglesPort(db.flags, db.dockwatch !== undefined),
       store: db.store, mcpUpstreams: db.upstreams, breaker: svc.breaker, shadow: svc.shadow,
       pushStore: svc.pushStore, pushNotifier: svc.pushNotifier, invalidation: db.invalidationBus,
       credentials: reg.credentials,

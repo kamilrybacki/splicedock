@@ -17,7 +17,7 @@ export function hostCandidates(raw: string): string[] {
   if (h.startsWith('[')) return [];
   h = h.replace(/:\d+$/, '').replace(/\.+$/, '');
   if (h === '') return [];
-  let ascii = '';
+  let ascii: string;
   try { ascii = new URL(`http://${h}/`).hostname; } catch { return []; }
   if (ascii === '' || !HOST_RE.test(ascii)) return [];
   const labels = ascii.split('.');

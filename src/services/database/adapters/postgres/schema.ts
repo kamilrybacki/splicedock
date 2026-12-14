@@ -141,6 +141,8 @@ CREATE TABLE IF NOT EXISTS dockwatch_changes (
   PRIMARY KEY (source, revision));
 CREATE TABLE IF NOT EXISTS dockwatch_metadata_cache (
   key TEXT PRIMARY KEY, value_json TEXT NOT NULL, fetched_at BIGINT NOT NULL, expires_at BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS runtime_settings (
+  key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at BIGINT NOT NULL, updated_by TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS mcp_sensitivity (
   profile TEXT NOT NULL, agent TEXT NOT NULL, token_id TEXT NOT NULL, expires_at BIGINT NOT NULL,
   PRIMARY KEY (profile, agent, token_id));

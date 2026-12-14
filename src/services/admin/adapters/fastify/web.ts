@@ -32,12 +32,13 @@ import { renderSkillsPage } from './web/pages/skills.js';
 import { renderDockwatchPage, type DockwatchPageState } from './web/pages/dockwatch.js';
 import { registerSkillsUploadRoute } from './web/skills-upload-route.js';
 import { registerSkillsContentsRoutes } from './web/skills-contents-route.js';
+import { registerFeatureToggleRoute } from './web/features-route.js';
 import { registerSkillsWithdrawRoute } from './web/skills-withdraw-route.js';
 import { escapeHtml } from './web/components.js';
 import { pageHead, panel } from './web/ui.js';
 import { renderApprovalsPage, renderApprovalDetail } from './web/pages/approvals.js';
 import { MANIFEST, SERVICE_WORKER, ICON_SIZES, renderIconPng } from './web/pwa.js';
-import type { SkillUsageView, SkillsCatalog, WebUiOptions } from './web/types.js';
+import type { FeatureTogglesPort, SkillUsageView, SkillsCatalog, WebUiOptions } from './web/types.js';
 
 export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): void {
   const authCtx = buildSessionCtx(opts);
@@ -189,10 +190,16 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
   app.get('/admin/config', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
     const skillsStatus = await opts.skillsStatus?.();
+    let features: Awaited<ReturnType<FeatureTogglesPort['list']>> | undefined;
+    try {
+      features = await opts.featureToggles?.list();
+    } catch (error) {
+      logger.warn('feature toggles unavailable', { error: error instanceof Error ? error.message : String(error) });
+    }
     reply.type('text/html').send(renderPage({
       title: 'Config',
       navKey: 'config',
-      body: renderConfigPage(skillsStatus ? { skillsStatus } : {}),
+      body: renderConfigPage({ ...(skillsStatus ? { skillsStatus } : {}), ...(features ? { features } : {}) }),
       pendingCount: await pendingCount(),
     }));
   });
@@ -206,6 +213,15 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
       } catch (error) {
         logger.warn('dockwatch status unavailable', { error: error instanceof Error ? error.message : String(error) });
         state = { kind: 'error', message: 'Could not read Dockwatch status.' };
+      }
+    }
+    if (state.kind === 'ok' && opts.featureToggles) {
+      try {
+        // Literal mirrors DOCKWATCH_ENFORCEMENT in services/runtime-settings (admin must not import it).
+        const enforcement = (await opts.featureToggles.list()).find((f) => f.key === 'dockwatch.enforcement');
+        if (enforcement && !enforcement.enabled) state = { kind: 'disabled' };
+      } catch (error) {
+        logger.warn('feature toggles unavailable', { error: error instanceof Error ? error.message : String(error) });
       }
     }
     reply.type('text/html').send(renderPage({ title: 'Dockwatch', navKey: 'dockwatch', body: renderDockwatchPage(state), pendingCount: await pendingCount() }));
@@ -257,6 +273,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     reply.send({ ok: true, count: result.count, rejections: result.rejections });
   });
 
+  if (opts.featureToggles) registerFeatureToggleRoute(app, authCtx, opts.featureToggles);
   if (opts.skillsUpload) registerSkillsUploadRoute(app, opts, authCtx, opts.skillsUpload);
   if (opts.skillsContents) registerSkillsContentsRoutes(app, authCtx, opts.skillsContents);
   if (opts.skillsWithdraw) registerSkillsWithdrawRoute(app, opts, authCtx, opts.skillsWithdraw);

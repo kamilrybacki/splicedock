@@ -174,7 +174,27 @@ export interface DockwatchWebPort {
   }>>;
 }
 
+/** Structural runtime feature-toggle port (admin layer must not import runtime-settings). */
+export interface FeatureToggleView {
+  readonly key: string;
+  readonly label: string;
+  readonly description: string;
+  readonly warning?: string;
+  readonly enabled: boolean;
+  /** False when the feature cannot act on this gateway (e.g. no feeds configured). */
+  readonly available: boolean;
+  readonly updatedAt: number | null;
+  readonly updatedBy: string | null;
+}
+
+export interface FeatureTogglesPort {
+  list(): Promise<readonly FeatureToggleView[]>;
+  set(key: string, enabled: boolean, actor: string): Promise<{ ok: true } | { ok: false; reason: 'unknown' | 'unavailable' }>;
+}
+
 export interface WebUiOptions {
+  /** Runtime feature toggles (Config → Features). */
+  featureToggles?: FeatureTogglesPort;
   /** Dockwatch feed health; absent when no feeds are configured. */
   dockwatch?: DockwatchWebPort;
   expectedToken: string;

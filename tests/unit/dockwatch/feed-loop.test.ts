@@ -33,6 +33,29 @@ describe('startFeedLoop', () => {
     await vi.advanceTimersByTimeAsync(7_200_000);
     expect(calls).toBe(after);
   });
+
+  it('skips runs while disabled, re-checks within 15s and resumes when re-enabled', async () => {
+    let calls = 0;
+    let enabled = false;
+    const provider = { source: 's', fetchFeed: async () => { calls++; throw new Error('nope'); } } as unknown as FeedProvider;
+    const stop = startFeedLoop({ repo, built: { providers: [provider], secrets: [] }, intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined, enabled: async () => enabled });
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(calls).toBe(0);
+    enabled = true;
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(calls).toBeGreaterThan(0);
+    stop();
+  });
+
+  it('a throwing enabled() is treated as enabled', async () => {
+    let calls = 0;
+    const provider = { source: 's', fetchFeed: async () => { calls++; throw new Error('nope'); } } as unknown as FeedProvider;
+    const stop = startFeedLoop({ repo, built: { providers: [provider], secrets: [] }, intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined, enabled: async () => { throw new Error('db'); } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBeGreaterThan(0);
+    stop();
+  });
 });
 
 describe('buildDockwatchStatusPort', () => {

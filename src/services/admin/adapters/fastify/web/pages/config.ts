@@ -10,9 +10,9 @@
 //  - the "Policy editor" tab: the real editor is the YAML manifest editor;
 //  - "Validate & save" is split into the existing Validate and Save buttons.
 
-import { FIELD, btnCls, icon, pageHead, panel } from '../ui.js';
+import { FIELD, btnCls, icon, pageHead, panel, tag } from '../ui.js';
 import { escapeHtml } from '../components.js';
-import type { SkillsStatus } from '../types.js';
+import type { FeatureToggleView, SkillsStatus } from '../types.js';
 
 // CodeMirror renders its own DOM, so its chrome is styled by selector.
 const EDITOR_STYLES = `
@@ -125,12 +125,52 @@ function skillsPanel(status: SkillsStatus): string {
   });
 }
 
+const TOGGLE_SCRIPT = `(function(){
+  var msg=document.getElementById('features-msg');
+  function say(t){if(msg)msg.textContent=t;}
+  document.querySelectorAll('[data-feature-key]').forEach(function(el){
+    el.addEventListener('click',function(){
+      var next=el.getAttribute('aria-checked')!=='true';
+      var w=el.getAttribute('data-warning');
+      if(!next&&w&&!window.confirm('Turn off?\\n\\n'+w))return;
+      el.disabled=true;
+      fetch('/admin/config/features/'+encodeURIComponent(el.getAttribute('data-feature-key')),{
+        method:'POST',credentials:'same-origin',redirect:'manual',
+        headers:{'x-splicedock-csrf':'1','content-type':'application/json'},
+        body:JSON.stringify({enabled:next})
+      }).then(function(r){
+        if(r.type==='opaqueredirect'){say('Session expired. Reload the page and sign in again.');el.disabled=false;return;}
+        if(!r.ok){say('Could not save the setting (HTTP '+r.status+').');el.disabled=false;return;}
+        window.location.reload();
+      }).catch(function(){say('Could not reach the gateway.');el.disabled=false;});
+    });
+  });
+})();`;
+
+function featureRow(f: FeatureToggleView): string {
+  const on = f.enabled;
+  const meta = f.updatedAt === null ? 'default' : `changed ${new Date(f.updatedAt).toISOString()} by ${f.updatedBy ?? 'unknown'}`;
+  const warn = f.warning ? `<p class="mt-1 text-xs text-warning">${escapeHtml(f.warning)}</p>` : '';
+  const na = f.available ? '' : ` ${tag('', 'not available here')}`;
+  const switchBtn = `<button type="button" role="switch" aria-checked="${on}" aria-label="${escapeHtml(f.label)}" data-feature-key="${escapeHtml(f.key)}" data-warning="${escapeHtml(f.warning ?? '')}"${f.available ? '' : ' disabled'} class="shrink-0 border px-2 py-1 font-mono text-xs uppercase ${on ? 'border-primary text-primary' : 'border-border-strong text-muted-foreground'}">${on ? 'On' : 'Off'}</button>`;
+  return `<li class="flex items-start justify-between gap-3 border-b border-border-strong py-3 last:border-b-0"><div class="min-w-0"><p class="font-semibold">${escapeHtml(f.label)}${na}</p><p class="mt-0.5 text-sm text-muted-foreground">${escapeHtml(f.description)}</p>${warn}<p class="mt-1 font-mono text-[11px] uppercase text-faint">${escapeHtml(meta)} · <code>${escapeHtml(f.key)}</code></p></div>${switchBtn}</li>`;
+}
+
+function featuresPanel(features: readonly FeatureToggleView[]): string {
+  return panel({
+    title: 'Features',
+    cls: 'mb-4',
+    body: `<p class="mb-2 text-sm text-muted-foreground">Runtime switches. Changes apply without a redeploy and persist across restarts.</p><ul>${features.map(featureRow).join('')}</ul><p id="features-msg" role="status" class="mt-2 text-sm text-destructive"></p><script>${TOGGLE_SCRIPT}</script>`,
+  });
+}
+
 export interface ConfigPageInput {
+  features?: readonly FeatureToggleView[];
   skillsStatus?: SkillsStatus;
 }
 
 export function renderConfigPage(input: ConfigPageInput = {}): string {
-  const skills = input.skillsStatus ? skillsPanel(input.skillsStatus) : '';
+  const skills = (input.features ? featuresPanel(input.features) : '') + (input.skillsStatus ? skillsPanel(input.skillsStatus) : '');
   return `<style>${EDITOR_STYLES}</style>
 <section id="profiles-page">
 ${pageHead('Config', 'Agent profiles: edit manifests with optimistic revision checks. YAML is validated by the server before it is saved.')}
