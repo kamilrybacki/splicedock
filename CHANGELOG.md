@@ -16,7 +16,7 @@ All notable changes to this project are recorded here. The format follows
 - The effective URLhaus key (env or saved) is validated before a request is built: too short, too long or non-header-safe values are treated as no key and never echoed into errors or logs.
 - Every Dockwatch feed fetch has a deadline (`FETCH_TIMEOUT_MS`, 120 s) and an abort signal; a hung fetch no longer blocks the queued re-run, and stopping the loop aborts it.
 - The tool-discovery follow-up pass starts in the same step that ends the running pass, so a probe can no longer overlap it.
-- `mcp_guard.feeds` rejects duplicate entries of any provider type (certpl and threatcafe previously shared one timer and kick slot).
+- `mcp_guard.feeds` rejects duplicate entries of any provider type (certpl and threatcafe previously shared one timer and kick slot). A config that lists the same type twice must be merged into one entry per type before upgrading, or startup validation fails.
 
 ## [6.5.1] - 2026-12-13
 
