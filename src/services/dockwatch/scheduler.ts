@@ -14,7 +14,7 @@ export interface RunOptions {
   readonly runId: string;
   /** Strings that must never appear in stored or thrown text; a function is read at failure time (live keys). */
   readonly secrets?: readonly string[] | (() => readonly string[]);
-  /** Deadline for the whole provider fetch (request and body). Default FETCH_TIMEOUT_MS. */
+  /** Deadline measured from the start of the provider fetch until just before publishing (fetch plus merge). Default FETCH_TIMEOUT_MS. */
   readonly fetchTimeoutMs?: number;
   /** Aborts an in-flight fetch early (loop shutdown), on top of the deadline. */
   readonly signal?: AbortSignal;
