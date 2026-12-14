@@ -15,7 +15,7 @@ import type { ToolResult } from '../../../../contracts/outbound/tool-result.js';
 import type { ProfileAccess } from '../../../profiles/base.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
 import type { ToolRegistry } from '../../../tools/registry.js';
-import { spillResultFiles } from '../../../upstreams/adapters/mcp/result-files.js';
+import { spillResultFiles, removeSpilledFiles } from '../../../upstreams/adapters/mcp/result-files.js';
 import { McpProxyDriver, proxyDriverKey, usesMintedCredential } from '../../../upstreams/adapters/mcp/driver.js';
 import { executeWithPreflight } from '../../../code-mode/preflight.js';
 import { projectEntry } from '../../../mcp-guard/projection.js';
@@ -271,7 +271,15 @@ export function buildMcpServer(
         logger.warn('mcp guard discarded late result', { tool: safeName, reason: 'not-admitted' });
         return { content: [{ type: 'text', text: 'Result blocked by MCP Guard: not-admitted' }], isError: true } as ToolResult;
       }
-      return cfg?.result_files ? spillResultFiles(r, cfg.result_files) : r;
+      if (!cfg?.result_files) return r;
+      const spilled = await spillResultFiles(r, cfg.result_files);
+      // The spill awaits too: a revoke that landed during it must not leave artifacts or references behind.
+      if (callGuard && !(await callGuard.isAdmitted(`mcp_proxy:${toolName.split('__')[0] ?? ''}`, callGeneration))) {
+        await removeSpilledFiles(spilled);
+        logger.warn('mcp guard discarded late result', { tool: safeName, reason: 'not-admitted' });
+        return { content: [{ type: 'text', text: 'Result blocked by MCP Guard: not-admitted' }], isError: true } as ToolResult;
+      }
+      return spilled;
     }
 
     async function route(): Promise<ToolResult> {

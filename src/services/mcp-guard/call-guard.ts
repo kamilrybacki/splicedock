@@ -129,7 +129,10 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
         // Release (a generation is given) re-checks freshness and revision; the tools/list filter does not.
         if (generation === undefined) return true;
         if (deps.evidenceFresh && !(await deps.evidenceFresh())) return false;
-        return await revisionCurrent(admitted.evidence);
+        if (!(await revisionCurrent(admitted.evidence))) return false;
+        // The two checks above await: re-read once more so a revoke that landed meanwhile blocks the release.
+        const after = await admittedGeneration(subjectKey, generation);
+        return after !== null && after.evidence === admitted.evidence;
       } catch {
         return false;
       }

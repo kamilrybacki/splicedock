@@ -66,7 +66,7 @@ function mkTool(reg: ToolRegistry, id: string, driver: 'mcp_proxy' | 'cli') {
   } as never);
 }
 
-function setup(guard: unknown, sensitive: string[] = []) {
+function setup(guard: unknown, sensitive: string[] = [], resultFiles?: unknown) {
   handlers.clear();
   const toolRegistry = new ToolRegistry();
   mkTool(toolRegistry, 'up__echo', 'mcp_proxy');
@@ -75,7 +75,7 @@ function setup(guard: unknown, sensitive: string[] = []) {
   const pr = new ProfileRegistry();
   pr.addFileProfile('p', { tools: ['up__*', 'down__*', 'vault__*'] });
   const cfgs = [
-    { type: 'mcp_proxy', name: 'up', service_dns: 'x.svc', port: 8000, transport: 'streamable_http', refresh_interval_ms: 600000 },
+    { type: 'mcp_proxy', name: 'up', service_dns: 'x.svc', port: 8000, transport: 'streamable_http', refresh_interval_ms: 600000, ...(resultFiles ? { result_files: resultFiles } : {}) },
   ] as McpProxyToolConfig[];
   buildMcpServer('p', new ProfileService(pr, toolRegistry), new Map(), toolRegistry, [], cfgs, { resolve: async () => ['10.0.0.1'] } as never,
     null, undefined, unusedBroker(), undefined, undefined, undefined, undefined, undefined, undefined, undefined, guard as never, sensitive);
@@ -183,5 +183,28 @@ describe('express call guard enforcement', () => {
     setup(undefined);
     const res = (await (handlers.get('ListToolsRequestSchema') as () => Promise<{ tools: Array<{ name: string }> }>)()).tools.map((t) => t.name);
     expect(res).toEqual(expect.arrayContaining(['up__echo', 'down__echo', 'vault__read']));
+  });
+
+  it('removes spilled artifacts when the revoke lands during the spill', async () => {
+    const { mkdtemp, readdir } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = await mkdtemp(join(tmpdir(), 'spill-revoke-'));
+    let n = 0;
+    setup({
+      checkCall: async () => ({ allowed: true }),
+      checkResult: () => null,
+      recordSensitiveRead: vi.fn(),
+      isAdmitted: async () => ++n < 3, // pre-check and post-inspection pass, the one after the spill sees the revoke
+    }, [], { dir, max_bytes: 1000, max_total_bytes: 1000 });
+    const orig = (await import('../../../src/services/upstreams/adapters/mcp/driver.js')).McpProxyDriver.prototype as { callTool: () => Promise<unknown> };
+    const prev = orig.callTool;
+    orig.callTool = async () => ({ content: [{ type: 'image', data: Buffer.from('blob').toString('base64'), mimeType: 'image/png' }] });
+    try {
+      const r = await call('up__echo');
+      expect(r.isError).toBe(true);
+      expect(r.content[0]!.text).toContain('not-admitted');
+      expect(await readdir(dir)).toEqual([]);
+    } finally { orig.callTool = prev; }
   });
 });

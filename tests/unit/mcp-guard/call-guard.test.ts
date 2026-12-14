@@ -166,4 +166,15 @@ describe('call guard revision binding', () => {
     expect(await guard.isAdmitted(KEY, 1)).toBe(false);
     expect(await guard.isAdmitted(KEY)).toBe(true);
   });
+  it('release re-reads the generation after the freshness awaits so a revoke during them blocks it', async () => {
+    let revoked = false;
+    const repo = {
+      getGeneration: async () => ({ subjectDigest: 'd1', generation: 1, admittedGeneration: revoked ? null : 1, admittedEvidence: null }),
+    } as unknown as McpGuardRepository;
+    const g = createCallGuard({
+      repo, enabled: true, now: () => 1000, ttlMs: 500, secrets: createPatternSecretMatcher(),
+      evidenceFresh: async () => { revoked = true; return true; },
+    });
+    expect(await g.isAdmitted(KEY, 1)).toBe(false);
+  });
 });
