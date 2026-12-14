@@ -15,6 +15,8 @@ import type { McpProxyToolConfig } from '../../../../config/types.js';
 import type { McpToolDef } from '../../../tools/registry.js';
 import { retry } from '../../../../common/retry.js';
 import { currentCaller } from '../../../../common/request/context.js';
+import { collectManifest } from './manifest.js';
+import type { AdmissionService } from '../../../mcp-guard/admission.js';
 import { PACKAGE_VERSION } from '../../../../version.js';
 import type { McpCallResult } from '../../../../contracts/internal/mcp/result.js';
 export type { McpCallResult } from '../../../../contracts/internal/mcp/result.js';
@@ -124,6 +126,8 @@ export class McpProxyDriver {
     private readonly broker: CredentialBroker,
     private readonly pinnedPodIp?: string,
     private readonly identity: DriverIdentity = { profile: '', agent: null, authenticated: false, tokenId: null },
+    /** Optional MCP Guard admission; absent means the unguarded path, unchanged. */
+    private readonly guard?: AdmissionService,
   ) {}
 
   /**
@@ -351,15 +355,40 @@ export class McpProxyDriver {
 
   private async refreshTools(): Promise<void> {
     if (!this.client) return;
-    const { tools } = await this.client.listTools();
+    const client = this.client;
+    const manifest = await collectManifest({
+      listTools: p => client.listTools(p) as never,
+      listPrompts: p => client.listPrompts(p) as never,
+      hasPrompts: this.serverCapabilities?.prompts !== undefined,
+    });
+    if (this.guard) {
+      const outcome = await this.guard.admit({
+        subjectKey: `mcp_proxy:${this.config.name}`,
+        manifest,
+        sections: {
+          identity: { name: this.config.name },
+          capabilities: JSON.parse(JSON.stringify(this.serverCapabilities ?? {})),
+          execution: {},
+          policy: {},
+        },
+        facts: { manifest: JSON.parse(JSON.stringify(manifest)) },
+      });
+      if (!outcome.admitted) {
+        // Fail closed: an unadmitted manifest exposes nothing.
+        this.knownTools.clear();
+        this.toolDefs = [];
+        return;
+      }
+    }
     this.knownTools.clear();
     const namespaceHint = this.config.description ? `[${this.config.name}: ${this.config.description}] ` : '';
-    this.toolDefs = tools.map(tool => {
+    this.toolDefs = manifest.tools.map(raw => {
+      const tool = raw as unknown as { name: string; description?: string; inputSchema: McpToolDef['inputSchema'] };
       this.knownTools.add(tool.name);
       return {
         name: `${this.config.name}__${tool.name}`,
         description: `${namespaceHint}${tool.description ?? ''}`.trim() || undefined,
-        inputSchema: tool.inputSchema as McpToolDef['inputSchema'],
+        inputSchema: tool.inputSchema,
       };
     });
   }
