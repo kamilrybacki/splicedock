@@ -266,6 +266,11 @@ export function buildMcpServer(
         logger.warn('mcp guard blocked result', { tool: safeName, reason: blocked });
         return { content: [{ type: 'text', text: `Result blocked by MCP Guard: ${blocked}` }], isError: true } as ToolResult;
       }
+      // The check above awaits: a revoke that landed meanwhile must still stop the release.
+      if (callGuard && !(await callGuard.isAdmitted(`mcp_proxy:${toolName.split('__')[0] ?? ''}`, callGeneration))) {
+        logger.warn('mcp guard discarded late result', { tool: safeName, reason: 'not-admitted' });
+        return { content: [{ type: 'text', text: 'Result blocked by MCP Guard: not-admitted' }], isError: true } as ToolResult;
+      }
       return cfg?.result_files ? spillResultFiles(r, cfg.result_files) : r;
     }
 

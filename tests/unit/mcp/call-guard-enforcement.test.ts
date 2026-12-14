@@ -133,6 +133,19 @@ describe('express call guard enforcement', () => {
     } finally { orig.callTool = prev; }
   });
 
+  it('discards the result when the revoke lands while checkResult is running', async () => {
+    let admitted = true;
+    setup({
+      checkCall: async () => ({ allowed: true }),
+      checkResult: async () => { admitted = false; return null; },
+      recordSensitiveRead: vi.fn(),
+      isAdmitted: async () => admitted,
+    });
+    const r = await call('up__echo');
+    expect(r.isError).toBe(true);
+    expect(r.content[0]!.text).toContain('not-admitted');
+  });
+
   it('releases the result against the generation the call was admitted under', async () => {
     const isAdmitted = vi.fn(async () => true);
     setup({ checkCall: async () => ({ allowed: true, generation: 7 }), checkResult: () => null, recordSensitiveRead: vi.fn(), isAdmitted });
