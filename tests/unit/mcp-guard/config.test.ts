@@ -21,4 +21,12 @@ describe('mcp_guard config', () => {
     expect(() => splicedockConfigSchema.parse({ mcp_guard: { feeds } })).toThrow(/urlhaus/);
     expect(splicedockConfigSchema.parse({ mcp_guard: { feeds: [{ type: 'urlhaus' }, { type: 'certpl' }] } }).mcp_guard.feeds).toHaveLength(2);
   });
+  it.each(['certpl', 'threatcafe'])('rejects duplicate %s feed entries (they share one source, timer and kick slot)', (type) => {
+    const entry = type === 'threatcafe'
+      ? { type, public_key_pem: 'pem', key_id: 'k1' }
+      : { type };
+    const feeds = [entry, { ...entry, base_url: 'https://mirror.example' }];
+    expect(() => splicedockConfigSchema.parse({ mcp_guard: { feeds } })).toThrow(new RegExp(type));
+    expect(splicedockConfigSchema.parse({ mcp_guard: { feeds: [entry] } }).mcp_guard.feeds).toHaveLength(1);
+  });
 });

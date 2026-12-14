@@ -600,8 +600,16 @@ export const splicedockConfigSchema = z.object({
         /** Env var holding the abuse.ch Auth-Key; the key itself never lives in config. */
         auth_key_env: z.string().min(1).default('SPLICEDOCK_URLHAUS_AUTH_KEY'),
       }),
-    ])).default([]).refine(f => f.filter(e => e.type === 'urlhaus').length <= 1, {
-      message: 'at most one urlhaus feed entry is allowed (a single Auth-Key is shared per provider)',
+    ])).default([]).superRefine((feeds, ctx) => {
+      // One entry per provider type: the type is the Dockwatch source, so duplicates would share a
+      // snapshot stream, a refresh timer and a kick slot (and, for urlhaus, a single Auth-Key).
+      const seen = new Set<string>();
+      feeds.forEach((e, i) => {
+        if (seen.has(e.type)) {
+          ctx.addIssue({ code: 'custom', path: [i], message: `at most one ${e.type} feed entry is allowed (entries of one type share a source, a refresh timer and, for urlhaus, the Auth-Key)` });
+        }
+        seen.add(e.type);
+      });
     }),
     feed_refresh_ms: z.number().int().min(60_000).default(3_600_000),
   }).prefault({}),
