@@ -57,6 +57,20 @@ describe('startFeedLoop', () => {
     stop();
   });
 
+  it('a hung fetch does not block the queued re-run forever: it ends at the deadline and the queued run starts', async () => {
+    let calls = 0;
+    const provider = { source: 's', fetchFeed: () => { calls++; return calls === 1 ? new Promise<never>(() => undefined) : Promise.reject(new Error('second')); } } as unknown as FeedProvider;
+    const stop = startFeedLoop({ repo, built: { providers: [provider], secrets: [] }, intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined, fetchTimeoutMs: 5_000 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(1);
+    stop.kick('s'); // key changed while the first fetch hangs: queues one re-run
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(calls).toBe(1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(calls).toBe(2);
+    stop();
+  });
+
   it('retries soon when another replica holds the lease, instead of waiting out the interval', async () => {
     let calls = 0;
     await repo.acquireLease('s', 'other-replica', 30_000, Date.now());
@@ -136,4 +150,5 @@ describe('buildDockwatchStatusPort', () => {
     expect(spy.mock.calls.length).toBe(callsAfterFirst);
     raw.close();
   });
+
 });

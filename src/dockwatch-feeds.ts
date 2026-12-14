@@ -67,6 +67,8 @@ export interface FeedLoopDeps {
   readonly now?: () => number;
   /** Runtime switch; when it resolves false the tick is skipped and re-checked shortly. */
   readonly enabled?: (source: string) => Promise<boolean>;
+  /** Per-fetch deadline passed to every run; defaults to FETCH_TIMEOUT_MS. */
+  readonly fetchTimeoutMs?: number;
 }
 
 export const DISABLED_RECHECK_MS = 15_000;
@@ -88,7 +90,7 @@ export function startFeedLoop(d: FeedLoopDeps): FeedLoopHandle {
   const tick = async (provider: FeedProvider): Promise<number> => {
     try {
       if (d.enabled && !(await d.enabled(provider.source).catch(() => true))) return Math.min(d.intervalMs, DISABLED_RECHECK_MS);
-      const out = await runFeed({ repo: d.repo, provider, holder: d.holder, now, leaseTtlMs: Math.max(d.intervalMs, 600_000), runId: randomUUID(), secrets: d.built.secrets });
+      const out = await runFeed({ repo: d.repo, provider, holder: d.holder, now, leaseTtlMs: Math.max(d.intervalMs, 600_000), runId: randomUUID(), secrets: d.built.secrets, signal: ac.signal, ...(d.fetchTimeoutMs !== undefined ? { fetchTimeoutMs: d.fetchTimeoutMs } : {}) });
       if (out.status === 'published') await d.onPublished().catch(() => undefined);
       if (out.status === 'skipped' && out.reason === 'no-auth-key') {
         logger.warn('dockwatch feed idle: no auth key (set the env var or add it in Config → Features)', { source: provider.source });

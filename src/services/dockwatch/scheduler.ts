@@ -2,7 +2,7 @@
 // A failed or aborted run never changes the current snapshot.
 
 import type { AssertionInput, DockwatchRepository, IndicatorInput } from '../../contracts/outbound/dockwatch.js';
-import { FeedNotConfiguredError, RateLimitedError, type FeedProvider } from '../../contracts/outbound/dockwatch/provider.js';
+import { FeedNotConfiguredError, RateLimitedError, type FeedProvider, type FeedResult } from '../../contracts/outbound/dockwatch/provider.js';
 import { redactSecrets } from './redact.js';
 
 export interface RunOptions {
@@ -14,6 +14,10 @@ export interface RunOptions {
   readonly runId: string;
   /** Strings that must never appear in stored or thrown text; a function is read at failure time (live keys). */
   readonly secrets?: readonly string[] | (() => readonly string[]);
+  /** Deadline for the whole provider fetch (request and body). Default FETCH_TIMEOUT_MS. */
+  readonly fetchTimeoutMs?: number;
+  /** Aborts an in-flight fetch early (loop shutdown), on top of the deadline. */
+  readonly signal?: AbortSignal;
   /** Abort if more than this fraction of existing indicators vanish. Default 0.1. */
   readonly maxVanishFraction?: number;
   /** Full-feed size window versus the previous snapshot, e.g. [0.5, 2]. */
@@ -26,6 +30,8 @@ export type RunOutcome =
   | { readonly status: 'rate-limited'; readonly retryAfterMs: number }
   | { readonly status: 'aborted' | 'failed'; readonly reason: string };
 
+/** A feed fetch that has not finished by then is abandoned, so a hung body cannot pin the lease or the loop. */
+export const FETCH_TIMEOUT_MS = 120_000;
 const CURSOR_TTL_MS = 3650 * 24 * 3_600_000;
 const key = (i: IndicatorInput): string => `${i.kind}\u0000${i.value}`;
 /** `eco:@scope/name@1.0` -> `eco:@scope/name` (a leading @ is part of the name). */
@@ -46,7 +52,7 @@ export async function runFeed(o: RunOptions): Promise<RunOutcome> {
   try {
     const cursorKey = `cursor:${provider.source}`;
     const prevCursor = await repo.getMetadata(cursorKey, o.now());
-    const result = await provider.fetchFeed({ cursor: prevCursor });
+    const result = await fetchWithDeadline(provider, prevCursor, o);
     await repo.startRun({ id: o.runId, source: provider.source, startedAt: o.now(), urlTemplate: result.urlTemplate });
     started = true;
 
@@ -97,6 +103,32 @@ export async function runFeed(o: RunOptions): Promise<RunOutcome> {
     return { status: 'failed', reason };
   } finally {
     await repo.releaseLease(provider.source, o.holder).catch(() => {});
+  }
+}
+
+/**
+ * Runs the provider under a deadline. The signal reaches fetch (which then aborts the body read), and the
+ * race guarantees the run ends even if a provider or fetch implementation ignores the signal. The message is
+ * fixed: nothing from the request or a credential can reach it.
+ */
+async function fetchWithDeadline(provider: FeedProvider, cursor: string | null, o: RunOptions): Promise<FeedResult> {
+  const ms = o.fetchTimeoutMs ?? FETCH_TIMEOUT_MS;
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), ms);
+  timer.unref();
+  const signal = o.signal ? AbortSignal.any([o.signal, deadline.signal]) : deadline.signal;
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(new Error(deadline.signal.aborted ? `feed fetch timed out after ${ms}ms` : 'feed fetch aborted'));
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  });
+  aborted.catch(() => undefined);
+  try {
+    return await Promise.race([provider.fetchFeed({ cursor, signal }), aborted]);
+  } finally {
+    clearTimeout(timer);
+    if (onAbort) signal.removeEventListener('abort', onAbort);
   }
 }
 
