@@ -112,6 +112,8 @@ CREATE TABLE IF NOT EXISTS mcp_assessments (
   id TEXT PRIMARY KEY, subject_key TEXT NOT NULL, subject_digest TEXT NOT NULL, generation BIGINT NOT NULL,
   verdict TEXT NOT NULL, action TEXT NOT NULL, findings_json TEXT NOT NULL, created_at BIGINT NOT NULL);
 ALTER TABLE mcp_generations ADD COLUMN IF NOT EXISTS admitted_evidence TEXT;
+ALTER TABLE mcp_generations ADD COLUMN IF NOT EXISTS assess_seq BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE mcp_generations ADD COLUMN IF NOT EXISTS applied_seq BIGINT NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS mcp_assessments_subject ON mcp_assessments (subject_key, created_at);
 CREATE TABLE IF NOT EXISTS mcp_reviews (
   subject_key TEXT NOT NULL, subject_digest TEXT NOT NULL, findings_digest TEXT NOT NULL, findings_json TEXT,

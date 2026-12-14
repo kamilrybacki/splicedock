@@ -10,6 +10,10 @@ export interface GenerationRow {
   readonly admittedAssessmentId: string | null;
   /** Opaque token of the evidence revision the admission relied on; null when none was recorded. */
   readonly admittedEvidence: string | null;
+  /** Sequence handed to the assessment that started with this row update (monotonic per subject). */
+  readonly assessmentSeq: number;
+  /** Sequence of the newest-started assessment whose verdict has been applied; older ones are refused. */
+  readonly appliedSeq: number;
   readonly updatedAt: number;
 }
 
@@ -43,20 +47,26 @@ export interface SensitivityKey {
 }
 
 export interface McpGuardRepository {
-  /** Records the subject digest and advances the generation (revokes any admission). */
+  /**
+   * Starts an assessment: records the subject digest, advances the generation when the digest changed
+   * (revoking any admission) and hands out the next per-subject sequence (`assessmentSeq`) in the same
+   * statement. The assessment that STARTED last has the highest sequence and wins, whatever order the
+   * results come back in: admit, refresh and revoke below only apply while their sequence is not older
+   * than the newest one already applied, and record it atomically with the change.
+   */
   advanceGeneration(subjectKey: string, subjectDigest: string, now: number): Promise<GenerationRow>;
   /**
-   * Compare-and-revoke for a deny/hold on an admitted subject: bumps the generation and clears the
-   * admission only while the row is still the admission the assessment started from (same digest,
-   * generation and bound evidence). A newer assessment that already re-bound the admission makes
-   * this a no-op, so a stale result can never clear it. Returns whether it revoked.
+   * Applies a deny/hold: clears the admission (bumping the generation when one was admitted) while the
+   * digest is unchanged and no newer-started assessment has applied. Records `seq` as applied even when
+   * nothing was admitted, so an older allow that finishes later cannot admit past this hold. Returns
+   * whether the verdict was applied.
    */
-  revokeIfCurrent(subjectKey: string, subjectDigest: string, generation: number, admittedEvidence: string | null, now: number): Promise<boolean>;
+  revokeIfCurrent(subjectKey: string, subjectDigest: string, seq: number, now: number): Promise<boolean>;
   getGeneration(subjectKey: string): Promise<GenerationRow | null>;
-  /** Compare-and-set: admits only if (digest, generation) are still current. */
-  admitIfCurrent(subjectKey: string, subjectDigest: string, generation: number, assessmentId: string, now: number, evidence?: string | null): Promise<boolean>;
-  /** Compare-and-set re-binding of an existing admission to a newer evidence revision. */
-  refreshEvidence(subjectKey: string, subjectDigest: string, generation: number, evidence: string | null): Promise<boolean>;
+  /** Applies an allow (admits) unless the digest moved or a newer-started assessment already applied. */
+  admitIfCurrent(subjectKey: string, subjectDigest: string, seq: number, assessmentId: string, now: number, evidence?: string | null): Promise<boolean>;
+  /** Re-binds an existing admission to the evidence an allow assessed; same sequence rule as `admitIfCurrent`. */
+  refreshEvidence(subjectKey: string, subjectDigest: string, seq: number, evidence: string | null): Promise<boolean>;
   isAdmitted(subjectKey: string, subjectDigest: string): Promise<boolean>;
   insertAssessment(row: AssessmentInsert): Promise<void>;
   openReview(subjectKey: string, subjectDigest: string, findingsDigest: string, now: number, findingsJson?: string): Promise<ReviewRow>;

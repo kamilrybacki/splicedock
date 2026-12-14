@@ -3,6 +3,7 @@ import Database from 'better-sqlite3';
 import { sqliteDb } from '../../helpers/sqlite.js';
 import { migrateSqlite } from '../../../src/services/database/adapters/sqlite/schema/index.js';
 import { createMcpGuardStore } from '../../../src/services/database/adapters/mcp-guard-store.js';
+import { registerSeqCases } from './store-seq-cases.js';
 import type { McpGuardRepository } from '../../../src/contracts/outbound/mcp-guard.js';
 
 describe('mcp guard store (sqlite)', () => {
@@ -25,12 +26,12 @@ describe('mcp guard store (sqlite)', () => {
 
   it('admits at the current generation and refuses a stale one', async () => {
     const g1 = await repo.advanceGeneration('s', 'd1', 1);
-    expect(await repo.admitIfCurrent('s', 'd1', g1.generation, 'a1', 2)).toBe(true);
+    expect(await repo.admitIfCurrent('s', 'd1', g1.assessmentSeq, 'a1', 2)).toBe(true);
     expect(await repo.isAdmitted('s', 'd1')).toBe(true);
     const g2 = await repo.advanceGeneration('s', 'd2', 3);
     expect(await repo.isAdmitted('s', 'd2')).toBe(false);
-    expect(await repo.admitIfCurrent('s', 'd1', g1.generation, 'a1', 4)).toBe(false);
-    expect(await repo.admitIfCurrent('s', 'd2', g2.generation, 'a2', 5)).toBe(true);
+    expect(await repo.admitIfCurrent('s', 'd1', g1.assessmentSeq, 'a1', 4)).toBe(false);
+    expect(await repo.admitIfCurrent('s', 'd2', g2.assessmentSeq, 'a2', 5)).toBe(true);
   });
 
   it('refuses admission of an unknown subject', async () => {
@@ -39,8 +40,8 @@ describe('mcp guard store (sqlite)', () => {
 
   it('logs each successful admission', async () => {
     const g = await repo.advanceGeneration('s', 'd', 1);
-    await repo.admitIfCurrent('s', 'd', g.generation, 'a1', 2);
-    await repo.admitIfCurrent('s', 'd', g.generation + 5, 'a2', 3);
+    await repo.admitIfCurrent('s', 'd', g.assessmentSeq, 'a1', 2);
+    await repo.admitIfCurrent('s', 'other', g.assessmentSeq + 5, 'a2', 3);
     expect(raw.prepare('SELECT count(*) AS n FROM mcp_admissions').get()).toEqual({ n: 1 });
   });
 
@@ -84,32 +85,29 @@ describe('mcp guard store (sqlite)', () => {
     expect(await repo.isSensitive({ ...k, tokenId: 'other' }, 1)).toBe(false);
   });
 
-  it('stores the admitted evidence, refreshes it by compare-and-set, and clears it on revoke', async () => {
+  it('stores the admitted evidence, refreshes it, and clears it on revoke', async () => {
     const g = await repo.advanceGeneration('s', 'd1', 1);
-    expect(await repo.admitIfCurrent('s', 'd1', g.generation, 'a1', 2, 'src:1')).toBe(true);
+    expect(await repo.admitIfCurrent('s', 'd1', g.assessmentSeq, 'a1', 2, 'src:1')).toBe(true);
     expect((await repo.getGeneration('s'))?.admittedEvidence).toBe('src:1');
-    expect(await repo.refreshEvidence('s', 'd1', g.generation, 'src:2')).toBe(true);
+    expect(await repo.refreshEvidence('s', 'd1', g.assessmentSeq, 'src:2')).toBe(true);
     expect((await repo.getGeneration('s'))?.admittedEvidence).toBe('src:2');
-    expect(await repo.refreshEvidence('s', 'd1', g.generation + 1, 'src:3')).toBe(false);
-    expect(await repo.revokeIfCurrent('s', 'd1', g.generation, 'src:2', 5)).toBe(true);
+    expect(await repo.refreshEvidence('s', 'other', g.assessmentSeq, 'src:3')).toBe(false);
+    expect(await repo.revokeIfCurrent('s', 'd1', g.assessmentSeq, 5)).toBe(true);
     expect((await repo.getGeneration('s'))?.admittedEvidence).toBeNull();
   });
 
-  it('revokeIfCurrent is a no-op unless digest, generation and bound evidence all still match', async () => {
-    const g = await repo.advanceGeneration('s', 'd1', 1);
-    await repo.admitIfCurrent('s', 'd1', g.generation, 'a1', 2, 'src:1');
-    expect(await repo.revokeIfCurrent('s', 'd1', g.generation, 'src:0', 3)).toBe(false);      // evidence moved on
-    expect(await repo.revokeIfCurrent('s', 'd1', g.generation, null, 3)).toBe(false);         // null is not 'src:1'
-    expect(await repo.revokeIfCurrent('s', 'd2', g.generation, 'src:1', 3)).toBe(false);      // other digest
-    expect(await repo.revokeIfCurrent('s', 'd1', g.generation + 1, 'src:1', 3)).toBe(false);  // other generation
-    expect((await repo.getGeneration('s'))?.admittedEvidence).toBe('src:1');
-    expect(await repo.isAdmitted('s', 'd1')).toBe(true);
-    expect(await repo.revokeIfCurrent('s', 'd1', g.generation, 'src:1', 4)).toBe(true);
-    expect(await repo.isAdmitted('s', 'd1')).toBe(false);
-    expect(await repo.revokeIfCurrent('s', 'd1', g.generation, null, 5)).toBe(false);         // nothing admitted any more
-    // An admission bound with no evidence is matched by null.
-    const g2 = await repo.advanceGeneration('t', 'd1', 1);
-    await repo.admitIfCurrent('t', 'd1', g2.generation, 'a2', 2, null);
-    expect(await repo.revokeIfCurrent('t', 'd1', g2.generation, null, 3)).toBe(true);
+  describe('assessment sequence', () => { registerSeqCases(() => repo); });
+
+  it('migrates an older mcp_generations table without the sequence columns (defaults to 0)', async () => {
+    const old = new Database(':memory:');
+    old.exec(`CREATE TABLE mcp_generations (subject_key TEXT PRIMARY KEY, subject_digest TEXT NOT NULL, generation INTEGER NOT NULL,
+      admitted_generation INTEGER, admitted_assessment_id TEXT, updated_at INTEGER NOT NULL);
+      INSERT INTO mcp_generations VALUES ('legacy','d',3,3,'a',1);`);
+    const db = sqliteDb(old);
+    await migrateSqlite(db);
+    const r = createMcpGuardStore(db);
+    expect(await r.getGeneration('legacy')).toMatchObject({ generation: 3, assessmentSeq: 0, appliedSeq: 0 });
+    expect(await r.advanceGeneration('legacy', 'd', 2)).toMatchObject({ generation: 3, assessmentSeq: 1 });
+    old.close();
   });
 });

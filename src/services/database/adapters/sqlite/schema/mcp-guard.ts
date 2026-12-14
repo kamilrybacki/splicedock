@@ -41,4 +41,7 @@ export async function migrateMcpGuard(db: SqlDb): Promise<void> {
   if (!cols.some(c => c.name === 'findings_json')) await db.exec('ALTER TABLE mcp_reviews ADD COLUMN findings_json TEXT');
   const genCols = (await db.prepare("PRAGMA table_info('mcp_generations')").all()) as Array<{ name: string }>;
   if (!genCols.some(c => c.name === 'admitted_evidence')) await db.exec('ALTER TABLE mcp_generations ADD COLUMN admitted_evidence TEXT');
+  for (const col of ['assess_seq', 'applied_seq']) {
+    if (!genCols.some(c => c.name === col)) await db.exec(`ALTER TABLE mcp_generations ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 0`);
+  }
 }

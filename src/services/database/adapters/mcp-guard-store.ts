@@ -1,6 +1,6 @@
-// MCP Guard persistence (ADR 0017). Dialect-neutral SQL: the admission
-// compare-and-set is a single conditional UPDATE, which both SQLite and
-// Postgres (read committed, row re-check) evaluate atomically.
+// MCP Guard persistence (ADR 0017). Dialect-neutral SQL: admit, refresh and revoke are each a single
+// UPDATE conditional on the per-subject assessment sequence (`applied_seq <= seq`), which both SQLite and
+// Postgres (read committed, row re-check) evaluate atomically; the assessment that started last wins.
 
 import type {
   AssessmentInsert, GenerationRow, McpGuardRepository, ReviewRow, ReviewStatus, SensitivityKey,
@@ -9,7 +9,8 @@ import type { SqlDb } from '../base.js';
 
 interface GenRaw {
   subject_key: string; subject_digest: string; generation: number | string;
-  admitted_generation: number | string | null; admitted_assessment_id: string | null; admitted_evidence?: string | null; updated_at: number | string;
+  admitted_generation: number | string | null; admitted_assessment_id: string | null; admitted_evidence?: string | null;
+  assess_seq?: number | string | null; applied_seq?: number | string | null; updated_at: number | string;
 }
 interface ReviewRaw {
   subject_key: string; subject_digest: string; findings_digest: string; findings_json: string | null; status: string;
@@ -26,6 +27,8 @@ function toGen(r: GenRaw): GenerationRow {
     admittedGeneration: r.admitted_generation === null ? null : num(r.admitted_generation),
     admittedAssessmentId: r.admitted_assessment_id,
     admittedEvidence: r.admitted_evidence ?? null,
+    assessmentSeq: num(r.assess_seq ?? 0),
+    appliedSeq: num(r.applied_seq ?? 0),
     updatedAt: num(r.updated_at),
   };
 }
@@ -66,67 +69,69 @@ export function createMcpGuardStore(db: SqlDb): McpGuardRepository {
       return rows.map(toReview);
     },
 
-    async revokeIfCurrent(subjectKey, subjectDigest, generation, admittedEvidence, now) {
-      // Null-safe evidence match without a nullable bind parameter (portable across dialects).
-      const evidenceMatch = admittedEvidence === null ? 'admitted_evidence IS NULL' : 'admitted_evidence = ?';
-      const args: Array<string | number> = [now, subjectKey, subjectDigest, generation];
-      if (admittedEvidence !== null) args.push(admittedEvidence);
+    async revokeIfCurrent(subjectKey, subjectDigest, seq, now) {
+      // The generation only moves when an admission is actually cleared. Column references on the right
+      // of SET read the pre-update row in both dialects.
       const res = await db
         .prepare(
-          `UPDATE mcp_generations SET generation = generation + 1, admitted_generation = NULL,
-             admitted_assessment_id = NULL, admitted_evidence = NULL, updated_at = ?
-           WHERE subject_key = ? AND subject_digest = ? AND generation = ?
-             AND admitted_generation = generation AND ${evidenceMatch}`,
+          `UPDATE mcp_generations
+              SET generation = CASE WHEN admitted_generation = generation THEN generation + 1 ELSE generation END,
+                  admitted_generation = NULL, admitted_assessment_id = NULL, admitted_evidence = NULL,
+                  applied_seq = ?, updated_at = ?
+            WHERE subject_key = ? AND subject_digest = ? AND applied_seq <= ?`,
         )
-        .run(...args);
+        .run(seq, now, subjectKey, subjectDigest, seq);
       return res.changes > 0;
     },
 
     async advanceGeneration(subjectKey, subjectDigest, now) {
-      // Same digest again is a no-op (no spurious revocation); a new digest bumps.
-      await db
+      // Same digest again keeps the generation (no spurious revocation) but still takes a new sequence.
+      // RETURNING hands back this statement's own row, so a concurrent advance cannot swap the sequence.
+      const row = (await db
         .prepare(
-          `INSERT INTO mcp_generations (subject_key, subject_digest, generation, updated_at)
-           VALUES (?, ?, 1, ?)
+          `INSERT INTO mcp_generations (subject_key, subject_digest, generation, assess_seq, applied_seq, updated_at)
+           VALUES (?, ?, 1, 1, 0, ?)
            ON CONFLICT(subject_key) DO UPDATE SET
              generation = CASE WHEN mcp_generations.subject_digest = excluded.subject_digest
                                THEN mcp_generations.generation ELSE mcp_generations.generation + 1 END,
+             assess_seq = mcp_generations.assess_seq + 1,
              subject_digest = excluded.subject_digest,
-             updated_at = excluded.updated_at`,
+             updated_at = excluded.updated_at
+           RETURNING *`,
         )
-        .run(subjectKey, subjectDigest, now);
-      const row = await getGeneration(subjectKey);
+        .get(subjectKey, subjectDigest, now)) as GenRaw | undefined;
       if (!row) throw new Error(`mcp_generations row missing for ${subjectKey}`);
-      return row;
+      return toGen(row);
     },
 
-    async admitIfCurrent(subjectKey, subjectDigest, generation, assessmentId, now, evidence) {
+    async admitIfCurrent(subjectKey, subjectDigest, seq, assessmentId, now, evidence) {
       return db.transaction(async () => {
         const res = await db
           .prepare(
             `UPDATE mcp_generations
-                SET admitted_generation = generation, admitted_assessment_id = ?, admitted_evidence = ?, updated_at = ?
-              WHERE subject_key = ? AND generation = ? AND subject_digest = ?`,
+                SET admitted_generation = generation, admitted_assessment_id = ?, admitted_evidence = ?,
+                    applied_seq = ?, updated_at = ?
+              WHERE subject_key = ? AND subject_digest = ? AND applied_seq <= ?`,
           )
-          .run(assessmentId, evidence ?? null, now, subjectKey, generation, subjectDigest);
+          .run(assessmentId, evidence ?? null, seq, now, subjectKey, subjectDigest, seq);
         if (res.changes === 0) return false;
         await db
           .prepare(
             `INSERT INTO mcp_admissions (subject_key, subject_digest, generation, assessment_id, admitted_at)
-             VALUES (?, ?, ?, ?, ?)`,
+             SELECT subject_key, subject_digest, generation, ?, ? FROM mcp_generations WHERE subject_key = ?`,
           )
-          .run(subjectKey, subjectDigest, generation, assessmentId, now);
+          .run(assessmentId, now, subjectKey);
         return true;
       })();
     },
 
-    async refreshEvidence(subjectKey, subjectDigest, generation, evidence) {
+    async refreshEvidence(subjectKey, subjectDigest, seq, evidence) {
       const res = await db
         .prepare(
-          `UPDATE mcp_generations SET admitted_evidence = ?
-            WHERE subject_key = ? AND generation = ? AND subject_digest = ? AND admitted_generation = generation`,
+          `UPDATE mcp_generations SET admitted_evidence = ?, applied_seq = ?
+            WHERE subject_key = ? AND subject_digest = ? AND admitted_generation = generation AND applied_seq <= ?`,
         )
-        .run(evidence, subjectKey, generation, subjectDigest);
+        .run(evidence, seq, subjectKey, subjectDigest, seq);
       return res.changes > 0;
     },
 

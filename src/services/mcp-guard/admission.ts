@@ -64,11 +64,6 @@ async function mergeFacts(
   try { return { ...facts, ...(await extra(facts)) }; } catch { return facts; }
 }
 
-async function stillAdmitted(repo: McpGuardRepository, key: string, digest: string, generation: number): Promise<boolean> {
-  const g = await repo.getGeneration(key);
-  return g !== null && g.subjectDigest === digest && g.generation === generation && g.admittedGeneration === generation;
-}
-
 export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
   const { repo, plan } = deps;
   // A failing supplier records no revision, which the call guard treats as stale.
@@ -122,20 +117,22 @@ export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
         createdAt: now,
       });
 
+      // Every outcome is applied under this assessment's start-time sequence, so the assessment that
+      // started last wins whatever order the results arrive in: a stale allow cannot admit past a newer
+      // hold, and a stale hold cannot revoke a newer allow.
+      const seq = gen.assessmentSeq;
       let admitted = false;
       if (decision.action === 'admit') {
-        // An already-admitted subject is re-confirmed against the live row so a revocation that
-        // landed after the first read is never reported as admitted.
-        admitted = wasAdmitted
-          ? (await stillAdmitted(repo, input.subjectKey, digest, gen.generation)) &&
-            (await repo.refreshEvidence(input.subjectKey, digest, gen.generation, evidence))
-          : await repo.admitIfCurrent(input.subjectKey, digest, gen.generation, deps.newId(), now, evidence);
+        // An already-admitted subject only re-binds its evidence; if a revocation by an older assessment
+        // landed meanwhile, this newer allow admits afresh.
+        admitted = (wasAdmitted && (await repo.refreshEvidence(input.subjectKey, digest, seq, evidence))) ||
+          (await repo.admitIfCurrent(input.subjectKey, digest, seq, deps.newId(), now, evidence));
       } else if (decision.action === 'hold') {
         await repo.openReview(input.subjectKey, digest, findingsDigest, now, canonicalize({ signals: run.signals as unknown as JsonValue, coverage: run.coverage, reasons: decision.reasons }));
       }
-      // Compare-and-revoke against the admission this assessment started from: if a newer
-      // assessment re-bound it meanwhile, this stale result must not clear it.
-      if (!admitted && wasAdmitted) await repo.revokeIfCurrent(input.subjectKey, digest, gen.generation, gen.admittedEvidence, now);
+      // A deny/hold (or an allow that lost) is applied even when nothing is admitted yet: recording the
+      // sequence is what stops an older allow that is still running from admitting after it.
+      if (!admitted) await repo.revokeIfCurrent(input.subjectKey, digest, seq, now);
       return { admitted, decision, subjectDigest: digest, findingsDigest, generation: gen.generation };
     },
   };

@@ -35,7 +35,7 @@ describe.skipIf(!TEST_PG_DSN)(`call guard sensitivity (postgres) ${TEST_PG_DSN ?
     for (let i = 0; i < 25; i++) {
       const key = `mcp_proxy:up${i}`;
       const g = await ra.advanceGeneration(key, 'd', clock());
-      await ra.admitIfCurrent(key, 'd', g.generation, `a${i}`, clock());
+      await ra.admitIfCurrent(key, 'd', g.assessmentSeq, `a${i}`, clock());
       const caller = { profile: 'p', agent: 'a', authenticated: true, tokenId: `t${i}` };
       let readDone = false;
       const reader = (async () => {

@@ -88,8 +88,9 @@ describe('admission service', () => {
       ...repo,
       isAdmitted: async (k, d) => {
         const r = await repo.isAdmitted(k, d);
-        const g = (await repo.getGeneration(k))!;
-        await repo.revokeIfCurrent(k, g.subjectDigest, g.generation, g.admittedEvidence, 999);
+        // A newer assessment starts and its hold lands between this one's read and its write.
+        const g = await repo.advanceGeneration(k, (await repo.getGeneration(k))!.subjectDigest, 998);
+        await repo.revokeIfCurrent(k, g.subjectDigest, g.assessmentSeq, 999);
         return r;
       },
     };
@@ -107,5 +108,81 @@ describe('admission service', () => {
     rev = 's:2';
     expect((await s2.admit(input())).admitted).toBe(true);
     expect((await repo.getGeneration('mcp:svc'))?.admittedEvidence).toBe('s:2');
+  });
+
+  describe('assessments that overlap: the one that started last wins, whatever the finish order', () => {
+    const denyPlan: Plan = { ...emptyPlan, gates: [{ id: 'g', version: 1, phase: 1, evaluate: () => ({ action: 'deny', reason: 'bad' }) }] };
+    /** An admission service that parks right after its verdict is computed (the sequence is already taken). */
+    const gated = (plan: Plan) => {
+      let reach!: () => void;
+      let release!: () => void;
+      const reached = new Promise<void>(r => { reach = r; });
+      const released = new Promise<void>(r => { release = r; });
+      const gatedRepo: McpGuardRepository = {
+        ...repo,
+        insertAssessment: async a => { await repo.insertAssessment(a); reach(); await released; },
+      };
+      const service = createAdmissionService({ repo: gatedRepo, enabled: true, plan, now: () => 100 + n++, newId: () => `g${n++}` });
+      return { admit: () => service.admit(input()), reached, release };
+    };
+    const admitted = async () => {
+      const s = svc(true);
+      const first = await s.admit(input());
+      await repo.decideReview('mcp:svc', first.subjectDigest!, first.findingsDigest!, 'approved', 'op', 50);
+      expect((await s.admit(input())).admitted).toBe(true);
+      return first.subjectDigest!;
+    };
+
+    it('an older allow finishing after a newer hold cannot re-admit (subject was admitted)', async () => {
+      const digest = await admitted();
+      const older = gated(emptyPlan);
+      const olderRun = older.admit();
+      await older.reached;
+      expect((await svc(true, denyPlan).admit(input())).admitted).toBe(false); // newer hold, finishes first
+      older.release();
+      expect((await olderRun).admitted).toBe(false);
+      expect(await repo.isAdmitted('mcp:svc', digest)).toBe(false);
+    });
+
+    it('an older allow finishing after a newer hold cannot admit (subject was not admitted yet)', async () => {
+      const digest = await admitted();
+      await svc(true, denyPlan).admit(input()); // revoked; the review stays approved, so an allow would admit
+      expect(await repo.isAdmitted('mcp:svc', digest)).toBe(false);
+      const older = gated(emptyPlan);
+      const olderRun = older.admit();
+      await older.reached;
+      expect((await svc(true, denyPlan).admit(input())).admitted).toBe(false);
+      older.release();
+      expect((await olderRun).admitted).toBe(false);
+      expect(await repo.isAdmitted('mcp:svc', digest)).toBe(false);
+    });
+
+    it('an older hold finishing after a newer same-evidence allow cannot revoke it', async () => {
+      const digest = await admitted();
+      const older = gated(denyPlan);
+      const olderRun = older.admit();
+      await older.reached;
+      expect((await svc(true).admit(input())).admitted).toBe(true); // newer allow, finishes first
+      older.release();
+      expect((await olderRun).admitted).toBe(false); // its own verdict is still a hold...
+      expect(await repo.isAdmitted('mcp:svc', digest)).toBe(true); // ...but it no longer touches the admission
+    });
+
+    it('an older hold that revokes first does not stop the newer allow from admitting', async () => {
+      const digest = await admitted();
+      const newer = gated(emptyPlan);
+      // newer starts later than older: park older at its start by letting newer take its sequence first
+      const olderGate = gated(denyPlan);
+      const olderRun = olderGate.admit();
+      await olderGate.reached; // older has its sequence
+      const newerRun = newer.admit();
+      await newer.reached; // newer has a later sequence
+      olderGate.release();
+      expect((await olderRun).admitted).toBe(false); // older hold revokes first
+      expect(await repo.isAdmitted('mcp:svc', digest)).toBe(false);
+      newer.release();
+      expect((await newerRun).admitted).toBe(true); // the newer allow wins
+      expect(await repo.isAdmitted('mcp:svc', digest)).toBe(true);
+    });
   });
 });
