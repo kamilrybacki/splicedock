@@ -15,6 +15,7 @@ import { migrateShadowLog } from './shadow.js';
 import { migrateSkillReviews } from './skill-reviews.js';
 import { migrateSkillUsage } from './skill-usage.js';
 import { migrateMcpGuard } from './mcp-guard.js';
+import { migrateDockwatch } from './dockwatch.js';
 
 export async function migrateSqlite(db: SqlDb): Promise<void> {
   await db.exec(SCHEMA);
@@ -33,4 +34,5 @@ export async function migrateSqlite(db: SqlDb): Promise<void> {
   await migrateSkillReviews(db);
   await migrateSkillUsage(db);
   await migrateMcpGuard(db);
+  await migrateDockwatch(db);
 }

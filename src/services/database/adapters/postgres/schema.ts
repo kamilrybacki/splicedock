@@ -121,6 +121,24 @@ CREATE TABLE IF NOT EXISTS mcp_admissions (
   generation BIGINT NOT NULL, assessment_id TEXT NOT NULL, admitted_at BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS mcp_subject_indicators (
   subject_key TEXT NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (subject_key, kind, value));
+CREATE TABLE IF NOT EXISTS dockwatch_leases (source TEXT PRIMARY KEY, holder TEXT NOT NULL, expires_at BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS dockwatch_feed_runs (
+  id TEXT PRIMARY KEY, source TEXT NOT NULL, url_template TEXT NOT NULL, started_at BIGINT NOT NULL,
+  finished_at BIGINT, status TEXT NOT NULL DEFAULT 'running', detail TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS dockwatch_snapshots (
+  source TEXT NOT NULL, revision BIGINT NOT NULL, run_id TEXT NOT NULL, published_at BIGINT NOT NULL,
+  PRIMARY KEY (source, revision));
+CREATE TABLE IF NOT EXISTS dockwatch_indicators (
+  source TEXT NOT NULL, revision BIGINT NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL, severity TEXT NOT NULL,
+  PRIMARY KEY (source, revision, kind, value));
+CREATE TABLE IF NOT EXISTS dockwatch_assertions (
+  source TEXT NOT NULL, revision BIGINT NOT NULL, advisory_id TEXT NOT NULL, package_key TEXT NOT NULL,
+  withdrawn BIGINT NOT NULL, PRIMARY KEY (source, revision, advisory_id, package_key));
+CREATE TABLE IF NOT EXISTS dockwatch_changes (
+  source TEXT NOT NULL, revision BIGINT NOT NULL, kind TEXT NOT NULL, created_at BIGINT NOT NULL,
+  PRIMARY KEY (source, revision));
+CREATE TABLE IF NOT EXISTS dockwatch_metadata_cache (
+  key TEXT PRIMARY KEY, value_json TEXT NOT NULL, fetched_at BIGINT NOT NULL, expires_at BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS mcp_sensitivity (
   profile TEXT NOT NULL, agent TEXT NOT NULL, token_id TEXT NOT NULL, expires_at BIGINT NOT NULL,
   PRIMARY KEY (profile, agent, token_id));
