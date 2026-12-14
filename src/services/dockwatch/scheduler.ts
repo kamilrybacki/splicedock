@@ -1,0 +1,116 @@
+// One feed refresh: lease -> fetch -> merge -> guard thresholds -> atomic publish.
+// A failed or aborted run never changes the current snapshot.
+
+import type { AssertionInput, DockwatchRepository, IndicatorInput } from '../../contracts/outbound/dockwatch.js';
+import { RateLimitedError, type FeedProvider } from '../../contracts/outbound/dockwatch/provider.js';
+import { redactSecrets } from './redact.js';
+
+export interface RunOptions {
+  readonly repo: DockwatchRepository;
+  readonly provider: FeedProvider;
+  readonly holder: string;
+  readonly now: () => number;
+  readonly leaseTtlMs: number;
+  readonly runId: string;
+  /** Strings that must never appear in stored or thrown text. */
+  readonly secrets?: readonly string[];
+  /** Abort if more than this fraction of existing indicators vanish. Default 0.1. */
+  readonly maxVanishFraction?: number;
+  /** Full-feed size window versus the previous snapshot, e.g. [0.5, 2]. */
+  readonly sizeWindow?: readonly [number, number];
+}
+
+export type RunOutcome =
+  | { readonly status: 'published'; readonly revision: number }
+  | { readonly status: 'skipped'; readonly reason: 'lease-held' }
+  | { readonly status: 'rate-limited'; readonly retryAfterMs: number }
+  | { readonly status: 'aborted' | 'failed'; readonly reason: string };
+
+const CURSOR_TTL_MS = 3650 * 24 * 3_600_000;
+const key = (i: IndicatorInput): string => `${i.kind}\u0000${i.value}`;
+/** `eco:@scope/name@1.0` -> `eco:@scope/name` (a leading @ is part of the name). */
+const packageOf = (v: string): string => { const at = v.lastIndexOf('@'); return at > 0 ? v.slice(0, at) : v; };
+const akey = (a: AssertionInput): string => `${a.advisoryId}\u0000${a.packageKey}`;
+
+export async function runFeed(o: RunOptions): Promise<RunOutcome> {
+  const { repo, provider } = o;
+  const secrets = o.secrets ?? [];
+  const clean = (e: unknown): string => redactSecrets(e instanceof Error ? e.message : String(e), secrets);
+  if (!(await repo.acquireLease(provider.source, o.holder, o.leaseTtlMs, o.now()))) {
+    return { status: 'skipped', reason: 'lease-held' };
+  }
+  let started = false;
+  const finish = async (status: 'ok' | 'failed', detail: string): Promise<void> => {
+    if (started) await repo.finishRun(o.runId, status, detail, o.now());
+  };
+  try {
+    const cursorKey = `cursor:${provider.source}`;
+    const prevCursor = await repo.getMetadata(cursorKey, o.now());
+    const result = await provider.fetchFeed({ cursor: prevCursor });
+    await repo.startRun({ id: o.runId, source: provider.source, startedAt: o.now(), urlTemplate: result.urlTemplate });
+    started = true;
+
+    const cur = await repo.currentSnapshot(provider.source);
+    const prevInd = cur ? await repo.listIndicators(provider.source, cur.revision) : [];
+    const prevAsr = cur ? await repo.listAssertions(provider.source, cur.revision) : [];
+
+    const retracted = new Set(result.retractedAdvisories);
+    const ind = new Map<string, IndicatorInput>();
+    const asr = new Map<string, AssertionInput>();
+    if (!result.full) {
+      const dropped = new Set(prevAsr.filter((a) => retracted.has(a.advisoryId)).map((a) => a.packageKey));
+      for (const i of result.indicators) dropped.add(packageOf(i.value));
+      for (const i of prevInd) if (!dropped.has(packageOf(i.value))) ind.set(key(i), i);
+      for (const a of prevAsr) if (!retracted.has(a.advisoryId)) asr.set(akey(a), a);
+    }
+    for (const i of result.indicators) ind.set(key(i), i);
+    for (const a of result.assertions) asr.set(akey(a), a.withdrawn ? { ...a, withdrawn: true } : a);
+
+    const explained = prevInd.filter((i) => !ind.has(key(i)) && retractedPkgs(prevAsr, retracted).has(packageOf(i.value))).length;
+    const abort = checkThresholds(o, prevInd.length, ind.size + explained, result.full);
+    if (abort) {
+      await finish('failed', abort);
+      return { status: 'aborted', reason: abort };
+    }
+
+    const snap = await repo.publishSnapshot(
+      { source: provider.source, holder: o.holder, runId: o.runId, now: o.now(), indicators: [...ind.values()], assertions: [...asr.values()] },
+      o.leaseTtlMs,
+    );
+    if (!snap) {
+      await finish('failed', 'lease lost before publish');
+      return { status: 'failed', reason: 'lease lost before publish' };
+    }
+    if (result.nextCursor !== null) await repo.putMetadata(cursorKey, result.nextCursor, o.now(), o.now() + CURSOR_TTL_MS);
+    await finish('ok', `revision ${snap.revision}`);
+    return { status: 'published', revision: snap.revision };
+  } catch (e) {
+    if (e instanceof RateLimitedError) {
+      await finish('failed', 'rate limited');
+      return { status: 'rate-limited', retryAfterMs: e.retryAfterMs };
+    }
+    const reason = clean(e);
+    await finish('failed', reason).catch(() => {});
+    return { status: 'failed', reason };
+  } finally {
+    await repo.releaseLease(provider.source, o.holder).catch(() => {});
+  }
+}
+
+/** Packages whose loss is explained by an explicit withdrawal, not by a silent vanish. */
+function retractedPkgs(prevAsr: readonly AssertionInput[], retracted: ReadonlySet<string>): Set<string> {
+  return new Set(prevAsr.filter((a) => retracted.has(a.advisoryId)).map((a) => a.packageKey));
+}
+
+function checkThresholds(o: RunOptions, before: number, after: number, full: boolean): string | null {
+  if (before === 0) return null;
+  const maxVanish = o.maxVanishFraction ?? 0.1;
+  if (after < before && (before - after) / before > maxVanish) {
+    return `abort: ${before - after} of ${before} indicators vanished (> ${maxVanish * 100}%)`;
+  }
+  if (full && o.sizeWindow) {
+    const [lo, hi] = o.sizeWindow;
+    if (after < before * lo || after > before * hi) return `abort: feed size ${after} outside ${lo}x-${hi}x of previous ${before}`;
+  }
+  return null;
+}
