@@ -54,6 +54,19 @@ describe('mcp guard store (sqlite)', () => {
     expect((await repo.openReview('s', 'd', 'f', 9)).status).toBe('approved');
   });
 
+  it('stores findings with the review and supersedes a pending review when only the findings change', async () => {
+    await repo.advanceGeneration('s', 'd', 1);
+    const first = await repo.openReview('s', 'd', 'f1', 1, '{"a":1}');
+    expect(first.findingsJson).toBe('{"a":1}');
+    await repo.openReview('s', 'd', 'f2', 2, '{"a":2}');
+    expect(await repo.getReview('s', 'd', 'f1')).toMatchObject({ status: 'superseded' });
+    expect(await repo.decideReview('s', 'd', 'f1', 'approved', 'op', 3)).toBe(false);
+    expect((await repo.listReviews('pending')).map(r => r.findingsDigest)).toEqual(['f2']);
+    expect(await repo.decideReview('s', 'd', 'f2', 'approved', 'op', 4)).toBe(true);
+    await repo.openReview('s', 'd', 'f1', 5, '{"a":1}');
+    expect(await repo.getReview('s', 'd', 'f1')).toMatchObject({ status: 'pending' });
+  });
+
   it('stores assessments', async () => {
     await repo.insertAssessment({
       id: 'a', subjectKey: 's', subjectDigest: 'd', generation: 1, verdict: 'safe', action: 'admit', findingsJson: '[]', createdAt: 1,

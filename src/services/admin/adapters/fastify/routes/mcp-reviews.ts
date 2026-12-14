@@ -8,6 +8,7 @@ export interface McpReviewView {
   readonly subjectKey: string;
   readonly subjectDigest: string;
   readonly findingsDigest: string;
+  readonly findingsJson: string | null;
   readonly createdAt: number;
 }
 
@@ -34,7 +35,7 @@ export function registerMcpReviewRoutes(app: FastifyInstance, port: McpReviewPor
     const data = await port.listPending();
     return reply.send({ data: data.map(r => ({
       subject_key: r.subjectKey, subject_digest: r.subjectDigest,
-      findings_digest: r.findingsDigest, created_at: r.createdAt,
+      findings_digest: r.findingsDigest, findings: r.findingsJson ? JSON.parse(r.findingsJson) : null, created_at: r.createdAt,
     })) });
   });
 

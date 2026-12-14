@@ -12,7 +12,7 @@ interface GenRaw {
   admitted_generation: number | string | null; admitted_assessment_id: string | null; updated_at: number | string;
 }
 interface ReviewRaw {
-  subject_key: string; subject_digest: string; findings_digest: string; status: string;
+  subject_key: string; subject_digest: string; findings_digest: string; findings_json: string | null; status: string;
   decided_by: string | null; decided_at: number | string | null; created_at: number | string;
 }
 
@@ -34,6 +34,7 @@ function toReview(r: ReviewRaw): ReviewRow {
     subjectKey: r.subject_key,
     subjectDigest: r.subject_digest,
     findingsDigest: r.findings_digest,
+    findingsJson: r.findings_json ?? null,
     status: r.status as ReviewStatus,
     decidedBy: r.decided_by,
     decidedAt: r.decided_at === null ? null : num(r.decided_at),
@@ -125,13 +126,28 @@ export function createMcpGuardStore(db: SqlDb): McpGuardRepository {
         .run(a.id, a.subjectKey, a.subjectDigest, a.generation, a.verdict, a.action, a.findingsJson, a.createdAt);
     },
 
-    async openReview(subjectKey, subjectDigest, findingsDigest, now) {
+    async openReview(subjectKey, subjectDigest, findingsDigest, now, findingsJson) {
       await db
         .prepare(
-          `INSERT INTO mcp_reviews (subject_key, subject_digest, findings_digest, status, created_at)
-           VALUES (?, ?, ?, 'pending', ?) ON CONFLICT DO NOTHING`,
+          `INSERT INTO mcp_reviews (subject_key, subject_digest, findings_digest, findings_json, status, created_at)
+           VALUES (?, ?, ?, ?, 'pending', ?) ON CONFLICT DO NOTHING`,
         )
-        .run(subjectKey, subjectDigest, findingsDigest, now);
+        .run(subjectKey, subjectDigest, findingsDigest, findingsJson ?? null, now);
+      // Findings that flip back to an earlier set revive that review instead of leaving it stuck.
+      await db
+        .prepare(
+          `UPDATE mcp_reviews SET status = 'pending'
+            WHERE subject_key = ? AND subject_digest = ? AND findings_digest = ? AND status = 'superseded'`,
+        )
+        .run(subjectKey, subjectDigest, findingsDigest);
+      // A review for different findings (or a moved subject) makes any other pending review for
+      // this subject stale; the conditional decide update then refuses it.
+      await db
+        .prepare(
+          `UPDATE mcp_reviews SET status = 'superseded'
+            WHERE subject_key = ? AND status = 'pending' AND NOT (subject_digest = ? AND findings_digest = ?)`,
+        )
+        .run(subjectKey, subjectDigest, findingsDigest);
       const row = await getReview(subjectKey, subjectDigest, findingsDigest);
       if (!row) throw new Error('mcp_reviews row missing after open');
       return row;

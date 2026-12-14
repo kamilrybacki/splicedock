@@ -1,6 +1,6 @@
 // Persistence port for MCP Guard (ADR 0017). Dialect-neutral; implemented in database/adapters.
 
-export type ReviewStatus = 'pending' | 'approved' | 'rejected';
+export type ReviewStatus = 'pending' | 'approved' | 'rejected' | 'superseded';
 
 export interface GenerationRow {
   readonly subjectKey: string;
@@ -26,6 +26,8 @@ export interface ReviewRow {
   readonly subjectKey: string;
   readonly subjectDigest: string;
   readonly findingsDigest: string;
+  /** Canonical findings the operator reviews; null for rows opened before findings were stored. */
+  readonly findingsJson: string | null;
   readonly status: ReviewStatus;
   readonly decidedBy: string | null;
   readonly decidedAt: number | null;
@@ -48,7 +50,7 @@ export interface McpGuardRepository {
   admitIfCurrent(subjectKey: string, subjectDigest: string, generation: number, assessmentId: string, now: number): Promise<boolean>;
   isAdmitted(subjectKey: string, subjectDigest: string): Promise<boolean>;
   insertAssessment(row: AssessmentInsert): Promise<void>;
-  openReview(subjectKey: string, subjectDigest: string, findingsDigest: string, now: number): Promise<ReviewRow>;
+  openReview(subjectKey: string, subjectDigest: string, findingsDigest: string, now: number, findingsJson?: string): Promise<ReviewRow>;
   /** pending -> approved|rejected exactly once. */
   decideReview(subjectKey: string, subjectDigest: string, findingsDigest: string, status: 'approved' | 'rejected', by: string, now: number): Promise<boolean>;
   listReviews(status: ReviewStatus): Promise<readonly ReviewRow[]>;

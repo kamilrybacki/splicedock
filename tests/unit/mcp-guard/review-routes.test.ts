@@ -26,8 +26,9 @@ describe('mcp review routes', () => {
     expect((await build('a', port).inject({ method: 'POST', url: '/api/v1/mcp-reviews/decide', payload: body })).statusCode).toBe(409);
   });
   it('lists pending reviews', async () => {
-    const port: McpReviewPort = { listPending: async () => [{ subjectKey: 'k', subjectDigest: 'd', findingsDigest: 'f', createdAt: 1 }], decide: async () => 'decided' };
+    const port: McpReviewPort = { listPending: async () => [{ subjectKey: 'k', subjectDigest: 'd', findingsDigest: 'f', findingsJson: '{"signals":[]}', createdAt: 1 }], decide: async () => 'decided' };
     const res = await build('a', port).inject({ method: 'GET', url: '/api/v1/mcp-reviews' });
     expect(res.json().data[0].subject_key).toBe('k');
+    expect(res.json().data[0].findings).toEqual({ signals: [] });
   });
 });

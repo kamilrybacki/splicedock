@@ -78,9 +78,11 @@ export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
       const findingsDigest = sha256Hex(canonicalize({ signals: run.signals as unknown as JsonValue, coverage: run.coverage }));
 
       const review = await repo.getReview(input.subjectKey, digest, findingsDigest);
+      // A superseded review no longer speaks for these findings; it counts as absent.
+      const live = review && review.status !== 'superseded' ? review : null;
       const reviewInput: ReviewInput = {
-        state: review && review.status !== 'pending' ? review.status : 'none',
-        matches: review !== null,
+        state: live && (live.status === 'approved' || live.status === 'rejected') ? live.status : 'none',
+        matches: live !== null,
         // Every not-yet-admitted candidate (first registration or changed subject) needs review.
         candidateNew: !wasAdmitted,
       };
@@ -102,7 +104,7 @@ export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
           ? await stillAdmitted(repo, input.subjectKey, digest, gen.generation)
           : await repo.admitIfCurrent(input.subjectKey, digest, gen.generation, deps.newId(), now);
       } else if (decision.action === 'hold') {
-        await repo.openReview(input.subjectKey, digest, findingsDigest, now);
+        await repo.openReview(input.subjectKey, digest, findingsDigest, now, canonicalize({ signals: run.signals as unknown as JsonValue, coverage: run.coverage, reasons: decision.reasons }));
       }
       if (!admitted && wasAdmitted) await repo.revoke(input.subjectKey, now);
       return { admitted, decision, subjectDigest: digest, findingsDigest, generation: gen.generation };

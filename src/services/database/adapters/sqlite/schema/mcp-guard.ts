@@ -16,7 +16,7 @@ export async function migrateMcpGuard(db: SqlDb): Promise<void> {
   );
   CREATE INDEX IF NOT EXISTS mcp_assessments_subject ON mcp_assessments (subject_key, created_at);
   CREATE TABLE IF NOT EXISTS mcp_reviews (
-    subject_key TEXT NOT NULL, subject_digest TEXT NOT NULL, findings_digest TEXT NOT NULL,
+    subject_key TEXT NOT NULL, subject_digest TEXT NOT NULL, findings_digest TEXT NOT NULL, findings_json TEXT,
     status TEXT NOT NULL DEFAULT 'pending', decided_by TEXT, decided_at INTEGER, created_at INTEGER NOT NULL,
     PRIMARY KEY (subject_key, subject_digest, findings_digest)
   );
@@ -37,4 +37,6 @@ export async function migrateMcpGuard(db: SqlDb): Promise<void> {
     body_digest TEXT NOT NULL, bytes INTEGER NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
     PRIMARY KEY (profile, run_id, phase, seq)
   );`);
+  const cols = (await db.prepare("PRAGMA table_info('mcp_reviews')").all()) as Array<{ name: string }>;
+  if (!cols.some(c => c.name === 'findings_json')) await db.exec('ALTER TABLE mcp_reviews ADD COLUMN findings_json TEXT');
 }
