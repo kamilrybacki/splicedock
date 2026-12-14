@@ -180,6 +180,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const callGuard = createCallGuard({
     repo: guardRepo, enabled: config.mcp_guard.enabled, now: Date.now,
     ttlMs: config.mcp_guard.sensitivity_ttl_ms, secrets: createPatternSecretMatcher(),
+    onEvent: event => metrics.mcpGuardEvents.inc({ event }),
   });
   const mcpReviews = createReviewService({ repo: guardRepo });
   const upstreams = new McpUpstreamManager(proxyConfigs, toolRegistry, refreshService, store, logger);

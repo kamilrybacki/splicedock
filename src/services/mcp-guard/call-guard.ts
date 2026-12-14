@@ -10,9 +10,21 @@ export interface GuardCaller {
 
 export type CallVerdict =
   | { readonly allowed: true }
-  | { readonly allowed: false; readonly reason: 'anonymous-caller' | 'not-admitted' | 'sensitive-session' | 'sensitivity-unavailable' | 'outbound-secret'; readonly ruleIds?: readonly string[] };
+  | { readonly allowed: false; readonly reason: 'anonymous-caller' | 'guard-unavailable' | 'not-admitted' | 'sensitive-session' | 'sensitivity-unavailable' | 'outbound-secret'; readonly ruleIds?: readonly string[] };
+
+/** Fixed enum of operational signals: safe as a metric label (never carries caller or subject data). */
+export type GuardEvent =
+  | 'allow'
+  | 'deny_anonymous_caller'
+  | 'deny_guard_unavailable'
+  | 'deny_not_admitted'
+  | 'deny_sensitive_session'
+  | 'deny_sensitivity_unavailable'
+  | 'deny_outbound_secret';
 
 export interface CallGuardDeps {
+  /** Observation only; a throwing sink never affects the verdict. */
+  readonly onEvent?: (event: GuardEvent) => void;
   readonly repo: McpGuardRepository;
   readonly enabled: boolean;
   readonly now: () => number;
@@ -49,28 +61,44 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
     const gen = await repo.getGeneration(subjectKey);
     return gen !== null && (await repo.isAdmitted(subjectKey, gen.subjectDigest));
   };
+  const emit = (event: GuardEvent): void => {
+    try { deps.onEvent?.(event); } catch { /* observation only */ }
+  };
+  const settle = (verdict: CallVerdict): CallVerdict => {
+    emit(verdict.allowed ? 'allow' : (`deny_${verdict.reason.replaceAll('-', '_')}` as GuardEvent));
+    return verdict;
+  };
   return {
-    isAdmitted: async subjectKey => !deps.enabled || admitted(subjectKey),
-    async checkCall({ caller, subjectKey, args }) {
-      if (!deps.enabled) return { allowed: true };
-      if (!caller.authenticated || !caller.tokenId) return { allowed: false, reason: 'anonymous-caller' };
-      if (!(await admitted(subjectKey))) return { allowed: false, reason: 'not-admitted' };
-      try {
-        if (await repo.isSensitive(keyOf(caller), deps.now())) return { allowed: false, reason: 'sensitive-session' };
-      } catch {
-        return { allowed: false, reason: 'sensitivity-unavailable' };
-      }
-      const strings: string[] = [];
-      collectStrings(args, strings);
-      const ruleIds = new Set<string>();
-      for (const s of strings) for (const id of await secrets.match(s)) ruleIds.add(id);
-      if (ruleIds.size > 0) return { allowed: false, reason: 'outbound-secret', ruleIds: [...ruleIds].sort() };
-      return { allowed: true };
-    },
+    // A storage failure hides the tool: failing closed, never open.
+    isAdmitted: async subjectKey => !deps.enabled || admitted(subjectKey).catch(() => false),
+    checkCall: async input => (deps.enabled ? settle(await decide(input)) : { allowed: true }),
     async recordSensitiveRead(caller) {
       if (!deps.enabled || !caller.authenticated || !caller.tokenId) return false;
       await repo.markSensitive(keyOf(caller), deps.now() + deps.ttlMs);
       return true;
     },
   };
+  async function decide({ caller, subjectKey, args }: { caller: GuardCaller; subjectKey: string; args: unknown }): Promise<CallVerdict> {
+    if (!caller.authenticated || !caller.tokenId) return { allowed: false, reason: 'anonymous-caller' };
+    try {
+      if (!(await admitted(subjectKey))) return { allowed: false, reason: 'not-admitted' };
+    } catch {
+      return { allowed: false, reason: 'guard-unavailable' };
+    }
+    try {
+      if (await repo.isSensitive(keyOf(caller), deps.now())) return { allowed: false, reason: 'sensitive-session' };
+    } catch {
+      return { allowed: false, reason: 'sensitivity-unavailable' };
+    }
+    const strings: string[] = [];
+    collectStrings(args, strings);
+    const ruleIds = new Set<string>();
+    try {
+      for (const s of strings) for (const id of await secrets.match(s)) ruleIds.add(id);
+    } catch {
+      return { allowed: false, reason: 'guard-unavailable' };
+    }
+    if (ruleIds.size > 0) return { allowed: false, reason: 'outbound-secret', ruleIds: [...ruleIds].sort() };
+    return { allowed: true };
+  }
 }

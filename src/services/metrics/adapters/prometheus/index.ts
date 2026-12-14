@@ -92,6 +92,13 @@ export function createPrometheusMetrics() {
     registers: [registry],
   });
 
+  const mcpGuardEvents = new Counter({
+    name: 'splicedock_mcp_guard_events_total',
+    help: 'MCP Guard call-time verdicts by fixed event enum',
+    labelNames: ['event'] as const,
+    registers: [registry],
+  });
+
   const skillReads = new Counter({
     name: 'splicedock_skill_reads_total',
     help: 'SKILL.md reads by skill registry path, profile and outcome',
@@ -137,7 +144,7 @@ export function createPrometheusMetrics() {
     exposition: () => registry.metrics(),
     contentType: registry.contentType,
     policyDecisions,
-    approvals, approvalGrantUsed, skillEvents, skillReads,
+    approvals, approvalGrantUsed, skillEvents, skillReads, mcpGuardEvents,
     profileSelection,
     sessionsActive,
     sessionsTotal,
