@@ -102,7 +102,7 @@ describe('urlhaus provider', () => {
     let seen: Record<string, string> | undefined;
     let seenUrl = '';
     const p = createUrlhausProvider({
-      baseUrl: 'http://x', getAuthKey: async () => 'test-key',
+      baseUrl: 'https://x', getAuthKey: async () => 'test-key',
       fetchFn: async (u, init) => {
         seen = init?.headers; seenUrl = u;
         return new Response(JSON.stringify({ query_status: 'ok', urls: [
@@ -121,7 +121,7 @@ describe('urlhaus provider', () => {
     let calls = 0;
     const fetchFn = async () => { calls++; return new Response(''); };
     for (const k of [undefined, '', '   ']) {
-      const p = createUrlhausProvider({ baseUrl: 'http://x', getAuthKey: async () => k, fetchFn });
+      const p = createUrlhausProvider({ baseUrl: 'https://x', getAuthKey: async () => k, fetchFn });
       await expect(p.fetchFeed({ cursor: null })).rejects.toBeInstanceOf(FeedNotConfiguredError);
     }
     expect(calls).toBe(0);
@@ -129,14 +129,29 @@ describe('urlhaus provider', () => {
   it('resolves the key on every fetch (live replacement)', async () => {
     const used: string[] = [];
     let key = 'first-key';
-    const p = createUrlhausProvider({ baseUrl: 'http://x', getAuthKey: async () => key, fetchFn: async (_u, init) => { used.push(init?.headers?.['Auth-Key'] ?? ''); return new Response(JSON.stringify({ query_status: 'ok', urls: [] })); } });
+    const p = createUrlhausProvider({ baseUrl: 'https://x', getAuthKey: async () => key, fetchFn: async (_u, init) => { used.push(init?.headers?.['Auth-Key'] ?? ''); return new Response(JSON.stringify({ query_status: 'ok', urls: [] })); } });
     await p.fetchFeed({ cursor: null });
     key = 'second-key';
     await p.fetchFeed({ cursor: null });
     expect(used).toEqual(['first-key', 'second-key']);
   });
   it('requires a healthy response', async () => {
-    const p = createUrlhausProvider({ baseUrl: 'http://x', getAuthKey: async () => 'k', fetchFn: async () => new Response(JSON.stringify({ query_status: 'no_results' })) });
+    const p = createUrlhausProvider({ baseUrl: 'https://x', getAuthKey: async () => 'k', fetchFn: async () => new Response(JSON.stringify({ query_status: 'no_results' })) });
     await expect(p.fetchFeed({ cursor: null })).rejects.toThrow(/query_status/);
+  });
+  it('refuses to send the Auth-Key over plain http (fixed message, no request, key not echoed)', async () => {
+    let calls = 0;
+    const p = createUrlhausProvider({ baseUrl: 'http://x', getAuthKey: async () => 'secret-key-1', fetchFn: async () => { calls++; return new Response(''); } });
+    const err = await p.fetchFeed({ cursor: null }).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toMatch(/https/);
+    expect((err as Error).message).not.toContain('secret-key-1');
+    expect(calls).toBe(0);
+  });
+  it('never follows redirects with the Auth-Key attached', async () => {
+    let init: { redirect?: string } | undefined;
+    const p = createUrlhausProvider({ baseUrl: 'https://x', getAuthKey: async () => 'k-12345', fetchFn: async (_u, i) => { init = i; return new Response(JSON.stringify({ query_status: 'ok', urls: [] })); } });
+    await p.fetchFeed({ cursor: null });
+    expect(init?.redirect).toBe('error');
   });
 });

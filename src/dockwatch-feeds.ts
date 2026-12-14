@@ -13,7 +13,7 @@ import { createThreatCafeProvider } from './services/dockwatch/adapters/threatca
 import { createUrlhausProvider } from './services/dockwatch/adapters/urlhaus/provider.js';
 
 type FeedConfig = SplicedockConfig['mcp_guard']['feeds'][number];
-type FetchFn = (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<Response>;
+type FetchFn = (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string>; redirect?: 'error' | 'follow' | 'manual' }) => Promise<Response>;
 
 export interface BuiltFeeds {
   readonly providers: readonly FeedProvider[];

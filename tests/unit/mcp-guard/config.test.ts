@@ -11,4 +11,9 @@ describe('mcp_guard config', () => {
     expect(splicedockConfigSchema.parse({ mcp_guard: { indicator_sources: ['urlhaus'] } }).mcp_guard.indicator_sources).toEqual(['urlhaus']);
     expect(() => splicedockConfigSchema.parse({ mcp_guard: { indicator_sources: [''] } })).toThrow();
   });
+  it('rejects a non-https urlhaus base_url (the Auth-Key must not travel in clear)', () => {
+    const parse = (base_url: string) => splicedockConfigSchema.parse({ mcp_guard: { feeds: [{ type: 'urlhaus', base_url }] } });
+    expect(() => parse('http://urlhaus.example')).toThrow(/https/);
+    expect(parse('https://urlhaus.example').mcp_guard.feeds[0]).toMatchObject({ type: 'urlhaus', base_url: 'https://urlhaus.example' });
+  });
 });

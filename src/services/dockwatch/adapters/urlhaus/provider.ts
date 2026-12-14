@@ -33,7 +33,9 @@ export function createUrlhausProvider(o: UrlhausOptions): FeedProvider {
     async fetchFeed(req: FeedRequest): Promise<FeedResult> {
       const key = (await o.getAuthKey())?.trim();
       if (!key) throw new FeedNotConfiguredError('no-auth-key');
-      const res = await o.fetchFn(url, { signal: req.signal, headers: { 'Auth-Key': key } });
+      // The credential only ever travels over TLS and is never replayed to a redirect target.
+      if (!url.startsWith('https://')) throw new Error('urlhaus: base_url must be https to send the Auth-Key');
+      const res = await o.fetchFn(url, { signal: req.signal, headers: { 'Auth-Key': key }, redirect: 'error' });
       const bytes = await readBytes(res, o.maxBytes ?? DEFAULT_MAX, 'urlhaus recent');
       const doc = JSON.parse(new TextDecoder().decode(bytes)) as { query_status?: unknown; urls?: unknown };
       if (doc.query_status !== 'ok' || !Array.isArray(doc.urls)) throw new Error(`urlhaus: query_status ${String(doc.query_status)}`);

@@ -594,7 +594,9 @@ export const splicedockConfigSchema = z.object({
         public_key_pem: z.string().min(1), key_id: z.string().min(1),
       }),
       z.object({
-        type: z.literal('urlhaus'), base_url: z.url().default('https://urlhaus-api.abuse.ch'),
+        type: z.literal('urlhaus'),
+        /** https only: the Auth-Key is sent as a header and must never travel in clear. */
+        base_url: z.url({ protocol: /^https$/ }).default('https://urlhaus-api.abuse.ch'),
         /** Env var holding the abuse.ch Auth-Key; the key itself never lives in config. */
         auth_key_env: z.string().min(1).default('SPLICEDOCK_URLHAUS_AUTH_KEY'),
       }),

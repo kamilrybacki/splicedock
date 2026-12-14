@@ -2,7 +2,7 @@
 
 import { RateLimitedError } from '../../../contracts/outbound/dockwatch/provider.js';
 
-export type FetchFn = (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<Response>;
+export type FetchFn = (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string>; redirect?: 'error' | 'follow' | 'manual' }) => Promise<Response>;
 
 /** Reads a body as bytes, mapping 429/503 to RateLimitedError and enforcing a size cap. */
 export async function readBytes(res: Response, cap: number, what: string): Promise<Uint8Array> {
