@@ -17,7 +17,7 @@ describe.skipIf(!TEST_PG_DSN)(`call guard sensitivity (postgres) ${TEST_PG_DSN ?
     schema = await createIsolatedSchema(TEST_PG_DSN as string);
     a = new PgDb(schema.dsn);
     b = new PgDb(schema.dsn);
-    await a.exec('SELECT 1');
+    await a.ensureSchema();
   });
   afterAll(async () => {
     await a?.close();

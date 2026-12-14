@@ -14,7 +14,7 @@ describe.skipIf(!TEST_PG_DSN)(`mcp guard store (postgres) ${TEST_PG_DSN ? '' : P
     schema = await createIsolatedSchema(TEST_PG_DSN as string);
     a = new PgDb(schema.dsn);
     b = new PgDb(schema.dsn);
-    await a.exec('SELECT 1'); // PgDb migrates lazily on first use
+    await a.ensureSchema(); // PgDb migrates lazily on first use
   });
   afterAll(async () => {
     await a?.close();
