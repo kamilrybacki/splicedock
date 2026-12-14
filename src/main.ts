@@ -5,6 +5,8 @@ import { createReplayProjectionStore } from './services/database/adapters/replay
 import { createCallGuard } from './services/mcp-guard/call-guard.js';
 import { createPatternSecretMatcher } from './services/mcp-guard/secret-patterns.js';
 import { createReviewService } from './services/mcp-guard/review.js';
+import { indicatorSnapshotFacts } from './services/mcp-guard/snapshot-facts.js';
+import { createDockwatchStore } from './services/database/adapters/dockwatch-store.js';
 import { createMcpGuardStore } from './services/database/adapters/mcp-guard-store.js';
 import { hostname } from 'node:os';
 import { loadConfig } from './config-file.js';
@@ -172,8 +174,15 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const dbTarget = resolveDbTarget(env);
   const store = await SplicedockStore.open(dbTarget);
   const guardRepo = createMcpGuardStore(store.consentDatabase());
+  const indicatorSources = config.mcp_guard.indicator_sources;
+  const dockwatchRepo = createDockwatchStore(store.consentDatabase());
   admissionSlot.bind(createAdmissionService({
-    repo: guardRepo, enabled: config.mcp_guard.enabled, plan: buildDefaultPlan(), now: Date.now, newId: randomUUID,
+    repo: guardRepo, enabled: config.mcp_guard.enabled,
+    plan: buildDefaultPlan({ requireIndicatorSnapshot: indicatorSources.length > 0 }),
+    now: Date.now, newId: randomUUID,
+    extraFacts: indicatorSources.length === 0 ? undefined : async () => ({
+      indicatorSnapshot: await indicatorSnapshotFacts(dockwatchRepo, indicatorSources, config.mcp_guard.indicator_max_age_ms, Date.now()),
+    }),
   }));
   // Discovery ran before the store existed and was refused while the guard was unbound.
   if (config.mcp_guard.enabled) await refreshService.probeOnce();

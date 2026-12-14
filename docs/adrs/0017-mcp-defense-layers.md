@@ -331,7 +331,7 @@ Also fixed after the review: an allowed call carries the generation it was admit
 
 Still open, not fixed in Phase 1 (Phase 1 ships dark, so none is reachable with `mcp_guard.enabled=false`); each must be closed before the guard is enabled:
 
-1. The activation gate has no Dockwatch snapshot check, and no freshness/revision binding at dispatch or release.
+1. Dockwatch freshness is checked at admission only (`mcp_guard.indicator_sources` / `indicator_max_age_ms`, opt-in; empty sources leave the gate off). Admission is not re-checked at dispatch or release when a snapshot later goes stale, and admissions are not bound to a snapshot revision. No feed is shipped that populates the snapshots.
 2. Review routes accept any authenticated admin identity and bypass the operator consent flow (`system:mcp-review` permission, expiry); the admin layer has no permission model, so closing this means routing decisions through `approvalService`.
 
 ## Consequences

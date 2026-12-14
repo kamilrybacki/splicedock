@@ -581,6 +581,10 @@ export const splicedockConfigSchema = z.object({
     sensitive_namespaces: z.array(z.string()).default([]),
     /** How long a sensitive read blocks untrusted dispatch for that caller. */
     sensitivity_ttl_ms: z.number().int().positive().default(3_600_000),
+    /** Dockwatch sources that must have a fresh snapshot before any mcp_proxy admission. Empty = gate off. */
+    indicator_sources: z.array(z.string().min(1)).default([]),
+    /** Max age of the newest snapshot of each indicator source. */
+    indicator_max_age_ms: z.number().int().positive().default(86_400_000),
   }).prefault({}),
   skills: skillsConfigSchema,
   server: z
