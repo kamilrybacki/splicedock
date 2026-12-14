@@ -574,6 +574,8 @@ export const skillsConfigSchema = z
 
 export const splicedockConfigSchema = z.object({
   observability: observabilitySchema,
+  // MCP Guard (ADR 0017). Off by default: with it off, behaviour is identical to before.
+  mcp_guard: z.object({ enabled: z.boolean().default(false) }).prefault({}),
   skills: skillsConfigSchema,
   server: z
     .object({

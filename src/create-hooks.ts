@@ -1,3 +1,4 @@
+import type { AdmissionService } from './services/mcp-guard/admission.js';
 import type { ToolHooks } from './services/tools/hooks.js';
 import type { CircuitBreaker } from './services/policy/breaker/index.js';
 import type { ShadowObserver } from './services/shadow/base.js';
@@ -115,5 +116,20 @@ export function createToolHooks(deps: ToolHooksDeps): ToolHooks {
       approvalService.makeHook(tool, cwd, undefined, requireStrong, approvalContext),
     approvalSettler: approvalService,
     cliProfiles: builtinCliProfiles,
+  };
+}
+
+/** Drivers are built before the store exists, so they get a slot. Guard off: admits
+ *  everything. Guard on but unbound: refuses (fail closed) until `bind` runs. */
+export function createAdmissionSlot(enabled: boolean): { readonly service: AdmissionService; bind(next: AdmissionService): void } {
+  let current: AdmissionService | undefined;
+  return {
+    service: {
+      admit: async input => {
+        if (current) return await current.admit(input);
+        return { admitted: !enabled };
+      },
+    },
+    bind: next => { current = next; },
   };
 }

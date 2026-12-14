@@ -1,3 +1,8 @@
+import { randomUUID } from 'node:crypto';
+import { createAdmissionService } from './services/mcp-guard/admission.js';
+import { buildDefaultPlan } from './services/mcp-guard/defaults.js';
+import { createReviewService } from './services/mcp-guard/review.js';
+import { createMcpGuardStore } from './services/database/adapters/mcp-guard-store.js';
 import { hostname } from 'node:os';
 import { loadConfig } from './config-file.js';
 import { logger, setLogFormat, setLogLevel, setLogSink } from './common/logger.js';
@@ -47,7 +52,7 @@ import { createSkillsContents } from './create-skills-contents.js';
 import { createSkillsWithdraw } from './create-skills-withdraw.js';
 import { createSkillsLearn } from './create-skills-learn.js';
 import { registerSkillLearnTool } from './services/mcp/adapters/express/tools/skill-learn-builtin.js';
-import { createArgsGuardSlot, createCodeModeGateSlot, createTraceReviewSlot, createJudgeGate, createJudgeTraceReviewer, createToolArgsGuard, createToolHooks } from './create-hooks.js';
+import { createAdmissionSlot, createArgsGuardSlot, createCodeModeGateSlot, createTraceReviewSlot, createJudgeGate, createJudgeTraceReviewer, createToolArgsGuard, createToolHooks } from './create-hooks.js';
 import { loadJudgeConfig, loadSkillsJudgeConfig } from './services/code-mode/judge.js';
 import { createSkillSemanticReview } from './create-skill-judge.js';
 import { buildSkillRegistry, createMcpServer, installSkillsBuiltinTools, type SkillUpstream } from './create-mcp.js';
@@ -107,6 +112,8 @@ async function discoverUpstreams(config: Config, reg: Registries) {
   const { toolRegistry, toolService, metrics, availablePassthroughs } = reg;
   const proxyConfigs = proxyConfigsOf(config.tools);
   const podResolver = new PodResolver();
+  // Bound to the real service once the store opens; fails closed until then when enabled.
+  const admissionSlot = createAdmissionSlot(config.mcp_guard.enabled);
   // Always built (even with zero YAML upstreams) so runtime upstreams added via the
   // admin API/wizard are discovered and refreshed. proxyConfigs is shared with the
   // MCP server and mutated by McpUpstreamManager.
@@ -115,12 +122,12 @@ async function discoverUpstreams(config: Config, reg: Registries) {
     proxyConfigs.length > 0 ? Math.min(...proxyConfigs.map(c => c.refresh_interval_ms)) : 600_000,
     // Discovery has no caller, so a minted auth cannot be resolved: probe the
     // upstream without it. Calls mint per caller through the proxy driver.
-    cfg => new McpProxyDriver(usesMintedCredential(cfg.auth) ? { ...cfg, auth: { type: 'none' } } : cfg, reg.credentials),
+    cfg => new McpProxyDriver(usesMintedCredential(cfg.auth) ? { ...cfg, auth: { type: 'none' } } : cfg, reg.credentials, undefined, undefined, admissionSlot.service),
   );
   await refreshService.probeOnce();
   refreshService.start();
   registerFileTools(config.tools, toolService, toolRegistry, availablePassthroughs);
-  return { proxyConfigs, podResolver, refreshService };
+  return { proxyConfigs, podResolver, refreshService, admissionSlot };
 }
 
 type Upstream = Awaited<ReturnType<typeof discoverUpstreams>>;
@@ -158,9 +165,16 @@ function buildSkillUpstreams(
 /** Persistence (policy overrides, metrics, runtime tools/profiles, approvals, tokens) and the MCP server. */
 async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Registries, up: Upstream) {
   const { toolRegistry, toolService, profileRegistry, profileService, metrics } = reg;
-  const { proxyConfigs, podResolver, refreshService } = up;
+  const { proxyConfigs, podResolver, refreshService, admissionSlot } = up;
   const dbTarget = resolveDbTarget(env);
   const store = await SplicedockStore.open(dbTarget);
+  const guardRepo = createMcpGuardStore(store.consentDatabase());
+  admissionSlot.bind(createAdmissionService({
+    repo: guardRepo, enabled: config.mcp_guard.enabled, plan: buildDefaultPlan(), now: Date.now, newId: randomUUID,
+  }));
+  // Discovery ran before the store existed and was refused while the guard was unbound.
+  if (config.mcp_guard.enabled) await refreshService.probeOnce();
+  const mcpReviews = createReviewService({ repo: guardRepo });
   const upstreams = new McpUpstreamManager(proxyConfigs, toolRegistry, refreshService, store, logger);
   await seedProfilesFromConfig(store, config.profiles, logger, yamlManifestCodec);
   // 4.0 moved backend credentials onto the tool; drop the key from manifests stored before that.
@@ -207,6 +221,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   skillUsage?.start();
   const mcpServer = createMcpServer({
     skillUsage,
+    guard: admissionSlot.service,
     argsGuard: argsGuardSlot.guard,
     codeModeGate: codeModeGateSlot.gate,
     traceReview: traceReviewSlot.review,
@@ -220,7 +235,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   await loadRuntimeTools(store, toolRegistry, toolService, logger, config.server.cli_whitelist);
   await upstreams.syncFromStore();
   await loadRuntimeProfiles(store, profileRegistry, logger, yamlManifestCodec);
-  return { store, upstreams, skills, skillUsage, skillReviews, skillDrivers: skillUpstreams.drivers, stopTokenSweep, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
+  return { store, mcpReviews, upstreams, skills, skillUsage, skillReviews, skillDrivers: skillUpstreams.drivers, stopTokenSweep, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
 }
 
 type Persistence = Awaited<ReturnType<typeof openPersistence>>;
@@ -288,6 +303,7 @@ async function startAdminServer(config: Config, reg: Registries, db: Persistence
     reg.toolRegistry, reg.profileRegistry, reg.toolService, reg.profileService, new Map(), config, reg.metrics,
     {
       auditBuffer: svc.auditBuffer, toolMetrics: svc.toolMetrics, policyStore: svc.policyStore, cliProfiles: builtinCliProfiles, approvalService: svc.approvalService,
+      mcpReviews: db.mcpReviews,
       store: db.store, mcpUpstreams: db.upstreams, breaker: svc.breaker, shadow: svc.shadow,
       pushStore: svc.pushStore, pushNotifier: svc.pushNotifier, invalidation: db.invalidationBus,
       credentials: reg.credentials,

@@ -1,3 +1,4 @@
+import type { AdmissionService } from './services/mcp-guard/admission.js';
 import { createServer, type Server } from 'node:http';
 import type { McpProxyToolConfig, SplicedockConfig } from './config/types.js';
 import { createMcpExpressApp } from './services/mcp/adapters/express/server.js';
@@ -64,6 +65,8 @@ export interface McpDeps {
   readonly skills?: SkillRegistry;
   /** Counts SKILL.md reads; absent when skills are off. */
   readonly skillUsage?: SkillUsageRecorder;
+  /** MCP Guard admission for lazily connected remote upstreams. */
+  readonly guard?: AdmissionService;
 }
 
 /** Wrap a source so each scan first clears that upstream's stale refusals. */
@@ -217,6 +220,7 @@ export function createMcpServer(deps: McpDeps): Server {
       traceReview: deps.traceReview,
       skills: deps.skills,
       skillUsage: deps.skillUsage,
+      guard: deps.guard,
     },
   );
   return createServer(app);

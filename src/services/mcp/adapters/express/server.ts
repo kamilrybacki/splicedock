@@ -1,3 +1,4 @@
+import type { AdmissionService } from '../../../mcp-guard/admission.js';
 import type { OperationExchange } from '../../../../contracts/outbound/operation/exchange.js';
 import { codeModeDef } from '../../../code-mode/base.js';
 import { executeCode } from '../../../code-mode/adapters/quickjs/executor.js';
@@ -84,6 +85,8 @@ export function buildMcpServer(
   skills?: SkillRegistry,
   /** Counts SKILL.md reads; absent when usage stats are off. */
   skillUsage?: { record(event: SkillReadEvent): void },
+  /** MCP Guard admission for remote mcp_proxy upstreams; absent means unguarded. */
+  guard?: AdmissionService,
 ): Server {
   if (!credentials) throw new Error('buildMcpServer requires a credential broker');
   const broker: CredentialBroker = credentials;
@@ -272,6 +275,7 @@ export function buildMcpServer(
                     authenticated: currentCaller()?.authenticated === true,
                     tokenId: currentCaller()?.tokenId ?? null,
                   },
+                  guard,
                 );
                 const connectStart = Date.now();
                 try {
@@ -409,6 +413,8 @@ export interface McpExpressAppOptions {
   traceReview?: TraceReview;
   /** Skills catalog; absent means no Skills extension. */
   skills?: SkillRegistry;
+  /** MCP Guard admission shared by every lazily connected upstream; absent means unguarded. */
+  guard?: AdmissionService;
   /** Counts SKILL.md reads; absent when usage stats are off. */
   skillUsage?: { record(event: SkillReadEvent): void };
 }
@@ -500,6 +506,7 @@ export function createMcpExpressApp(
       options.traceReview,
       options.skills,
       options.skillUsage,
+      options.guard,
     );
     // Closing the HTTP response must abort SDK request handlers, including waits.
     const onDisconnect = () => { void server.close().catch(logCloseFailure); };
