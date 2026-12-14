@@ -82,11 +82,11 @@ beforeAll(async () => {
   auditBuffer = new AuditBuffer(100);
   const toolMetrics = new ToolMetrics(store, 0);
   await toolMetrics.start();
-  policyStore = new PolicyStore(store);
+  policyStore = new PolicyStore(store, tool => (tool === echoTool.name ? { cli: echoTool.policy } : undefined));
 
   configurePassthrough({
     cliProfiles: builtinCliProfiles,
-    effectivePolicyResolver: async cfg => await policyStore.effective(cfg),
+    effectivePolicyResolver: async (cfg, profile) => await policyStore.effective(cfg.name, profile),
     auditSink: entry => auditBuffer.push({ ...entry, ts: Date.now() }),
     metricsSink: entry => toolMetrics.record(entry),
   });
@@ -167,11 +167,11 @@ describe('WebUI E2E — API + policy round-trip', () => {
       method: 'PUT',
       headers: { cookie, 'x-splicedock-csrf': '1', 'content-type': 'application/json' },
       body: JSON.stringify({
-        policy: {
+        policy: { cli: {
           max_args: 256,
           audit: false,
           allow_subcommands: ['only-this'],
-        },
+        } },
       }),
     });
     expect(putRes.status).toBe(200);

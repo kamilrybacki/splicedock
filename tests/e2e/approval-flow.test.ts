@@ -97,7 +97,7 @@ describe('E2E approval flow — live MCP HTTP path', () => {
       ttlMs: 60_000,
       sweepIntervalMs: 0,
     });
-    configurePassthrough({approvalHookFactory: (tool, { cwd }) => approvalService.makeHook(tool, cwd), approvalSettler: approvalService});
+    configurePassthrough({effectivePolicyResolver: () => ({ cli: approvalCfg.policy }), approvalHookFactory: (tool, { cwd }) => approvalService.makeHook(tool, cwd), approvalSettler: approvalService});
 
     const app = createMcpExpressApp(profileService, toolRegistry, new Map(), ['echo'], {
       credentials: unusedBroker(),
