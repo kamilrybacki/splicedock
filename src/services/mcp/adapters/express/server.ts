@@ -252,7 +252,12 @@ export function buildMcpServer(
       });
     }
 
-    function spillFor(cfg: McpProxyToolConfig | undefined, r: ToolResult): Promise<ToolResult> | ToolResult {
+    async function spillFor(cfg: McpProxyToolConfig | undefined, r: ToolResult): Promise<ToolResult> {
+      // Revocation can land while the call is in flight: discard the late result.
+      if (callGuard && !(await callGuard.isAdmitted(`mcp_proxy:${toolName.split('__')[0] ?? ''}`))) {
+        logger.warn('mcp guard discarded late result', { tool: safeName, reason: 'not-admitted' });
+        return { content: [{ type: 'text', text: 'Result blocked by MCP Guard: not-admitted' }], isError: true } as ToolResult;
+      }
       // Inspect BEFORE spilling: a blocked result must never reach disk or the caller.
       const blocked = callGuard?.checkResult(r) ?? null;
       if (blocked) {

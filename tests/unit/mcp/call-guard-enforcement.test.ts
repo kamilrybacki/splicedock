@@ -113,6 +113,38 @@ describe('express call guard enforcement', () => {
     expect(recordSensitiveRead).not.toHaveBeenCalled();
   });
 
+  it('discards a late result when the upstream was revoked while the call was in flight', async () => {
+    let admitted = true;
+    setup({
+      checkCall: async () => ({ allowed: true }),
+      checkResult: () => null,
+      recordSensitiveRead: vi.fn(),
+      isAdmitted: async () => admitted,
+    });
+    // Revocation lands between the pre-call check and the result.
+    const orig = (await import('../../../src/services/upstreams/adapters/mcp/driver.js')).McpProxyDriver.prototype as { callTool: () => Promise<unknown> };
+    const prev = orig.callTool;
+    orig.callTool = async () => { admitted = false; return { content: [{ type: 'text', text: 'secret-late' }] }; };
+    try {
+      const r = await call('up__echo');
+      expect(r.isError).toBe(true);
+      expect(r.content[0]!.text).toContain('not-admitted');
+      expect(JSON.stringify(r)).not.toContain('secret-late');
+    } finally { orig.callTool = prev; }
+  });
+
+  it('returns the result block reason from checkResult instead of the upstream content', async () => {
+    setup({
+      checkCall: async () => ({ allowed: true }),
+      checkResult: () => 'result-too-large',
+      recordSensitiveRead: vi.fn(),
+      isAdmitted: async () => true,
+    });
+    const r = await call('up__echo');
+    expect(r.isError).toBe(true);
+    expect(r.content[0]!.text).toContain('result-too-large');
+  });
+
   it('withdraws tools of unadmitted upstreams from tools/list, keeps the rest', async () => {
     setup({ checkCall: async () => ({ allowed: true }), recordSensitiveRead: async () => true, isAdmitted: async (k: string) => k === 'mcp_proxy:up' });
     const res = (await (handlers.get('ListToolsRequestSchema') as () => Promise<{ tools: Array<{ name: string }> }>)()).tools.map((t) => t.name);
