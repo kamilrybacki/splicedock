@@ -17,6 +17,8 @@ export interface FeatureSecretsDeps {
   readonly urlhaus: UrlhausSecretField | undefined;
   /** Re-assess admissions so a changed key takes effect without waiting for the next probe. */
   readonly onChange: () => Promise<unknown>;
+  /** Run the feed now (and reset its timer) so a corrected key does not wait out the refresh interval. */
+  readonly onKeyChanged?: () => void;
   readonly warn: (message: string) => void;
 }
 
@@ -24,6 +26,7 @@ export function createFeatureSecretsPort(d: FeatureSecretsDeps): FeatureSecretsP
   const field = d.urlhaus;
   // The error is dropped on purpose: only a fixed message is logged, never anything that could carry a value.
   const changed = async (): Promise<void> => {
+    try { d.onKeyChanged?.(); } catch { d.warn('secret change saved; immediate feed run could not be started'); }
     try { await d.onChange(); } catch { d.warn('secret change saved; admission re-check failed'); }
   };
   return {

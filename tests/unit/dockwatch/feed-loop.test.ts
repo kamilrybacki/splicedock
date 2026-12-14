@@ -56,6 +56,50 @@ describe('startFeedLoop', () => {
     expect(calls).toBeGreaterThan(0);
     stop();
   });
+
+  it('kick() runs the feed now (idle timer reset) instead of waiting out the interval', async () => {
+    let calls = 0;
+    const provider = { source: 's', fetchFeed: async () => { calls++; throw new Error('nope'); } } as unknown as FeedProvider;
+    const loop = startFeedLoop({ repo, built: { providers: [provider], secrets: [] }, intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(1);
+    loop.kick();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(2);
+    loop.kick('other-source');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(2);
+    loop();
+    loop.kick();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(2);
+  });
+
+  it('a kick during an in-flight fetch queues one re-run, so a key changed mid-fetch is not missed', async () => {
+    let calls = 0;
+    let release: () => void = () => undefined;
+    const provider = { source: 's', fetchFeed: async () => { calls++; if (calls === 1) await new Promise<void>(r => { release = r; }); throw new Error('nope'); } } as unknown as FeedProvider;
+    const loop = startFeedLoop({ repo, built: { providers: [provider], secrets: [] }, intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(1);
+    loop.kick(); loop.kick(); loop.kick();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(1);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(2);
+    loop();
+  });
+
+  it('a run that throws does not wedge later kicks', async () => {
+    let calls = 0;
+    const provider = { source: 's', fetchFeed: async () => { calls++; throw new Error('boom'); } } as unknown as FeedProvider;
+    const loop = startFeedLoop({ repo, built: { providers: [provider], secrets: [] }, intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined, enabled: async () => { if (calls === 0) throw new Error('db'); return true; } });
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < 3; i++) { loop.kick(); await vi.advanceTimersByTimeAsync(0); }
+    expect(calls).toBeGreaterThanOrEqual(3);
+    loop();
+  });
 });
 
 describe('buildDockwatchStatusPort', () => {

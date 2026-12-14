@@ -232,7 +232,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   if (config.mcp_guard.enabled) await refreshService.probeOnce();
   const stopFeeds = config.mcp_guard.enabled && feeds.providers.length > 0
     ? startFeedLoop({ repo: dockwatchRepo, built: feeds, intervalMs: config.mcp_guard.feed_refresh_ms, enabled: async (src) => (await flags.isEnabled(DOCKWATCH_FEEDS)) && (await flags.isEnabled(feedFeatureKey(src))), holder: `${hostname()}:${process.pid}`, onPublished: () => refreshService.probeOnce() })
-    : () => undefined;
+    : Object.assign(() => undefined, { kick: (_source?: string) => undefined });
   let lastReprobe = 0;
   const callGuard = createCallGuard({
     repo: guardRepo, enabled: guardEnabled, now: Date.now,
@@ -332,6 +332,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
       ? { store: urlhausSecret, envName: urlhausFeed.auth_key_env, available: Boolean(env[config.server.admin_token_env]) }
       : undefined,
     onChange: () => refreshService.probeOnce(),
+    onKeyChanged: () => stopFeeds.kick('urlhaus:hosts'),
     warn: (m) => logger.warn(m),
   });
   return { store, mcpReviews, dockwatch, flags, featureSecrets, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };

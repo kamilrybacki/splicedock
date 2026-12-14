@@ -14,10 +14,11 @@ function fake(over: Partial<SecretStore> = {}): SecretStore {
     ...over,
   };
 }
-const mk = (store: SecretStore, o: { onChange?: () => Promise<unknown>; available?: boolean; envName?: string } = {}) =>
+const mk = (store: SecretStore, o: { onChange?: () => Promise<unknown>; onKeyChanged?: () => void; available?: boolean; envName?: string } = {}) =>
   createFeatureSecretsPort({
     urlhaus: { store, envName: o.envName ?? 'URLHAUS_AUTH_KEY', available: o.available ?? true },
     onChange: o.onChange ?? (async () => undefined),
+    ...(o.onKeyChanged ? { onKeyChanged: o.onKeyChanged } : {}),
     warn: () => undefined,
   });
 
@@ -80,5 +81,21 @@ describe('feature secrets port', () => {
     expect(await port.set('urlhaus', SECRET, 'a')).toEqual({ ok: true });
     expect(JSON.stringify(warn.mock.calls)).not.toContain(SECRET);
     expect(warn).toHaveBeenCalled();
+  });
+
+  it('kicks an immediate feed run after a successful set and clear, not after a refused set; a failing re-probe still kicks', async () => {
+    const onKeyChanged = vi.fn();
+    const store = fake({ set: vi.fn(async (v: string) => (v === 'bad' ? { ok: false, reason: 'invalid' } as const : { ok: true } as const)) });
+    const port = mk(store, { onKeyChanged, onChange: async () => { throw new Error('probe down'); } });
+    expect(await port.set('urlhaus', 'bad', 'a')).toEqual({ ok: false, reason: 'invalid' });
+    expect(onKeyChanged).not.toHaveBeenCalled();
+    await port.set('urlhaus', 'good-key-1', 'a');
+    expect(onKeyChanged).toHaveBeenCalledTimes(1);
+    await port.clear('urlhaus', 'a');
+    expect(onKeyChanged).toHaveBeenCalledTimes(2);
+  });
+  it('a throwing kick never fails the save', async () => {
+    const port = mk(fake({ set: async () => ({ ok: true }) }), { onKeyChanged: () => { throw new Error('x'); } });
+    expect(await port.set('urlhaus', 'good-key-1', 'a')).toEqual({ ok: true });
   });
 });

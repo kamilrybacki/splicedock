@@ -73,9 +73,16 @@ export const DISABLED_RECHECK_MS = 15_000;
 /** A feed with no credential is re-checked this often, so a key set in the admin UI is picked up quickly. */
 export const NOT_CONFIGURED_RECHECK_MS = 60_000;
 
-/** Runs every provider now and then each interval; returns a stop function. */
-export function startFeedLoop(d: FeedLoopDeps): () => void {
-  const timers = new Set<NodeJS.Timeout>();
+/** Stop function that also lets the caller run feeds immediately (e.g. after the API key changed). */
+export type FeedLoopHandle = (() => void) & {
+  /** Reset the timer and run now (all feeds, or only `source`); a kick during a run queues exactly one re-run. */
+  readonly kick: (source?: string) => void;
+};
+
+/** Runs every provider now and then each interval; returns a stop function with `.kick`. */
+export function startFeedLoop(d: FeedLoopDeps): FeedLoopHandle {
+  const timers = new Map<string, NodeJS.Timeout>();
+  const kickers = new Map<string, () => void>();
   const ac = new AbortController();
   const now = d.now ?? Date.now;
   const tick = async (provider: FeedProvider): Promise<number> => {
@@ -95,15 +102,39 @@ export function startFeedLoop(d: FeedLoopDeps): () => void {
     }
   };
   const loop = (provider: FeedProvider): void => {
-    void tick(provider).then((next) => {
+    let running = false;
+    let again = false;
+    const schedule = (next: number): void => {
+      const old = timers.get(provider.source);
+      if (old) clearTimeout(old);
       if (ac.signal.aborted) return;
-      const t = setTimeout(() => { timers.delete(t); loop(provider); }, next);
+      const t = setTimeout(() => { timers.delete(provider.source); void run(); }, next);
       t.unref();
-      timers.add(t);
+      timers.set(provider.source, t);
+    };
+    const run = async (): Promise<void> => {
+      if (running) { again = true; return; }
+      running = true;
+      let next = d.intervalMs;
+      try {
+        // A kick that lands mid-run re-runs once afterwards, so a key changed during an in-flight fetch is re-evaluated.
+        do { again = false; next = await tick(provider); } while (again && !ac.signal.aborted);
+      } catch { next = d.intervalMs; } finally { running = false; schedule(next); }
+    };
+    kickers.set(provider.source, () => {
+      if (ac.signal.aborted) return;
+      if (running) { again = true; return; }
+      const t = timers.get(provider.source);
+      if (t) { clearTimeout(t); timers.delete(provider.source); }
+      void run();
     });
+    void run();
   };
   for (const p of d.built.providers) loop(p);
-  return () => { ac.abort(); for (const t of timers) clearTimeout(t); timers.clear(); };
+  const stop = (): void => { ac.abort(); for (const t of timers.values()) clearTimeout(t); timers.clear(); };
+  return Object.assign(stop, {
+    kick: (source?: string): void => { for (const [src, k] of kickers) if (source === undefined || src === source) k(); },
+  });
 }
 
 type StatusRepo = Pick<DockwatchRepository, 'currentSnapshot' | 'listIndicators' | 'findIndicators'>;
