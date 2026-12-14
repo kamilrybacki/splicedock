@@ -253,6 +253,12 @@ export function buildMcpServer(
     }
 
     function spillFor(cfg: McpProxyToolConfig | undefined, r: ToolResult): Promise<ToolResult> | ToolResult {
+      // Inspect BEFORE spilling: a blocked result must never reach disk or the caller.
+      const blocked = callGuard?.checkResult(r) ?? null;
+      if (blocked) {
+        logger.warn('mcp guard blocked result', { tool: safeName, reason: blocked });
+        return { content: [{ type: 'text', text: `Result blocked by MCP Guard: ${blocked}` }], isError: true } as ToolResult;
+      }
       return cfg?.result_files ? spillResultFiles(r, cfg.result_files) : r;
     }
 

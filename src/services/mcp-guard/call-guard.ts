@@ -1,4 +1,5 @@
 import type { McpGuardRepository } from '../../contracts/outbound/mcp-guard.js';
+import { inspectResult } from './inbound.js';
 import type { SecretMatcher } from '../../contracts/outbound/secret-matcher.js';
 
 export interface GuardCaller {
@@ -20,7 +21,9 @@ export type GuardEvent =
   | 'deny_not_admitted'
   | 'deny_sensitive_session'
   | 'deny_sensitivity_unavailable'
-  | 'deny_outbound_secret';
+  | 'deny_outbound_secret'
+  | 'deny_result_too_large'
+  | 'deny_unsupported_content';
 
 export interface CallGuardDeps {
   /** Observation only; a throwing sink never affects the verdict. */
@@ -31,10 +34,14 @@ export interface CallGuardDeps {
   /** How long a sensitive read taints a (profile, agent, token) key. */
   readonly ttlMs: number;
   readonly secrets: SecretMatcher;
+  /** Upper bound for one upstream result; defaults to 1 MiB. */
+  readonly maxResultBytes?: number;
 }
 
 export interface CallGuard {
   checkCall(input: { caller: GuardCaller; subjectKey: string; args: unknown }): Promise<CallVerdict>;
+  /** Inspect an upstream result before it is returned or spilled; null = fine. Always null when the guard is off. */
+  checkResult(result: unknown): 'result-too-large' | 'unsupported-content' | null;
   /** Whether a subject is currently admitted (always true when the guard is off). */
   isAdmitted(subjectKey: string): Promise<boolean>;
   /** Mark BEFORE running the sensitive read so no interleaving allows both. False = could not key the caller. */
@@ -71,6 +78,13 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
   return {
     // A storage failure hides the tool: failing closed, never open.
     isAdmitted: async subjectKey => !deps.enabled || admitted(subjectKey).catch(() => false),
+    checkResult(result) {
+      if (!deps.enabled) return null;
+      const v = inspectResult(result, { maxBytes: deps.maxResultBytes ?? 1_048_576 });
+      if (v.ok) return null;
+      emit(`deny_${v.reason.replaceAll('-', '_')}` as GuardEvent);
+      return v.reason;
+    },
     checkCall: async input => (deps.enabled ? settle(await decide(input)) : { allowed: true }),
     async recordSensitiveRead(caller) {
       if (!deps.enabled || !caller.authenticated || !caller.tokenId) return false;

@@ -62,4 +62,13 @@ describe('call guard', () => {
     expect(await mk(fakeRepo({ digest: null }).repo).isAdmitted(KEY)).toBe(false);
     expect(await mk(fakeRepo({ admitted: false }).repo, false).isAdmitted(KEY)).toBe(true);
   });
+  it('inspects upstream results only when enabled and emits a bounded event', () => {
+    const events: string[] = [];
+    const g = createCallGuard({ repo: fakeRepo().repo, enabled: true, now: () => 1, ttlMs: 1, secrets: createPatternSecretMatcher(), maxResultBytes: 50, onEvent: e => events.push(e) });
+    expect(g.checkResult({ content: [{ type: 'text', text: 'ok' }] })).toBeNull();
+    expect(g.checkResult({ content: [{ type: 'text', text: 'x'.repeat(200) }] })).toBe('result-too-large');
+    expect(g.checkResult({ content: [{ type: 'bogus' }] })).toBe('unsupported-content');
+    expect(events).toEqual(['deny_result_too_large', 'deny_unsupported_content']);
+    expect(mk(fakeRepo().repo, false).checkResult({ content: [{ type: 'bogus' }] })).toBeNull();
+  });
 });
