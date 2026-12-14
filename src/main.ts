@@ -10,6 +10,7 @@ import type { McpReviewPort } from './services/admin/adapters/fastify/routes/mcp
 import { gateIndicatorHooks } from './dockwatch-gate.js';
 import { createRuntimeFlags, DOCKWATCH_BLOCKING, DOCKWATCH_ENFORCEMENT, DOCKWATCH_FEEDS, MCP_GUARD, feedFeatureKey, feedFeatures, isFeedFeatureKey, type RuntimeFlags } from './services/runtime-settings/index.js';
 import { createRuntimeSettingsStore } from './services/database/adapters/runtime-settings-store.js';
+import { createSourceRequirements } from './dockwatch-sources.js';
 import { createSecretStore, URLHAUS_SECRET_KEY } from './services/runtime-settings/secrets.js';
 import { createDockwatchStore } from './services/database/adapters/dockwatch-store.js';
 import { createMcpGuardStore } from './services/database/adapters/mcp-guard-store.js';
@@ -205,16 +206,15 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
       return refreshService.probeOnce();
     },
   });
-  // Configured indicator sources are always required; a feed source drops out while its switch is off.
-  const feedSources = new Set(feeds.providers.map((p) => p.source));
-  const activeSources = async (): Promise<readonly string[]> => {
-    const out: string[] = [];
-    for (const src of indicatorSources) if (!feedSources.has(src) || await flags.isEnabled(feedFeatureKey(src))) out.push(src);
-    return out;
-  };
+  // Config-listed sources are always required; a feed drops out while its switch is off, and an
+  // unconfigured feed (urlhaus without an Auth-Key) is not required at all, as before it existed.
+  const requirements = createSourceRequirements({
+    indicatorSources, feedSources: feeds.providers.map((p) => p.source),
+    configured: feeds.configured, feedEnabled: (src) => flags.isEnabled(feedFeatureKey(src)),
+  });
   const gate = indicatorSources.length === 0 ? undefined : gateIndicatorHooks({
-    repo: dockwatchRepo, sources: activeSources, maxAgeMs: config.mcp_guard.indicator_max_age_ms,
-    enabled: () => flags.isEnabled(DOCKWATCH_ENFORCEMENT),
+    repo: dockwatchRepo, sources: () => requirements.active(), maxAgeMs: config.mcp_guard.indicator_max_age_ms,
+    enabled: async () => (await requirements.anyRequirable()) && (await flags.isEnabled(DOCKWATCH_ENFORCEMENT)),
     blocking: () => flags.isEnabled(DOCKWATCH_BLOCKING),
     onAudit: (f) => logger.warn('dockwatch audit-only: would block', { kind: f.kind, detail: f.detail }),
   });
@@ -324,7 +324,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   await upstreams.syncFromStore();
   await loadRuntimeProfiles(store, profileRegistry, logger, yamlManifestCodec);
   const dockwatch: DockwatchStatusPort | undefined = indicatorSources.length === 0 ? undefined
-    : buildDockwatchStatusPort(dockwatchRepo, activeSources, config.mcp_guard.indicator_max_age_ms);
+    : buildDockwatchStatusPort(dockwatchRepo, () => requirements.active(), config.mcp_guard.indicator_max_age_ms);
   return { store, mcpReviews, dockwatch, flags, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
 }
 
