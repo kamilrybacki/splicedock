@@ -324,6 +324,7 @@ export class McpProxyDriver {
       } catch {
         return { content: [{ type: 'text', text: `Proxy '${this.config.name}' is not connected` }], isError: true };
       }
+      if (!this.knownTools.has(originalName)) return this.notAdmitted(originalName);
     }
 
     const max = this.config.retry?.max_attempts ?? 1;
@@ -345,8 +346,15 @@ export class McpProxyDriver {
       this.client = null;
       this.transport = null;
       await this.connect();
-      return await this.client!.callTool({ name: originalName, arguments: args }) as McpCallResult;
+      // The reconnect re-assesses the manifest; a hold or deny empties knownTools. Never send
+      // the arguments to an upstream that is no longer admitted.
+      if (!this.client || !this.knownTools.has(originalName)) return this.notAdmitted(originalName);
+      return await this.client.callTool({ name: originalName, arguments: args }) as McpCallResult;
     }
+  }
+
+  private notAdmitted(originalName: string): McpCallResult {
+    return { content: [{ type: 'text', text: `Tool '${originalName}' not found on upstream '${this.config.name}'` }], isError: true };
   }
 
   private async mintedCredentialRotated(): Promise<boolean> {

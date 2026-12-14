@@ -4,12 +4,13 @@ import { unusedBroker } from '../../helpers/broker.js';
 
 const mockListTools = vi.fn();
 const mockListPrompts = vi.fn();
+const mockCallTool = vi.fn();
 const MockClient = vi.fn().mockImplementation(function () {
   return {
     connect: vi.fn().mockResolvedValue(undefined),
     listTools: mockListTools,
     listPrompts: mockListPrompts,
-    callTool: vi.fn(),
+    callTool: mockCallTool,
     close: vi.fn().mockResolvedValue(undefined),
     getServerCapabilities: () => ({ prompts: {} }),
   };
@@ -72,5 +73,16 @@ describe('McpProxyDriver guard hook', () => {
     expect(sections.identity).toMatchObject({ name: 'up', service_dns: 'up.svc', port: 8000, transport: 'sse' });
     expect(sections.policy).toMatchObject({ auth: 'bearer' });
     expect(JSON.stringify(sections)).not.toContain('SECRET_TOKEN');
+  });
+
+  it('does not resend a call after a reconnect whose re-assessment holds the upstream', async () => {
+    const admit = vi.fn().mockResolvedValueOnce({ admitted: true }).mockResolvedValue({ admitted: false });
+    mockCallTool.mockRejectedValueOnce(new Error('session_not_found'));
+    const driver = new McpProxyDriver(config, unusedBroker(), '10.0.0.5', undefined, { admit });
+    await driver.connect();
+    const result = await driver.callTool('up__a', { x: 1 });
+    expect(admit).toHaveBeenCalledTimes(2);
+    expect(mockCallTool).toHaveBeenCalledTimes(1); // only the failed first attempt; arguments never re-sent
+    expect(result.isError).toBe(true);
   });
 });
