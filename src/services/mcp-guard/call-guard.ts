@@ -23,6 +23,7 @@ export type GuardEvent =
   | 'deny_sensitivity_unavailable'
   | 'deny_outbound_secret'
   | 'deny_outbound_uninspectable'
+  | 'deny_result_secret'
   | 'deny_result_too_large'
   | 'deny_unsupported_content';
 
@@ -42,7 +43,7 @@ export interface CallGuardDeps {
 export interface CallGuard {
   checkCall(input: { caller: GuardCaller; subjectKey: string; args: unknown }): Promise<CallVerdict>;
   /** Inspect an upstream result before it is returned or spilled; null = fine. Always null when the guard is off. */
-  checkResult(result: unknown): 'result-too-large' | 'unsupported-content' | null;
+  checkResult(result: unknown): Promise<'result-too-large' | 'unsupported-content' | 'result-secret' | null> | 'result-too-large' | 'unsupported-content' | 'result-secret' | null;
   /** Whether a subject is currently admitted (always true when the guard is off). */
   isAdmitted(subjectKey: string): Promise<boolean>;
   /** Mark BEFORE running the sensitive read so no interleaving allows both. False = could not key the caller. */
@@ -77,6 +78,18 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
     const gen = await repo.getGeneration(subjectKey);
     return gen !== null && (await repo.isAdmitted(subjectKey, gen.subjectDigest));
   };
+  // Results already passed the byte budget, so scanning every string is bounded; failing to scan blocks.
+  const resultHasSecret = async (result: unknown): Promise<boolean> => {
+    const strings: string[] = [];
+    const r = result as { content?: unknown; structuredContent?: unknown };
+    const complete = collectStrings(r.content, strings) && collectStrings(r.structuredContent, strings);
+    try {
+      for (const s of strings) if ((await secrets.match(s)).length > 0) return true;
+    } catch {
+      return true;
+    }
+    return !complete;
+  };
   const emit = (event: GuardEvent): void => {
     try { deps.onEvent?.(event); } catch { /* observation only */ }
   };
@@ -87,12 +100,18 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
   return {
     // A storage failure hides the tool: failing closed, never open.
     isAdmitted: async subjectKey => !deps.enabled || admitted(subjectKey).catch(() => false),
-    checkResult(result) {
+    async checkResult(result) {
       if (!deps.enabled) return null;
       const v = inspectResult(result, { maxBytes: deps.maxResultBytes ?? 1_048_576 });
-      if (v.ok) return null;
-      emit(`deny_${v.reason.replaceAll('-', '_')}` as GuardEvent);
-      return v.reason;
+      if (!v.ok) {
+        emit(`deny_${v.reason.replaceAll('-', '_')}` as GuardEvent);
+        return v.reason;
+      }
+      if (await resultHasSecret(result)) {
+        emit('deny_result_secret');
+        return 'result-secret';
+      }
+      return null;
     },
     checkCall: async input => (deps.enabled ? settle(await decide(input)) : { allowed: true }),
     async recordSensitiveRead(caller) {

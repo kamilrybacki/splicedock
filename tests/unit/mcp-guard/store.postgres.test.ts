@@ -41,6 +41,7 @@ describe.skipIf(!TEST_PG_DSN)(`mcp guard store (postgres) ${TEST_PG_DSN ? '' : P
   it('decides a review once under concurrent decisions', async () => {
     const ra = createMcpGuardStore(a);
     const rb = createMcpGuardStore(b);
+    await ra.advanceGeneration('s', 'd', 1);
     await ra.openReview('s', 'd', 'f', 1);
     const wins = await Promise.all([
       ra.decideReview('s', 'd', 'f', 'approved', 'x', 2),

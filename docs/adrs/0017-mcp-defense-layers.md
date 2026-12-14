@@ -327,15 +327,14 @@ Deliver brokered network access, package builders and additional runtimes indepe
 
 An independent review of `main...HEAD` found no gap in anonymous-caller denial or core isolation. Fixed in this branch: guard-off discovery (single `listTools`), guard-off exposure of review routes and replay capture, and Dockwatch delta merge clearing indicators still asserted by another advisory (over-retains until the next full refresh, because assertions carry no version).
 
-Also fixed after the review: the production subject digest now binds endpoint and authorization scope, never credential values (#3); an admitted subject is re-confirmed against the live generation so a concurrent revocation is not reported as admitted (#4, the second-admission-ID concern is not addressed); inbound results count `structuredContent` toward the byte budget and outbound arguments beyond the depth/string limits are denied as `outbound-uninspectable` (#5, partly); review decisions are conditional on the current subject digest in a single statement (#6, partly).
+Also fixed after the review: the production subject digest now binds endpoint and authorization scope, never credential values (#3); an admitted subject is re-confirmed against the live generation so a concurrent revocation is not reported as admitted (#4, the second-admission-ID concern is not addressed); inbound results count `structuredContent` toward the byte budget and outbound arguments beyond the depth/string limits are denied as `outbound-uninspectable` (#5); results are also scanned for secrets (including `structuredContent`) and blocked as `result-secret`, failing closed when the scan cannot complete; review decisions are conditional on the current subject digest in a single statement (#6, partly).
 
 Still open, not fixed in Phase 1 (Phase 1 ships dark, so none is reachable with `mcp_guard.enabled=false`); each must be closed before the guard is enabled:
 
 1. Dispatch and result release use the namespace's current admission, not the call's admitted generation.
 2. The activation gate has no Dockwatch snapshot check, and no freshness/revision binding at dispatch or release.
-3. No secret scan on tool results (rest of #5).
-4. A findings-only supersession (same subject digest, new findings digest) cannot be detected atomically without a schema change (rest of #6; needs a 409).
-5. Review routes bypass the operator consent flow (`system:mcp-review`, expiry); the list omits findings.
+3. A findings-only supersession (same subject digest, new findings digest) cannot be detected atomically without a schema change (rest of #6; needs a 409).
+4. Review routes bypass the operator consent flow (`system:mcp-review`, expiry); the list omits findings.
 
 ## Consequences
 
