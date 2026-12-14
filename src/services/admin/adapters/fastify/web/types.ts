@@ -162,7 +162,21 @@ export interface SkillsWithdrawPort {
   withdraw(name: string): Promise<SkillsWithdrawOutcome>;
 }
 
+/** Structural Dockwatch status port (admin layer must not import dockwatch/mcp-guard). */
+export interface DockwatchWebPort {
+  readonly maxAgeMs: number;
+  sources(): Promise<ReadonlyArray<{
+    readonly source: string;
+    readonly revision: number | null;
+    readonly publishedAt: number | null;
+    readonly fresh: boolean;
+    readonly indicatorCounts: Readonly<Record<string, number>>;
+  }>>;
+}
+
 export interface WebUiOptions {
+  /** Dockwatch feed health; absent when no feeds are configured. */
+  dockwatch?: DockwatchWebPort;
   expectedToken: string;
   /** All accepted admin tokens (legacy + named). Defaults to just `expectedToken`. */
   tokens?: AdminTokenSet;

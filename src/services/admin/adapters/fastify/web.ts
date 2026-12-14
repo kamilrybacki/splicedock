@@ -6,6 +6,7 @@ import { renderAutomaticApprovals } from './web/pages/approvals/automatic.js';
 // Routes: GET/POST /admin/login, POST /admin/logout, GET /admin/,
 //         GET /admin/tools, GET /admin/tools/new, GET /admin/tools/:name,
 //         GET /admin/monitor, GET /admin/approvals[/:id], GET /admin/config,
+//         GET /admin/dockwatch (feed health),
 //         GET /admin/skills, POST /admin/skills/refresh (Rescan; CSRF header + rate limit),
 //         POST /admin/skills/upload (only registered when skills.upload.enabled; CSRF + rate limit)
 // GET /admin/metrics (hourly detail). Legacy redirects: /admin/audit -> /admin/monitor;
@@ -28,6 +29,7 @@ import { renderMonitorPage, parseDecisionFilter } from './web/pages/monitor.js';
 import { renderMetricsPage } from './web/pages/metrics.js';
 import { renderConfigPage } from './web/pages/config.js';
 import { renderSkillsPage } from './web/pages/skills.js';
+import { renderDockwatchPage, type DockwatchPageState } from './web/pages/dockwatch.js';
 import { registerSkillsUploadRoute } from './web/skills-upload-route.js';
 import { registerSkillsContentsRoutes } from './web/skills-contents-route.js';
 import { registerSkillsWithdrawRoute } from './web/skills-withdraw-route.js';
@@ -193,6 +195,20 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
       body: renderConfigPage(skillsStatus ? { skillsStatus } : {}),
       pendingCount: await pendingCount(),
     }));
+  });
+
+  app.get('/admin/dockwatch', async (req, reply) => {
+    if (!requireSession(req, reply, authCtx)) return;
+    let state: DockwatchPageState = { kind: 'not_configured' };
+    if (opts.dockwatch) {
+      try {
+        state = { kind: 'ok', maxAgeMs: opts.dockwatch.maxAgeMs, now: Date.now(), sources: await opts.dockwatch.sources() };
+      } catch (error) {
+        logger.warn('dockwatch status unavailable', { error: error instanceof Error ? error.message : String(error) });
+        state = { kind: 'error', message: 'Could not read Dockwatch status.' };
+      }
+    }
+    reply.type('text/html').send(renderPage({ title: 'Dockwatch', navKey: 'dockwatch', body: renderDockwatchPage(state), pendingCount: await pendingCount() }));
   });
 
   app.get('/admin/skills', async (req, reply) => {
