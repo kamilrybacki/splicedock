@@ -193,7 +193,7 @@ export interface FeatureTogglesPort {
 }
 
 /**
- * Write-only operator secrets (Config → Features). The value is accepted by `set` and never
+ * Write-only operator secrets (Config → API keys). The value is accepted by `set` and never
  * returned: a view carries only where the effective value comes from.
  */
 export interface SecretFieldView {
@@ -220,7 +220,7 @@ export interface FeatureSecretsPort {
 export interface WebUiOptions {
   /** Runtime feature toggles (Config → Features). */
   featureToggles?: FeatureTogglesPort;
-  /** Write-only operator secrets (Config → Features). */
+  /** Write-only operator secrets (Config → API keys). */
   featureSecrets?: FeatureSecretsPort;
   /** Dockwatch feed health; absent when no feeds are configured. */
   dockwatch?: DockwatchWebPort;
