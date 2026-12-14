@@ -146,7 +146,17 @@ export class McpProxyDriver {
     return { ...this.identity, authenticated: caller.authenticated === true, tokenId: caller.tokenId };
   }
 
-  async connect(): Promise<void> {
+  private connecting: Promise<void> | null = null;
+
+  /** Single-flight: concurrent callers share one session and one manifest assessment. */
+  connect(): Promise<void> {
+    if (!this.connecting) {
+      this.connecting = this.connectOnce().finally(() => { this.connecting = null; });
+    }
+    return this.connecting;
+  }
+
+  private async connectOnce(): Promise<void> {
     const host = this.pinnedPodIp ?? this.config.service_dns;
     // Declare the skills extension (extensions + experimental) so an upstream that serves skills negotiates
     // it on connect; a server without it simply ignores the unknown capability.
@@ -334,6 +344,8 @@ export class McpProxyDriver {
 
     const max = this.config.retry?.max_attempts ?? 1;
     const backoff = this.config.retry?.backoff_ms ?? 500;
+    const used = this.client;
+    const definition = this.toolDefinition(originalName);
     try {
       return await retry(max, backoff, async () => {
         const result = await this.client!.callTool({ name: originalName, arguments: args });
@@ -347,16 +359,26 @@ export class McpProxyDriver {
       // and retry so a single upstream blip doesn't wedge the tool until the driver is
       // recreated. Applies to BOTH transports: it was previously SSE-only, which left
       // `streamable_http` upstreams (e.g. an upstream that hands out per-session ids) permanently stuck on `session_not_found`.
-      try { await this.client?.close(); } catch { /* ignore */ }
-      this.client = null;
-      this.transport = null;
-      await this.connect();
+      // Another call may already have replaced the dead session: only tear down the one this call used.
+      if (this.client === used) {
+        try { await this.client?.close(); } catch { /* ignore */ }
+        this.client = null;
+        this.transport = null;
+      }
+      if (!this.client) await this.connect();
       // The reconnect re-assesses the manifest; a hold or deny empties knownTools. Never send
       // the arguments to an upstream that is no longer admitted.
       const reconnected = this.client as Client | null;
       if (!reconnected || !this.knownTools.has(originalName)) return this.notAdmitted(originalName);
+      // Arguments were written for the definition the caller saw: never replay them against a changed one.
+      if (this.toolDefinition(originalName) !== definition) return this.notAdmitted(originalName);
       return await reconnected.callTool({ name: originalName, arguments: args }) as McpCallResult;
     }
+  }
+
+  private toolDefinition(originalName: string): string | undefined {
+    const def = this.toolDefs.find(t => t.name === `${this.config.name}__${originalName}`);
+    return def === undefined ? undefined : JSON.stringify(def);
   }
 
   private notAdmitted(originalName: string): McpCallResult {

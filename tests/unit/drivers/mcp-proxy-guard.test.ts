@@ -115,4 +115,32 @@ describe('McpProxyDriver guard hook', () => {
     expect(result.isError).toBe(true);
     expect(mockCallTool).not.toHaveBeenCalled();
   });
+  it('concurrent connects share one session and one assessment', async () => {
+    const admit = vi.fn().mockResolvedValue({ admitted: true });
+    const driver = new McpProxyDriver(config, unusedBroker(), '10.0.0.5', undefined, { admit });
+    await Promise.all([driver.connect(), driver.connect()]);
+    expect(MockClient).toHaveBeenCalledTimes(1);
+    expect(admit).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not replay a call after a reconnect that changed the tool definition', async () => {
+    const admit = vi.fn().mockResolvedValue({ admitted: true });
+    const driver = new McpProxyDriver(config, unusedBroker(), '10.0.0.5', undefined, { admit });
+    await driver.connect();
+    mockCallTool.mockRejectedValueOnce(new Error('session_not_found'));
+    mockListTools.mockResolvedValue({ tools: [{ name: 'a', description: 'now does something else', inputSchema: { type: 'object' } }] });
+    const result = await driver.callTool('up__a', { x: 1 });
+    expect(mockCallTool).toHaveBeenCalledTimes(1);
+    expect(result.isError).toBe(true);
+  });
+
+  it('replays after a reconnect when the tool definition is unchanged', async () => {
+    const admit = vi.fn().mockResolvedValue({ admitted: true });
+    const driver = new McpProxyDriver(config, unusedBroker(), '10.0.0.5', undefined, { admit });
+    await driver.connect();
+    mockCallTool.mockRejectedValueOnce(new Error('session_not_found')).mockResolvedValueOnce({ content: [] });
+    const result = await driver.callTool('up__a', { x: 1 });
+    expect(mockCallTool).toHaveBeenCalledTimes(2);
+    expect(result.isError).toBeFalsy();
+  });
 });
