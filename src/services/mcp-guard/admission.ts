@@ -110,6 +110,9 @@ export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
       // A subject already admitted at this digest only needs the deterministic gates re-run.
       const decision = reduceDecision(constraints, wasAdmitted ? { ...reviewInput, candidateNew: false } : reviewInput, summary);
 
+      // A hold or deny is recorded BEFORE the audit row: an audit-write failure must not discard the
+      // decision and leave a previous admission standing.
+      if (decision.action !== 'admit') await repo.revokeIfCurrent(input.subjectKey, digest, gen.assessmentSeq, now);
       await repo.insertAssessment({
         id: deps.newId(), subjectKey: input.subjectKey, subjectDigest: digest, generation: gen.generation,
         verdict: decision.verdict, action: decision.action,
@@ -132,7 +135,6 @@ export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
       } else {
         // Record the hold FIRST: if opening the review fails, the subject is still held and the error
         // propagates afterwards. A stale hold opens no review (it must not supersede the winner's).
-        await repo.revokeIfCurrent(input.subjectKey, digest, seq, now);
         if (decision.action === 'hold') {
           await repo.openReviewIfLatest(input.subjectKey, digest, findingsDigest, now, canonicalize({ signals: run.signals as unknown as JsonValue, coverage: run.coverage, reasons: decision.reasons }), seq);
         }

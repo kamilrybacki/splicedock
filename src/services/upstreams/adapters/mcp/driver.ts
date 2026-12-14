@@ -348,8 +348,9 @@ export class McpProxyDriver {
       await this.connect();
       // The reconnect re-assesses the manifest; a hold or deny empties knownTools. Never send
       // the arguments to an upstream that is no longer admitted.
-      if (!this.client || !this.knownTools.has(originalName)) return this.notAdmitted(originalName);
-      return await this.client.callTool({ name: originalName, arguments: args }) as McpCallResult;
+      const reconnected = this.client as Client | null;
+      if (!reconnected || !this.knownTools.has(originalName)) return this.notAdmitted(originalName);
+      return await reconnected.callTool({ name: originalName, arguments: args }) as McpCallResult;
     }
   }
 

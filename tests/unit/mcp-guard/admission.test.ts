@@ -187,6 +187,14 @@ describe('admission service', () => {
       expect(await repo.isAdmitted('mcp:svc', digest)).toBe(false);
     });
 
+    it('a deny is still recorded when the audit write fails', async () => {
+      const digest = await admitted();
+      const failing: McpGuardRepository = { ...repo, insertAssessment: async () => { throw new Error('audit store down'); } };
+      const broken = createAdmissionService({ repo: failing, enabled: true, plan: denyPlan, now: () => 100 + n++, newId: () => `g${n++}` });
+      await expect(broken.admit(input())).rejects.toThrow('audit store down');
+      expect(await repo.isAdmitted('mcp:svc', digest)).toBe(false);
+    });
+
     it('an older allow finishing after a newer hold cannot re-admit (subject was admitted)', async () => {
       const digest = await admitted();
       const older = gated(emptyPlan);

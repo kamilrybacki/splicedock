@@ -102,6 +102,8 @@ export function createMcpGuardStore(db: SqlDb): McpGuardRepository {
         )
         .run(subjectKey, subjectDigest, findingsDigest, ...gate);
       const row = await getReview(subjectKey, subjectDigest, findingsDigest);
+      // A newer assessment can start between the up-front check and the gated insert: a lost race, not an error.
+      if (!row && seq !== undefined) return null;
       if (!row) throw new Error('mcp_reviews row missing after open');
       return row;
     })();
