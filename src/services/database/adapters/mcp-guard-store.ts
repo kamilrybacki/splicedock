@@ -192,6 +192,16 @@ export function createMcpGuardStore(db: SqlDb): McpGuardRepository {
       return g !== null && g.subjectDigest === subjectDigest && g.admittedGeneration === g.generation;
     },
 
+    async listRecentAssessments(limit) {
+      const rows = (await db
+        .prepare('SELECT id, subject_key, subject_digest, generation, verdict, action, findings_json, created_at FROM mcp_assessments ORDER BY created_at DESC, id DESC LIMIT ?')
+        .all(Math.max(1, Math.floor(limit)))) as Array<{ id: string; subject_key: string; subject_digest: string; generation: number | string; verdict: string; action: string; findings_json: string; created_at: number | string }>;
+      return rows.map((r) => ({
+        id: r.id, subjectKey: r.subject_key, subjectDigest: r.subject_digest, generation: num(r.generation),
+        verdict: r.verdict, action: r.action, findingsJson: r.findings_json, createdAt: num(r.created_at),
+      }));
+    },
+
     async insertAssessment(a: AssessmentInsert) {
       await db
         .prepare(

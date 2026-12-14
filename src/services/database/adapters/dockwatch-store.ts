@@ -3,7 +3,7 @@
 // transaction, so a failure mid-way leaves the previous snapshot current.
 
 import type {
-  AssertionInput, ChangeRow, DockwatchRepository, IndicatorInput, SnapshotRow,
+  AssertionInput, ChangeRow, DockwatchRepository, FeedRunRow, IndicatorInput, SnapshotRow,
 } from '../../../contracts/outbound/dockwatch.js';
 import type { SqlDb } from '../base.js';
 
@@ -37,6 +37,16 @@ export function createDockwatchStore(db: SqlDb): DockwatchRepository {
   };
 
   return {
+    async listRecentRuns(limit) {
+      const rows = (await db
+        .prepare('SELECT id, source, started_at, finished_at, status, detail FROM dockwatch_feed_runs ORDER BY started_at DESC, id DESC LIMIT ?')
+        .all(Math.max(1, Math.floor(limit)))) as Array<{ id: string; source: string; started_at: N; finished_at: N | null; status: string; detail: string }>;
+      return rows.map((r): FeedRunRow => ({
+        id: r.id, source: r.source, startedAt: num(r.started_at),
+        finishedAt: r.finished_at === null ? null : num(r.finished_at), status: r.status, detail: r.detail,
+      }));
+    },
+
     acquireLease: takeLease,
     currentSnapshot,
 

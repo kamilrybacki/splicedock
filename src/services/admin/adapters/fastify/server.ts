@@ -269,6 +269,7 @@ export async function createAdminServer(
       metricsHourly: () => extras.toolMetrics.hourlyHistory(),
       skillsStatus: extras.skillsStatus,
       ...(extras.dockwatch ? { dockwatch: extras.dockwatch } : {}),
+      ...(extras.mcpReviews ? { mcpReviews: extras.mcpReviews } : {}),
       ...(extras.featureToggles ? { featureToggles: extras.featureToggles } : {}),
       ...(extras.featureSecrets ? { featureSecrets: extras.featureSecrets } : {}),
       skillsCatalog: extras.skillsCatalog,

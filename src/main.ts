@@ -14,6 +14,7 @@ import { createSourceRequirements } from './dockwatch-sources.js';
 import { createFeatureSecretsPort } from './dockwatch-secrets-port.js';
 import { createSecretStore, URLHAUS_SECRET_KEY } from './services/runtime-settings/secrets.js';
 import { createDockwatchStore } from './services/database/adapters/dockwatch-store.js';
+import { buildDockwatchEvents } from './dockwatch-events.js';
 import { createMcpGuardStore } from './services/database/adapters/mcp-guard-store.js';
 import { hostname } from 'node:os';
 import { loadConfig } from './config-file.js';
@@ -326,7 +327,10 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   await upstreams.syncFromStore();
   await loadRuntimeProfiles(store, profileRegistry, logger, yamlManifestCodec);
   const dockwatch: DockwatchStatusPort | undefined = indicatorSources.length === 0 ? undefined
-    : buildDockwatchStatusPort(dockwatchRepo, () => requirements.active(), config.mcp_guard.indicator_max_age_ms);
+    : {
+      ...buildDockwatchStatusPort(dockwatchRepo, () => requirements.active(), config.mcp_guard.indicator_max_age_ms),
+      events: (limit: number) => buildDockwatchEvents(dockwatchRepo, guardRepo, limit),
+    };
   // Admin Config → API keys; a changed key re-assesses admissions at once.
   const featureSecrets = createFeatureSecretsPort({
     urlhaus: urlhausFeed?.type === 'urlhaus'

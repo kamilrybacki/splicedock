@@ -29,10 +29,11 @@ import { renderMonitorPage, parseDecisionFilter } from './web/pages/monitor.js';
 import { renderMetricsPage } from './web/pages/metrics.js';
 import { renderConfigPage } from './web/pages/config.js';
 import { renderSkillsPage } from './web/pages/skills.js';
-import { renderDockwatchPage, type DockwatchPageState } from './web/pages/dockwatch.js';
+import { renderDockwatchPage, type DockwatchPageReview, type DockwatchPageState } from './web/pages/dockwatch.js';
 import { registerSkillsUploadRoute } from './web/skills-upload-route.js';
 import { registerSkillsContentsRoutes } from './web/skills-contents-route.js';
 import { registerFeatureToggleRoute } from './web/features-route.js';
+import { registerDockwatchReviewRoute } from './web/dockwatch-reviews-route.js';
 import { registerSecretRoutes } from './web/secrets-route.js';
 import { registerSkillsWithdrawRoute } from './web/skills-withdraw-route.js';
 import { escapeHtml } from './web/components.js';
@@ -40,6 +41,22 @@ import { pageHead, panel } from './web/ui.js';
 import { renderApprovalsPage, renderApprovalDetail } from './web/pages/approvals.js';
 import { MANIFEST, SERVICE_WORKER, ICON_SIZES, renderIconPng } from './web/pwa.js';
 import type { FeatureSecretsPort, FeatureTogglesPort, SkillUsageView, SkillsCatalog, WebUiOptions } from './web/types.js';
+
+const EVENT_LOG_LIMIT = 100;
+
+function reviewReasons(findingsJson: string | null): readonly string[] {
+  if (findingsJson === null) return [];
+  try {
+    const reasons = (JSON.parse(findingsJson) as { reasons?: unknown }).reasons;
+    return Array.isArray(reasons) ? reasons.filter((r): r is string => typeof r === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function toPageReview(r: { subjectKey: string; subjectDigest: string; findingsDigest: string; findingsJson: string | null; createdAt: number }): DockwatchPageReview {
+  return { subjectKey: r.subjectKey, subjectDigest: r.subjectDigest, findingsDigest: r.findingsDigest, reasons: reviewReasons(r.findingsJson), since: r.createdAt };
+}
 
 export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): void {
   const authCtx = buildSessionCtx(opts);
@@ -217,9 +234,25 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     if (opts.dockwatch) {
       try {
         state = { kind: 'ok', maxAgeMs: opts.dockwatch.maxAgeMs, now: Date.now(), sources: await opts.dockwatch.sources() };
+        if (opts.dockwatch.events) {
+          try {
+            state = { ...state, events: await opts.dockwatch.events(EVENT_LOG_LIMIT) };
+          } catch (error) {
+            logger.warn('dockwatch event log unavailable', { error: error instanceof Error ? error.message : String(error) });
+            state = { ...state, eventsError: true };
+          }
+        }
       } catch (error) {
         logger.warn('dockwatch status unavailable', { error: error instanceof Error ? error.message : String(error) });
         state = { kind: 'error', message: 'Could not read Dockwatch status.' };
+      }
+    }
+    if (state.kind === 'ok' && opts.mcpReviews) {
+      try {
+        state = { ...state, reviews: (await opts.mcpReviews.listPending()).map(toPageReview) };
+      } catch (error) {
+        logger.warn('dockwatch approval queue unavailable', { error: error instanceof Error ? error.message : String(error) });
+        state = { ...state, reviewsError: true };
       }
     }
     if (state.kind === 'ok' && opts.featureToggles) {
@@ -280,6 +313,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     reply.send({ ok: true, count: result.count, rejections: result.rejections });
   });
 
+  registerDockwatchReviewRoute(app, authCtx, opts.mcpReviews);
   if (opts.featureToggles) registerFeatureToggleRoute(app, authCtx, opts.featureToggles);
   if (opts.featureSecrets) registerSecretRoutes(app, authCtx, opts.featureSecrets);
   if (opts.skillsUpload) registerSkillsUploadRoute(app, opts, authCtx, opts.skillsUpload);

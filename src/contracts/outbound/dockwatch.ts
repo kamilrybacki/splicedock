@@ -24,7 +24,19 @@ export interface FeedRunInput {
   readonly urlTemplate: string;
 }
 
+export interface FeedRunRow {
+  readonly id: string;
+  readonly source: string;
+  readonly startedAt: number;
+  /** Null while the run is still in progress (or the process died before finishing it). */
+  readonly finishedAt: number | null;
+  readonly status: string;
+  readonly detail: string;
+}
+
 export interface DockwatchRepository {
+  /** Newest feed runs first; read-only, for the admin event log. */
+  listRecentRuns(limit: number): Promise<readonly FeedRunRow[]>;
   /** Takes or renews the per-source lease; false if another holder's lease is live. */
   acquireLease(source: string, holder: string, ttlMs: number, now: number): Promise<boolean>;
   releaseLease(source: string, holder: string): Promise<void>;

@@ -28,6 +28,8 @@ export interface AssessmentInsert {
   readonly createdAt: number;
 }
 
+export type AssessmentRow = AssessmentInsert;
+
 export interface ReviewRow {
   readonly subjectKey: string;
   readonly subjectDigest: string;
@@ -69,6 +71,8 @@ export interface McpGuardRepository {
   refreshEvidence(subjectKey: string, subjectDigest: string, seq: number, evidence: string | null): Promise<boolean>;
   isAdmitted(subjectKey: string, subjectDigest: string): Promise<boolean>;
   insertAssessment(row: AssessmentInsert): Promise<void>;
+  /** Newest assessments first; read-only, for the admin event log. */
+  listRecentAssessments(limit: number): Promise<readonly AssessmentRow[]>;
   openReview(subjectKey: string, subjectDigest: string, findingsDigest: string, now: number, findingsJson?: string): Promise<ReviewRow>;
   /**
    * `openReview` for an assessment that holds: applies only while `seq` is still the latest-started

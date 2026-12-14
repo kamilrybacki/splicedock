@@ -172,6 +172,15 @@ export interface DockwatchWebPort {
     readonly fresh: boolean;
     readonly indicatorCounts: Readonly<Record<string, number>>;
   }>>;
+  /** Recent feed runs and guard decisions, newest first. Absent when no event log is wired. */
+  events?(limit: number): Promise<ReadonlyArray<{
+    readonly at: number;
+    readonly level: 'ok' | 'info' | 'warn' | 'error';
+    readonly category: 'feed' | 'guard';
+    readonly subject: string;
+    readonly message: string;
+    readonly count: number;
+  }>>;
 }
 
 /** Structural runtime feature-toggle port (admin layer must not import runtime-settings). */
@@ -217,7 +226,27 @@ export interface FeatureSecretsPort {
   clear(id: string, actor: string): Promise<{ ok: true } | { ok: false; reason: 'unknown' | 'unavailable' }>;
 }
 
+/** Structural MCP-guard review port (admin layer must not import mcp-guard). */
+export interface McpReviewWebPort {
+  listPending(): Promise<ReadonlyArray<{
+    readonly subjectKey: string;
+    readonly subjectDigest: string;
+    readonly findingsDigest: string;
+    readonly findingsJson: string | null;
+    readonly createdAt: number;
+  }>>;
+  decide(input: {
+    readonly subjectKey: string;
+    readonly subjectDigest: string;
+    readonly findingsDigest: string;
+    readonly status: 'approved' | 'rejected';
+    readonly by: string;
+  }): Promise<{ readonly outcome: 'requested' | 'already-decided' | 'stale' | 'not-found'; readonly approvalId?: string }>;
+}
+
 export interface WebUiOptions {
+  /** Subjects held for operator review (Dockwatch → Awaiting approval). */
+  mcpReviews?: McpReviewWebPort;
   /** Runtime feature toggles (Config → Features). */
   featureToggles?: FeatureTogglesPort;
   /** Write-only operator secrets (Config → API keys). */

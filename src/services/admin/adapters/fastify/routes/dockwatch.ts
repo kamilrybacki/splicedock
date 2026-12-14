@@ -16,6 +16,8 @@ export interface DockwatchSourceView {
 export interface DockwatchStatusPort {
   readonly maxAgeMs: number;
   sources(): Promise<readonly DockwatchSourceView[]>;
+  /** Recent feed runs and guard decisions, newest first (Dockwatch page event log). */
+  events?(limit: number): Promise<readonly { readonly at: number; readonly level: 'ok' | 'info' | 'warn' | 'error'; readonly category: 'feed' | 'guard'; readonly subject: string; readonly message: string; readonly count: number }[]>;
 }
 
 export function registerDockwatchRoutes(app: FastifyInstance, port: DockwatchStatusPort, now: () => number = Date.now): void {

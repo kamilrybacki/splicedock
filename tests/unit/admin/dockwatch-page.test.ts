@@ -82,3 +82,80 @@ describe('renderDockwatchPage', () => {
     expect(html).not.toContain(XSS);
   });
 });
+
+describe('renderDockwatchPage event log', () => {
+  const events = [
+    { at: NOW - 60_000, level: 'warn' as const, category: 'guard' as const, subject: 'mcp_proxy:vault', message: 'held: awaiting-review', count: 3 },
+    { at: NOW - 3_600_000, level: 'ok' as const, category: 'feed' as const, subject: 'urlhaus:hosts', message: 'published revision 6', count: 1 },
+    { at: NOW - 7_200_000, level: 'error' as const, category: 'feed' as const, subject: XSS, message: XSS, count: 1 },
+  ];
+
+  it('renders an Event log panel with subjects, messages and repeat counts', () => {
+    const html = renderDockwatchPage(ok({ events }));
+    expect(html).toContain('Event log');
+    expect(html).toContain('mcp_proxy:vault');
+    expect(html).toContain('held: awaiting-review');
+    expect(html).toContain('×3');
+    expect(html).toContain('published revision 6');
+  });
+
+  it('escapes event text', () => {
+    const html = renderDockwatchPage(ok({ events }));
+    expect(html).not.toContain(XSS);
+    expect(html).toContain('&lt;script&gt;');
+  });
+
+  it('shows an empty state when there are no events', () => {
+    expect(renderDockwatchPage(ok({ events: [] }))).toContain('No events yet');
+  });
+
+  it('omits the panel when the port offers no events', () => {
+    expect(renderDockwatchPage(ok())).not.toContain('Event log');
+  });
+
+  it('shows a notice when the event log could not be read', () => {
+    expect(renderDockwatchPage(ok({ eventsError: true }))).toContain('Event log unavailable');
+  });
+});
+
+describe('renderDockwatchPage awaiting approval', () => {
+  const reviews = [
+    { subjectKey: 'mcp_proxy:vault', subjectDigest: 'sd1', findingsDigest: 'fd1', reasons: ['awaiting-review'], since: NOW - 3_600_000 },
+    { subjectKey: XSS, subjectDigest: 'sd"2', findingsDigest: 'fd2', reasons: [XSS], since: NOW - 60_000 },
+  ];
+
+  it('lists held subjects with the reason, count and Approve/Reject controls', () => {
+    const html = renderDockwatchPage(ok({ reviews }));
+    expect(html).toContain('Awaiting approval');
+    expect(html).toContain('mcp_proxy:vault');
+    expect(html).toContain('awaiting-review');
+    expect(html).toContain('1h ago');
+    expect(html).toContain('data-review-decision="approved"');
+    expect(html).toContain('data-review-decision="rejected"');
+    expect(html).toContain('data-subject-digest="sd1"');
+    expect(html).toContain('/admin/approvals');
+  });
+
+  it('escapes subjects, digests and reasons', () => {
+    const html = renderDockwatchPage(ok({ reviews }));
+    expect(html).not.toContain(XSS);
+    expect(html).not.toContain('sd"2');
+  });
+
+  it('says nothing is waiting when the list is empty', () => {
+    expect(renderDockwatchPage(ok({ reviews: [] }))).toContain('Nothing is waiting for approval');
+  });
+
+  it('omits the panel when the gateway has no review port', () => {
+    expect(renderDockwatchPage(ok())).not.toContain('Awaiting approval');
+  });
+
+  it('shows a notice when reviews could not be read', () => {
+    expect(renderDockwatchPage(ok({ reviewsError: true }))).toContain('Approval queue unavailable');
+  });
+
+  it('puts the approval queue before the sources', () => {
+    const html = renderDockwatchPage(ok({ reviews }));
+    expect(html.indexOf('Awaiting approval')).toBeLessThan(html.indexOf('Sources'));
+  });
+});
