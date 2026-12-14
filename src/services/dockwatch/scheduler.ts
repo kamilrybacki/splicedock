@@ -58,7 +58,9 @@ export async function runFeed(o: RunOptions): Promise<RunOutcome> {
     const ind = new Map<string, IndicatorInput>();
     const asr = new Map<string, AssertionInput>();
     if (!result.full) {
-      const dropped = new Set(prevAsr.filter((a) => retracted.has(a.advisoryId)).map((a) => a.packageKey));
+      // A retraction only drops a package when no other active advisory still asserts it.
+      const stillAsserted = new Set(prevAsr.filter((a) => !retracted.has(a.advisoryId) && !a.withdrawn).map((a) => a.packageKey));
+      const dropped = new Set(prevAsr.filter((a) => retracted.has(a.advisoryId) && !stillAsserted.has(a.packageKey)).map((a) => a.packageKey));
       for (const i of result.indicators) dropped.add(packageOf(i.value));
       for (const i of prevInd) if (!dropped.has(packageOf(i.value))) ind.set(key(i), i);
       for (const a of prevAsr) if (!retracted.has(a.advisoryId)) asr.set(akey(a), a);

@@ -67,6 +67,22 @@ describe('dockwatch feed (osv over local http)', () => {
     expect((await repo.listAssertions('osv:npm', 2)).find((a) => a.advisoryId === 'MAL-1')?.withdrawn).toBe(true);
   });
 
+  it('keeps package indicators while another active advisory still asserts it', async () => {
+    routes['/npm/modified_id.csv'] = { body: '2026-01-03T00:00:00Z,MAL-3\n2026-01-02T00:00:00Z,MAL-2\n2026-01-01T00:00:00Z,MAL-1\n' };
+    routes['/npm/MAL-1.json'] = { body: rec('MAL-1', 'a', ['1']) };
+    routes['/npm/MAL-2.json'] = { body: rec('MAL-2', 'b', ['1']) };
+    routes['/npm/MAL-3.json'] = { body: rec('MAL-3', 'a', ['2']) };
+    await run('r1');
+    routes['/npm/modified_id.csv'] = { body: '2026-02-01T00:00:00Z,MAL-1\n2026-01-03T00:00:00Z,MAL-3\n2026-01-02T00:00:00Z,MAL-2\n' };
+    routes['/npm/MAL-1.json'] = { body: rec('MAL-1', 'a', ['1'], '2026-02-01T00:00:00Z') };
+    expect(await run('r2')).toEqual({ status: 'published', revision: 2 });
+    const vals = (await repo.listIndicators('osv:npm', 2)).map((i) => i.value);
+    expect(vals).toContain('npm:a');
+    expect(vals).toContain('npm:a@2');
+    // Assertions carry no version, so a still-asserted package keeps all its indicators until the next full refresh (fail-safe over-retention).
+    expect(vals).toContain('npm:a@1');
+  });
+
   it('aborts and keeps the current snapshot when too many indicators vanish', async () => {
     routes['/npm/modified_id.csv'] = { body: '2026-01-01T00:00:00Z,MAL-1\n' };
     routes['/npm/MAL-1.json'] = { body: rec('MAL-1', 'a', ['1', '2', '3']) };
