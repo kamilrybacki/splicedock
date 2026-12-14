@@ -2,6 +2,7 @@
 // mcp_proxy upstream's manifest may be exposed. Guard off => always admits and
 // never touches storage, so behaviour is identical to the unguarded path.
 
+import { guardOn } from './guard-switch.js';
 import type { McpGuardRepository } from '../../contracts/outbound/mcp-guard.js';
 import type { Decision, Plan, ReviewInput } from '../../contracts/internal/mcp-guard/pipeline.js';
 import type { JsonValue, ManifestProjection, SubjectSections } from '../../contracts/internal/mcp-guard/subject.js';
@@ -30,7 +31,8 @@ export interface AdmissionOutcome {
 
 export interface AdmissionDeps {
   readonly repo: McpGuardRepository;
-  readonly enabled: boolean;
+  /** A function lets a runtime switch flip the guard; a throwing read counts as enabled (fail closed). */
+  readonly enabled: boolean | (() => Promise<boolean>);
   readonly plan: Plan;
   readonly now: () => number;
   readonly newId: () => string;
@@ -67,7 +69,7 @@ export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
   };
   return {
     async admit(input) {
-      if (!deps.enabled) return { admitted: true };
+      if (!(await guardOn(deps.enabled))) return { admitted: true };
       const now = deps.now();
       const subject: SubjectSections = {
         ...input.sections,

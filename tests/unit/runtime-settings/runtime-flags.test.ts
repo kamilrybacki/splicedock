@@ -78,3 +78,12 @@ describe('runtime flags', () => {
     expect(await k.isEnabled(DOCKWATCH_ENFORCEMENT)).toBe(false);
   });
 });
+
+describe('runtime registry additions', () => {
+  it('feed keys are path-safe and distinct per source', async () => {
+    const { feedFeatureKey, feedFeatures } = await import('../../../src/services/runtime-settings/index.js');
+    expect(feedFeatureKey('certpl:domains')).toBe('dockwatch.feed.certpl_domains');
+    expect(feedFeatureKey('urlhaus:hosts')).not.toBe(feedFeatureKey('threatcafe'));
+    expect(feedFeatures(['threatcafe'])[0]?.warning).toContain('fail-closed');
+  });
+});

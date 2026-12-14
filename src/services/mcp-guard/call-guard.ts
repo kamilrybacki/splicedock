@@ -1,3 +1,4 @@
+import { guardOn } from './guard-switch.js';
 import type { McpGuardRepository } from '../../contracts/outbound/mcp-guard.js';
 import { inspectResult } from './inbound.js';
 import type { SecretMatcher } from '../../contracts/outbound/secret-matcher.js';
@@ -32,7 +33,8 @@ export interface CallGuardDeps {
   /** Observation only; a throwing sink never affects the verdict. */
   readonly onEvent?: (event: GuardEvent) => void;
   readonly repo: McpGuardRepository;
-  readonly enabled: boolean;
+  /** A function lets a runtime switch flip the guard; a throwing read counts as enabled (fail closed). */
+  readonly enabled: boolean | (() => Promise<boolean>);
   readonly now: () => number;
   /** How long a sensitive read taints a (profile, agent, token) key. */
   readonly ttlMs: number;
@@ -118,7 +120,7 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
   return {
     // A storage failure hides the tool: failing closed, never open.
     isAdmitted: async (subjectKey, generation) => {
-      if (!deps.enabled) return true;
+      if (!(await guardOn(deps.enabled))) return true;
       try {
         const admitted = await admittedGeneration(subjectKey, generation);
         if (admitted === null) return false;
@@ -131,7 +133,7 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
       }
     },
     async checkResult(result) {
-      if (!deps.enabled) return null;
+      if (!(await guardOn(deps.enabled))) return null;
       const v = inspectResult(result, { maxBytes: deps.maxResultBytes ?? 1_048_576 });
       if (!v.ok) {
         emit(`deny_${v.reason.replaceAll('-', '_')}` as GuardEvent);
@@ -143,9 +145,9 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
       }
       return null;
     },
-    checkCall: async input => (deps.enabled ? settle(await decide(input)) : { allowed: true }),
+    checkCall: async input => ((await guardOn(deps.enabled)) ? settle(await decide(input)) : { allowed: true }),
     async recordSensitiveRead(caller) {
-      if (!deps.enabled || !caller.authenticated || !caller.tokenId) return false;
+      if (!(await guardOn(deps.enabled)) || !caller.authenticated || !caller.tokenId) return false;
       await repo.markSensitive(keyOf(caller), deps.now() + deps.ttlMs);
       return true;
     },

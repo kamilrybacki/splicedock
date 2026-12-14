@@ -44,7 +44,7 @@ export interface FeedLoopDeps {
   readonly onPublished: () => Promise<unknown>;
   readonly now?: () => number;
   /** Runtime switch; when it resolves false the tick is skipped and re-checked shortly. */
-  readonly enabled?: () => Promise<boolean>;
+  readonly enabled?: (source: string) => Promise<boolean>;
 }
 
 export const DISABLED_RECHECK_MS = 15_000;
@@ -56,7 +56,7 @@ export function startFeedLoop(d: FeedLoopDeps): () => void {
   const now = d.now ?? Date.now;
   const tick = async (provider: FeedProvider): Promise<number> => {
     try {
-      if (d.enabled && !(await d.enabled().catch(() => true))) return Math.min(d.intervalMs, DISABLED_RECHECK_MS);
+      if (d.enabled && !(await d.enabled(provider.source).catch(() => true))) return Math.min(d.intervalMs, DISABLED_RECHECK_MS);
       const out = await runFeed({ repo: d.repo, provider, holder: d.holder, now, leaseTtlMs: Math.max(d.intervalMs, 600_000), runId: randomUUID(), secrets: d.built.secrets });
       if (out.status === 'published') await d.onPublished().catch(() => undefined);
       if (out.status === 'failed' || out.status === 'aborted') logger.warn('dockwatch feed run did not publish', { source: provider.source, status: out.status, reason: out.reason });
@@ -81,11 +81,11 @@ export function startFeedLoop(d: FeedLoopDeps): () => void {
 type StatusRepo = Pick<DockwatchRepository, 'currentSnapshot' | 'listIndicators' | 'findIndicators'>;
 
 /** Admin status port. Counts are cached per (source, revision): a published revision is immutable. */
-export function buildDockwatchStatusPort(repo: StatusRepo, sources: readonly string[], maxAgeMs: number, now: () => number = Date.now): DockwatchStatusPort {
+export function buildDockwatchStatusPort(repo: StatusRepo, sourcesIn: readonly string[] | (() => Promise<readonly string[]>), maxAgeMs: number, now: () => number = Date.now): DockwatchStatusPort {
   const cache = new Map<string, Readonly<Record<string, number>>>();
   return {
     maxAgeMs,
-    sources: async () => Promise.all(sources.map(async (source) => {
+    sources: async () => Promise.all((typeof sourcesIn === 'function' ? await sourcesIn() : sourcesIn).map(async (source) => {
       try {
         return await readSource(source);
       } catch (e) {

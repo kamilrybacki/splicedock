@@ -15,6 +15,26 @@ export interface FeatureDef {
 
 export const DOCKWATCH_ENFORCEMENT = 'dockwatch.enforcement';
 export const DOCKWATCH_FEEDS = 'dockwatch.feeds';
+/** On = enforce. Off = audit-only: would-be denies and holds are logged but admitted. */
+export const DOCKWATCH_BLOCKING = 'dockwatch.blocking';
+/** Runtime kill switch for the whole MCP guard (only effective when the guard was enabled in config). */
+export const MCP_GUARD = 'mcp_guard.enabled';
+
+const FEED_PREFIX = 'dockwatch.feed.';
+/** Path-safe toggle key for one OSINT feed source (e.g. `certpl:domains` → `dockwatch.feed.certpl_domains`). */
+export const feedFeatureKey = (source: string): string => FEED_PREFIX + source.replace(/[^a-zA-Z0-9]+/g, '_');
+export const isFeedFeatureKey = (key: string): boolean => key.startsWith(FEED_PREFIX);
+
+/** One switch per configured feed source; off drops the source from the required set and stops fetching it. */
+export function feedFeatures(sources: readonly string[]): readonly FeatureDef[] {
+  return sources.map((source) => ({
+    key: feedFeatureKey(source),
+    label: `Feed: ${source}`,
+    description: `Fetch ${source} and require it as an indicator source.`,
+    warning: `Off = ${source} is no longer fetched or consulted. If it was the last active source, ALL remote MCP proxies are held (fail-closed).`,
+    defaultEnabled: true,
+  }));
+}
 
 export const FEATURES: readonly FeatureDef[] = [
   {
@@ -29,6 +49,20 @@ export const FEATURES: readonly FeatureDef[] = [
     label: 'Dockwatch feed refresh',
     description: 'Fetch the configured OSINT feeds on a timer and publish new snapshots.',
     warning: 'Off = snapshots go stale; with enforcement on, ALL remote MCP proxies are held (fail-closed) once sources exceed their max age.',
+    defaultEnabled: true,
+  },
+  {
+    key: DOCKWATCH_BLOCKING,
+    label: 'Dockwatch blocking',
+    description: 'Enforce indicator verdicts. Off = audit-only: would-be denies and holds are logged but admitted.',
+    warning: 'Off = audit-only: known-bad hosts and packages are logged, NOT blocked.',
+    defaultEnabled: true,
+  },
+  {
+    key: MCP_GUARD,
+    label: 'MCP guard (all protection)',
+    description: 'Master switch for admission and call-time checks on every MCP upstream.',
+    warning: 'Off = ALL MCP guard protection is disabled: no admission checks, no call checks, no result inspection.',
     defaultEnabled: true,
   },
 ];
@@ -51,6 +85,8 @@ export interface RuntimeFlagsDeps {
   readonly repo: RuntimeSettingsRepository;
   readonly now?: () => number;
   readonly ttlMs?: number;
+  /** Registry additions that are only known at runtime (e.g. one switch per configured feed). */
+  readonly extraFeatures?: readonly FeatureDef[];
   /** Fired after a successful write (e.g. to re-assess admissions). Errors are swallowed. */
   readonly onChange?: (key: string, enabled: boolean) => Promise<unknown> | void;
 }
@@ -60,7 +96,8 @@ interface Cached { readonly enabled: boolean; readonly updatedAt: number | null;
 export function createRuntimeFlags(d: RuntimeFlagsDeps): RuntimeFlags {
   const now = d.now ?? Date.now;
   const ttl = d.ttlMs ?? 2000;
-  const defs = new Map(FEATURES.map((f) => [f.key, f]));
+  const all = [...FEATURES, ...(d.extraFeatures ?? [])];
+  const defs = new Map(all.map((f) => [f.key, f]));
   const cache = new Map<string, Cached>();
 
   const load = async (def: FeatureDef): Promise<Cached> => {
@@ -85,7 +122,7 @@ export function createRuntimeFlags(d: RuntimeFlagsDeps): RuntimeFlags {
       return def ? (await load(def)).enabled : false;
     },
     async list() {
-      return Promise.all(FEATURES.map(async (def) => ({ ...def, ...pick(await load(def)) })));
+      return Promise.all(all.map(async (def) => ({ ...def, ...pick(await load(def)) })));
     },
     async set(key, enabled, actor) {
       if (!defs.has(key)) return { ok: false, reason: 'unknown' };

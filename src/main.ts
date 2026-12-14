@@ -8,7 +8,7 @@ import { createReviewService } from './services/mcp-guard/review.js';
 import { createReviewApprovals, type ReviewApprovals } from './services/mcp-guard/review-approvals.js';
 import type { McpReviewPort } from './services/admin/adapters/fastify/routes/mcp-reviews.js';
 import { gateIndicatorHooks } from './dockwatch-gate.js';
-import { createRuntimeFlags, DOCKWATCH_ENFORCEMENT, DOCKWATCH_FEEDS, type RuntimeFlags } from './services/runtime-settings/index.js';
+import { createRuntimeFlags, DOCKWATCH_BLOCKING, DOCKWATCH_ENFORCEMENT, DOCKWATCH_FEEDS, MCP_GUARD, feedFeatureKey, feedFeatures, isFeedFeatureKey, type RuntimeFlags } from './services/runtime-settings/index.js';
 import { createRuntimeSettingsStore } from './services/database/adapters/runtime-settings-store.js';
 import { createDockwatchStore } from './services/database/adapters/dockwatch-store.js';
 import { createMcpGuardStore } from './services/database/adapters/mcp-guard-store.js';
@@ -188,17 +188,29 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   // Runtime switches (admin UI → Config → Features); flipping re-assesses admissions at once.
   const flags = createRuntimeFlags({
     repo: createRuntimeSettingsStore(store.consentDatabase()),
+    extraFeatures: feedFeatures(feeds.providers.map((p) => p.source)),
     onChange: (key, enabled) => {
       logger.warn('runtime feature toggled', { key, enabled });
       return refreshService.probeOnce();
     },
   });
+  // Configured indicator sources are always required; a feed source drops out while its switch is off.
+  const feedSources = new Set(feeds.providers.map((p) => p.source));
+  const activeSources = async (): Promise<readonly string[]> => {
+    const out: string[] = [];
+    for (const src of indicatorSources) if (!feedSources.has(src) || await flags.isEnabled(feedFeatureKey(src))) out.push(src);
+    return out;
+  };
   const gate = indicatorSources.length === 0 ? undefined : gateIndicatorHooks({
-    repo: dockwatchRepo, sources: indicatorSources, maxAgeMs: config.mcp_guard.indicator_max_age_ms,
+    repo: dockwatchRepo, sources: activeSources, maxAgeMs: config.mcp_guard.indicator_max_age_ms,
     enabled: () => flags.isEnabled(DOCKWATCH_ENFORCEMENT),
+    blocking: () => flags.isEnabled(DOCKWATCH_BLOCKING),
+    onAudit: (f) => logger.warn('dockwatch audit-only: would block', { kind: f.kind, detail: f.detail }),
   });
+  // Runtime kill switch; only meaningful when the guard was enabled in config at boot.
+  const guardEnabled: boolean | (() => Promise<boolean>) = config.mcp_guard.enabled ? () => flags.isEnabled(MCP_GUARD) : false;
   admissionSlot.bind(createAdmissionService({
-    repo: guardRepo, enabled: config.mcp_guard.enabled,
+    repo: guardRepo, enabled: guardEnabled,
     plan: buildDefaultPlan({ requireIndicatorSnapshot: indicatorSources.length > 0 }),
     now: Date.now, newId: randomUUID,
     evidence: gate?.evidence,
@@ -207,11 +219,11 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   // Discovery ran before the store existed and was refused while the guard was unbound.
   if (config.mcp_guard.enabled) await refreshService.probeOnce();
   const stopFeeds = config.mcp_guard.enabled && feeds.providers.length > 0
-    ? startFeedLoop({ repo: dockwatchRepo, built: feeds, intervalMs: config.mcp_guard.feed_refresh_ms, enabled: () => flags.isEnabled(DOCKWATCH_FEEDS), holder: `${hostname()}:${process.pid}`, onPublished: () => refreshService.probeOnce() })
+    ? startFeedLoop({ repo: dockwatchRepo, built: feeds, intervalMs: config.mcp_guard.feed_refresh_ms, enabled: async (src) => (await flags.isEnabled(DOCKWATCH_FEEDS)) && (await flags.isEnabled(feedFeatureKey(src))), holder: `${hostname()}:${process.pid}`, onPublished: () => refreshService.probeOnce() })
     : () => undefined;
   let lastReprobe = 0;
   const callGuard = createCallGuard({
-    repo: guardRepo, enabled: config.mcp_guard.enabled, now: Date.now,
+    repo: guardRepo, enabled: guardEnabled, now: Date.now,
     ttlMs: config.mcp_guard.sensitivity_ttl_ms, secrets: createPatternSecretMatcher(),
     onEvent: event => metrics.mcpGuardEvents.inc({ event }),
     evidenceFresh: gate?.evidenceFresh,
@@ -301,7 +313,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   await upstreams.syncFromStore();
   await loadRuntimeProfiles(store, profileRegistry, logger, yamlManifestCodec);
   const dockwatch: DockwatchStatusPort | undefined = indicatorSources.length === 0 ? undefined
-    : buildDockwatchStatusPort(dockwatchRepo, indicatorSources, config.mcp_guard.indicator_max_age_ms);
+    : buildDockwatchStatusPort(dockwatchRepo, activeSources, config.mcp_guard.indicator_max_age_ms);
   return { store, mcpReviews, dockwatch, flags, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
 }
 
@@ -367,8 +379,9 @@ type PolicyServices = Awaited<ReturnType<typeof buildPolicyServices>>;
 
 /** Admin API entry adapter. */
 /** Adapts RuntimeFlags to the admin's structural port; Dockwatch toggles only act when feeds/sources exist. */
-function createFeatureTogglesPort(flags: RuntimeFlags, dockwatchPresent: boolean): FeatureTogglesPort {
-  const available = (key: string): boolean => dockwatchPresent || !(key === DOCKWATCH_ENFORCEMENT || key === DOCKWATCH_FEEDS);
+function createFeatureTogglesPort(flags: RuntimeFlags, dockwatchPresent: boolean, guardConfigured: boolean): FeatureTogglesPort {
+  const dockwatchKey = (key: string): boolean => key === DOCKWATCH_ENFORCEMENT || key === DOCKWATCH_FEEDS || key === DOCKWATCH_BLOCKING || isFeedFeatureKey(key);
+  const available = (key: string): boolean => key === MCP_GUARD ? guardConfigured : dockwatchPresent || !dockwatchKey(key);
   return {
     list: async () => (await flags.list()).map((f) => ({
       key: f.key, label: f.label, description: f.description, warning: f.warning,
@@ -391,7 +404,7 @@ async function startAdminServer(config: Config, reg: Registries, db: Persistence
     {
       auditBuffer: svc.auditBuffer, toolMetrics: svc.toolMetrics, policyStore: svc.policyStore, cliProfiles: builtinCliProfiles, approvalService: svc.approvalService,
       mcpReviews: db.mcpReviews, dockwatch: db.dockwatch,
-      featureToggles: createFeatureTogglesPort(db.flags, db.dockwatch !== undefined),
+      featureToggles: createFeatureTogglesPort(db.flags, db.dockwatch !== undefined, config.mcp_guard.enabled),
       store: db.store, mcpUpstreams: db.upstreams, breaker: svc.breaker, shadow: svc.shadow,
       pushStore: svc.pushStore, pushNotifier: svc.pushNotifier, invalidation: db.invalidationBus,
       credentials: reg.credentials,
