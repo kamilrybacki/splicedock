@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createAdmissionService } from './services/mcp-guard/admission.js';
 import { buildDefaultPlan } from './services/mcp-guard/defaults.js';
+import { createReplayProjectionStore } from './services/database/adapters/replay-projection-store.js';
 import { createCallGuard } from './services/mcp-guard/call-guard.js';
 import { createPatternSecretMatcher } from './services/mcp-guard/secret-patterns.js';
 import { createReviewService } from './services/mcp-guard/review.js';
@@ -230,6 +231,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     guard: admissionSlot.service,
     callGuard,
     sensitiveNamespaces: config.mcp_guard.sensitive_namespaces,
+    replayProjections: createReplayProjectionStore(store.consentDatabase()),
     argsGuard: argsGuardSlot.guard,
     codeModeGate: codeModeGateSlot.gate,
     traceReview: traceReviewSlot.review,

@@ -18,6 +18,8 @@ import type { ToolRegistry } from '../../../tools/registry.js';
 import { spillResultFiles } from '../../../upstreams/adapters/mcp/result-files.js';
 import { McpProxyDriver, proxyDriverKey, usesMintedCredential } from '../../../upstreams/adapters/mcp/driver.js';
 import { executeWithPreflight } from '../../../code-mode/preflight.js';
+import { projectEntry } from '../../../mcp-guard/projection.js';
+import type { Projection, ReplayProjectionRepository } from '../../../../contracts/outbound/replay-projection.js';
 import { localPreflightServices } from '../../../code-mode/adapters/http/preflight.js';
 import type { TraceReview } from '../../../code-mode/trace-review.js';
 import { callHttpTool, type HttpExchange } from '../../../tools/adapters/http/driver.js';
@@ -90,6 +92,7 @@ export function buildMcpServer(
   guard?: AdmissionService,
   callGuard?: CallGuard,
   sensitiveNamespaces: readonly string[] = [],
+  replayProjections?: ReplayProjectionRepository,
 ): Server {
   if (!credentials) throw new Error('buildMcpServer requires a credential broker');
   const broker: CredentialBroker = credentials;
@@ -398,8 +401,11 @@ export function buildMcpServer(
       if (!mock || (!review && !traceReview) || !caller?.authenticated || !['observe', 'enforce'].includes(mode)) {
         return { content: [{ type: 'text', text: 'Code Mode preflight requires an authenticated profile and configured local sidecars' }], isError: true };
       }
-      return executeWithPreflight({
+      const projections: Projection[] = [];
+      let capturedRun = '';
+      const result = await executeWithPreflight({
         executeCode,
+        capture: replayProjections ? ({ runId, phase, seq, entry }) => { capturedRun = runId; projections.push(projectEntry(entry, phase, seq)); } : undefined,
         code,
         profile,
         catalog: () => profileService.getToolsForProfile(profile).filter(tool => ['http', 'mcp_proxy', 'cli', 'cli_passthrough'].includes(toolRegistry?.getTool(tool.name)?.driver ?? '')),
@@ -411,6 +417,11 @@ export function buildMcpServer(
         signal,
         allowLive: mode === 'enforce',
       });
+      if (replayProjections && projections.length) {
+        // Best-effort audit trail: a storage failure never changes the run's outcome.
+        await replayProjections.record(profile, capturedRun, projections, Date.now(), 24 * 3600_000).catch(() => undefined);
+      }
+      return result;
     }
     return executeCode(code, () => profileService.getToolsForProfile(profile), (tool, input, runSignal) => dispatch(tool, input, runSignal ?? signal), signal);
   }
@@ -453,6 +464,7 @@ export interface McpExpressAppOptions {
   callGuard?: CallGuard;
   /** Upstream namespaces whose use taints the caller as having read sensitive data. */
   sensitiveNamespaces?: readonly string[];
+  replayProjections?: ReplayProjectionRepository;
   /** Counts SKILL.md reads; absent when usage stats are off. */
   skillUsage?: { record(event: SkillReadEvent): void };
 }
@@ -547,6 +559,7 @@ export function createMcpExpressApp(
       options.guard,
       options.callGuard,
       options.sensitiveNamespaces,
+      options.replayProjections,
     );
     // Closing the HTTP response must abort SDK request handlers, including waits.
     const onDisconnect = () => { void server.close().catch(logCloseFailure); };

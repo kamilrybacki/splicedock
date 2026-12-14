@@ -1,3 +1,4 @@
+import type { ReplayProjectionRepository } from './contracts/outbound/replay-projection.js';
 import type { CallGuard } from './services/mcp-guard/call-guard.js';
 import type { AdmissionService } from './services/mcp-guard/admission.js';
 import { createServer, type Server } from 'node:http';
@@ -70,6 +71,7 @@ export interface McpDeps {
   readonly guard?: AdmissionService;
   readonly callGuard?: CallGuard;
   readonly sensitiveNamespaces?: readonly string[];
+  readonly replayProjections?: ReplayProjectionRepository;
 }
 
 /** Wrap a source so each scan first clears that upstream's stale refusals. */
@@ -226,6 +228,7 @@ export function createMcpServer(deps: McpDeps): Server {
       guard: deps.guard,
       callGuard: deps.callGuard,
       sensitiveNamespaces: deps.sensitiveNamespaces,
+      replayProjections: deps.replayProjections,
     },
   );
   return createServer(app);

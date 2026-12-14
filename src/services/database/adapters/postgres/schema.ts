@@ -142,6 +142,12 @@ CREATE TABLE IF NOT EXISTS dockwatch_metadata_cache (
 CREATE TABLE IF NOT EXISTS mcp_sensitivity (
   profile TEXT NOT NULL, agent TEXT NOT NULL, token_id TEXT NOT NULL, expires_at BIGINT NOT NULL,
   PRIMARY KEY (profile, agent, token_id));
+CREATE TABLE IF NOT EXISTS mcp_replay_projections (
+  profile TEXT NOT NULL, run_id TEXT NOT NULL, phase TEXT NOT NULL, seq INTEGER NOT NULL,
+  tool TEXT NOT NULL, kind TEXT NOT NULL, method TEXT NOT NULL, target TEXT NOT NULL,
+  body_digest TEXT NOT NULL, bytes INTEGER NOT NULL, created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL,
+  PRIMARY KEY (profile, run_id, phase, seq)
+  );
 `;
 
 /**
