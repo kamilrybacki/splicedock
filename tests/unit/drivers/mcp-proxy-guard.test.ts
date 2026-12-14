@@ -1,0 +1,52 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { McpProxyToolConfig } from '../../../src/config/types.js';
+import { unusedBroker } from '../../helpers/broker.js';
+
+const mockListTools = vi.fn();
+const MockClient = vi.fn().mockImplementation(function () {
+  return {
+    connect: vi.fn().mockResolvedValue(undefined),
+    listTools: mockListTools,
+    callTool: vi.fn(),
+    close: vi.fn().mockResolvedValue(undefined),
+    getServerCapabilities: () => ({}),
+  };
+});
+vi.mock('@modelcontextprotocol/sdk/client/index.js', () => ({ Client: MockClient }));
+vi.mock('@modelcontextprotocol/sdk/client/streamableHttp.js', () => ({
+  StreamableHTTPClientTransport: vi.fn().mockImplementation(function () { return { close: vi.fn() }; }),
+}));
+
+const { McpProxyDriver } = await import('../../../src/services/upstreams/adapters/mcp/driver.js');
+
+const config = {
+  type: 'mcp_proxy', name: 'up', service_dns: 'up.svc', port: 8000, refresh_interval_ms: 600_000,
+} as McpProxyToolConfig;
+
+describe('McpProxyDriver guard hook', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockListTools.mockResolvedValue({ tools: [{ name: 'a', inputSchema: { type: 'object' } }] });
+  });
+
+  it('exposes the tools when admission allows, keyed by mcp_proxy:<name>', async () => {
+    const admit = vi.fn().mockResolvedValue({ admitted: true });
+    const driver = new McpProxyDriver(config, unusedBroker(), '10.0.0.5', undefined, { admit });
+    await driver.connect();
+    expect(admit).toHaveBeenCalledWith(expect.objectContaining({ subjectKey: 'mcp_proxy:up' }));
+    expect(driver.getToolDefs().map(t => t.name)).toEqual(['up__a']);
+  });
+
+  it('exposes nothing when admission refuses (fail closed)', async () => {
+    const admit = vi.fn().mockResolvedValue({ admitted: false });
+    const driver = new McpProxyDriver(config, unusedBroker(), '10.0.0.5', undefined, { admit });
+    await driver.connect();
+    expect(driver.getToolDefs()).toEqual([]);
+  });
+
+  it('without a guard behaves as before', async () => {
+    const driver = new McpProxyDriver(config, unusedBroker(), '10.0.0.5');
+    await driver.connect();
+    expect(driver.getToolDefs()).toHaveLength(1);
+  });
+});
