@@ -51,6 +51,7 @@ export interface McpGuardRepository {
   openReview(subjectKey: string, subjectDigest: string, findingsDigest: string, now: number): Promise<ReviewRow>;
   /** pending -> approved|rejected exactly once. */
   decideReview(subjectKey: string, subjectDigest: string, findingsDigest: string, status: 'approved' | 'rejected', by: string, now: number): Promise<boolean>;
+  listReviews(status: ReviewStatus): Promise<readonly ReviewRow[]>;
   getReview(subjectKey: string, subjectDigest: string, findingsDigest: string): Promise<ReviewRow | null>;
   markSensitive(key: SensitivityKey, expiresAt: number): Promise<void>;
   isSensitive(key: SensitivityKey, now: number): Promise<boolean>;

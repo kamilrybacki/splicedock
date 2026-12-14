@@ -57,6 +57,13 @@ export function createMcpGuardStore(db: SqlDb): McpGuardRepository {
     getGeneration,
     getReview,
 
+    async listReviews(status) {
+      const rows = (await db
+        .prepare('SELECT * FROM mcp_reviews WHERE status = ? ORDER BY created_at ASC, subject_key ASC LIMIT 500')
+        .all(status)) as ReviewRaw[];
+      return rows.map(toReview);
+    },
+
     async revoke(subjectKey, now) {
       await db
         .prepare(
