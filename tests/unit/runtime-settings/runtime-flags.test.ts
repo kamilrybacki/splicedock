@@ -68,12 +68,12 @@ describe('runtime flags', () => {
   });
 
   it('an unreadable store never throws: last known value, else default', async () => {
-    const broken: RuntimeSettingsRepository = { get: async () => { throw new Error('db down'); }, set: async () => undefined };
+    const broken: RuntimeSettingsRepository = { get: async () => { throw new Error('db down'); }, set: async () => undefined, delete: async () => undefined };
     const f = createRuntimeFlags({ repo: broken, now: () => t, ttlMs: 100 });
     expect(await f.isEnabled(DOCKWATCH_ENFORCEMENT)).toBe(true);
     const h = mk();
     await h.set(DOCKWATCH_ENFORCEMENT, false, 'x');
-    const flaky = { get: repo.get, set: repo.set } as RuntimeSettingsRepository;
+    const flaky = { get: repo.get, set: repo.set, delete: repo.delete } as RuntimeSettingsRepository;
     const k = createRuntimeFlags({ repo: flaky, now: () => t, ttlMs: 100 });
     expect(await k.isEnabled(DOCKWATCH_ENFORCEMENT)).toBe(false);
   });

@@ -10,4 +10,6 @@ export interface RuntimeSettingRow {
 export interface RuntimeSettingsRepository {
   get(key: string): Promise<RuntimeSettingRow | null>;
   set(key: string, value: string, updatedBy: string, now: number): Promise<void>;
+  /** Remove a row; a missing key is a no-op. */
+  delete(key: string): Promise<void>;
 }

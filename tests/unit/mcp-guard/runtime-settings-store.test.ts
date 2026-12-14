@@ -26,3 +26,15 @@ describe('runtime settings store (sqlite)', () => {
     expect((await r.get('b'))?.value).toBe('off');
   });
 });
+
+describe('runtime settings store delete (sqlite)', () => {
+  it('removes one key only and is a no-op for a missing key', async () => {
+    const raw = new Database(':memory:'); const db = sqliteDb(raw); await migrateSqlite(db);
+    const r = createRuntimeSettingsStore(sqliteDb(raw));
+    await r.set('a', '1', 'x', 1); await r.set('b', '2', 'x', 1);
+    await r.delete('a'); await r.delete('missing');
+    expect(await r.get('a')).toBeNull();
+    expect((await r.get('b'))?.value).toBe('2');
+    raw.close();
+  });
+});
