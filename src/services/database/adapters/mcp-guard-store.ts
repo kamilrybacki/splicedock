@@ -76,7 +76,9 @@ export function createMcpGuardStore(db: SqlDb): McpGuardRepository {
       const gate = seq === undefined ? [] : [subjectKey, subjectDigest, seq];
       if (seq !== undefined) {
         const current = await db
-          .prepare('SELECT 1 AS ok FROM mcp_generations WHERE subject_key = ? AND subject_digest = ? AND assess_seq = ?')
+          // Row-locked on Postgres (READ COMMITTED): concurrent review writers of one subject serialize, so an
+          // older writer cannot commit a pending review after a newer one superseded it. sqlite serializes already.
+          .prepare(`SELECT 1 AS ok FROM mcp_generations WHERE subject_key = ? AND subject_digest = ? AND assess_seq = ?${db.rowLock('update')}`)
           .get(subjectKey, subjectDigest, seq);
         if (!current) return null;
       }

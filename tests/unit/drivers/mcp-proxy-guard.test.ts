@@ -85,4 +85,34 @@ describe('McpProxyDriver guard hook', () => {
     expect(mockCallTool).toHaveBeenCalledTimes(1); // only the failed first attempt; arguments never re-sent
     expect(result.isError).toBe(true);
   });
+
+  it('re-assesses once when a cached driver lost its assessment but the call guard has admitted the upstream', async () => {
+    const admit = vi.fn().mockResolvedValueOnce({ admitted: false }).mockResolvedValue({ admitted: true });
+    mockCallTool.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] });
+    const driver = new McpProxyDriver(config, unusedBroker(), '10.0.0.5', undefined, { admit });
+    await driver.connect();
+    expect(driver.getToolDefs()).toEqual([]);
+    const result = await driver.callTool('up__a', {});
+    expect(admit).toHaveBeenCalledTimes(2);
+    expect(result.isError).toBeFalsy();
+    expect(mockCallTool).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reconnect for an unknown tool on an admitted driver', async () => {
+    const admit = vi.fn().mockResolvedValue({ admitted: true });
+    const driver = new McpProxyDriver(config, unusedBroker(), '10.0.0.5', undefined, { admit });
+    await driver.connect();
+    const result = await driver.callTool('up__nope', {});
+    expect(result.isError).toBe(true);
+    expect(admit).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays closed when the re-assessment still holds', async () => {
+    const admit = vi.fn().mockResolvedValue({ admitted: false });
+    const driver = new McpProxyDriver(config, unusedBroker(), '10.0.0.5', undefined, { admit });
+    await driver.connect();
+    const result = await driver.callTool('up__a', {});
+    expect(result.isError).toBe(true);
+    expect(mockCallTool).not.toHaveBeenCalled();
+  });
 });

@@ -118,6 +118,8 @@ export class McpProxyDriver {
   private transport: StreamableHTTPClientTransport | SSEClientTransport | null = null;
   private toolDefs: McpToolDef[] = [];
   private knownTools = new Set<string>();
+  // True while the last assessment left this connection unadmitted (a hold, a deny or a lost race).
+  private assessmentUnadmitted = false;
   /** Capabilities the upstream reported on the current session, if connected. */
   private serverCapabilities: ServerCapabilities | undefined;
   /** Fingerprint of the headers this session was opened with (minted auth only). */
@@ -300,9 +302,12 @@ export class McpProxyDriver {
   async callTool(namespacedName: string, args: Record<string, unknown>): Promise<McpCallResult> {
     this.assertCallerMayUseMintedAuth();
     const originalName = namespacedName.replace(`${this.config.name}__`, '');
-    if (!this.knownTools.has(originalName)) {
-      return { content: [{ type: 'text', text: `Tool '${originalName}' not found on upstream '${this.config.name}'` }], isError: true };
+    if (!this.knownTools.has(originalName) && this.assessmentUnadmitted) {
+      // The caller already passed the database guard, so a lost assessment race may have left this cached
+      // driver empty although the upstream is admitted: re-assess once before giving up.
+      try { await this.disconnect(); await this.connect(); } catch { /* fall through to not-found */ }
     }
+    if (!this.knownTools.has(originalName)) return this.notAdmitted(originalName);
     if (!this.client) {
       // The persistent transport was torn down (e.g. the upstream pod rolled while
       // this proxy was idle) and nothing re-established it in the background. The
@@ -394,8 +399,10 @@ export class McpProxyDriver {
       // Fail closed: an unadmitted manifest exposes nothing.
       this.knownTools.clear();
       this.toolDefs = [];
+      this.assessmentUnadmitted = true;
       return;
     }
+    this.assessmentUnadmitted = false;
     this.publishTools(manifest.tools as unknown as ReadonlyArray<ManifestTool>);
   }
 
