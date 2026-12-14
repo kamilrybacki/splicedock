@@ -32,6 +32,22 @@ describe('dockwatch store (sqlite)', () => {
     expect(await repo.acquireLease('urlhaus', 'b', 100, 0)).toBe(true);
   });
 
+  it('findIndicators returns only matching (kind, value) rows at the given revision', async () => {
+    await repo.acquireLease('osv', 'a', 1000, 0);
+    await repo.publishSnapshot(pub({ indicators: [
+      { kind: 'host', value: 'evil.example', severity: 'high' },
+      { kind: 'host', value: 'other.example', severity: 'high' },
+      { kind: 'package', value: 'npm:evil@1', severity: 'critical' },
+    ] }), 1000);
+    expect(await repo.findIndicators('osv', 1, 'host', ['evil.example', 'nope.example'])).toEqual([
+      { kind: 'host', value: 'evil.example', severity: 'high' },
+    ]);
+    expect(await repo.findIndicators('osv', 1, 'host', [])).toEqual([]);
+    expect(await repo.findIndicators('osv', 2, 'host', ['evil.example'])).toEqual([]);
+    const many = Array.from({ length: 1200 }, (_, i) => `x${i}.example`);
+    expect(await repo.findIndicators('osv', 1, 'host', [...many, 'other.example'])).toHaveLength(1);
+  });
+
   it('release frees the lease only for its holder', async () => {
     await repo.acquireLease('osv', 'a', 100, 0);
     await repo.releaseLease('osv', 'b');

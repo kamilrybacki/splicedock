@@ -7,6 +7,7 @@ import { createPatternSecretMatcher } from './services/mcp-guard/secret-patterns
 import { createReviewService } from './services/mcp-guard/review.js';
 import { createReviewApprovals, type ReviewApprovals } from './services/mcp-guard/review-approvals.js';
 import type { McpReviewPort } from './services/admin/adapters/fastify/routes/mcp-reviews.js';
+import { indicatorMatchFacts, subjectFromFacts } from './services/mcp-guard/indicator-match.js';
 import { indicatorEvidenceToken, indicatorSnapshotFacts } from './services/mcp-guard/snapshot-facts.js';
 import { createDockwatchStore } from './services/database/adapters/dockwatch-store.js';
 import { createMcpGuardStore } from './services/database/adapters/mcp-guard-store.js';
@@ -184,7 +185,8 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     plan: buildDefaultPlan({ requireIndicatorSnapshot: indicatorSources.length > 0 }),
     now: Date.now, newId: randomUUID,
     evidence: indicatorSources.length === 0 ? undefined : () => indicatorEvidenceToken(dockwatchRepo, indicatorSources),
-    extraFacts: indicatorSources.length === 0 ? undefined : async () => ({
+    extraFacts: indicatorSources.length === 0 ? undefined : async (facts) => ({
+      indicatorMatches: await indicatorMatchFacts(dockwatchRepo, indicatorSources, subjectFromFacts(facts)),
       indicatorSnapshot: await indicatorSnapshotFacts(dockwatchRepo, indicatorSources, config.mcp_guard.indicator_max_age_ms, Date.now()),
     }),
   }));

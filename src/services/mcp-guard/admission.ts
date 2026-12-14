@@ -37,7 +37,8 @@ export interface AdmissionDeps {
   /** Extra facts merged under the caller's (e.g. Dockwatch snapshot currency). */
   /** Opaque token of the evidence revision this admission relies on; stored with the admission. */
   readonly evidence?: () => Promise<string | null>;
-  readonly extraFacts?: () => Promise<Readonly<Record<string, JsonValue>>>;
+  /** Receives the caller's facts (incl. `subject`) so supplier facts can be subject-aware. */
+  readonly extraFacts?: (facts: Readonly<Record<string, JsonValue>>) => Promise<Readonly<Record<string, JsonValue>>>;
 }
 
 export interface AdmissionService {
@@ -50,7 +51,7 @@ async function mergeFacts(
   extra: AdmissionDeps['extraFacts'],
 ): Promise<Readonly<Record<string, JsonValue>>> {
   if (!extra) return facts;
-  try { return { ...facts, ...(await extra()) }; } catch { return facts; }
+  try { return { ...facts, ...(await extra(facts)) }; } catch { return facts; }
 }
 
 async function stillAdmitted(repo: McpGuardRepository, key: string, digest: string, generation: number): Promise<boolean> {

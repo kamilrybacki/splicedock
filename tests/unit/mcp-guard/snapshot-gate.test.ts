@@ -24,7 +24,7 @@ describe('indicator-snapshot check', () => {
   it('is required only when the plan opts in', () => {
     expect(buildDefaultPlan().policy.requiredChecks).toEqual(['manifest-hygiene']);
     expect(buildDefaultPlan({ requireIndicatorSnapshot: true }).policy.requiredChecks)
-      .toEqual(['manifest-hygiene', 'indicator-snapshot']);
+      .toEqual(['manifest-hygiene', 'indicator-snapshot', 'indicator-match']);
   });
   it('is failed without snapshot facts and complete with a current one', () => {
     const plan = buildDefaultPlan({ requireIndicatorSnapshot: true });
@@ -56,7 +56,10 @@ describe('admission activation gate', () => {
   const svc = () => createAdmissionService({
     repo, enabled: true, plan: buildDefaultPlan({ requireIndicatorSnapshot: true }),
     now: () => 100 + n++, newId: () => `a${n++}`,
-    extraFacts: async () => ({ indicatorSnapshot: await indicatorSnapshotFacts(dw(rows), ['urlhaus'], 500, 1000) }),
+    extraFacts: async () => ({
+      indicatorSnapshot: await indicatorSnapshotFacts(dw(rows), ['urlhaus'], 500, 1000),
+      indicatorMatches: { complete: true, matches: [] },
+    }),
   });
   beforeEach(async () => {
     raw = new Database(':memory:');

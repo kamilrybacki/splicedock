@@ -9,6 +9,7 @@ import type { SqlDb } from '../base.js';
 
 type N = number | string;
 const num = (v: N): number => Number(v);
+const FIND_CHUNK = 500;
 
 interface SnapRaw { source: string; revision: N; run_id: string; published_at: N }
 const toSnap = (r: SnapRaw): SnapshotRow => ({
@@ -87,6 +88,20 @@ export function createDockwatchStore(db: SqlDb): DockwatchRepository {
         .prepare('SELECT kind, value, severity FROM dockwatch_indicators WHERE source = ? AND revision = ? ORDER BY kind, value')
         .all(source, revision)) as IndicatorInput[];
       return rows.map((r) => ({ kind: r.kind, value: r.value, severity: r.severity }));
+    },
+
+    async findIndicators(source, revision, kind, values) {
+      const out: IndicatorInput[] = [];
+      const unique = [...new Set(values)];
+      for (let i = 0; i < unique.length; i += FIND_CHUNK) {
+        const chunk = unique.slice(i, i + FIND_CHUNK);
+        const marks = chunk.map(() => '?').join(',');
+        const rows = (await db
+          .prepare(`SELECT kind, value, severity FROM dockwatch_indicators WHERE source = ? AND revision = ? AND kind = ? AND value IN (${marks})`)
+          .all(source, revision, kind, ...chunk)) as IndicatorInput[];
+        for (const r of rows) out.push({ kind: r.kind, value: r.value, severity: r.severity });
+      }
+      return out;
     },
 
     async listAssertions(source, revision) {

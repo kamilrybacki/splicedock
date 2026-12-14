@@ -379,7 +379,7 @@ export class McpProxyDriver {
         execution: {},
         policy: { auth: this.config.auth?.type ?? 'none', ...(this.config.auth?.type === 'header' ? { authHeader: this.config.auth.name } : {}) },
       },
-      facts: { manifest: JSON.parse(JSON.stringify(manifest)) },
+      facts: { manifest: JSON.parse(JSON.stringify(manifest)), subject: { hosts: [this.config.service_dns], packages: [] } },
     });
     if (!outcome.admitted) {
       // Fail closed: an unadmitted manifest exposes nothing.

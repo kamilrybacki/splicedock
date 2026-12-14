@@ -57,6 +57,23 @@ function indicatorSnapshot(facts: Readonly<Record<string, JsonValue>>): CheckRes
 
 const SNAPSHOT_CHECK: CheckDescriptor = { id: 'indicator-snapshot', version: 1, phase: 1, required: true, run: indicatorSnapshot };
 
+function indicatorMatch(facts: Readonly<Record<string, JsonValue>>): CheckResult {
+  const f = facts['indicatorMatches'];
+  if (f === null || typeof f !== 'object' || Array.isArray(f) || (f as { complete?: JsonValue }).complete !== true) {
+    return { coverage: 'failed', signals: [] };
+  }
+  const matches = (f as { matches?: JsonValue }).matches;
+  if (!Array.isArray(matches)) return { coverage: 'failed', signals: [] };
+  const signals: Signal[] = matches.map((m) => {
+    const o = (m !== null && typeof m === 'object' && !Array.isArray(m) ? m : {}) as Record<string, JsonValue>;
+    const id = `${String(o['source'])}:${String(o['kind'])}:${String(o['value'])}`;
+    return { kind: 'known-bad-indicator', category: 'indicator', group: `indicator:${id}`, evidenceIds: [`indicator:${id}`], critical: true };
+  });
+  return { coverage: 'complete', signals };
+}
+
+const MATCH_CHECK: CheckDescriptor = { id: 'indicator-match', version: 1, phase: 1, required: true, run: indicatorMatch };
+
 export interface DefaultPlanOptions {
   /** Hold the route until the required Dockwatch snapshots are current. Off unless Dockwatch is wired. */
   readonly requireIndicatorSnapshot?: boolean;
@@ -69,9 +86,9 @@ export function buildDefaultPlan(options: DefaultPlanOptions = {}): Plan {
       weights: { 'hidden-text': 5, injection: 5 },
       categoryCaps: {},
       reviewThreshold: 5,
-      requiredChecks: snap ? ['manifest-hygiene', 'indicator-snapshot'] : ['manifest-hygiene'],
+      requiredChecks: snap ? ['manifest-hygiene', 'indicator-snapshot', 'indicator-match'] : ['manifest-hygiene'],
       judge: { enabled: false, required: false },
     },
-    { checks: snap ? [CHECK, SNAPSHOT_CHECK] : [CHECK], gates: [] },
+    { checks: snap ? [CHECK, SNAPSHOT_CHECK, MATCH_CHECK] : [CHECK], gates: [] },
   );
 }
