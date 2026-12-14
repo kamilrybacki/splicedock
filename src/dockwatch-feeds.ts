@@ -6,6 +6,8 @@ import type { SplicedockConfig } from './config/schema.js';
 import type { DockwatchRepository } from './contracts/outbound/dockwatch.js';
 import type { FeedProvider } from './contracts/outbound/dockwatch/provider.js';
 import { runFeed } from './services/dockwatch/index.js';
+import { indicatorSnapshotFacts } from './services/mcp-guard/snapshot-facts.js';
+import type { DockwatchStatusPort } from './services/admin/adapters/fastify/routes/dockwatch.js';
 import { createCertPlProvider } from './services/dockwatch/adapters/certpl/provider.js';
 import { createThreatCafeProvider } from './services/dockwatch/adapters/threatcafe/provider.js';
 import { createUrlhausProvider } from './services/dockwatch/adapters/urlhaus/provider.js';
@@ -69,4 +71,29 @@ export function startFeedLoop(d: FeedLoopDeps): () => void {
   };
   for (const p of d.built.providers) loop(p);
   return () => { ac.abort(); for (const t of timers) clearTimeout(t); timers.clear(); };
+}
+
+type StatusRepo = Pick<DockwatchRepository, 'currentSnapshot' | 'listIndicators' | 'findIndicators'>;
+
+/** Admin status port. Counts are cached per (source, revision): a published revision is immutable. */
+export function buildDockwatchStatusPort(repo: StatusRepo, sources: readonly string[], maxAgeMs: number, now: () => number = Date.now): DockwatchStatusPort {
+  const cache = new Map<string, Readonly<Record<string, number>>>();
+  return {
+    maxAgeMs,
+    sources: async () => Promise.all(sources.map(async (source) => {
+      const snap = await repo.currentSnapshot(source);
+      // `fresh` is the guard's own verdict, so the UI can never show green while the gate holds.
+      const fresh = (await indicatorSnapshotFacts(repo, [source], maxAgeMs, now())).current;
+      if (!snap) return { source, revision: null, publishedAt: null, fresh, indicatorCounts: {} };
+      const k = `${source}#${snap.revision}`;
+      let counts = cache.get(k);
+      if (!counts) {
+        const acc: Record<string, number> = {};
+        for (const i of await repo.listIndicators(source, snap.revision)) acc[i.kind] = (acc[i.kind] ?? 0) + 1;
+        counts = acc;
+        cache.set(k, counts);
+      }
+      return { source, revision: snap.revision, publishedAt: snap.publishedAt, fresh, indicatorCounts: counts };
+    })),
+  };
 }

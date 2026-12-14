@@ -34,3 +34,28 @@ describe('startFeedLoop', () => {
     expect(calls).toBe(after);
   });
 });
+
+describe('buildDockwatchStatusPort', () => {
+  it('groups counts by kind, nulls an unpublished source, caches per revision and uses the guard freshness', async () => {
+    const { buildDockwatchStatusPort } = await import('../../../src/dockwatch-feeds.js');
+    const raw = new Database(':memory:');
+    const db = sqliteDb(raw);
+    await migrateSqlite(db);
+    const repo = createDockwatchStore(db);
+    await repo.acquireLease('s', 'h', 10_000, 1000);
+    await repo.publishSnapshot({ source: 's', holder: 'h', runId: 'r', now: 1000, assertions: [],
+      indicators: [{ kind: 'host', value: 'a.example', severity: 'high' }, { kind: 'host', value: 'b.example', severity: 'high' }, { kind: 'package', value: 'npm:x', severity: 'critical' }] }, 10_000);
+    const spy = vi.spyOn(repo, 'listIndicators');
+    let t = 2000;
+    const port = buildDockwatchStatusPort(repo, ['s', 'never'], 60_000, () => t);
+    const [s, never] = await port.sources();
+    expect(s).toMatchObject({ source: 's', revision: 1, publishedAt: 1000, fresh: true, indicatorCounts: { host: 2, package: 1 } });
+    expect(never).toMatchObject({ source: 'never', revision: null, publishedAt: null, fresh: false, indicatorCounts: {} });
+    const callsAfterFirst = spy.mock.calls.length;
+    t = 1000 + 3_600_000;
+    const [s2] = await port.sources();
+    expect(s2?.fresh).toBe(false);
+    expect(spy.mock.calls.length).toBe(callsAfterFirst);
+    raw.close();
+  });
+});

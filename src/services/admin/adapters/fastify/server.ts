@@ -23,6 +23,7 @@ import type { CliProfileRegistry } from '../../../policy/cli/profiles/index.js';
 import { registerAuditRoutes } from './routes/audit.js';
 import { registerUsageRoutes } from './routes/usage.js';
 import { registerMcpReviewRoutes, type McpReviewPort } from './routes/mcp-reviews.js';
+import { registerDockwatchRoutes, type DockwatchStatusPort } from './routes/dockwatch.js';
 import { registerApprovalRoutes, type ApprovalSkillReviews } from './routes/approvals.js';
 import { registerPushRoutes } from './routes/push.js';
 import { registerWebUiRoutes } from './web.js';
@@ -54,6 +55,7 @@ export interface AdminExtras {
   approvalService?: ApprovalService;
   /** Operator review of held MCP subjects (ADR 0017); absent when the guard is off. */
   mcpReviews?: McpReviewPort;
+  dockwatch?: DockwatchStatusPort;
   breaker?:CircuitBreaker;
   shadow?:ShadowObserver;
   // When present, runtime http/cli tools added via the API are persisted.
@@ -213,6 +215,7 @@ export async function createAdminServer(
         registerApprovalRoutes(authed, extras.approvalService, config.server.consent.enabled ? config.server.consent.origin : undefined, skillReviews);
       }
       if (extras.mcpReviews) registerMcpReviewRoutes(authed, extras.mcpReviews);
+      if (extras.dockwatch) registerDockwatchRoutes(authed, extras.dockwatch);
       if (extras.pushStore) {
         registerPushRoutes(authed, extras.pushStore, extras.pushNotifier);
       }

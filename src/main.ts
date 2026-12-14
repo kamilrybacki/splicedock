@@ -68,7 +68,8 @@ import { createBreaker, createShadow } from './create-observers.js';
 import { builtinCliProfiles } from './builtin-backends.js';
 import { createAccessPolicyValidator, createFilePolicySource, type PolicyDefaultsRef } from './services/policy/access.js';
 import { proxyConfigsOf, registerFileTools, resolveAvailablePassthroughs } from './create-tools.js';
-import { buildFeedProviders, startFeedLoop } from './dockwatch-feeds.js';
+import type { DockwatchStatusPort } from './services/admin/adapters/fastify/routes/dockwatch.js';
+import { buildDockwatchStatusPort, buildFeedProviders, startFeedLoop } from './dockwatch-feeds.js';
 import { drainTimeoutMs, registerShutdown } from './shutdown.js';
 
 const CONFIG_PATH = process.env['SPLICEDOCK_CONFIG'] ?? '/etc/splicedock/splicedock.yaml';
@@ -289,7 +290,9 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   await loadRuntimeTools(store, toolRegistry, toolService, logger, config.server.cli_whitelist);
   await upstreams.syncFromStore();
   await loadRuntimeProfiles(store, profileRegistry, logger, yamlManifestCodec);
-  return { store, mcpReviews, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
+  const dockwatch: DockwatchStatusPort | undefined = indicatorSources.length === 0 ? undefined
+    : buildDockwatchStatusPort(dockwatchRepo, indicatorSources, config.mcp_guard.indicator_max_age_ms);
+  return { store, mcpReviews, dockwatch, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
 }
 
 type Persistence = Awaited<ReturnType<typeof openPersistence>>;
@@ -361,7 +364,7 @@ async function startAdminServer(config: Config, reg: Registries, db: Persistence
     reg.toolRegistry, reg.profileRegistry, reg.toolService, reg.profileService, new Map(), config, reg.metrics,
     {
       auditBuffer: svc.auditBuffer, toolMetrics: svc.toolMetrics, policyStore: svc.policyStore, cliProfiles: builtinCliProfiles, approvalService: svc.approvalService,
-      mcpReviews: db.mcpReviews,
+      mcpReviews: db.mcpReviews, dockwatch: db.dockwatch,
       store: db.store, mcpUpstreams: db.upstreams, breaker: svc.breaker, shadow: svc.shadow,
       pushStore: svc.pushStore, pushNotifier: svc.pushNotifier, invalidation: db.invalidationBus,
       credentials: reg.credentials,
