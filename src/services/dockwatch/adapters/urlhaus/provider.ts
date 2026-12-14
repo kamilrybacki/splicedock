@@ -5,9 +5,10 @@
 // Only hosts of currently online URLs become indicators. The feed is a rolling window,
 // so each run is a complete replacement of the previous one (full).
 
-import { FeedNotConfiguredError, type FeedProvider, type FeedRequest, type FeedResult } from '../../../../contracts/outbound/dockwatch/provider.js';
+import { FeedNotConfiguredError, RateLimitedError, type FeedProvider, type FeedRequest, type FeedResult } from '../../../../contracts/outbound/dockwatch/provider.js';
 import type { IndicatorInput } from '../../../../contracts/outbound/dockwatch.js';
 import { normalizeDomain } from '../certpl/provider.js';
+import { redactSecrets } from '../../redact.js';
 import { readBytes, type FetchFn } from '../http.js';
 
 export interface UrlhausOptions {
@@ -35,10 +36,20 @@ export function createUrlhausProvider(o: UrlhausOptions): FeedProvider {
       if (!key) throw new FeedNotConfiguredError('no-auth-key');
       // The credential only ever travels over TLS and is never replayed to a redirect target.
       if (!url.startsWith('https://')) throw new Error('urlhaus: base_url must be https to send the Auth-Key');
-      const res = await o.fetchFn(url, { signal: req.signal, headers: { 'Auth-Key': key }, redirect: 'error' });
-      const bytes = await readBytes(res, o.maxBytes ?? DEFAULT_MAX, 'urlhaus recent');
-      const doc = JSON.parse(new TextDecoder().decode(bytes)) as { query_status?: unknown; urls?: unknown };
-      if (doc.query_status !== 'ok' || !Array.isArray(doc.urls)) throw new Error(`urlhaus: query_status ${String(doc.query_status)}`);
+      let doc: { query_status?: unknown; urls?: unknown };
+      try {
+        const res = await o.fetchFn(url, { signal: req.signal, headers: { 'Auth-Key': key }, redirect: 'error' });
+        const bytes = await readBytes(res, o.maxBytes ?? DEFAULT_MAX, 'urlhaus recent');
+        try { doc = JSON.parse(new TextDecoder().decode(bytes)) as typeof doc; } catch { throw new Error('urlhaus: response is not valid JSON'); }
+        // Fixed message: never echo a value taken from the response.
+        if (doc.query_status !== 'ok' || !Array.isArray(doc.urls)) throw new Error('urlhaus: unexpected response (query_status not ok)');
+      } catch (e) {
+        if (e instanceof RateLimitedError) throw e;
+        // The credential actually used by THIS request is masked, whatever the remembered-key list holds.
+        const msg = e instanceof Error ? e.message : String(e);
+        const clean = redactSecrets(msg, [key]);
+        throw clean === msg && e instanceof Error ? e : new Error(clean);
+      }
       const seen = new Set<string>();
       const indicators: IndicatorInput[] = [];
       for (const u of doc.urls as { host?: unknown; url_status?: unknown }[]) {

@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { MIN_KEY_LEN } from '../../../src/services/runtime-settings/secrets.js';
+import { MIN_SECRET_LEN as MIN_REDACTABLE_LEN } from '../../../src/services/dockwatch/redact.js';
 import Database from 'better-sqlite3';
 import { sqliteDb } from '../../helpers/sqlite.js';
 import { migrateSqlite } from '../../../src/services/database/adapters/sqlite/schema/index.js';
@@ -83,7 +85,7 @@ describe('secret store (urlhaus)', () => {
   });
 
   it.each([
-    ['empty', ''], ['blank', '   '], ['too long', 'a'.repeat(257)],
+    ['empty', ''], ['blank', '   '], ['too long', 'a'.repeat(257)], ['shorter than the redactor minimum', 'abc'],
     ['control char', 'ab\ncd'], ['tab', 'ab\tcd'], ['nul', 'ab\0cd'], ['non-ascii', 'klucz-żółć'], ['space inside', 'ab cd'],
   ])('rejects %s', async (_n, v) => {
     expect(await mk().set(v, 'a')).toEqual({ ok: false, reason: 'invalid' });
@@ -113,5 +115,10 @@ describe('secret store (urlhaus)', () => {
       const s = createSecretStore({ repo: broken, token: TOKEN, env: {}, envName: 'X', settingKey: URLHAUS_SECRET_KEY, now: () => 1 });
       expect(await s.hasKey()).toBe(true);
     });
+  });
+
+  it('accepts a key of exactly the redactor minimum length, and the two limits agree', async () => {
+    expect(MIN_KEY_LEN).toBe(MIN_REDACTABLE_LEN);
+    expect(await mk().set('a'.repeat(MIN_KEY_LEN), 'a')).toEqual({ ok: true });
   });
 });

@@ -7,6 +7,8 @@ import { openSecret, sealSecret } from './secret-box.js';
 
 export const URLHAUS_SECRET_KEY = 'secret.dockwatch.urlhaus';
 const MAX_LEN = 256;
+/** Equals the Dockwatch redactor's minimum (asserted in a test): a shorter key could not be masked in errors. */
+export const MIN_KEY_LEN = 4;
 /** Printable ASCII without spaces: the value is sent as an HTTP header, non-latin1 would throw in fetch. */
 const VALID = /^[\x21-\x7e]+$/;
 
@@ -76,7 +78,7 @@ export function createSecretStore(d: SecretStoreDeps): SecretStore {
     async set(value, actor) {
       if (!d.token) return { ok: false, reason: 'unavailable' };
       const v = value.trim();
-      if (v.length === 0 || v.length > MAX_LEN || !VALID.test(v)) return { ok: false, reason: 'invalid' };
+      if (v.length < MIN_KEY_LEN || v.length > MAX_LEN || !VALID.test(v)) return { ok: false, reason: 'invalid' };
       await d.repo.set(d.settingKey, sealSecret(v, d.token, d.settingKey), actor, d.now());
       return { ok: true };
     },

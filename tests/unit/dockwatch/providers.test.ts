@@ -154,4 +154,17 @@ describe('urlhaus provider', () => {
     await p.fetchFeed({ cursor: null });
     expect(init?.redirect).toBe('error');
   });
+  it('masks the key it used in transport errors, and uses fixed messages for upstream responses', async () => {
+    const key = 'live-key-zzz9';
+    const mkp = (fetchFn: () => Promise<Response>) => createUrlhausProvider({ baseUrl: 'https://x', getAuthKey: async () => key, fetchFn });
+    const e1 = await mkp(async () => { throw new Error(`socket hang up (Auth-Key: ${key})`); }).fetchFeed({ cursor: null }).catch((e: Error) => e);
+    expect((e1 as Error).message).not.toContain(key);
+    const e2 = await mkp(async () => new Response(JSON.stringify({ query_status: `bad ${key}` }))).fetchFeed({ cursor: null }).catch((e: Error) => e);
+    expect((e2 as Error).message).not.toContain(key);
+    expect((e2 as Error).message).toMatch(/query_status/);
+    const e3 = await mkp(async () => new Response(`<html>${key} not json`)).fetchFeed({ cursor: null }).catch((e: Error) => e);
+    expect((e3 as Error).message).not.toContain(key);
+    expect((e3 as Error).message).not.toContain('<html>');
+    await expect(mkp(async () => new Response('', { status: 429 })).fetchFeed({ cursor: null })).rejects.toBeInstanceOf(RateLimitedError);
+  });
 });
