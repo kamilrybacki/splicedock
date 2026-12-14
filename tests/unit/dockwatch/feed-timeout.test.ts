@@ -43,4 +43,59 @@ describe('runFeed fetch deadline', () => {
     expect(out).toEqual({ status: 'failed', reason: 'feed fetch timed out after 40ms' });
     expect(await repo.acquireLease('s', 'other', 10_000, 1000)).toBe(true);
   });
+  describe('no result is published once the run is aborted or past its deadline', () => {
+    const feed = { full: true, indicators: [{ kind: 'host', value: 'evil.example', severity: 'high' }], assertions: [], retractedAdvisories: [], nextCursor: null, urlTemplate: 'https://x/{cursor}' } as never;
+    const spied = () => {
+      const published: unknown[] = [];
+      const spy = { ...repo, publishSnapshot: async (...a: Parameters<typeof repo.publishSnapshot>) => { published.push(a); return repo.publishSnapshot(...a); } };
+      return { spy, published };
+    };
+
+    it('does not call the provider when the signal is already aborted', async () => {
+      const { spy, published } = spied();
+      let calls = 0;
+      const provider: FeedProvider = { source: 's', fetchFeed: async () => { calls += 1; return feed; } };
+      const ac = new AbortController();
+      ac.abort();
+      const out = await runFeed({ repo: spy, provider, runId: 'p0', ...base, signal: ac.signal });
+      expect(calls).toBe(0);
+      expect(published).toEqual([]);
+      expect(out).toEqual({ status: 'failed', reason: 'feed fetch aborted' });
+      expect(await repo.currentSnapshot('s')).toBeNull();
+      expect(await repo.acquireLease('s', 'other', 10_000, 1000)).toBe(true);
+    });
+
+    it('does not publish a result the provider returns after the deadline elapsed', async () => {
+      const { spy, published } = spied();
+      // Busy loop: the deadline timer cannot fire while the thread is spinning, so only a
+      // timestamp check after the provider resolves can notice the deadline has passed.
+      const provider: FeedProvider = {
+        source: 's',
+        fetchFeed: async () => { const end = Date.now() + 50; while (Date.now() < end) { /* spin */ } return feed; },
+      };
+      const out = await runFeed({ repo: spy, provider, runId: 'p1', ...base, fetchTimeoutMs: 5 });
+      expect(published).toEqual([]);
+      expect(out).toEqual({ status: 'failed', reason: 'feed fetch timed out after 5ms' });
+      expect(await repo.currentSnapshot('s')).toBeNull();
+      expect(await repo.acquireLease('s', 'other', 10_000, 1000)).toBe(true);
+    });
+
+    it('does not publish a result that resolves after the loop signal aborted', async () => {
+      const { spy, published } = spied();
+      const ac = new AbortController();
+      // Ignores the signal and resolves normally, but the abort happened first.
+      const provider: FeedProvider = { source: 's', fetchFeed: async () => { ac.abort(); return feed; } };
+      const out = await runFeed({ repo: spy, provider, runId: 'p2', ...base, signal: ac.signal });
+      expect(published).toEqual([]);
+      expect(out).toEqual({ status: 'failed', reason: 'feed fetch aborted' });
+    });
+
+    it('still publishes a result that arrives inside the deadline', async () => {
+      const { spy, published } = spied();
+      const provider: FeedProvider = { source: 's', fetchFeed: async () => feed };
+      const out = await runFeed({ repo: spy, provider, runId: 'p3', ...base, fetchTimeoutMs: 5_000 });
+      expect(out.status).toBe('published');
+      expect(published).toHaveLength(1);
+    });
+  });
 });

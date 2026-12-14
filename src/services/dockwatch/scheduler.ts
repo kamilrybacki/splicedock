@@ -52,7 +52,11 @@ export async function runFeed(o: RunOptions): Promise<RunOutcome> {
   try {
     const cursorKey = `cursor:${provider.source}`;
     const prevCursor = await repo.getMetadata(cursorKey, o.now());
+    const startedAt = performance.now();
     const result = await fetchWithDeadline(provider, prevCursor, o);
+    // The timer and the abort listener cannot run while a provider spins or after it has already
+    // resolved, so the outcome is re-checked here: a result is never used after abort or deadline.
+    assertLive(o, startedAt);
     await repo.startRun({ id: o.runId, source: provider.source, startedAt: o.now(), urlTemplate: result.urlTemplate });
     started = true;
 
@@ -81,6 +85,7 @@ export async function runFeed(o: RunOptions): Promise<RunOutcome> {
       return { status: 'aborted', reason: abort };
     }
 
+    assertLive(o, startedAt);
     const snap = await repo.publishSnapshot(
       { source: provider.source, holder: o.holder, runId: o.runId, now: o.now(), indicators: [...ind.values()], assertions: [...asr.values()] },
       o.leaseTtlMs,
@@ -113,13 +118,15 @@ export async function runFeed(o: RunOptions): Promise<RunOutcome> {
  */
 async function fetchWithDeadline(provider: FeedProvider, cursor: string | null, o: RunOptions): Promise<FeedResult> {
   const ms = o.fetchTimeoutMs ?? FETCH_TIMEOUT_MS;
+  // An already-aborted run (loop shutdown) must not reach the provider, and so never the network.
+  if (o.signal?.aborted) throw new Error(ABORTED_MESSAGE);
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), ms);
   timer.unref();
   const signal = o.signal ? AbortSignal.any([o.signal, deadline.signal]) : deadline.signal;
   let onAbort: (() => void) | undefined;
   const aborted = new Promise<never>((_, reject) => {
-    onAbort = () => reject(new Error(deadline.signal.aborted ? `feed fetch timed out after ${ms}ms` : 'feed fetch aborted'));
+    onAbort = () => reject(new Error(deadline.signal.aborted ? `feed fetch timed out after ${ms}ms` : ABORTED_MESSAGE));
     if (signal.aborted) onAbort();
     else signal.addEventListener('abort', onAbort, { once: true });
   });
@@ -130,6 +137,15 @@ async function fetchWithDeadline(provider: FeedProvider, cursor: string | null, 
     clearTimeout(timer);
     if (onAbort) signal.removeEventListener('abort', onAbort);
   }
+}
+
+const ABORTED_MESSAGE = 'feed fetch aborted';
+
+/** Throws (fixed messages) once the run was aborted or its fetch deadline has passed, measured from `startedAt`. */
+function assertLive(o: RunOptions, startedAt: number): void {
+  if (o.signal?.aborted) throw new Error(ABORTED_MESSAGE);
+  const ms = o.fetchTimeoutMs ?? FETCH_TIMEOUT_MS;
+  if (performance.now() - startedAt >= ms) throw new Error(`feed fetch timed out after ${ms}ms`);
 }
 
 /** Packages whose loss is explained by an explicit withdrawal, not by a silent vanish. */
