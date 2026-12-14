@@ -5,6 +5,8 @@ import { createReplayProjectionStore } from './services/database/adapters/replay
 import { createCallGuard } from './services/mcp-guard/call-guard.js';
 import { createPatternSecretMatcher } from './services/mcp-guard/secret-patterns.js';
 import { createReviewService } from './services/mcp-guard/review.js';
+import { createReviewApprovals, type ReviewApprovals } from './services/mcp-guard/review-approvals.js';
+import type { McpReviewPort } from './services/admin/adapters/fastify/routes/mcp-reviews.js';
 import { indicatorSnapshotFacts } from './services/mcp-guard/snapshot-facts.js';
 import { createDockwatchStore } from './services/database/adapters/dockwatch-store.js';
 import { createMcpGuardStore } from './services/database/adapters/mcp-guard-store.js';
@@ -192,7 +194,18 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     onEvent: event => metrics.mcpGuardEvents.inc({ event }),
   });
   // Guard off: no review API and no replay capture (behaviour identical to before).
-  const mcpReviews = config.mcp_guard.enabled ? createReviewService({ repo: guardRepo }) : undefined;
+  const mcpReviewService = config.mcp_guard.enabled ? createReviewService({ repo: guardRepo }) : undefined;
+  // Decisions go through the operator consent flow; the approval service is built later.
+  const mcpApprovalsSlot: { current?: ReviewApprovals } = {};
+  const mcpReviews: McpReviewPort | undefined = mcpReviewService && {
+    listPending: () => mcpReviewService.listPending(),
+    async decide(input) {
+      const approvals = mcpApprovalsSlot.current;
+      if (!approvals) throw new Error('mcp review approvals not ready');
+      const r = await approvals.requestDecision(input);
+      return r.outcome === 'requested' ? { outcome: 'requested', approvalId: r.approvalId } : { outcome: r.outcome };
+    },
+  };
   const upstreams = new McpUpstreamManager(proxyConfigs, toolRegistry, refreshService, store, logger);
   await seedProfilesFromConfig(store, config.profiles, logger, yamlManifestCodec);
   // 4.0 moved backend credentials onto the tool; drop the key from manifests stored before that.
@@ -256,7 +269,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   await loadRuntimeTools(store, toolRegistry, toolService, logger, config.server.cli_whitelist);
   await upstreams.syncFromStore();
   await loadRuntimeProfiles(store, profileRegistry, logger, yamlManifestCodec);
-  return { store, mcpReviews, upstreams, skills, skillUsage, skillReviews, skillDrivers: skillUpstreams.drivers, stopTokenSweep, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
+  return { store, mcpReviews, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, skillDrivers: skillUpstreams.drivers, stopTokenSweep, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
 }
 
 type Persistence = Awaited<ReturnType<typeof openPersistence>>;
@@ -283,8 +296,12 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
   const shadow = await createShadow(store, config, metrics, env);
   const breaker = await createBreaker(store, config, metrics);
   const { approvalService, pushStore, pushNotifier } = createApprovals(store, config, metrics, env, {
-    onDecision: async (info) => { await db.skillReviews.onDecision(info); },
+    onDecision: async (info) => {
+      await db.skillReviews.onDecision(info);
+      if (info.decision === 'approved' || info.decision === 'rejected') await db.mcpApprovalsSlot.current?.onDecision(info);
+    },
   });
+  if (db.mcpReviewService) db.mcpApprovalsSlot.current = createReviewApprovals({ review: db.mcpReviewService, approvals: approvalService });
   db.skillReviews.bindApprovals(approvalService);
   // The catalog was scanned before the approval service existed; rescan now so
   // suspicious skills get their first (capped) batch of review requests. A

@@ -17,6 +17,8 @@ export interface ReviewDecisionInput {
 export interface ReviewService {
   listPending(): Promise<readonly ReviewRow[]>;
   decide(input: ReviewDecisionInput): Promise<ReviewOutcome>;
+  /** Read-only precondition of `decide`: 'ok' means a decision would currently be accepted. */
+  check(input: Omit<ReviewDecisionInput, 'by' | 'status'>): Promise<'ok' | Exclude<ReviewOutcome, 'decided'>>;
 }
 
 export interface ReviewServiceOptions {
@@ -28,6 +30,13 @@ export function createReviewService(opts: ReviewServiceOptions): ReviewService {
   const now = opts.now ?? Date.now;
   return {
     listPending: () => opts.repo.listReviews('pending'),
+    async check(input) {
+      const review = await opts.repo.getReview(input.subjectKey, input.subjectDigest, input.findingsDigest);
+      if (!review) return 'not-found';
+      if (review.status !== 'pending') return 'already-decided';
+      const gen = await opts.repo.getGeneration(input.subjectKey);
+      return gen && gen.subjectDigest === input.subjectDigest ? 'ok' : 'stale';
+    },
     async decide(input) {
       const by = input.by.trim();
       if (by === '') throw new Error('approver identity required');

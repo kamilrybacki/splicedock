@@ -1,5 +1,6 @@
 // Admin routes for operator review of held MCP subjects (ADR 0017). The approver is the
-// authenticated admin identity; the body can never name who approved.
+// authenticated admin identity; the body can never name who approved. A decision only
+// opens a consent-flow approval (202); the review changes when that approval is approved.
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -18,7 +19,7 @@ export interface McpReviewPort {
   decide(input: {
     subjectKey: string; subjectDigest: string; findingsDigest: string;
     status: 'approved' | 'rejected'; by: string;
-  }): Promise<'decided' | 'already-decided' | 'stale' | 'not-found'>;
+  }): Promise<{ outcome: 'requested' | 'already-decided' | 'stale' | 'not-found'; approvalId?: string }>;
 }
 
 const decisionBody = z.object({
@@ -28,7 +29,7 @@ const decisionBody = z.object({
   decision: z.enum(['approved', 'rejected']),
 });
 
-const STATUS = { decided: 200, 'already-decided': 409, stale: 409, 'not-found': 404 } as const;
+const STATUS = { requested: 202, 'already-decided': 409, stale: 409, 'not-found': 404 } as const;
 
 export function registerMcpReviewRoutes(app: FastifyInstance, port: McpReviewPort): void {
   app.get('/api/v1/mcp-reviews', async (_req, reply) => {
@@ -48,10 +49,10 @@ export function registerMcpReviewRoutes(app: FastifyInstance, port: McpReviewPor
       return reply.code(400).send({ error: { code: 'invalid_body', message: 'invalid review decision' } });
     }
     const b = parsed.data;
-    const outcome = await port.decide({
+    const { outcome, approvalId } = await port.decide({
       subjectKey: b.subject_key, subjectDigest: b.subject_digest,
       findingsDigest: b.findings_digest, status: b.decision, by: req.adminIdentity,
     });
-    return reply.code(STATUS[outcome]).send({ outcome });
+    return reply.code(STATUS[outcome]).send(approvalId === undefined ? { outcome } : { outcome, approval_id: approvalId });
   });
 }
