@@ -15,6 +15,8 @@ All notable changes to this project are recorded here. The format follows
 - Admission now evaluates the indicator facts and binds the evidence token from one captured set of required sources and snapshot revisions, so clearing and restoring the URLhaus key between the two reads can no longer let a stale token match.
 - The effective URLhaus key (env or saved) is validated before a request is built: too short, too long or non-header-safe values are treated as no key and never echoed into errors or logs.
 - Every Dockwatch feed fetch has a deadline (`FETCH_TIMEOUT_MS`, 120 s) and an abort signal; a hung fetch no longer blocks the queued re-run, and stopping the loop aborts it.
+- A stale admission assessment can no longer revoke a newer one: a deny/hold on an already-admitted subject is a compare-and-revoke on the digest, generation and bound evidence the assessment started from (`McpGuardRepository.revokeIfCurrent` replaces `revoke`), so an older result that resumes after a fresher assessment re-bound the admission leaves it in place.
+- A Dockwatch feed run no longer calls the provider when its signal is already aborted, and never publishes a result that arrives after an abort or after its fetch deadline (a provider that blocks the event loop starves the timer, so the deadline is also checked by timestamp before the result is used and again before publishing).
 - The tool-discovery follow-up pass starts in the same step that ends the running pass, so a probe can no longer overlap it.
 - `mcp_guard.feeds` rejects duplicate entries of any provider type (certpl and threatcafe previously shared one timer and kick slot). A config that lists the same type twice must be merged into one entry per type before upgrading, or startup validation fails.
 
