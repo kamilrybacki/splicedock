@@ -11,6 +11,7 @@ import { gateIndicatorHooks } from './dockwatch-gate.js';
 import { createRuntimeFlags, DOCKWATCH_BLOCKING, DOCKWATCH_ENFORCEMENT, DOCKWATCH_FEEDS, MCP_GUARD, feedFeatureKey, feedFeatures, isFeedFeatureKey, type RuntimeFlags } from './services/runtime-settings/index.js';
 import { createRuntimeSettingsStore } from './services/database/adapters/runtime-settings-store.js';
 import { createSourceRequirements } from './dockwatch-sources.js';
+import { createFeatureSecretsPort } from './dockwatch-secrets-port.js';
 import { createSecretStore, URLHAUS_SECRET_KEY } from './services/runtime-settings/secrets.js';
 import { createDockwatchStore } from './services/database/adapters/dockwatch-store.js';
 import { createMcpGuardStore } from './services/database/adapters/mcp-guard-store.js';
@@ -325,7 +326,15 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   await loadRuntimeProfiles(store, profileRegistry, logger, yamlManifestCodec);
   const dockwatch: DockwatchStatusPort | undefined = indicatorSources.length === 0 ? undefined
     : buildDockwatchStatusPort(dockwatchRepo, () => requirements.active(), config.mcp_guard.indicator_max_age_ms);
-  return { store, mcpReviews, dockwatch, flags, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
+  // Admin Config → API keys; a changed key re-assesses admissions at once.
+  const featureSecrets = createFeatureSecretsPort({
+    urlhaus: urlhausFeed?.type === 'urlhaus'
+      ? { store: urlhausSecret, envName: urlhausFeed.auth_key_env, available: Boolean(env[config.server.admin_token_env]) }
+      : undefined,
+    onChange: () => refreshService.probeOnce(),
+    warn: (m) => logger.warn(m),
+  });
+  return { store, mcpReviews, dockwatch, flags, featureSecrets, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
 }
 
 type Persistence = Awaited<ReturnType<typeof openPersistence>>;
@@ -416,6 +425,7 @@ async function startAdminServer(config: Config, reg: Registries, db: Persistence
       auditBuffer: svc.auditBuffer, toolMetrics: svc.toolMetrics, policyStore: svc.policyStore, cliProfiles: builtinCliProfiles, approvalService: svc.approvalService,
       mcpReviews: db.mcpReviews, dockwatch: db.dockwatch,
       featureToggles: createFeatureTogglesPort(db.flags, db.dockwatch !== undefined, config.mcp_guard.enabled),
+      featureSecrets: db.featureSecrets,
       store: db.store, mcpUpstreams: db.upstreams, breaker: svc.breaker, shadow: svc.shadow,
       pushStore: svc.pushStore, pushNotifier: svc.pushNotifier, invalidation: db.invalidationBus,
       credentials: reg.credentials,

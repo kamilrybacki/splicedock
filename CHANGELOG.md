@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **URLhaus Auth-Key from the admin UI**: Config → API keys has a write-only field for the abuse.ch key (`PUT`/`DELETE /admin/config/secrets/:id`, admin session and CSRF like the feature toggles). The key is resolved at every fetch: the `auth_key_env` variable wins, then the saved value (AES-256-GCM, key derived with HKDF-SHA256 from the admin token), then none, so it can be set or replaced without a restart. The value is never returned, rendered or logged. With no key the URLhaus feed idles and is no longer counted as a required indicator source.
+
 ## [6.5.1] - 2026-12-13
 
 ### Fixed
