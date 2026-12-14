@@ -70,6 +70,12 @@ export interface McpGuardRepository {
   isAdmitted(subjectKey: string, subjectDigest: string): Promise<boolean>;
   insertAssessment(row: AssessmentInsert): Promise<void>;
   openReview(subjectKey: string, subjectDigest: string, findingsDigest: string, now: number, findingsJson?: string): Promise<ReviewRow>;
+  /**
+   * `openReview` for an assessment that holds: applies only while `seq` is still the latest-started
+   * sequence of this digest, so a stale hold cannot supersede the winning hold's pending review.
+   * Returns null when it did not apply.
+   */
+  openReviewIfLatest(subjectKey: string, subjectDigest: string, findingsDigest: string, now: number, findingsJson: string | undefined, seq: number): Promise<ReviewRow | null>;
   /** pending -> approved|rejected exactly once. */
   decideReview(subjectKey: string, subjectDigest: string, findingsDigest: string, status: 'approved' | 'rejected', by: string, now: number): Promise<boolean>;
   listReviews(status: ReviewStatus): Promise<readonly ReviewRow[]>;

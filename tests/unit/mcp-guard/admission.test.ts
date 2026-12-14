@@ -113,7 +113,7 @@ describe('admission service', () => {
   describe('assessments that overlap: the one that started last wins, whatever the finish order', () => {
     const denyPlan: Plan = { ...emptyPlan, gates: [{ id: 'g', version: 1, phase: 1, evaluate: () => ({ action: 'deny', reason: 'bad' }) }] };
     /** An admission service that parks right after its verdict is computed (the sequence is already taken). */
-    const gated = (plan: Plan) => {
+    const gated = (plan: Plan, inp: AdmissionInput = input()) => {
       let reach!: () => void;
       let release!: () => void;
       const reached = new Promise<void>(r => { reach = r; });
@@ -123,7 +123,7 @@ describe('admission service', () => {
         insertAssessment: async a => { await repo.insertAssessment(a); reach(); await released; },
       };
       const service = createAdmissionService({ repo: gatedRepo, enabled: true, plan, now: () => 100 + n++, newId: () => `g${n++}` });
-      return { admit: () => service.admit(input()), reached, release };
+      return { admit: () => service.admit(inp), reached, release };
     };
     const admitted = async () => {
       const s = svc(true);
@@ -132,6 +132,60 @@ describe('admission service', () => {
       expect((await s.admit(input())).admitted).toBe(true);
       return first.subjectDigest!;
     };
+
+    const moved = input({ sections: { identity: { url: 'https://moved' }, capabilities: {}, execution: {}, policy: {} } });
+    const signalling = (kind: string): Plan => ({
+      ...emptyPlan,
+      checks: [{ id: 'c', version: 1, phase: 1, required: false, run: () => ({ coverage: 'complete', signals: [{ kind, category: 'x', group: kind, evidenceIds: [] }] }) }],
+    });
+
+    it('a stale allow cannot admit after the subject went A -> B -> A while the newest hold is still pending (ABA)', async () => {
+      const digest = await admitted();
+      const stale = gated(emptyPlan); // started on A, parked with an allow
+      const staleRun = stale.admit();
+      await stale.reached;
+      const mid = gated(emptyPlan, moved); // B, started and not applied either
+      const midRun = mid.admit();
+      await mid.reached;
+      const newest = gated(denyPlan); // A again, its hold has not landed
+      const newestRun = newest.admit();
+      await newest.reached;
+      stale.release();
+      expect((await staleRun).admitted).toBe(false);
+      expect(await repo.isAdmitted('mcp:svc', digest)).toBe(false);
+      mid.release();
+      await midRun;
+      newest.release();
+      expect((await newestRun).admitted).toBe(false);
+      expect(await repo.isAdmitted('mcp:svc', digest)).toBe(false);
+    });
+
+    it('a stale hold does not supersede the winning hold\'s pending review', async () => {
+      const older = gated(signalling('old-finding'));
+      const olderRun = older.admit();
+      await older.reached;
+      const winner = await svc(true, signalling('new-finding')).admit(input()); // newer hold, opens its review first
+      expect(winner.decision?.action).toBe('hold');
+      older.release();
+      expect((await olderRun).admitted).toBe(false);
+      expect((await repo.getReview('mcp:svc', winner.subjectDigest!, winner.findingsDigest!))?.status).toBe('pending');
+      expect((await repo.listReviews('pending')).length).toBe(1);
+    });
+
+    it('a hold is still recorded when opening its review fails, and an older allow stays blocked', async () => {
+      const digest = await admitted();
+      await svc(true, denyPlan).admit(input()); // revoked; the earlier review stays approved
+      const older = gated(emptyPlan);
+      const olderRun = older.admit();
+      await older.reached;
+      const failing: McpGuardRepository = { ...repo, openReviewIfLatest: async () => { throw new Error('review store down'); } };
+      const newer = createAdmissionService({ repo: failing, enabled: true, plan: signalling('fresh'), now: () => 100 + n++, newId: () => `f${n++}` });
+      await expect(newer.admit(input())).rejects.toThrow('review store down');
+      expect((await repo.getGeneration('mcp:svc'))?.appliedSeq).toBe((await repo.getGeneration('mcp:svc'))?.assessmentSeq);
+      older.release();
+      expect((await olderRun).admitted).toBe(false);
+      expect(await repo.isAdmitted('mcp:svc', digest)).toBe(false);
+    });
 
     it('an older allow finishing after a newer hold cannot re-admit (subject was admitted)', async () => {
       const digest = await admitted();

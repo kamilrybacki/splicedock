@@ -1,6 +1,7 @@
 // MCP Guard persistence (ADR 0017). Dialect-neutral SQL: admit, refresh and revoke are each a single
-// UPDATE conditional on the per-subject assessment sequence (`applied_seq <= seq`), which both SQLite and
-// Postgres (read committed, row re-check) evaluate atomically; the assessment that started last wins.
+// UPDATE conditional on the per-subject assessment sequence (`applied_seq <= seq`; an admit additionally
+// needs `assess_seq = seq`, i.e. to still be the latest-started assessment), which both SQLite and Postgres
+// (read committed, row re-check) evaluate atomically; the assessment that started last wins.
 
 import type {
   AssessmentInsert, GenerationRow, McpGuardRepository, ReviewRow, ReviewStatus, SensitivityKey,
@@ -58,6 +59,53 @@ export function createMcpGuardStore(db: SqlDb): McpGuardRepository {
     return r ? toReview(r) : null;
   };
 
+  /**
+   * Opens (or revives) the review for these findings and supersedes the subject's other pending reviews.
+   * With `seq`, the sequence must still be the latest-started one for this digest, checked up front and
+   * again in every statement, so a stale hold leaves the winning hold's review alone; null when it did
+   * not apply.
+   */
+  const writeReview = (
+    subjectKey: string, subjectDigest: string, findingsDigest: string, now: number,
+    findingsJson: string | undefined, seq: number | undefined,
+  ): Promise<ReviewRow | null> =>
+    db.transaction(async () => {
+      const latest = seq === undefined
+        ? ''
+        : ' AND EXISTS (SELECT 1 FROM mcp_generations g WHERE g.subject_key = ? AND g.subject_digest = ? AND g.assess_seq = ?)';
+      const gate = seq === undefined ? [] : [subjectKey, subjectDigest, seq];
+      if (seq !== undefined) {
+        const current = await db
+          .prepare('SELECT 1 AS ok FROM mcp_generations WHERE subject_key = ? AND subject_digest = ? AND assess_seq = ?')
+          .get(subjectKey, subjectDigest, seq);
+        if (!current) return null;
+      }
+      await db
+        .prepare(
+          `INSERT INTO mcp_reviews (subject_key, subject_digest, findings_digest, findings_json, status, created_at)
+           SELECT ?, ?, ?, ?, 'pending', ? WHERE 1 = 1${latest} ON CONFLICT DO NOTHING`,
+        )
+        .run(subjectKey, subjectDigest, findingsDigest, findingsJson ?? null, now, ...gate);
+      // Findings that flip back to an earlier set revive that review instead of leaving it stuck.
+      await db
+        .prepare(
+          `UPDATE mcp_reviews SET status = 'pending'
+            WHERE subject_key = ? AND subject_digest = ? AND findings_digest = ? AND status = 'superseded'${latest}`,
+        )
+        .run(subjectKey, subjectDigest, findingsDigest, ...gate);
+      // A review for different findings (or a moved subject) makes any other pending review for
+      // this subject stale; the conditional decide update then refuses it.
+      await db
+        .prepare(
+          `UPDATE mcp_reviews SET status = 'superseded'
+            WHERE subject_key = ? AND status = 'pending' AND NOT (subject_digest = ? AND findings_digest = ?)${latest}`,
+        )
+        .run(subjectKey, subjectDigest, findingsDigest, ...gate);
+      const row = await getReview(subjectKey, subjectDigest, findingsDigest);
+      if (!row) throw new Error('mcp_reviews row missing after open');
+      return row;
+    })();
+
   return {
     getGeneration,
     getReview,
@@ -111,9 +159,9 @@ export function createMcpGuardStore(db: SqlDb): McpGuardRepository {
             `UPDATE mcp_generations
                 SET admitted_generation = generation, admitted_assessment_id = ?, admitted_evidence = ?,
                     applied_seq = ?, updated_at = ?
-              WHERE subject_key = ? AND subject_digest = ? AND applied_seq <= ?`,
+              WHERE subject_key = ? AND subject_digest = ? AND applied_seq <= ? AND assess_seq = ?`,
           )
-          .run(assessmentId, evidence ?? null, seq, now, subjectKey, subjectDigest, seq);
+          .run(assessmentId, evidence ?? null, seq, now, subjectKey, subjectDigest, seq, seq);
         if (res.changes === 0) return false;
         await db
           .prepare(
@@ -149,32 +197,14 @@ export function createMcpGuardStore(db: SqlDb): McpGuardRepository {
         .run(a.id, a.subjectKey, a.subjectDigest, a.generation, a.verdict, a.action, a.findingsJson, a.createdAt);
     },
 
-    async openReview(subjectKey, subjectDigest, findingsDigest, now, findingsJson) {
-      await db
-        .prepare(
-          `INSERT INTO mcp_reviews (subject_key, subject_digest, findings_digest, findings_json, status, created_at)
-           VALUES (?, ?, ?, ?, 'pending', ?) ON CONFLICT DO NOTHING`,
-        )
-        .run(subjectKey, subjectDigest, findingsDigest, findingsJson ?? null, now);
-      // Findings that flip back to an earlier set revive that review instead of leaving it stuck.
-      await db
-        .prepare(
-          `UPDATE mcp_reviews SET status = 'pending'
-            WHERE subject_key = ? AND subject_digest = ? AND findings_digest = ? AND status = 'superseded'`,
-        )
-        .run(subjectKey, subjectDigest, findingsDigest);
-      // A review for different findings (or a moved subject) makes any other pending review for
-      // this subject stale; the conditional decide update then refuses it.
-      await db
-        .prepare(
-          `UPDATE mcp_reviews SET status = 'superseded'
-            WHERE subject_key = ? AND status = 'pending' AND NOT (subject_digest = ? AND findings_digest = ?)`,
-        )
-        .run(subjectKey, subjectDigest, findingsDigest);
-      const row = await getReview(subjectKey, subjectDigest, findingsDigest);
+    openReview: async (subjectKey, subjectDigest, findingsDigest, now, findingsJson) => {
+      const row = await writeReview(subjectKey, subjectDigest, findingsDigest, now, findingsJson, undefined);
       if (!row) throw new Error('mcp_reviews row missing after open');
       return row;
     },
+
+    openReviewIfLatest: (subjectKey, subjectDigest, findingsDigest, now, findingsJson, seq) =>
+      writeReview(subjectKey, subjectDigest, findingsDigest, now, findingsJson, seq),
 
     async decideReview(subjectKey, subjectDigest, findingsDigest, status, by, now) {
       const res = await db

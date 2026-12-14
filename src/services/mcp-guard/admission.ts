@@ -118,8 +118,10 @@ export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
       });
 
       // Every outcome is applied under this assessment's start-time sequence, so the assessment that
-      // started last wins whatever order the results arrive in: a stale allow cannot admit past a newer
-      // hold, and a stale hold cannot revoke a newer allow.
+      // started last wins whatever order the results arrive in. An allow admits only while it is still the
+      // latest-started assessment (otherwise the newer one decides, which also covers a digest that went
+      // A -> B -> A); a hold or deny is recorded even when nothing is admitted yet, which is what stops an
+      // older allow that is still running from admitting after it.
       const seq = gen.assessmentSeq;
       let admitted = false;
       if (decision.action === 'admit') {
@@ -127,12 +129,14 @@ export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
         // landed meanwhile, this newer allow admits afresh.
         admitted = (wasAdmitted && (await repo.refreshEvidence(input.subjectKey, digest, seq, evidence))) ||
           (await repo.admitIfCurrent(input.subjectKey, digest, seq, deps.newId(), now, evidence));
-      } else if (decision.action === 'hold') {
-        await repo.openReview(input.subjectKey, digest, findingsDigest, now, canonicalize({ signals: run.signals as unknown as JsonValue, coverage: run.coverage, reasons: decision.reasons }));
+      } else {
+        // Record the hold FIRST: if opening the review fails, the subject is still held and the error
+        // propagates afterwards. A stale hold opens no review (it must not supersede the winner's).
+        await repo.revokeIfCurrent(input.subjectKey, digest, seq, now);
+        if (decision.action === 'hold') {
+          await repo.openReviewIfLatest(input.subjectKey, digest, findingsDigest, now, canonicalize({ signals: run.signals as unknown as JsonValue, coverage: run.coverage, reasons: decision.reasons }), seq);
+        }
       }
-      // A deny/hold (or an allow that lost) is applied even when nothing is admitted yet: recording the
-      // sequence is what stops an older allow that is still running from admitting after it.
-      if (!admitted) await repo.revokeIfCurrent(input.subjectKey, digest, seq, now);
       return { admitted, decision, subjectDigest: digest, findingsDigest, generation: gen.generation };
     },
   };

@@ -27,14 +27,48 @@ export function registerSeqCases(getRepo: () => McpGuardRepository): void {
     expect(await repo.isAdmitted('seq-a1', 'd')).toBe(false);
   });
 
-  it('a newer hold still revokes when an older allow already admitted (older allow finished first)', async () => {
+  it('an older allow cannot admit while a newer-started assessment is still in flight (the newer one decides)', async () => {
     const repo = getRepo();
     const older = await repo.advanceGeneration('seq-a2', 'd', 1);
     const newer = await repo.advanceGeneration('seq-a2', 'd', 2);
-    expect(await repo.admitIfCurrent('seq-a2', 'd', older.assessmentSeq, 'old-allow', 3, 'ev')).toBe(true);
-    expect(await repo.revokeIfCurrent('seq-a2', 'd', newer.assessmentSeq, 4)).toBe(true);
+    expect(await repo.admitIfCurrent('seq-a2', 'd', older.assessmentSeq, 'old-allow', 3, 'ev')).toBe(false);
     expect(await repo.isAdmitted('seq-a2', 'd')).toBe(false);
-    expect((await repo.getGeneration('seq-a2'))?.admittedEvidence).toBeNull();
+    expect(await repo.admitIfCurrent('seq-a2', 'd', newer.assessmentSeq, 'new-allow', 4, 'ev')).toBe(true);
+    expect(await repo.isAdmitted('seq-a2', 'd')).toBe(true);
+  });
+
+  it('a newer hold still revokes an admission an older allow had bound before the newer one started', async () => {
+    const repo = getRepo();
+    const older = await repo.advanceGeneration('seq-a2b', 'd', 1);
+    expect(await repo.admitIfCurrent('seq-a2b', 'd', older.assessmentSeq, 'old-allow', 2, 'ev')).toBe(true);
+    const newer = await repo.advanceGeneration('seq-a2b', 'd', 3);
+    expect(await repo.revokeIfCurrent('seq-a2b', 'd', newer.assessmentSeq, 4)).toBe(true);
+    expect(await repo.isAdmitted('seq-a2b', 'd')).toBe(false);
+    expect((await repo.getGeneration('seq-a2b'))?.admittedEvidence).toBeNull();
+  });
+
+  it('a stale allow cannot re-admit after the digest went A -> B -> A (ABA)', async () => {
+    const repo = getRepo();
+    const first = await repo.advanceGeneration('seq-aba', 'A', 1); // the allow that will be stale
+    await repo.advanceGeneration('seq-aba', 'B', 2);
+    const third = await repo.advanceGeneration('seq-aba', 'A', 3); // its hold has not landed yet
+    expect(await repo.admitIfCurrent('seq-aba', 'A', first.assessmentSeq, 'stale-allow', 4, 'ev')).toBe(false);
+    expect(await repo.isAdmitted('seq-aba', 'A')).toBe(false);
+    expect(await repo.refreshEvidence('seq-aba', 'A', first.assessmentSeq, 'ev')).toBe(false);
+    expect(await repo.revokeIfCurrent('seq-aba', 'A', third.assessmentSeq, 5)).toBe(true); // the latest one still decides
+    expect(await repo.isAdmitted('seq-aba', 'A')).toBe(false);
+  });
+
+  it('a stale allow cannot re-admit across an admitted A -> B -> A either', async () => {
+    const repo = getRepo();
+    const base = await repo.advanceGeneration('seq-aba2', 'A', 1);
+    await repo.admitIfCurrent('seq-aba2', 'A', base.assessmentSeq, 'a0', 2, 'ev');
+    const first = await repo.advanceGeneration('seq-aba2', 'A', 3);
+    await repo.advanceGeneration('seq-aba2', 'B', 4);
+    await repo.advanceGeneration('seq-aba2', 'A', 5);
+    expect(await repo.refreshEvidence('seq-aba2', 'A', first.assessmentSeq, 'ev')).toBe(false);
+    expect(await repo.admitIfCurrent('seq-aba2', 'A', first.assessmentSeq, 'stale', 6, 'ev')).toBe(false);
+    expect(await repo.isAdmitted('seq-aba2', 'A')).toBe(false);
   });
 
   it('a newer hold still revokes an older allow that bound a newer revision (finding: fail-open)', async () => {
@@ -108,5 +142,28 @@ export function registerSeqCases(getRepo: () => McpGuardRepository): void {
     const g3 = await repo.advanceGeneration('seq-e', 'd', 5);
     await repo.revokeIfCurrent('seq-e', 'd', g3.assessmentSeq, 6);
     expect((await repo.getGeneration('seq-e'))?.generation).toBe(g.generation + 1);
+  });
+
+  it('a stale hold does not supersede the winning hold\'s pending review', async () => {
+    const repo = getRepo();
+    const older = await repo.advanceGeneration('seq-rv', 'd', 1);
+    const newer = await repo.advanceGeneration('seq-rv', 'd', 2);
+    const win = await repo.openReviewIfLatest('seq-rv', 'd', 'f-new', 3, '{"n":2}', newer.assessmentSeq);
+    expect(win?.status).toBe('pending');
+    expect(await repo.openReviewIfLatest('seq-rv', 'd', 'f-old', 4, '{"n":1}', older.assessmentSeq)).toBeNull();
+    expect((await repo.getReview('seq-rv', 'd', 'f-new'))?.status).toBe('pending');
+    expect(await repo.getReview('seq-rv', 'd', 'f-old')).toBeNull();
+  });
+
+  it('opens and supersedes reviews while the sequence is still the latest, and refuses a moved digest', async () => {
+    const repo = getRepo();
+    const g = await repo.advanceGeneration('seq-rv2', 'd', 1);
+    expect((await repo.openReviewIfLatest('seq-rv2', 'd', 'f1', 2, undefined, g.assessmentSeq))?.status).toBe('pending');
+    const g2 = await repo.advanceGeneration('seq-rv2', 'd', 3);
+    expect((await repo.openReviewIfLatest('seq-rv2', 'd', 'f2', 4, undefined, g2.assessmentSeq))?.status).toBe('pending');
+    expect((await repo.getReview('seq-rv2', 'd', 'f1'))?.status).toBe('superseded');
+    const g3 = await repo.advanceGeneration('seq-rv2', 'd2', 5);
+    expect(await repo.openReviewIfLatest('seq-rv2', 'd', 'f3', 6, undefined, g2.assessmentSeq)).toBeNull(); // digest moved on
+    expect((await repo.openReviewIfLatest('seq-rv2', 'd2', 'f4', 7, undefined, g3.assessmentSeq))?.status).toBe('pending');
   });
 }
