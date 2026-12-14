@@ -218,6 +218,8 @@ export function buildMcpServer(
     // Bounded labels only: the registered tool name and its config namespace, never arguments.
     const upstream = toolName.split('__')[0] ?? toolName;
     let errorKind: 'tool_error' | 'exception' | undefined;
+    // Generation the call was admitted under; release must still be on it.
+    let callGeneration: number | undefined;
     const span = trace.getTracer('splicedock').startSpan('tool.call', {
       attributes: { 'splicedock.tool': safeName, 'splicedock.profile': profile, 'splicedock.driver': entry.driver, 'splicedock.request_id': requestId },
     });
@@ -254,7 +256,7 @@ export function buildMcpServer(
 
     async function spillFor(cfg: McpProxyToolConfig | undefined, r: ToolResult): Promise<ToolResult> {
       // Revocation can land while the call is in flight: discard the late result.
-      if (callGuard && !(await callGuard.isAdmitted(`mcp_proxy:${toolName.split('__')[0] ?? ''}`))) {
+      if (callGuard && !(await callGuard.isAdmitted(`mcp_proxy:${toolName.split('__')[0] ?? ''}`, callGeneration))) {
         logger.warn('mcp guard discarded late result', { tool: safeName, reason: 'not-admitted' });
         return { content: [{ type: 'text', text: 'Result blocked by MCP Guard: not-admitted' }], isError: true } as ToolResult;
       }
@@ -281,6 +283,7 @@ export function buildMcpServer(
             const rules = verdict.ruleIds?.length ? ` (${verdict.ruleIds.join(', ')})` : '';
             return { content: [{ type: 'text', text: `Call blocked by MCP Guard: ${verdict.reason}${rules}` }], isError: true } as ToolResult;
           }
+          callGeneration = verdict.generation;
         }
       }
       if (entry.driver === 'mcp_proxy') {

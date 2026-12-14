@@ -52,7 +52,7 @@ describe('end-to-end revocation and fail-closed rollback', () => {
     const adm = await admitFirst();
     const r1 = replica(); const r2 = replica();
     for (const r of [r1, r2]) {
-      expect(await r.checkCall({ caller, subjectKey: KEY, args: {} })).toEqual({ allowed: true });
+      expect(await r.checkCall({ caller, subjectKey: KEY, args: {} })).toMatchObject({ allowed: true });
       expect(await r.isAdmitted(KEY)).toBe(true);
     }
     // Upstream changes: admission advances the generation and re-holds.

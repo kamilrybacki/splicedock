@@ -133,6 +133,13 @@ describe('express call guard enforcement', () => {
     } finally { orig.callTool = prev; }
   });
 
+  it('releases the result against the generation the call was admitted under', async () => {
+    const isAdmitted = vi.fn(async () => true);
+    setup({ checkCall: async () => ({ allowed: true, generation: 7 }), checkResult: () => null, recordSensitiveRead: vi.fn(), isAdmitted });
+    await call('up__echo');
+    expect(isAdmitted).toHaveBeenCalledWith('mcp_proxy:up', 7);
+  });
+
   it('returns the result block reason from checkResult instead of the upstream content', async () => {
     setup({
       checkCall: async () => ({ allowed: true }),

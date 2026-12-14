@@ -10,7 +10,7 @@ export interface GuardCaller {
 }
 
 export type CallVerdict =
-  | { readonly allowed: true }
+  | { readonly allowed: true; readonly generation?: number }
   | { readonly allowed: false; readonly reason: 'anonymous-caller' | 'guard-unavailable' | 'not-admitted' | 'sensitive-session' | 'sensitivity-unavailable' | 'outbound-secret' | 'outbound-uninspectable'; readonly ruleIds?: readonly string[] };
 
 /** Fixed enum of operational signals: safe as a metric label (never carries caller or subject data). */
@@ -45,7 +45,7 @@ export interface CallGuard {
   /** Inspect an upstream result before it is returned or spilled; null = fine. Always null when the guard is off. */
   checkResult(result: unknown): Promise<'result-too-large' | 'unsupported-content' | 'result-secret' | null> | 'result-too-large' | 'unsupported-content' | 'result-secret' | null;
   /** Whether a subject is currently admitted (always true when the guard is off). */
-  isAdmitted(subjectKey: string): Promise<boolean>;
+  isAdmitted(subjectKey: string, generation?: number): Promise<boolean>;
   /** Mark BEFORE running the sensitive read so no interleaving allows both. False = could not key the caller. */
   recordSensitiveRead(caller: GuardCaller): Promise<boolean>;
 }
@@ -74,9 +74,11 @@ const keyOf = (c: GuardCaller) => ({ profile: c.profile, agent: c.agent ?? '', t
 
 export function createCallGuard(deps: CallGuardDeps): CallGuard {
   const { repo, secrets } = deps;
-  const admitted = async (subjectKey: string): Promise<boolean> => {
+  /** The admitted generation, or null. When `expected` is given the generation must still be that one. */
+  const admittedGeneration = async (subjectKey: string, expected?: number): Promise<number | null> => {
     const gen = await repo.getGeneration(subjectKey);
-    return gen !== null && (await repo.isAdmitted(subjectKey, gen.subjectDigest));
+    if (gen === null || (expected !== undefined && gen.generation !== expected)) return null;
+    return (await repo.isAdmitted(subjectKey, gen.subjectDigest)) ? gen.generation : null;
   };
   // Results already passed the byte budget, so scanning every string is bounded; failing to scan blocks.
   const resultHasSecret = async (result: unknown): Promise<boolean> => {
@@ -99,7 +101,7 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
   };
   return {
     // A storage failure hides the tool: failing closed, never open.
-    isAdmitted: async subjectKey => !deps.enabled || admitted(subjectKey).catch(() => false),
+    isAdmitted: async (subjectKey, generation) => !deps.enabled || admittedGeneration(subjectKey, generation).then(g => g !== null, () => false),
     async checkResult(result) {
       if (!deps.enabled) return null;
       const v = inspectResult(result, { maxBytes: deps.maxResultBytes ?? 1_048_576 });
@@ -122,8 +124,10 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
   };
   async function decide({ caller, subjectKey, args }: { caller: GuardCaller; subjectKey: string; args: unknown }): Promise<CallVerdict> {
     if (!caller.authenticated || !caller.tokenId) return { allowed: false, reason: 'anonymous-caller' };
+    let generation: number | null;
     try {
-      if (!(await admitted(subjectKey))) return { allowed: false, reason: 'not-admitted' };
+      generation = await admittedGeneration(subjectKey);
+      if (generation === null) return { allowed: false, reason: 'not-admitted' };
     } catch {
       return { allowed: false, reason: 'guard-unavailable' };
     }
@@ -141,6 +145,6 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
       return { allowed: false, reason: 'guard-unavailable' };
     }
     if (ruleIds.size > 0) return { allowed: false, reason: 'outbound-secret', ruleIds: [...ruleIds].sort() };
-    return { allowed: true };
+    return { allowed: true, generation };
   }
 }

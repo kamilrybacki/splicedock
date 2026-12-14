@@ -45,7 +45,7 @@ describe('call guard', () => {
     expect(JSON.stringify(r)).not.toContain(secret);
   });
   it('allows a clean admitted call', async () => {
-    expect(await mk(fakeRepo().repo).checkCall({ caller, subjectKey: KEY, args: { q: 'hello' } })).toEqual({ allowed: true });
+    expect(await mk(fakeRepo().repo).checkCall({ caller, subjectKey: KEY, args: { q: 'hello' } })).toMatchObject({ allowed: true });
   });
   it('marks sensitivity with a TTL keyed by profile, agent and token', async () => {
     const { repo, marks } = fakeRepo();
@@ -80,13 +80,20 @@ describe('call guard', () => {
     expect(await g.checkResult({ content: [{ type: 'text', text: 'fine' }] })).toBeNull();
     expect(events).toEqual(['deny_result_secret', 'deny_result_secret']);
   });
+  it('binds the allowed call to its admitted generation and rejects release after it moved on', async () => {
+    const g = mk(fakeRepo().repo);
+    const v = await g.checkCall({ caller, subjectKey: KEY, args: {} });
+    expect(v).toEqual({ allowed: true, generation: 1 });
+    expect(await g.isAdmitted(KEY, 1)).toBe(true);
+    expect(await g.isAdmitted(KEY, 0)).toBe(false);
+  });
   it('makes no external request on the call path, even from a freshly built guard (empty RAM)', async () => {
     const fetchSpy = vi.fn(async () => { throw new Error('network used on call path'); });
     vi.stubGlobal('fetch', fetchSpy);
     try {
       // A new guard instance models a restart: only the durable repository is available.
       const r = await mk(fakeRepo().repo).checkCall({ caller, subjectKey: KEY, args: { q: 'hello' } });
-      expect(r).toEqual({ allowed: true });
+      expect(r).toMatchObject({ allowed: true });
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally { vi.unstubAllGlobals(); }
   });
