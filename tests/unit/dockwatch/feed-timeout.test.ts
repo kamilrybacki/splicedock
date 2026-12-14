@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { sqliteDb } from '../../helpers/sqlite.js';
 import { migrateSqlite } from '../../../src/services/database/adapters/sqlite/schema/index.js';
@@ -78,6 +78,32 @@ describe('runFeed fetch deadline', () => {
       expect(out).toEqual({ status: 'failed', reason: 'feed fetch timed out after 5ms' });
       expect(await repo.currentSnapshot('s')).toBeNull();
       expect(await repo.acquireLease('s', 'other', 10_000, 1000)).toBe(true);
+    });
+
+    it('does not publish when the deadline passes while the indicator and assertion arrays are materialized', async () => {
+      const { spy, published } = spied();
+      const indicator = { kind: 'host', value: 'evil.example', severity: 'high' };
+      const big = { ...(feed as object), indicators: [indicator] } as never;
+      let clock = 0;
+      let armed = false;
+      const now = vi.spyOn(performance, 'now').mockImplementation(() => clock);
+      // Materializing the feed is `[...ind.values()]`; make that step the one that crosses the deadline.
+      const values = Map.prototype.values;
+      const mapValues = vi.spyOn(Map.prototype, 'values').mockImplementation(function (this: Map<unknown, unknown>) {
+        const it = values.call(this);
+        if (armed && this.size === 1 && [...values.call(this)][0] === indicator) clock += 1_000;
+        return it;
+      });
+      try {
+        const provider: FeedProvider = { source: 's', fetchFeed: async () => { armed = true; return big; } };
+        const out = await runFeed({ repo: spy, provider, runId: 'p4', ...base, fetchTimeoutMs: 500 });
+        expect(published).toEqual([]);
+        expect(out).toEqual({ status: 'failed', reason: 'feed fetch timed out after 500ms' });
+        expect(await repo.currentSnapshot('s')).toBeNull();
+      } finally {
+        mapValues.mockRestore();
+        now.mockRestore();
+      }
     });
 
     it('does not publish a result that resolves after the loop signal aborted', async () => {

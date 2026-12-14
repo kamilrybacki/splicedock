@@ -85,9 +85,12 @@ export async function runFeed(o: RunOptions): Promise<RunOutcome> {
       return { status: 'aborted', reason: abort };
     }
 
+    // Materialize first, check last: a large feed can cross the deadline while the arrays are built.
+    const indicators = [...ind.values()];
+    const assertions = [...asr.values()];
     assertLive(o, startedAt);
     const snap = await repo.publishSnapshot(
-      { source: provider.source, holder: o.holder, runId: o.runId, now: o.now(), indicators: [...ind.values()], assertions: [...asr.values()] },
+      { source: provider.source, holder: o.holder, runId: o.runId, now: o.now(), indicators, assertions },
       o.leaseTtlMs,
     );
     if (!snap) {
