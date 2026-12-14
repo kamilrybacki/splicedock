@@ -51,7 +51,7 @@ const CHECK: CheckDescriptor = { id: 'manifest-hygiene', version: 1, phase: 1, r
 
 function indicatorSnapshot(facts: Readonly<Record<string, JsonValue>>): CheckResult {
   const f = facts['indicatorSnapshot'];
-  const current = f !== null && typeof f === 'object' && !Array.isArray(f) && f['current'] === true;
+  const current = f !== null && typeof f === 'object' && !Array.isArray(f) && (f as { readonly current?: JsonValue }).current === true;
   return { coverage: current ? 'complete' : 'failed', signals: [] };
 }
 
