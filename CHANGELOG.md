@@ -10,6 +10,14 @@ All notable changes to this project are recorded here. The format follows
 
 - **URLhaus Auth-Key from the admin UI**: Config → API keys has a write-only field for the abuse.ch key (`PUT`/`DELETE /admin/config/secrets/:id`, admin session and CSRF like the feature toggles). The key is resolved at every fetch: the `auth_key_env` variable wins, then the saved value (AES-256-GCM, key derived with HKDF-SHA256 from the admin token), then none, so it can be set or replaced without a restart. The value is never returned, rendered or logged. With no key the URLhaus feed idles and is no longer counted as a required indicator source, unless `urlhaus:hosts` is listed explicitly in `indicator_sources` (then it stays required, fail closed). The Auth-Key is sent only over https with redirects disabled (non-https `base_url` is rejected), keys shorter than 4 characters are refused, errors are masked with the credential the request used and upstream errors use fixed messages, saving or deleting the key runs the feed immediately, and only one `urlhaus` feed entry is allowed. Admission now binds the indicator revision it evaluated, and a discovery pass triggered while another runs is queued as a follow-up instead of dropped.
 
+### Fixed
+
+- Admission now evaluates the indicator facts and binds the evidence token from one captured set of required sources and snapshot revisions, so clearing and restoring the URLhaus key between the two reads can no longer let a stale token match.
+- The effective URLhaus key (env or saved) is validated before a request is built: too short, too long or non-header-safe values are treated as no key and never echoed into errors or logs.
+- Every Dockwatch feed fetch has a deadline (`FETCH_TIMEOUT_MS`, 120 s) and an abort signal; a hung fetch no longer blocks the queued re-run, and stopping the loop aborts it.
+- The tool-discovery follow-up pass starts in the same step that ends the running pass, so a probe can no longer overlap it.
+- `mcp_guard.feeds` rejects duplicate entries of any provider type (certpl and threatcafe previously shared one timer and kick slot).
+
 ## [6.5.1] - 2026-12-13
 
 ### Fixed
