@@ -86,6 +86,16 @@ export function buildDockwatchStatusPort(repo: StatusRepo, sources: readonly str
   return {
     maxAgeMs,
     sources: async () => Promise.all(sources.map(async (source) => {
+      try {
+        return await readSource(source);
+      } catch (e) {
+        // A failing read must not take the whole status call down; report the source as stale (fail-closed view).
+        logger.warn('dockwatch status read failed', { source, error: e instanceof Error ? e.message : String(e) });
+        return { source, revision: null, publishedAt: null, fresh: false, indicatorCounts: {} };
+      }
+    })),
+  };
+  async function readSource(source: string) {
       const snap = await repo.currentSnapshot(source);
       // `fresh` is the guard's own verdict, so the UI can never show green while the gate holds.
       const fresh = (await indicatorSnapshotFacts(repo, [source], maxAgeMs, now())).current;
@@ -99,6 +109,5 @@ export function buildDockwatchStatusPort(repo: StatusRepo, sources: readonly str
         cache.set(k, counts);
       }
       return { source, revision: snap.revision, publishedAt: snap.publishedAt, fresh, indicatorCounts: counts };
-    })),
-  };
+  }
 }
