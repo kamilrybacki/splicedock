@@ -320,7 +320,8 @@ Deliver brokered network access, package builders and additional runtimes indepe
 
 - **Activation gate.** `buildDefaultPlan({ requireIndicatorSnapshot: true })` adds a required `indicator-snapshot` check; the admission service takes an `extraFacts` supplier (`indicatorSnapshotFacts`) and holds the route (`required-coverage:indicator-snapshot`) until every required Dockwatch source has a snapshot within its maximum age. A missing source, stale snapshot or repository error is "not current". The composition root does not enable it yet: no Dockwatch feed is configured, so the option stays off and Phase 1 remains dark.
 - **Minted-credential drivers.** Per-caller drivers admit under the shared `mcp_proxy:<namespace>` subject key; the call-time `isAdmitted` check on that key covers them. A separate per-caller digest and generation is not implemented.
-- **Not measured.** Feed volume, index memory, refresh lag and call-path cost in this section have no pilot numbers: no real feed or load run has been done, and none are claimed. Real-Postgres tests (`*.postgres.test.ts`) have not been run (no `SPLICEDOCK_TEST_PG_DSN`), and coverage has not been measured (`@vitest/coverage-v8` is not installed).
+- **Not measured.** Feed volume, index memory, refresh lag and call-path cost in this section have no pilot numbers: no real feed or load run has been done, and none are claimed. 
+- **Measured (2026-12-14).** `tests/unit/mcp-guard` ran against a real Postgres 16 (21 files, 166 tests passed; the Postgres suites now call `ensureSchema()` first). v8 coverage over the guard, Dockwatch and store code: guard core about 96% statements / 88.5% branches; stores 94-98%; Dockwatch scheduler and OSV provider about 93% (functional feed test). `dockwatch/replay.ts` was not covered by the functional run and its coverage was not re-measured separately. These are test-coverage numbers, not pilot or load numbers.
 
 ## Consequences
 
