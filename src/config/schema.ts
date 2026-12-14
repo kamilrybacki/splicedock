@@ -600,7 +600,9 @@ export const splicedockConfigSchema = z.object({
         /** Env var holding the abuse.ch Auth-Key; the key itself never lives in config. */
         auth_key_env: z.string().min(1).default('SPLICEDOCK_URLHAUS_AUTH_KEY'),
       }),
-    ])).default([]),
+    ])).default([]).refine(f => f.filter(e => e.type === 'urlhaus').length <= 1, {
+      message: 'at most one urlhaus feed entry is allowed (a single Auth-Key is shared per provider)',
+    }),
     feed_refresh_ms: z.number().int().min(60_000).default(3_600_000),
   }).prefault({}),
   skills: skillsConfigSchema,

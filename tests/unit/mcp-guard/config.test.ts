@@ -16,4 +16,9 @@ describe('mcp_guard config', () => {
     expect(() => parse('http://urlhaus.example')).toThrow(/https/);
     expect(parse('https://urlhaus.example').mcp_guard.feeds[0]).toMatchObject({ type: 'urlhaus', base_url: 'https://urlhaus.example' });
   });
+  it('rejects more than one urlhaus feed entry (they would share one credential)', () => {
+    const feeds = [{ type: 'urlhaus' }, { type: 'urlhaus', base_url: 'https://mirror.example' }];
+    expect(() => splicedockConfigSchema.parse({ mcp_guard: { feeds } })).toThrow(/urlhaus/);
+    expect(splicedockConfigSchema.parse({ mcp_guard: { feeds: [{ type: 'urlhaus' }, { type: 'certpl' }] } }).mcp_guard.feeds).toHaveLength(2);
+  });
 });
