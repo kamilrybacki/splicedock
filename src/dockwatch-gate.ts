@@ -24,7 +24,15 @@ export interface GateDeps {
   readonly now?: () => number;
 }
 
+/** One evaluation scope: the token and the facts derive from the same sources and the same snapshot rows. */
+export interface EvidenceCapture {
+  readonly evidence: string | null;
+  readonly extraFacts: NonNullable<AdmissionDeps['extraFacts']>;
+}
+
 export interface GatedHooks {
+  /** Resolves mode, required sources and snapshot revisions exactly once; admission evaluates and binds with the result. */
+  readonly capture: () => Promise<EvidenceCapture>;
   readonly evidence: () => Promise<string | null>;
   readonly extraFacts: NonNullable<AdmissionDeps['extraFacts']>;
   readonly evidenceFresh: () => Promise<boolean>;
@@ -39,14 +47,45 @@ export function gateIndicatorHooks(d: GateDeps): GatedHooks {
   const sources = async (): Promise<readonly string[]> => (typeof d.sources === 'function' ? d.sources() : d.sources);
   // Off wins over audit; audit wins over enforce.
   const mode = async (): Promise<'off' | 'audit' | 'enforce'> => (!(await on()) ? 'off' : !(await blocking()) ? 'audit' : 'enforce');
-  const live = async (facts: Parameters<GatedHooks['extraFacts']>[0]) => {
-    const s = await sources();
+  type Facts = Parameters<GatedHooks['extraFacts']>[0];
+  const liveOver = async (repo: GateRepo, s: readonly string[], facts: Facts) => ({
+    indicatorMatches: await indicatorMatchFacts(repo, s, subjectFromFacts(facts)),
+    indicatorSnapshot: await indicatorSnapshotFacts(repo, s, d.maxAgeMs, now()),
+  });
+  const live = async (facts: Facts) => liveOver(d.repo, await sources(), facts);
+  // Reads every required snapshot row once; later reads see that row even if a newer one is published.
+  const pin = async (s: readonly string[]): Promise<GateRepo> => {
+    const rows = new Map<string, Awaited<ReturnType<GateRepo['currentSnapshot']>>>();
+    let failure: unknown;
+    let failed = false;
+    for (const src of s) {
+      try { rows.set(src, await d.repo.currentSnapshot(src)); } catch (e) { failure = e; failed = true; break; }
+    }
     return {
-      indicatorMatches: await indicatorMatchFacts(d.repo, s, subjectFromFacts(facts)),
-      indicatorSnapshot: await indicatorSnapshotFacts(d.repo, s, d.maxAgeMs, now()),
+      currentSnapshot: async (src) => { if (failed) throw failure; return rows.get(src) ?? null; },
+      findIndicators: (src, rev, kind, values) => d.repo.findIndicators(src, rev, kind, values),
     };
   };
+  const audited = async (real: Awaited<ReturnType<typeof live>>) => {
+    if (!real.indicatorSnapshot.current) d.onAudit?.({ kind: 'snapshot-stale', detail: 'indicator snapshot not current' });
+    for (const x of real.indicatorMatches.matches) d.onAudit?.({ kind: 'match', detail: JSON.stringify(x) });
+    return CLEAN;
+  };
   return {
+    capture: async () => {
+      const m = await mode();
+      if (m === 'off') return { evidence: DISABLED_EVIDENCE, extraFacts: async () => CLEAN };
+      const s = await sources();
+      const pinned = await pin(s);
+      const evidence = m === 'audit' ? AUDIT_EVIDENCE : await indicatorEvidenceToken(pinned, s);
+      return {
+        evidence,
+        extraFacts: async (facts) => {
+          const real = await liveOver(pinned, s, facts);
+          return m === 'enforce' ? real : audited(real);
+        },
+      };
+    },
     evidence: async () => {
       const m = await mode();
       return m === 'off' ? DISABLED_EVIDENCE : m === 'audit' ? AUDIT_EVIDENCE : indicatorEvidenceToken(d.repo, await sources());
@@ -55,10 +94,7 @@ export function gateIndicatorHooks(d: GateDeps): GatedHooks {
       const m = await mode();
       if (m === 'off') return CLEAN;
       const real = await live(facts);
-      if (m === 'enforce') return real;
-      if (!real.indicatorSnapshot.current) d.onAudit?.({ kind: 'snapshot-stale', detail: 'indicator snapshot not current' });
-      for (const x of real.indicatorMatches.matches) d.onAudit?.({ kind: 'match', detail: JSON.stringify(x) });
-      return CLEAN;
+      return m === 'enforce' ? real : audited(real);
     },
     evidenceFresh: async () => {
       const m = await mode();

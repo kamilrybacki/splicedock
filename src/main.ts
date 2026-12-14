@@ -227,6 +227,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     now: Date.now, newId: randomUUID,
     evidence: gate?.evidence,
     extraFacts: gate?.extraFacts,
+    capture: gate?.capture,
   }));
   // Discovery ran before the store existed and was refused while the guard was unbound.
   if (config.mcp_guard.enabled) await refreshService.probeOnce();

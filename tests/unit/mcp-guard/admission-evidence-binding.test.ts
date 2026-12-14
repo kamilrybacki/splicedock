@@ -56,3 +56,32 @@ describe('admission binds the evidence it evaluated', () => {
     expect(bound).toEqual(['urlhaus:hosts@1']);
   });
 });
+
+describe('admission uses one captured evidence scope', () => {
+  it('takes the token and the facts from capture() and never from the independent suppliers', async () => {
+    const raw = new Database(':memory:');
+    const db = sqliteDb(raw);
+    await migrateSqlite(db);
+    const repo = createMcpGuardStore(db);
+    let bound: unknown;
+    let n = 0;
+    const evidence = async () => 'independent@9';
+    const extraFacts = async () => ({});
+    const capture = async () => ({
+      evidence: 'captured@1',
+      extraFacts: async () => ({ indicatorSnapshot: { current: true }, indicatorMatches: { complete: true, matches: [] } }),
+    });
+    const svc = createAdmissionService({
+      repo: { ...repo, admitIfCurrent: async (k, d, g, id, now, ev) => { bound = ev; return repo.admitIfCurrent(k, d, g, id, now, ev); } },
+      enabled: true, plan: buildDefaultPlan({ requireIndicatorSnapshot: true }),
+      now: () => 100 + n++, newId: () => `b${n++}`,
+      evidence, extraFacts, capture,
+    });
+    const first = await svc.admit(input);
+    await repo.decideReview(input.subjectKey, first.subjectDigest!, first.findingsDigest!, 'approved', 'op', 200);
+    const out = await svc.admit(input);
+    expect(out.admitted).toBe(true);
+    expect(bound).toBe('captured@1');
+    raw.close();
+  });
+});

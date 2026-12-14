@@ -40,6 +40,14 @@ export interface AdmissionDeps {
   /** Opaque token of the evidence revision this admission relies on; stored with the admission. */
   readonly evidence?: () => Promise<string | null>;
   /** Receives the caller's facts (incl. `subject`) so supplier facts can be subject-aware. */
+  /**
+   * Preferred over `evidence` + `extraFacts`: ONE scope (sources, snapshot revisions) read once, so the
+   * verdict and the bound token can never describe different source sets or revisions.
+   */
+  readonly capture?: () => Promise<{
+    readonly evidence: string | null;
+    readonly extraFacts: NonNullable<AdmissionDeps['extraFacts']>;
+  }>;
   readonly extraFacts?: (facts: Readonly<Record<string, JsonValue>>) => Promise<Readonly<Record<string, JsonValue>>>;
 }
 
@@ -67,6 +75,11 @@ export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
   const currentEvidence = async (): Promise<string | null> => {
     try { return (await deps.evidence?.()) ?? null; } catch { return null; }
   };
+  // A failing capture records no revision (stale at the call guard) and adds no facts (failed coverage).
+  const scope = async (): Promise<{ evidence: string | null; extraFacts: AdmissionDeps['extraFacts'] }> => {
+    if (!deps.capture) return { evidence: await currentEvidence(), extraFacts: deps.extraFacts };
+    try { return await deps.capture(); } catch { return { evidence: null, extraFacts: undefined }; }
+  };
   return {
     async admit(input) {
       if (!(await guardOn(deps.enabled))) return { admitted: true };
@@ -82,8 +95,8 @@ export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
       // Read the revision BEFORE the facts: the verdict then reflects this revision or a newer one,
       // and the admission is bound to this (never a newer, unevaluated) one. A snapshot published
       // meanwhile mismatches at the call guard, which forces a re-assessment.
-      const evidence = await currentEvidence();
-      const run = evaluateChecks(plan, await mergeFacts(input.facts, deps.extraFacts));
+      const { evidence, extraFacts } = await scope();
+      const run = evaluateChecks(plan, await mergeFacts(input.facts, extraFacts));
       const summary = summarize(run.signals, plan.policy);
       const judgePlan = planJudge(summary, plan.policy);
       const judge = { status: judgePlan.request ? 'skipped' : 'disabled' } as const;
