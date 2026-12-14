@@ -91,7 +91,25 @@ describe('mcp guard store (sqlite)', () => {
     expect(await repo.refreshEvidence('s', 'd1', g.generation, 'src:2')).toBe(true);
     expect((await repo.getGeneration('s'))?.admittedEvidence).toBe('src:2');
     expect(await repo.refreshEvidence('s', 'd1', g.generation + 1, 'src:3')).toBe(false);
-    await repo.revoke('s', 5);
+    expect(await repo.revokeIfCurrent('s', 'd1', g.generation, 'src:2', 5)).toBe(true);
     expect((await repo.getGeneration('s'))?.admittedEvidence).toBeNull();
+  });
+
+  it('revokeIfCurrent is a no-op unless digest, generation and bound evidence all still match', async () => {
+    const g = await repo.advanceGeneration('s', 'd1', 1);
+    await repo.admitIfCurrent('s', 'd1', g.generation, 'a1', 2, 'src:1');
+    expect(await repo.revokeIfCurrent('s', 'd1', g.generation, 'src:0', 3)).toBe(false);      // evidence moved on
+    expect(await repo.revokeIfCurrent('s', 'd1', g.generation, null, 3)).toBe(false);         // null is not 'src:1'
+    expect(await repo.revokeIfCurrent('s', 'd2', g.generation, 'src:1', 3)).toBe(false);      // other digest
+    expect(await repo.revokeIfCurrent('s', 'd1', g.generation + 1, 'src:1', 3)).toBe(false);  // other generation
+    expect((await repo.getGeneration('s'))?.admittedEvidence).toBe('src:1');
+    expect(await repo.isAdmitted('s', 'd1')).toBe(true);
+    expect(await repo.revokeIfCurrent('s', 'd1', g.generation, 'src:1', 4)).toBe(true);
+    expect(await repo.isAdmitted('s', 'd1')).toBe(false);
+    expect(await repo.revokeIfCurrent('s', 'd1', g.generation, null, 5)).toBe(false);         // nothing admitted any more
+    // An admission bound with no evidence is matched by null.
+    const g2 = await repo.advanceGeneration('t', 'd1', 1);
+    await repo.admitIfCurrent('t', 'd1', g2.generation, 'a2', 2, null);
+    expect(await repo.revokeIfCurrent('t', 'd1', g2.generation, null, 3)).toBe(true);
   });
 });

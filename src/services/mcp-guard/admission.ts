@@ -133,7 +133,9 @@ export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
       } else if (decision.action === 'hold') {
         await repo.openReview(input.subjectKey, digest, findingsDigest, now, canonicalize({ signals: run.signals as unknown as JsonValue, coverage: run.coverage, reasons: decision.reasons }));
       }
-      if (!admitted && wasAdmitted) await repo.revoke(input.subjectKey, now);
+      // Compare-and-revoke against the admission this assessment started from: if a newer
+      // assessment re-bound it meanwhile, this stale result must not clear it.
+      if (!admitted && wasAdmitted) await repo.revokeIfCurrent(input.subjectKey, digest, gen.generation, gen.admittedEvidence, now);
       return { admitted, decision, subjectDigest: digest, findingsDigest, generation: gen.generation };
     },
   };

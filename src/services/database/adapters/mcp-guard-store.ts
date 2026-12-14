@@ -66,13 +66,20 @@ export function createMcpGuardStore(db: SqlDb): McpGuardRepository {
       return rows.map(toReview);
     },
 
-    async revoke(subjectKey, now) {
-      await db
+    async revokeIfCurrent(subjectKey, subjectDigest, generation, admittedEvidence, now) {
+      // Null-safe evidence match without a nullable bind parameter (portable across dialects).
+      const evidenceMatch = admittedEvidence === null ? 'admitted_evidence IS NULL' : 'admitted_evidence = ?';
+      const args: Array<string | number> = [now, subjectKey, subjectDigest, generation];
+      if (admittedEvidence !== null) args.push(admittedEvidence);
+      const res = await db
         .prepare(
           `UPDATE mcp_generations SET generation = generation + 1, admitted_generation = NULL,
-             admitted_assessment_id = NULL, admitted_evidence = NULL, updated_at = ? WHERE subject_key = ?`,
+             admitted_assessment_id = NULL, admitted_evidence = NULL, updated_at = ?
+           WHERE subject_key = ? AND subject_digest = ? AND generation = ?
+             AND admitted_generation = generation AND ${evidenceMatch}`,
         )
-        .run(now, subjectKey);
+        .run(...args);
+      return res.changes > 0;
     },
 
     async advanceGeneration(subjectKey, subjectDigest, now) {

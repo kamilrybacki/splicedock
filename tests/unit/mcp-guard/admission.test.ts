@@ -86,7 +86,12 @@ describe('admission service', () => {
     expect((await s0.admit(input())).admitted).toBe(true);
     const racing: McpGuardRepository = {
       ...repo,
-      isAdmitted: async (k, d) => { const r = await repo.isAdmitted(k, d); await repo.revoke(k, 999); return r; },
+      isAdmitted: async (k, d) => {
+        const r = await repo.isAdmitted(k, d);
+        const g = (await repo.getGeneration(k))!;
+        await repo.revokeIfCurrent(k, g.subjectDigest, g.generation, g.admittedEvidence, 999);
+        return r;
+      },
     };
     const out = await createAdmissionService({ repo: racing, enabled: true, plan: emptyPlan, now: () => 500, newId: () => 'zz' }).admit(input());
     expect(out.admitted).toBe(false);
