@@ -182,7 +182,8 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     ttlMs: config.mcp_guard.sensitivity_ttl_ms, secrets: createPatternSecretMatcher(),
     onEvent: event => metrics.mcpGuardEvents.inc({ event }),
   });
-  const mcpReviews = createReviewService({ repo: guardRepo });
+  // Guard off: no review API and no replay capture (behaviour identical to before).
+  const mcpReviews = config.mcp_guard.enabled ? createReviewService({ repo: guardRepo }) : undefined;
   const upstreams = new McpUpstreamManager(proxyConfigs, toolRegistry, refreshService, store, logger);
   await seedProfilesFromConfig(store, config.profiles, logger, yamlManifestCodec);
   // 4.0 moved backend credentials onto the tool; drop the key from manifests stored before that.
@@ -232,7 +233,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     guard: admissionSlot.service,
     callGuard,
     sensitiveNamespaces: config.mcp_guard.sensitive_namespaces,
-    replayProjections: createReplayProjectionStore(store.consentDatabase()),
+    replayProjections: config.mcp_guard.enabled ? createReplayProjectionStore(store.consentDatabase()) : undefined,
     argsGuard: argsGuardSlot.guard,
     codeModeGate: codeModeGateSlot.gate,
     traceReview: traceReviewSlot.review,
