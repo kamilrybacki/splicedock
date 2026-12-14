@@ -7,12 +7,13 @@ import { logger } from '../../../../../common/logger.js';
 import { ADMIN_SESSION_COOKIE, CSRF_HEADER } from '../auth.js';
 import { readCookie, requireSession } from './session.js';
 import type { buildSessionCtx } from './session.js';
+import { MIN_SECRET_LEN } from '../../../../../common/secret-limits.js';
 import type { FeatureSecretsPort } from './types.js';
 
 type SessionCtx = ReturnType<typeof buildSessionCtx>;
 
 const BODY_LIMIT = 2048;
-const bodySchema = z.object({ value: z.string() }).strict();
+const bodySchema = z.object({ value: z.string().min(MIN_SECRET_LEN) }).strict();
 const paramsSchema = z.object({ id: z.string().min(1).max(64) });
 
 const fail = (reply: FastifyReply, code: number, key: string, message: string) =>
@@ -50,7 +51,7 @@ export function registerSecretRoutes(app: FastifyInstance, authCtx: SessionCtx, 
       const result = await port.set(id, body.data.value, actor);
       if (!result.ok) {
         if (result.reason === 'unavailable') return fail(reply, 503, 'secret_unavailable', 'Secrets cannot be stored on this gateway');
-        return fail(reply, 400, result.reason === 'unknown' ? 'unknown_secret' : 'invalid_value', result.reason === 'unknown' ? 'Unknown secret' : 'Value must be 1-256 printable characters without spaces');
+        return fail(reply, 400, result.reason === 'unknown' ? 'unknown_secret' : 'invalid_value', result.reason === 'unknown' ? 'Unknown secret' : 'Value must be 4-256 printable characters without spaces');
       }
       logger.info('Secret set', { actor, id });
       return reply.send({ ok: true });

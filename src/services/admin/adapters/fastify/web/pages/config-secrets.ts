@@ -16,7 +16,7 @@ const SECRET_SCRIPT = `(function(){
       body:body
     }).then(function(r){
       if(r.type==='opaqueredirect'){say('Session expired. Reload the page and sign in again.');return;}
-      if(r.status===400&&method==='PUT'){say('Rejected: 1-256 printable characters, no spaces.');return;}
+      if(r.status===400&&method==='PUT'){say('Rejected: 4-256 printable characters, no spaces.');return;}
       if(!r.ok){say('Could not save the key (HTTP '+r.status+').');return;}
       done();
     }).catch(function(){say('Could not reach the gateway.');});

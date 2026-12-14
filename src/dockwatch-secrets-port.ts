@@ -36,7 +36,7 @@ export function createFeatureSecretsPort(d: FeatureSecretsDeps): FeatureSecretsP
       return [{
         id: URLHAUS_ID,
         label: 'URLhaus Auth-Key',
-        description: 'abuse.ch key for the urlhaus:hosts indicator feed. Without a key the feed stays idle and is not a required source.',
+        description: 'abuse.ch key for the urlhaus:hosts indicator feed. Without a key the feed stays idle; it is required only if urlhaus:hosts is listed in indicator_sources.',
         envName: field.envName,
         state: s.state, envSet: s.envSet, uiStored: s.uiStored,
         available: field.available,

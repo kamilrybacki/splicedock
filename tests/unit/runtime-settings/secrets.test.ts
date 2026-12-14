@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { MIN_KEY_LEN } from '../../../src/services/runtime-settings/secrets.js';
-import { MIN_SECRET_LEN as MIN_REDACTABLE_LEN } from '../../../src/services/dockwatch/redact.js';
+import { MIN_SECRET_LEN } from '../../../src/common/secret-limits.js';
 import Database from 'better-sqlite3';
 import { sqliteDb } from '../../helpers/sqlite.js';
 import { migrateSqlite } from '../../../src/services/database/adapters/sqlite/schema/index.js';
@@ -118,7 +117,6 @@ describe('secret store (urlhaus)', () => {
   });
 
   it('accepts a key of exactly the redactor minimum length, and the two limits agree', async () => {
-    expect(MIN_KEY_LEN).toBe(MIN_REDACTABLE_LEN);
-    expect(await mk().set('a'.repeat(MIN_KEY_LEN), 'a')).toEqual({ ok: true });
+    expect(await mk().set('a'.repeat(MIN_SECRET_LEN), 'a')).toEqual({ ok: true });
   });
 });

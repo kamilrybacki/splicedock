@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Fastify from 'fastify';
 import { setLogSink } from '../../../src/common/logger.js';
+import { MIN_SECRET_LEN } from '../../../src/common/secret-limits.js';
 import { ADMIN_SESSION_COOKIE } from '../../../src/services/admin/adapters/fastify/auth.js';
 import { registerWebUiRoutes } from '../../../src/services/admin/adapters/fastify/web.js';
 import type { FeatureSecretsPort, SecretFieldView, WebUiOptions } from '../../../src/services/admin/adapters/fastify/web/types.js';
@@ -67,6 +68,19 @@ describe('PUT /admin/config/secrets/:id', () => {
     const res = await put(await build(port({ set })), 'urlhaus', body);
     expect([400, 413]).toContain(res.statusCode);
     expect(set).not.toHaveBeenCalled();
+  });
+  it('rejects a value shorter than the minimum at the route, without calling the port', async () => {
+    const set = vi.fn();
+    const res = await put(await build(port({ set })), 'urlhaus', { value: 'x'.repeat(MIN_SECRET_LEN - 1) });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ ok: false, error: { code: 'bad_request', message: 'Expected {"value": string}' } });
+    expect(set).not.toHaveBeenCalled();
+  });
+  it('accepts a value of exactly the minimum length', async () => {
+    const set = vi.fn(async () => ({ ok: true as const }));
+    const res = await put(await build(port({ set })), 'urlhaus', { value: 'x'.repeat(MIN_SECRET_LEN) });
+    expect(res.statusCode).toBe(200);
+    expect(set).toHaveBeenCalledTimes(1);
   });
   it('passes the value and the actor to the port; the response carries no value', async () => {
     const set = vi.fn(async () => ({ ok: true as const }));
