@@ -1,0 +1,91 @@
+// Admission service (ADR 0017): one entry point deciding whether a remote
+// mcp_proxy upstream's manifest may be exposed. Guard off => always admits and
+// never touches storage, so behaviour is identical to the unguarded path.
+
+import type { McpGuardRepository } from '../../contracts/outbound/mcp-guard.js';
+import type { Decision, Plan, ReviewInput } from '../../contracts/internal/mcp-guard/pipeline.js';
+import type { JsonValue, ManifestProjection, SubjectSections } from '../../contracts/internal/mcp-guard/subject.js';
+import { canonicalize } from './canonical.js';
+import { manifestDigest, sha256Hex, subjectDigest } from './digest.js';
+import { evaluateChecks } from './checks.js';
+import { summarize } from './summarize.js';
+import { planJudge } from './judge-plan.js';
+import { evaluateGates } from './gates.js';
+import { reduceDecision } from './decision.js';
+
+export interface AdmissionInput {
+  readonly subjectKey: string;
+  readonly manifest: ManifestProjection;
+  readonly sections: SubjectSections;
+  readonly facts: Readonly<Record<string, JsonValue>>;
+}
+
+export interface AdmissionOutcome {
+  readonly admitted: boolean;
+  readonly decision?: Decision;
+  readonly subjectDigest?: string;
+  readonly findingsDigest?: string;
+  readonly generation?: number;
+}
+
+export interface AdmissionDeps {
+  readonly repo: McpGuardRepository;
+  readonly enabled: boolean;
+  readonly plan: Plan;
+  readonly now: () => number;
+  readonly newId: () => string;
+}
+
+export interface AdmissionService {
+  admit(input: AdmissionInput): Promise<AdmissionOutcome>;
+}
+
+export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
+  const { repo, plan } = deps;
+  return {
+    async admit(input) {
+      if (!deps.enabled) return { admitted: true };
+      const now = deps.now();
+      const subject: SubjectSections = {
+        ...input.sections,
+        capabilities: { declared: input.sections.capabilities, manifest: manifestDigest(input.manifest) },
+      };
+      const digest = subjectDigest(subject);
+      const gen = await repo.advanceGeneration(input.subjectKey, digest, now);
+      const wasAdmitted = gen.admittedGeneration !== null && (await repo.isAdmitted(input.subjectKey, digest));
+
+      const run = evaluateChecks(plan, input.facts);
+      const summary = summarize(run.signals, plan.policy);
+      const judgePlan = planJudge(summary, plan.policy);
+      const judge = { status: judgePlan.request ? 'skipped' : 'disabled' } as const;
+      const constraints = evaluateGates(plan, { summary, coverage: run.coverage, judge });
+      const findingsDigest = sha256Hex(canonicalize({ signals: run.signals as unknown as JsonValue, coverage: run.coverage }));
+
+      const review = await repo.getReview(input.subjectKey, digest, findingsDigest);
+      const reviewInput: ReviewInput = {
+        state: review && review.status !== 'pending' ? review.status : 'none',
+        matches: review !== null,
+        // Every not-yet-admitted candidate (first registration or changed subject) needs review.
+        candidateNew: !wasAdmitted,
+      };
+      // A subject already admitted at this digest only needs the deterministic gates re-run.
+      const decision = reduceDecision(constraints, wasAdmitted ? { ...reviewInput, candidateNew: false } : reviewInput, summary);
+
+      await repo.insertAssessment({
+        id: deps.newId(), subjectKey: input.subjectKey, subjectDigest: digest, generation: gen.generation,
+        verdict: decision.verdict, action: decision.action,
+        findingsJson: canonicalize({ signals: run.signals as unknown as JsonValue, coverage: run.coverage, reasons: decision.reasons }),
+        createdAt: now,
+      });
+
+      let admitted = false;
+      if (decision.action === 'admit') {
+        admitted = wasAdmitted || (await repo.admitIfCurrent(input.subjectKey, digest, gen.generation, deps.newId(), now));
+      } else if (decision.action === 'hold') {
+        await repo.openReview(input.subjectKey, digest, findingsDigest, now);
+      }
+      if (!admitted && wasAdmitted) await repo.revoke(input.subjectKey, now);
+      return { admitted, decision, subjectDigest: digest, findingsDigest, generation: gen.generation };
+    },
+  };
+}

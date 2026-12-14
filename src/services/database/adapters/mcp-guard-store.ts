@@ -57,6 +57,15 @@ export function createMcpGuardStore(db: SqlDb): McpGuardRepository {
     getGeneration,
     getReview,
 
+    async revoke(subjectKey, now) {
+      await db
+        .prepare(
+          `UPDATE mcp_generations SET generation = generation + 1, admitted_generation = NULL,
+             admitted_assessment_id = NULL, updated_at = ? WHERE subject_key = ?`,
+        )
+        .run(now, subjectKey);
+    },
+
     async advanceGeneration(subjectKey, subjectDigest, now) {
       // Same digest again is a no-op (no spurious revocation); a new digest bumps.
       await db

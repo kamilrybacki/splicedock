@@ -41,6 +41,8 @@ export interface SensitivityKey {
 export interface McpGuardRepository {
   /** Records the subject digest and advances the generation (revokes any admission). */
   advanceGeneration(subjectKey: string, subjectDigest: string, now: number): Promise<GenerationRow>;
+  /** Bumps the generation and clears the admission (deny/hold on an admitted subject). */
+  revoke(subjectKey: string, now: number): Promise<void>;
   getGeneration(subjectKey: string): Promise<GenerationRow | null>;
   /** Compare-and-set: admits only if (digest, generation) are still current. */
   admitIfCurrent(subjectKey: string, subjectDigest: string, generation: number, assessmentId: string, now: number): Promise<boolean>;
