@@ -96,4 +96,22 @@ describe('secret store (urlhaus)', () => {
     expect(await s.getKey()).toBeUndefined();
     expect((await s.status()).state).toBe('unreadable');
   });
+
+  describe('hasKey (a requirement check must fail closed, unlike getKey)', () => {
+    it('is false only when nothing is stored anywhere', async () => {
+      expect(await mk().hasKey()).toBe(false);
+    });
+    it('is true for env, for a stored value, and for an unreadable stored value', async () => {
+      expect(await mk({ env: { URLHAUS_AUTH_KEY: 'env-key' } }).hasKey()).toBe(true);
+      await mk().set(KEY, 'alice');
+      expect(await mk().hasKey()).toBe(true);
+      expect(await mk({ token: 'rotated-token' }).hasKey()).toBe(true);
+      expect(await mk({ token: undefined }).hasKey()).toBe(true);
+    });
+    it('is true when the settings read fails', async () => {
+      const broken = { ...repo, get: async () => { throw new Error('db down'); } } as RuntimeSettingsRepository;
+      const s = createSecretStore({ repo: broken, token: TOKEN, env: {}, envName: 'X', settingKey: URLHAUS_SECRET_KEY, now: () => 1 });
+      expect(await s.hasKey()).toBe(true);
+    });
+  });
 });

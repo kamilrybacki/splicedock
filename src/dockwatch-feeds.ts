@@ -24,7 +24,11 @@ export interface BuiltFeeds {
 }
 
 /** Live credential sources, resolved at every fetch (env, else the admin-UI value). */
-export interface FeedKeys { readonly urlhaus: () => Promise<string | undefined> }
+export interface FeedKeys {
+  readonly urlhaus: () => Promise<string | undefined>;
+  /** True while any key exists, even one that cannot be read now; defaults to "a key resolves". */
+  readonly urlhausPresent?: () => Promise<boolean>;
+}
 
 const URLHAUS_SOURCE = 'urlhaus:hosts';
 /** Keys remembered for redaction: the current one plus a few replaced ones that may still be in flight. */
@@ -49,7 +53,7 @@ export function buildFeedProviders(feeds: readonly FeedConfig[], keys: FeedKeys,
   return {
     providers,
     secrets: () => [...seen],
-    configured: async (source) => (source === URLHAUS_SOURCE ? (await urlhausKey()) !== undefined : true),
+    configured: async (source) => (source !== URLHAUS_SOURCE ? true : keys.urlhausPresent ? keys.urlhausPresent() : (await urlhausKey()) !== undefined),
   };
 }
 

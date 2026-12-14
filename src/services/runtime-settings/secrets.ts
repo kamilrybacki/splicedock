@@ -32,6 +32,8 @@ export interface SecretStoreDeps {
 
 export interface SecretStore {
   getKey(): Promise<string | undefined>;
+  /** Fail-closed presence check: true if env is set or ANYTHING is stored (even unreadable or failing to read). */
+  hasKey(): Promise<boolean>;
   status(): Promise<SecretStatus>;
   set(value: string, actor: string): Promise<SetResult>;
   clear(actor: string): Promise<void>;
@@ -60,6 +62,9 @@ export function createSecretStore(d: SecretStoreDeps): SecretStore {
       if (e) return e;
       const s = await readStored();
       return s.kind === 'set' ? s.value : undefined;
+    },
+    async hasKey() {
+      return envValue() !== undefined || (await readStored()).kind !== 'none';
     },
     async status() {
       const envSet = envValue() !== undefined;

@@ -195,7 +195,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     settingKey: URLHAUS_SECRET_KEY,
     now: Date.now,
   });
-  const feeds = buildFeedProviders(config.mcp_guard.feeds, { urlhaus: () => urlhausSecret.getKey() }, (u, init) => fetch(u, init));
+  const feeds = buildFeedProviders(config.mcp_guard.feeds, { urlhaus: () => urlhausSecret.getKey(), urlhausPresent: () => urlhausSecret.hasKey() }, (u, init) => fetch(u, init));
   const indicatorSources = [...new Set([...config.mcp_guard.indicator_sources, ...feeds.providers.map((p) => p.source)])];
   const dockwatchRepo = createDockwatchStore(store.consentDatabase());
   // Runtime switches (admin UI → Config → Features); flipping re-assesses admissions at once.
@@ -207,10 +207,10 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
       return refreshService.probeOnce();
     },
   });
-  // Config-listed sources are always required; a feed drops out while its switch is off, and an
-  // unconfigured feed (urlhaus without an Auth-Key) is not required at all, as before it existed.
+  // Config-listed sources are always required (even with no key: fail closed); a feed drops out
+  // while its switch is off, and an implicit, unconfigured feed (urlhaus without a key) is not required.
   const requirements = createSourceRequirements({
-    indicatorSources, feedSources: feeds.providers.map((p) => p.source),
+    explicitSources: config.mcp_guard.indicator_sources, feedSources: feeds.providers.map((p) => p.source),
     configured: feeds.configured, feedEnabled: (src) => flags.isEnabled(feedFeatureKey(src)),
   });
   const gate = indicatorSources.length === 0 ? undefined : gateIndicatorHooks({

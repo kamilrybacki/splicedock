@@ -15,4 +15,11 @@ describe('buildFeedProviders', () => {
     const cfg = [{ type: 'urlhaus' as const, base_url: 'https://urlhaus-api.abuse.ch', auth_key_env: 'K' }];
     expect(buildFeedProviders(cfg, none, f).providers.map((p) => p.source)).toEqual(['urlhaus:hosts']);
   });
+  it('urlhaus counts as configured while a key exists even if it cannot be resolved (fail closed)', async () => {
+    const cfg = [{ type: 'urlhaus' as const, base_url: 'https://urlhaus-api.abuse.ch', auth_key_env: 'K' }];
+    const b = buildFeedProviders(cfg, { urlhaus: async () => undefined, urlhausPresent: async () => true }, f);
+    expect(await b.configured('urlhaus:hosts')).toBe(true);
+    const c = buildFeedProviders(cfg, { urlhaus: async () => undefined, urlhausPresent: async () => false }, f);
+    expect(await c.configured('urlhaus:hosts')).toBe(false);
+  });
 });
