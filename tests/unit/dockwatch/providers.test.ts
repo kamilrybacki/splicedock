@@ -136,8 +136,16 @@ describe('urlhaus provider', () => {
     expect(used).toEqual(['first-key', 'second-key']);
   });
   it('requires a healthy response', async () => {
-    const p = createUrlhausProvider({ baseUrl: 'https://x', getAuthKey: async () => 'k', fetchFn: async () => new Response(JSON.stringify({ query_status: 'no_results' })) });
+    const p = createUrlhausProvider({ baseUrl: 'https://x', getAuthKey: async () => 'k-12345', fetchFn: async () => new Response(JSON.stringify({ query_status: 'no_results' })) });
     await expect(p.fetchFeed({ cursor: null })).rejects.toThrow(/query_status/);
+  });
+  it.each(['abc', 'abcd efgh', 'klucz-żółw-1', 'a'.repeat(257)])('an invalid effective key is not-configured: no request is built and the value never surfaces (%#)', async (bad) => {
+    let calls = 0;
+    const p = createUrlhausProvider({ baseUrl: 'https://x', getAuthKey: async () => bad, fetchFn: async () => { calls++; return new Response(''); } });
+    const err = await p.fetchFeed({ cursor: null }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(FeedNotConfiguredError);
+    expect(String((err as Error).message)).not.toContain(bad);
+    expect(calls).toBe(0);
   });
   it('refuses to send the Auth-Key over plain http (fixed message, no request, key not echoed)', async () => {
     let calls = 0;

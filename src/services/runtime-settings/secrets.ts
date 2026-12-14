@@ -3,13 +3,10 @@
 // The value is only ever returned by getKey(); status() and set() never carry it.
 
 import type { RuntimeSettingsRepository } from '../../contracts/outbound/runtime-settings.js';
-import { MIN_SECRET_LEN } from '../../common/secret-limits.js';
+import { isValidSecret } from '../../common/secret-limits.js';
 import { openSecret, sealSecret } from './secret-box.js';
 
 export const URLHAUS_SECRET_KEY = 'secret.dockwatch.urlhaus';
-const MAX_LEN = 256;
-/** Printable ASCII without spaces: the value is sent as an HTTP header, non-latin1 would throw in fetch. */
-const VALID = /^[\x21-\x7e]+$/;
 
 export type SecretState = 'env' | 'ui' | 'unreadable' | 'missing';
 export interface SecretStatus {
@@ -59,10 +56,13 @@ export function createSecretStore(d: SecretStoreDeps): SecretStore {
   };
   return {
     async getKey() {
+      // The EFFECTIVE key is validated here, whichever source it came from: an env value the admin route
+      // never saw must not reach a request (too short to mask, or invalid in a header). An invalid env
+      // value does not fall back to the stored one (env wins); it reads as "not configured".
       const e = envValue();
-      if (e) return e;
+      if (e !== undefined) return isValidSecret(e) ? e : undefined;
       const s = await readStored();
-      return s.kind === 'set' ? s.value : undefined;
+      return s.kind === 'set' && isValidSecret(s.value) ? s.value : undefined;
     },
     async hasKey() {
       return envValue() !== undefined || (await readStored()).kind !== 'none';
@@ -77,7 +77,7 @@ export function createSecretStore(d: SecretStoreDeps): SecretStore {
     async set(value, actor) {
       if (!d.token) return { ok: false, reason: 'unavailable' };
       const v = value.trim();
-      if (v.length < MIN_SECRET_LEN || v.length > MAX_LEN || !VALID.test(v)) return { ok: false, reason: 'invalid' };
+      if (!isValidSecret(v)) return { ok: false, reason: 'invalid' };
       await d.repo.set(d.settingKey, sealSecret(v, d.token, d.settingKey), actor, d.now());
       return { ok: true };
     },

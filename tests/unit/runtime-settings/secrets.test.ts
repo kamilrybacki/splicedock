@@ -119,4 +119,16 @@ describe('secret store (urlhaus)', () => {
   it('accepts a key of exactly the redactor minimum length, and the two limits agree', async () => {
     expect(await mk().set('a'.repeat(MIN_SECRET_LEN), 'a')).toEqual({ ok: true });
   });
+
+  it.each([
+    ['shorter than the minimum', 'abc'],
+    ['containing a space', 'abcd efgh'],
+    ['non-latin1 (would throw in a header)', 'klucz-żółw-1'],
+    ['longer than the maximum', 'a'.repeat(257)],
+  ])('an env key %s is not a usable key: no value is returned, but the key still counts as present (fail closed)', async (_n, bad) => {
+    const s = mk({ env: { URLHAUS_AUTH_KEY: bad } });
+    expect(await s.getKey()).toBeUndefined();
+    expect(await s.hasKey()).toBe(true);
+    expect(JSON.stringify(await s.status())).not.toContain(bad);
+  });
 });

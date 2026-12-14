@@ -8,6 +8,7 @@
 import { FeedNotConfiguredError, RateLimitedError, type FeedProvider, type FeedRequest, type FeedResult } from '../../../../contracts/outbound/dockwatch/provider.js';
 import type { IndicatorInput } from '../../../../contracts/outbound/dockwatch.js';
 import { normalizeDomain } from '../certpl/provider.js';
+import { isValidSecret } from '../../../../common/secret-limits.js';
 import { redactSecrets } from '../../redact.js';
 import { readBytes, type FetchFn } from '../http.js';
 
@@ -33,7 +34,9 @@ export function createUrlhausProvider(o: UrlhausOptions): FeedProvider {
     source: 'urlhaus:hosts',
     async fetchFeed(req: FeedRequest): Promise<FeedResult> {
       const key = (await o.getAuthKey())?.trim();
-      if (!key) throw new FeedNotConfiguredError('no-auth-key');
+      // An unusable key (too short to mask, bad header chars) is treated as not configured: no request is
+      // built and the value is never put in a message.
+      if (!key || !isValidSecret(key)) throw new FeedNotConfiguredError('no-auth-key');
       // The credential only ever travels over TLS and is never replayed to a redirect target.
       if (!url.startsWith('https://')) throw new Error('urlhaus: base_url must be https to send the Auth-Key');
       let doc: { query_status?: unknown; urls?: unknown };
