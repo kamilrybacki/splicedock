@@ -5,7 +5,7 @@
 // Only hosts of currently online URLs become indicators. The feed is a rolling window,
 // so each run is a complete replacement of the previous one (full).
 
-import type { FeedProvider, FeedRequest, FeedResult } from '../../../../contracts/outbound/dockwatch/provider.js';
+import { FeedNotConfiguredError, type FeedProvider, type FeedRequest, type FeedResult } from '../../../../contracts/outbound/dockwatch/provider.js';
 import type { IndicatorInput } from '../../../../contracts/outbound/dockwatch.js';
 import { normalizeDomain } from '../certpl/provider.js';
 import { readBytes, type FetchFn } from '../http.js';
@@ -13,8 +13,8 @@ import { readBytes, type FetchFn } from '../http.js';
 export interface UrlhausOptions {
   readonly baseUrl: string;
   readonly fetchFn: FetchFn;
-  /** abuse.ch Auth-Key; read from the environment by the composition root. */
-  readonly authKey: string;
+  /** abuse.ch Auth-Key, resolved on EVERY fetch (env or the admin UI) so a replacement is live. */
+  readonly getAuthKey: () => Promise<string | undefined>;
   readonly maxBytes?: number;
 }
 
@@ -27,12 +27,13 @@ function hostOf(raw: unknown): string | null {
 }
 
 export function createUrlhausProvider(o: UrlhausOptions): FeedProvider {
-  if (o.authKey.trim() === '') throw new Error('urlhaus: Auth-Key is required');
   const url = `${o.baseUrl}/v1/urls/recent/`;
   return {
     source: 'urlhaus:hosts',
     async fetchFeed(req: FeedRequest): Promise<FeedResult> {
-      const res = await o.fetchFn(url, { signal: req.signal, headers: { 'Auth-Key': o.authKey } });
+      const key = (await o.getAuthKey())?.trim();
+      if (!key) throw new FeedNotConfiguredError('no-auth-key');
+      const res = await o.fetchFn(url, { signal: req.signal, headers: { 'Auth-Key': key } });
       const bytes = await readBytes(res, o.maxBytes ?? DEFAULT_MAX, 'urlhaus recent');
       const doc = JSON.parse(new TextDecoder().decode(bytes)) as { query_status?: unknown; urls?: unknown };
       if (doc.query_status !== 'ok' || !Array.isArray(doc.urls)) throw new Error(`urlhaus: query_status ${String(doc.query_status)}`);

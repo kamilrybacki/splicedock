@@ -10,6 +10,7 @@ import type { McpReviewPort } from './services/admin/adapters/fastify/routes/mcp
 import { gateIndicatorHooks } from './dockwatch-gate.js';
 import { createRuntimeFlags, DOCKWATCH_BLOCKING, DOCKWATCH_ENFORCEMENT, DOCKWATCH_FEEDS, MCP_GUARD, feedFeatureKey, feedFeatures, isFeedFeatureKey, type RuntimeFlags } from './services/runtime-settings/index.js';
 import { createRuntimeSettingsStore } from './services/database/adapters/runtime-settings-store.js';
+import { createSecretStore, URLHAUS_SECRET_KEY } from './services/runtime-settings/secrets.js';
 import { createDockwatchStore } from './services/database/adapters/dockwatch-store.js';
 import { createMcpGuardStore } from './services/database/adapters/mcp-guard-store.js';
 import { hostname } from 'node:os';
@@ -182,7 +183,17 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const dbTarget = resolveDbTarget(env);
   const store = await SplicedockStore.open(dbTarget);
   const guardRepo = createMcpGuardStore(store.consentDatabase());
-  const feeds = buildFeedProviders(config.mcp_guard.feeds, env, (u, init) => fetch(u, init));
+  // Operator-set secrets: env wins, else the encrypted runtime_settings value, resolved at every fetch.
+  const urlhausFeed = config.mcp_guard.feeds.find((f) => f.type === 'urlhaus');
+  const urlhausSecret = createSecretStore({
+    repo: createRuntimeSettingsStore(store.consentDatabase()),
+    token: env[config.server.admin_token_env],
+    env,
+    envName: urlhausFeed?.type === 'urlhaus' ? urlhausFeed.auth_key_env : '',
+    settingKey: URLHAUS_SECRET_KEY,
+    now: Date.now,
+  });
+  const feeds = buildFeedProviders(config.mcp_guard.feeds, { urlhaus: () => urlhausSecret.getKey() }, (u, init) => fetch(u, init));
   const indicatorSources = [...new Set([...config.mcp_guard.indicator_sources, ...feeds.providers.map((p) => p.source)])];
   const dockwatchRepo = createDockwatchStore(store.consentDatabase());
   // Runtime switches (admin UI → Config → Features); flipping re-assesses admissions at once.

@@ -15,24 +15,42 @@ import { createUrlhausProvider } from './services/dockwatch/adapters/urlhaus/pro
 type FeedConfig = SplicedockConfig['mcp_guard']['feeds'][number];
 type FetchFn = (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<Response>;
 
-export interface BuiltFeeds { readonly providers: readonly FeedProvider[]; readonly secrets: readonly string[] }
+export interface BuiltFeeds {
+  readonly providers: readonly FeedProvider[];
+  /** Redaction list; a function is re-read at failure time so keys swapped at runtime stay masked. */
+  readonly secrets: readonly string[] | (() => readonly string[]);
+  /** False while a source has no credential (urlhaus without a key); other sources are always configured. */
+  readonly configured: (source: string) => Promise<boolean>;
+}
 
-/** A feed that cannot be built (e.g. missing Auth-Key) is skipped with a warning, not fatal. */
-export function buildFeedProviders(feeds: readonly FeedConfig[], env: Readonly<Record<string, string | undefined>>, fetchFn: FetchFn): BuiltFeeds {
+/** Live credential sources, resolved at every fetch (env, else the admin-UI value). */
+export interface FeedKeys { readonly urlhaus: () => Promise<string | undefined> }
+
+const URLHAUS_SOURCE = 'urlhaus:hosts';
+/** Keys remembered for redaction: the current one plus a few replaced ones that may still be in flight. */
+const REMEMBERED_KEYS = 4;
+
+/** Every configured feed is built; urlhaus looks its Auth-Key up per fetch and idles while there is none. */
+export function buildFeedProviders(feeds: readonly FeedConfig[], keys: FeedKeys, fetchFn: FetchFn): BuiltFeeds {
   const providers: FeedProvider[] = [];
-  const secrets: string[] = [];
+  const seen: string[] = [];
+  const remember = (k: string | undefined): string | undefined => {
+    const v = k?.trim();
+    if (v && !seen.includes(v)) { seen.push(v); if (seen.length > REMEMBERED_KEYS) seen.shift(); }
+    return v || undefined;
+  };
+  const urlhausKey = async (): Promise<string | undefined> => remember(await keys.urlhaus());
   for (const f of feeds) {
     const base = f.base_url.replace(/\/+$/, '');
     if (f.type === 'certpl') providers.push(createCertPlProvider({ baseUrl: base, fetchFn }));
     else if (f.type === 'threatcafe') providers.push(createThreatCafeProvider({ baseUrl: base, fetchFn, publicKeyPem: f.public_key_pem, keyId: f.key_id }));
-    else {
-      const key = env[f.auth_key_env];
-      if (!key || key.trim() === '') { logger.warn('dockwatch feed skipped: auth key env not set', { feed: 'urlhaus', env: f.auth_key_env }); continue; }
-      secrets.push(key);
-      providers.push(createUrlhausProvider({ baseUrl: base, fetchFn, authKey: key }));
-    }
+    else providers.push(createUrlhausProvider({ baseUrl: base, fetchFn, getAuthKey: urlhausKey }));
   }
-  return { providers, secrets };
+  return {
+    providers,
+    secrets: () => [...seen],
+    configured: async (source) => (source === URLHAUS_SOURCE ? (await urlhausKey()) !== undefined : true),
+  };
 }
 
 export interface FeedLoopDeps {
@@ -48,6 +66,8 @@ export interface FeedLoopDeps {
 }
 
 export const DISABLED_RECHECK_MS = 15_000;
+/** A feed with no credential is re-checked this often, so a key set in the admin UI is picked up quickly. */
+export const NOT_CONFIGURED_RECHECK_MS = 60_000;
 
 /** Runs every provider now and then each interval; returns a stop function. */
 export function startFeedLoop(d: FeedLoopDeps): () => void {
@@ -59,6 +79,10 @@ export function startFeedLoop(d: FeedLoopDeps): () => void {
       if (d.enabled && !(await d.enabled(provider.source).catch(() => true))) return Math.min(d.intervalMs, DISABLED_RECHECK_MS);
       const out = await runFeed({ repo: d.repo, provider, holder: d.holder, now, leaseTtlMs: Math.max(d.intervalMs, 600_000), runId: randomUUID(), secrets: d.built.secrets });
       if (out.status === 'published') await d.onPublished().catch(() => undefined);
+      if (out.status === 'skipped' && out.reason === 'no-auth-key') {
+        logger.warn('dockwatch feed idle: no auth key (set the env var or add it in Config → Features)', { source: provider.source });
+        return Math.min(d.intervalMs, NOT_CONFIGURED_RECHECK_MS);
+      }
       if (out.status === 'failed' || out.status === 'aborted') logger.warn('dockwatch feed run did not publish', { source: provider.source, status: out.status, reason: out.reason });
       return out.status === 'rate-limited' ? out.retryAfterMs : d.intervalMs;
     } catch (e) {

@@ -31,3 +31,11 @@ export class RateLimitedError extends Error {
     this.name = 'RateLimitedError';
   }
 }
+
+/** The provider has no credential to call its source with; the run is skipped (nothing is sent) and retried later. */
+export class FeedNotConfiguredError extends Error {
+  constructor(readonly reason: 'no-auth-key') {
+    super(`feed not configured: ${reason}`);
+    this.name = 'FeedNotConfiguredError';
+  }
+}

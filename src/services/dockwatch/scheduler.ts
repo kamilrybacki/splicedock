@@ -2,7 +2,7 @@
 // A failed or aborted run never changes the current snapshot.
 
 import type { AssertionInput, DockwatchRepository, IndicatorInput } from '../../contracts/outbound/dockwatch.js';
-import { RateLimitedError, type FeedProvider } from '../../contracts/outbound/dockwatch/provider.js';
+import { FeedNotConfiguredError, RateLimitedError, type FeedProvider } from '../../contracts/outbound/dockwatch/provider.js';
 import { redactSecrets } from './redact.js';
 
 export interface RunOptions {
@@ -12,8 +12,8 @@ export interface RunOptions {
   readonly now: () => number;
   readonly leaseTtlMs: number;
   readonly runId: string;
-  /** Strings that must never appear in stored or thrown text. */
-  readonly secrets?: readonly string[];
+  /** Strings that must never appear in stored or thrown text; a function is read at failure time (live keys). */
+  readonly secrets?: readonly string[] | (() => readonly string[]);
   /** Abort if more than this fraction of existing indicators vanish. Default 0.1. */
   readonly maxVanishFraction?: number;
   /** Full-feed size window versus the previous snapshot, e.g. [0.5, 2]. */
@@ -22,7 +22,7 @@ export interface RunOptions {
 
 export type RunOutcome =
   | { readonly status: 'published'; readonly revision: number }
-  | { readonly status: 'skipped'; readonly reason: 'lease-held' }
+  | { readonly status: 'skipped'; readonly reason: 'lease-held' | 'no-auth-key' }
   | { readonly status: 'rate-limited'; readonly retryAfterMs: number }
   | { readonly status: 'aborted' | 'failed'; readonly reason: string };
 
@@ -34,8 +34,8 @@ const akey = (a: AssertionInput): string => `${a.advisoryId}\u0000${a.packageKey
 
 export async function runFeed(o: RunOptions): Promise<RunOutcome> {
   const { repo, provider } = o;
-  const secrets = o.secrets ?? [];
-  const clean = (e: unknown): string => redactSecrets(e instanceof Error ? e.message : String(e), secrets);
+  const secrets = (): readonly string[] => (typeof o.secrets === 'function' ? o.secrets() : (o.secrets ?? []));
+  const clean = (e: unknown): string => redactSecrets(e instanceof Error ? e.message : String(e), secrets());
   if (!(await repo.acquireLease(provider.source, o.holder, o.leaseTtlMs, o.now()))) {
     return { status: 'skipped', reason: 'lease-held' };
   }
@@ -87,6 +87,7 @@ export async function runFeed(o: RunOptions): Promise<RunOutcome> {
     await finish('ok', `revision ${snap.revision}`);
     return { status: 'published', revision: snap.revision };
   } catch (e) {
+    if (e instanceof FeedNotConfiguredError) return { status: 'skipped', reason: e.reason };
     if (e instanceof RateLimitedError) {
       await finish('failed', 'rate limited');
       return { status: 'rate-limited', retryAfterMs: e.retryAfterMs };
