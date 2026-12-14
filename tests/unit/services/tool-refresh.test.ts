@@ -97,4 +97,34 @@ describe('ToolRefreshService', () => {
     expect(mockDriver.listTools).toHaveBeenCalledTimes(2);
     await first;
   });
+
+  it('is single-flight across the hand-off: a probe landing as a pass ends never overlaps the queued follow-up', async () => {
+    let active = 0;
+    let maxActive = 0;
+    let total = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    mockDriver.listTools.mockImplementation(async () => {
+      const n = ++total;
+      active++;
+      maxActive = Math.max(maxActive, active);
+      if (n === 1) await gate; else await new Promise((r) => setTimeout(r, 5));
+      active--;
+      return [];
+    });
+    const first = svc.probeOnce();
+    // A caller already waiting on the first pass re-probes the instant it settles. Its reaction is
+    // registered before the follow-up is queued, so it runs in the hand-off gap (running cleared,
+    // follow-up not yet started).
+    const late: Promise<void>[] = [];
+    void first.then(() => { late.push(svc.probeOnce()); });
+    const queued = svc.probeOnce();
+    release();
+    await Promise.all([first, queued]);
+    await Promise.all(late);
+    expect(maxActive).toBe(1);
+    expect(total).toBeGreaterThanOrEqual(2);
+    mockDriver.listTools.mockReset();
+    mockDriver.listTools.mockResolvedValue([{ name: 'test-tool', description: 'desc', inputSchema: {} }]);
+  });
 });

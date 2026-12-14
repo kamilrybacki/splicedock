@@ -10,10 +10,23 @@ interface RefreshLogger {
   error(message: string, fields?: Record<string, unknown>): void;
 }
 
+interface Deferred {
+  promise: Promise<void>;
+  resolve: () => void;
+  reject: (err: unknown) => void;
+}
+
+function deferred(): Deferred {
+  let resolve!: () => void;
+  let reject!: (err: unknown) => void;
+  const promise = new Promise<void>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
 export class ToolRefreshService {
   private timer?: ReturnType<typeof setInterval>;
   private running?: Promise<void>;
-  private followUp?: Promise<void>;
+  private queued?: Deferred;
 
   constructor(
     private readonly configs: McpProxyToolConfig[],
@@ -32,16 +45,24 @@ export class ToolRefreshService {
    */
   probeOnce(): Promise<void> {
     if (!this.running) return this.run();
-    const running = this.running;
-    this.followUp ??= running.catch(() => undefined).then(() => {
-      this.followUp = undefined;
-      return this.run();
-    });
-    return this.followUp;
+    this.queued ??= deferred();
+    return this.queued.promise;
   }
 
+  /**
+   * Start a pass. When it ends, the queued follow-up (if any) is started in the same synchronous
+   * step that releases `running`, so no probe can slip into a gap and overlap it.
+   */
   private run(): Promise<void> {
-    const p = this.pass().finally(() => { if (this.running === p) this.running = undefined; });
+    const p = this.pass().finally(() => {
+      const q = this.queued;
+      this.queued = undefined;
+      if (q) {
+        this.run().then(q.resolve, q.reject);
+      } else if (this.running === p) {
+        this.running = undefined;
+      }
+    });
     this.running = p;
     return p;
   }
