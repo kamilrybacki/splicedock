@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createCallGuard } from '../../../src/services/mcp-guard/call-guard.js';
 import { createPatternSecretMatcher } from '../../../src/services/mcp-guard/secret-patterns.js';
 import type { McpGuardRepository, SensitivityKey } from '../../../src/contracts/outbound/mcp-guard.js';
@@ -70,5 +70,15 @@ describe('call guard', () => {
     expect(g.checkResult({ content: [{ type: 'bogus' }] })).toBe('unsupported-content');
     expect(events).toEqual(['deny_result_too_large', 'deny_unsupported_content']);
     expect(mk(fakeRepo().repo, false).checkResult({ content: [{ type: 'bogus' }] })).toBeNull();
+  });
+  it('makes no external request on the call path, even from a freshly built guard (empty RAM)', async () => {
+    const fetchSpy = vi.fn(async () => { throw new Error('network used on call path'); });
+    vi.stubGlobal('fetch', fetchSpy);
+    try {
+      // A new guard instance models a restart: only the durable repository is available.
+      const r = await mk(fakeRepo().repo).checkCall({ caller, subjectKey: KEY, args: { q: 'hello' } });
+      expect(r).toEqual({ allowed: true });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
   });
 });
