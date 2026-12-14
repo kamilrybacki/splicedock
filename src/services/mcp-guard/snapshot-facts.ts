@@ -21,3 +21,25 @@ export async function indicatorSnapshotFacts(
     return { current: false };
   }
 }
+
+/**
+ * Opaque token naming the exact snapshot revision of every required source, or null when any is
+ * missing (or the store fails). Admissions record it so a newer revision forces re-assessment.
+ */
+export async function indicatorEvidenceToken(
+  repo: Pick<DockwatchRepository, 'currentSnapshot'>,
+  sources: readonly string[],
+): Promise<string | null> {
+  if (sources.length === 0) return null;
+  try {
+    const parts: string[] = [];
+    for (const source of [...sources].sort()) {
+      const row = await repo.currentSnapshot(source);
+      if (row === null) return null;
+      parts.push(`${source}@${row.revision}`);
+    }
+    return parts.join(',');
+  } catch {
+    return null;
+  }
+}

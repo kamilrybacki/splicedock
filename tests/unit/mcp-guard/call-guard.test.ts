@@ -6,11 +6,11 @@ import type { McpGuardRepository, SensitivityKey } from '../../../src/contracts/
 const caller = { profile: 'p', agent: 'a', authenticated: true, tokenId: 't1' };
 const KEY = 'mcp_proxy:up';
 
-function fakeRepo(over: Partial<{ admitted: boolean; digest: string | null; sensitive: boolean | 'throw' }> = {}) {
+function fakeRepo(over: Partial<{ admitted: boolean; digest: string | null; sensitive: boolean | 'throw'; evidence: string | null }> = {}) {
   const marks: SensitivityKey[] = [];
-  const o = { admitted: true, digest: 'd1', sensitive: false as boolean | 'throw', ...over };
+  const o = { admitted: true, digest: 'd1', sensitive: false as boolean | 'throw', evidence: null as string | null, ...over };
   const repo = {
-    getGeneration: async () => (o.digest === null ? null : { subjectDigest: o.digest, generation: 1 }),
+    getGeneration: async () => (o.digest === null ? null : { subjectDigest: o.digest, generation: 1, admittedEvidence: o.evidence }),
     isAdmitted: async () => o.admitted,
     isSensitive: async () => { if (o.sensitive === 'throw') throw new Error('db down'); return o.sensitive; },
     markSensitive: async (k: SensitivityKey) => { marks.push(k); },
@@ -124,5 +124,35 @@ describe('call guard evidence freshness (dispatch and release)', () => {
     expect(await stale.isAdmitted(KEY, 1)).toBe(false);
     expect(await stale.isAdmitted(KEY)).toBe(true);
     expect(await withFresh(async () => { throw new Error('x'); }).isAdmitted(KEY, 1)).toBe(false);
+  });
+});
+
+describe('call guard revision binding', () => {
+  const mkB = (admittedEvidence: string | null, currentEvidence: () => Promise<string | null>, onEvidenceStale = vi.fn()) => ({
+    onEvidenceStale,
+    guard: createCallGuard({ repo: fakeRepo({ evidence: admittedEvidence }).repo, enabled: true, now: () => 1000, ttlMs: 500, secrets: createPatternSecretMatcher(), currentEvidence, onEvidenceStale }),
+  });
+  it('allows while the admitted revision equals the current one', async () => {
+    const { guard, onEvidenceStale } = mkB('s:1', async () => 's:1');
+    expect(await guard.checkCall({ caller, subjectKey: KEY, args: {} })).toMatchObject({ allowed: true });
+    expect(onEvidenceStale).not.toHaveBeenCalled();
+  });
+  it('denies on a newer revision and nudges a re-probe', async () => {
+    const { guard, onEvidenceStale } = mkB('s:1', async () => 's:2');
+    expect(await guard.checkCall({ caller, subjectKey: KEY, args: {} })).toMatchObject({ allowed: false, reason: 'evidence-stale' });
+    expect(onEvidenceStale).toHaveBeenCalledTimes(1);
+  });
+  it('denies an admission that recorded no revision', async () => {
+    const { guard } = mkB(null, async () => 's:1');
+    expect(await guard.checkCall({ caller, subjectKey: KEY, args: {} })).toMatchObject({ allowed: false, reason: 'evidence-stale' });
+  });
+  it('fails closed when the current revision is unreadable', async () => {
+    expect(await mkB('s:1', async () => null).guard.checkCall({ caller, subjectKey: KEY, args: {} })).toMatchObject({ allowed: false, reason: 'evidence-stale' });
+    expect(await mkB('s:1', async () => { throw new Error('x'); }).guard.checkCall({ caller, subjectKey: KEY, args: {} })).toMatchObject({ allowed: false, reason: 'guard-unavailable' });
+  });
+  it('applies at release but not the tools/list filter', async () => {
+    const { guard } = mkB('s:1', async () => 's:2');
+    expect(await guard.isAdmitted(KEY, 1)).toBe(false);
+    expect(await guard.isAdmitted(KEY)).toBe(true);
   });
 });

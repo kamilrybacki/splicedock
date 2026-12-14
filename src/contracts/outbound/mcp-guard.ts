@@ -8,6 +8,8 @@ export interface GenerationRow {
   readonly generation: number;
   readonly admittedGeneration: number | null;
   readonly admittedAssessmentId: string | null;
+  /** Opaque token of the evidence revision the admission relied on; null when none was recorded. */
+  readonly admittedEvidence: string | null;
   readonly updatedAt: number;
 }
 
@@ -47,7 +49,9 @@ export interface McpGuardRepository {
   revoke(subjectKey: string, now: number): Promise<void>;
   getGeneration(subjectKey: string): Promise<GenerationRow | null>;
   /** Compare-and-set: admits only if (digest, generation) are still current. */
-  admitIfCurrent(subjectKey: string, subjectDigest: string, generation: number, assessmentId: string, now: number): Promise<boolean>;
+  admitIfCurrent(subjectKey: string, subjectDigest: string, generation: number, assessmentId: string, now: number, evidence?: string | null): Promise<boolean>;
+  /** Compare-and-set re-binding of an existing admission to a newer evidence revision. */
+  refreshEvidence(subjectKey: string, subjectDigest: string, generation: number, evidence: string | null): Promise<boolean>;
   isAdmitted(subjectKey: string, subjectDigest: string): Promise<boolean>;
   insertAssessment(row: AssessmentInsert): Promise<void>;
   openReview(subjectKey: string, subjectDigest: string, findingsDigest: string, now: number, findingsJson?: string): Promise<ReviewRow>;

@@ -9,7 +9,7 @@ import type { SqlDb } from '../base.js';
 
 interface GenRaw {
   subject_key: string; subject_digest: string; generation: number | string;
-  admitted_generation: number | string | null; admitted_assessment_id: string | null; updated_at: number | string;
+  admitted_generation: number | string | null; admitted_assessment_id: string | null; admitted_evidence?: string | null; updated_at: number | string;
 }
 interface ReviewRaw {
   subject_key: string; subject_digest: string; findings_digest: string; findings_json: string | null; status: string;
@@ -25,6 +25,7 @@ function toGen(r: GenRaw): GenerationRow {
     generation: num(r.generation),
     admittedGeneration: r.admitted_generation === null ? null : num(r.admitted_generation),
     admittedAssessmentId: r.admitted_assessment_id,
+    admittedEvidence: r.admitted_evidence ?? null,
     updatedAt: num(r.updated_at),
   };
 }
@@ -69,7 +70,7 @@ export function createMcpGuardStore(db: SqlDb): McpGuardRepository {
       await db
         .prepare(
           `UPDATE mcp_generations SET generation = generation + 1, admitted_generation = NULL,
-             admitted_assessment_id = NULL, updated_at = ? WHERE subject_key = ?`,
+             admitted_assessment_id = NULL, admitted_evidence = NULL, updated_at = ? WHERE subject_key = ?`,
         )
         .run(now, subjectKey);
     },
@@ -92,15 +93,15 @@ export function createMcpGuardStore(db: SqlDb): McpGuardRepository {
       return row;
     },
 
-    async admitIfCurrent(subjectKey, subjectDigest, generation, assessmentId, now) {
+    async admitIfCurrent(subjectKey, subjectDigest, generation, assessmentId, now, evidence) {
       return db.transaction(async () => {
         const res = await db
           .prepare(
             `UPDATE mcp_generations
-                SET admitted_generation = generation, admitted_assessment_id = ?, updated_at = ?
+                SET admitted_generation = generation, admitted_assessment_id = ?, admitted_evidence = ?, updated_at = ?
               WHERE subject_key = ? AND generation = ? AND subject_digest = ?`,
           )
-          .run(assessmentId, now, subjectKey, generation, subjectDigest);
+          .run(assessmentId, evidence ?? null, now, subjectKey, generation, subjectDigest);
         if (res.changes === 0) return false;
         await db
           .prepare(
@@ -110,6 +111,16 @@ export function createMcpGuardStore(db: SqlDb): McpGuardRepository {
           .run(subjectKey, subjectDigest, generation, assessmentId, now);
         return true;
       })();
+    },
+
+    async refreshEvidence(subjectKey, subjectDigest, generation, evidence) {
+      const res = await db
+        .prepare(
+          `UPDATE mcp_generations SET admitted_evidence = ?
+            WHERE subject_key = ? AND generation = ? AND subject_digest = ? AND admitted_generation = generation`,
+        )
+        .run(evidence, subjectKey, generation, subjectDigest);
+      return res.changes > 0;
     },
 
     async isAdmitted(subjectKey, subjectDigest) {

@@ -35,6 +35,8 @@ export interface AdmissionDeps {
   readonly now: () => number;
   readonly newId: () => string;
   /** Extra facts merged under the caller's (e.g. Dockwatch snapshot currency). */
+  /** Opaque token of the evidence revision this admission relies on; stored with the admission. */
+  readonly evidence?: () => Promise<string | null>;
   readonly extraFacts?: () => Promise<Readonly<Record<string, JsonValue>>>;
 }
 
@@ -58,6 +60,10 @@ async function stillAdmitted(repo: McpGuardRepository, key: string, digest: stri
 
 export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
   const { repo, plan } = deps;
+  // A failing supplier records no revision, which the call guard treats as stale.
+  const currentEvidence = async (): Promise<string | null> => {
+    try { return (await deps.evidence?.()) ?? null; } catch { return null; }
+  };
   return {
     async admit(input) {
       if (!deps.enabled) return { admitted: true };
@@ -100,9 +106,11 @@ export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
       if (decision.action === 'admit') {
         // An already-admitted subject is re-confirmed against the live row so a revocation that
         // landed after the first read is never reported as admitted.
+        const evidence = await currentEvidence();
         admitted = wasAdmitted
-          ? await stillAdmitted(repo, input.subjectKey, digest, gen.generation)
-          : await repo.admitIfCurrent(input.subjectKey, digest, gen.generation, deps.newId(), now);
+          ? (await stillAdmitted(repo, input.subjectKey, digest, gen.generation)) &&
+            (await repo.refreshEvidence(input.subjectKey, digest, gen.generation, evidence))
+          : await repo.admitIfCurrent(input.subjectKey, digest, gen.generation, deps.newId(), now, evidence);
       } else if (decision.action === 'hold') {
         await repo.openReview(input.subjectKey, digest, findingsDigest, now, canonicalize({ signals: run.signals as unknown as JsonValue, coverage: run.coverage, reasons: decision.reasons }));
       }

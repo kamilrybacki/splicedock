@@ -83,4 +83,15 @@ describe('mcp guard store (sqlite)', () => {
     expect(await repo.isSensitive(k, 100)).toBe(false);
     expect(await repo.isSensitive({ ...k, tokenId: 'other' }, 1)).toBe(false);
   });
+
+  it('stores the admitted evidence, refreshes it by compare-and-set, and clears it on revoke', async () => {
+    const g = await repo.advanceGeneration('s', 'd1', 1);
+    expect(await repo.admitIfCurrent('s', 'd1', g.generation, 'a1', 2, 'src:1')).toBe(true);
+    expect((await repo.getGeneration('s'))?.admittedEvidence).toBe('src:1');
+    expect(await repo.refreshEvidence('s', 'd1', g.generation, 'src:2')).toBe(true);
+    expect((await repo.getGeneration('s'))?.admittedEvidence).toBe('src:2');
+    expect(await repo.refreshEvidence('s', 'd1', g.generation + 1, 'src:3')).toBe(false);
+    await repo.revoke('s', 5);
+    expect((await repo.getGeneration('s'))?.admittedEvidence).toBeNull();
+  });
 });

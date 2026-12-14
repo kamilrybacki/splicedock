@@ -91,4 +91,16 @@ describe('admission service', () => {
     const out = await createAdmissionService({ repo: racing, enabled: true, plan: emptyPlan, now: () => 500, newId: () => 'zz' }).admit(input());
     expect(out.admitted).toBe(false);
   });
+
+  it('records the evidence revision at admission and refreshes it on re-assessment', async () => {
+    let rev: string | null = 's:1';
+    const s2 = createAdmissionService({ repo, enabled: true, plan: emptyPlan, now: () => 100 + n++, newId: () => `a${n++}`, evidence: async () => rev });
+    const first = await s2.admit(input());
+    await repo.decideReview('mcp:svc', first.subjectDigest!, first.findingsDigest!, 'approved', 'op', 200);
+    expect((await s2.admit(input())).admitted).toBe(true);
+    expect((await repo.getGeneration('mcp:svc'))?.admittedEvidence).toBe('s:1');
+    rev = 's:2';
+    expect((await s2.admit(input())).admitted).toBe(true);
+    expect((await repo.getGeneration('mcp:svc'))?.admittedEvidence).toBe('s:2');
+  });
 });

@@ -39,6 +39,10 @@ export interface CallGuardDeps {
   readonly secrets: SecretMatcher;
   /** Opt-in: whether the evidence the admission relied on is still current. Checked at dispatch and release; a throw fails closed. */
   readonly evidenceFresh?: () => Promise<boolean>;
+  /** Opt-in: token of the evidence revision now current. An admission bound to another (or no) revision is denied until re-assessed. */
+  readonly currentEvidence?: () => Promise<string | null>;
+  /** Fired (observation only) when a call is denied for a revision mismatch, so a re-probe can be nudged. */
+  readonly onEvidenceStale?: () => void;
   /** Upper bound for one upstream result; defaults to 1 MiB. */
   readonly maxResultBytes?: number;
 }
@@ -78,10 +82,19 @@ const keyOf = (c: GuardCaller) => ({ profile: c.profile, agent: c.agent ?? '', t
 export function createCallGuard(deps: CallGuardDeps): CallGuard {
   const { repo, secrets } = deps;
   /** The admitted generation, or null. When `expected` is given the generation must still be that one. */
-  const admittedGeneration = async (subjectKey: string, expected?: number): Promise<number | null> => {
+  const admittedGeneration = async (subjectKey: string, expected?: number): Promise<{ generation: number; evidence: string | null } | null> => {
     const gen = await repo.getGeneration(subjectKey);
     if (gen === null || (expected !== undefined && gen.generation !== expected)) return null;
-    return (await repo.isAdmitted(subjectKey, gen.subjectDigest)) ? gen.generation : null;
+    if (!(await repo.isAdmitted(subjectKey, gen.subjectDigest))) return null;
+    return { generation: gen.generation, evidence: gen.admittedEvidence ?? null };
+  };
+  /** True when the admission is bound to the revision that is current now. Throws when unreadable. */
+  const revisionCurrent = async (admittedEvidence: string | null): Promise<boolean> => {
+    if (!deps.currentEvidence) return true;
+    const now = await deps.currentEvidence();
+    const ok = now !== null && admittedEvidence !== null && now === admittedEvidence;
+    if (!ok) { try { deps.onEvidenceStale?.(); } catch { /* observation only */ } }
+    return ok;
   };
   // Results already passed the byte budget, so scanning every string is bounded; failing to scan blocks.
   const resultHasSecret = async (result: unknown): Promise<boolean> => {
@@ -107,9 +120,12 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
     isAdmitted: async (subjectKey, generation) => {
       if (!deps.enabled) return true;
       try {
-        if ((await admittedGeneration(subjectKey, generation)) === null) return false;
-        // Release (a generation is given) re-checks freshness; the tools/list filter does not.
-        return generation === undefined || !deps.evidenceFresh || (await deps.evidenceFresh());
+        const admitted = await admittedGeneration(subjectKey, generation);
+        if (admitted === null) return false;
+        // Release (a generation is given) re-checks freshness and revision; the tools/list filter does not.
+        if (generation === undefined) return true;
+        if (deps.evidenceFresh && !(await deps.evidenceFresh())) return false;
+        return await revisionCurrent(admitted.evidence);
       } catch {
         return false;
       }
@@ -136,10 +152,12 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
   };
   async function decide({ caller, subjectKey, args }: { caller: GuardCaller; subjectKey: string; args: unknown }): Promise<CallVerdict> {
     if (!caller.authenticated || !caller.tokenId) return { allowed: false, reason: 'anonymous-caller' };
-    let generation: number | null;
+    let generation: number;
     try {
-      generation = await admittedGeneration(subjectKey);
-      if (generation === null) return { allowed: false, reason: 'not-admitted' };
+      const admitted = await admittedGeneration(subjectKey);
+      if (admitted === null) return { allowed: false, reason: 'not-admitted' };
+      generation = admitted.generation;
+      if (!(await revisionCurrent(admitted.evidence))) return { allowed: false, reason: 'evidence-stale' };
     } catch {
       return { allowed: false, reason: 'guard-unavailable' };
     }

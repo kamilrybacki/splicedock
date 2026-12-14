@@ -7,7 +7,7 @@ import { createPatternSecretMatcher } from './services/mcp-guard/secret-patterns
 import { createReviewService } from './services/mcp-guard/review.js';
 import { createReviewApprovals, type ReviewApprovals } from './services/mcp-guard/review-approvals.js';
 import type { McpReviewPort } from './services/admin/adapters/fastify/routes/mcp-reviews.js';
-import { indicatorSnapshotFacts } from './services/mcp-guard/snapshot-facts.js';
+import { indicatorEvidenceToken, indicatorSnapshotFacts } from './services/mcp-guard/snapshot-facts.js';
 import { createDockwatchStore } from './services/database/adapters/dockwatch-store.js';
 import { createMcpGuardStore } from './services/database/adapters/mcp-guard-store.js';
 import { hostname } from 'node:os';
@@ -70,6 +70,7 @@ import { proxyConfigsOf, registerFileTools, resolveAvailablePassthroughs } from 
 import { drainTimeoutMs, registerShutdown } from './shutdown.js';
 
 const CONFIG_PATH = process.env['SPLICEDOCK_CONFIG'] ?? '/etc/splicedock/splicedock.yaml';
+const REPROBE_DEBOUNCE_MS = 60_000;
 
 setLogSink(stdoutLogSink);
 if (logLevelFromEnv(process.env)) setLogLevel(logLevelFromEnv(process.env) ?? 'info');
@@ -182,18 +183,28 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     repo: guardRepo, enabled: config.mcp_guard.enabled,
     plan: buildDefaultPlan({ requireIndicatorSnapshot: indicatorSources.length > 0 }),
     now: Date.now, newId: randomUUID,
+    evidence: indicatorSources.length === 0 ? undefined : () => indicatorEvidenceToken(dockwatchRepo, indicatorSources),
     extraFacts: indicatorSources.length === 0 ? undefined : async () => ({
       indicatorSnapshot: await indicatorSnapshotFacts(dockwatchRepo, indicatorSources, config.mcp_guard.indicator_max_age_ms, Date.now()),
     }),
   }));
   // Discovery ran before the store existed and was refused while the guard was unbound.
   if (config.mcp_guard.enabled) await refreshService.probeOnce();
+  let lastReprobe = 0;
   const callGuard = createCallGuard({
     repo: guardRepo, enabled: config.mcp_guard.enabled, now: Date.now,
     ttlMs: config.mcp_guard.sensitivity_ttl_ms, secrets: createPatternSecretMatcher(),
     onEvent: event => metrics.mcpGuardEvents.inc({ event }),
     evidenceFresh: indicatorSources.length === 0 ? undefined : async () =>
       (await indicatorSnapshotFacts(dockwatchRepo, indicatorSources, config.mcp_guard.indicator_max_age_ms, Date.now())).current,
+    currentEvidence: indicatorSources.length === 0 ? undefined : () => indicatorEvidenceToken(dockwatchRepo, indicatorSources),
+    // A newer snapshot denies until re-assessed: re-probe (debounced) so the admission is re-bound.
+    onEvidenceStale: () => {
+      const t = Date.now();
+      if (t - lastReprobe < REPROBE_DEBOUNCE_MS) return;
+      lastReprobe = t;
+      void refreshService.probeOnce().catch(() => undefined);
+    },
   });
   // Guard off: no review API and no replay capture (behaviour identical to before).
   const mcpReviewService = config.mcp_guard.enabled ? createReviewService({ repo: guardRepo }) : undefined;
