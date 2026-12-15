@@ -36,7 +36,7 @@ function builtinPatternRow(
   const changed = enabled !== pat.enabled;
   const shipped = pat.enabled ? '1' : '0';
   return `<tr data-mcp-pattern-row="${pid}" data-mcp-pattern-src="${escapeHtml(pat.pattern)}" data-mcp-pattern-flags="${escapeHtml(pat.flags)}" class="border-b border-border-strong last:border-b-0 bg-secondary">
-<td class="${TD}"><div class="pl-5"><div class="flex flex-wrap items-center gap-1.5"><span class="font-mono text-xs text-faint">↳</span><span class="break-all font-mono text-xs font-semibold">${pid}</span>${tag('bundled', 'BUNDLED')}${changed ? tag('degraded', 'modified') : ''}</div><div class="mt-0.5 break-all font-mono text-[11px] text-muted-foreground">/${escapeHtml(pat.pattern)}/${escapeHtml(pat.flags)}</div><div class="mt-0.5 font-mono text-[11px] text-faint">Default: ${pat.enabled ? 'on' : 'off'}</div></div></td>
+<td class="${TD}"><div class="pl-5"><div class="flex flex-wrap items-center gap-1.5"><span class="font-mono text-xs text-faint">↳</span><span class="break-all font-mono text-xs font-semibold">${pid}</span>${changed ? tag('degraded', 'modified') : ''}</div><div class="mt-0.5 break-all font-mono text-[11px] text-muted-foreground">/${escapeHtml(pat.pattern)}/${escapeHtml(pat.flags)}</div><div class="mt-0.5 font-mono text-[11px] text-faint">Default: ${pat.enabled ? 'on' : 'off'}</div></div></td>
 <td class="${TD}"><input type="checkbox" data-mcp-pattern-enabled="${pid}" data-shipped="${shipped}"${enabled ? ' checked' : ''} aria-label="Enable pattern ${pid}"></td>
 <td class="${TD}"><span class="text-faint">—</span></td>
 <td class="${TD}"><span class="text-faint">—</span></td>
@@ -58,7 +58,7 @@ function builtinRow(
   const maxWeight = numAttr('max', limits['maxWeight']);
 
   const mainRow = `<tr data-mcp-builtin-row="${id}" class="border-b border-border-strong last:border-b-0">
-<td class="${TD}"><div class="flex flex-wrap items-center gap-1.5"><span class="break-all font-mono font-semibold">${id}</span>${tag('bundled', 'BUNDLED')}${tag('', check.category)}${changed ? tag('degraded', 'modified') : ''}</div><div class="mt-1 font-mono text-[11px] text-faint">Default: ${check.enabled ? 'on' : 'off'} · ${escapeHtml(check.severity)} · weight ${escapeHtml(String(check.weight))}</div></td>
+<td class="${TD}"><div class="flex flex-wrap items-center gap-1.5"><span class="break-all font-mono font-semibold">${id}</span>${tag('', check.category)}${changed ? tag('degraded', 'modified') : ''}</div><div class="mt-1 font-mono text-[11px] text-faint">Default: ${check.enabled ? 'on' : 'off'} · ${escapeHtml(check.severity)} · weight ${escapeHtml(String(check.weight))}</div></td>
 <td class="${TD}"><input type="checkbox" data-mcp-builtin-enabled="${id}" data-shipped="${shippedEnabled}"${enabled ? ' checked' : ''} aria-label="Enable ${id}"></td>
 <td class="${TD}"><select data-mcp-builtin-severity="${id}" data-shipped="${escapeHtml(check.severity)}" aria-label="Severity for ${id}" class="${FIELD} w-auto font-mono text-xs">${selectOptions(EFFECTS, severity)}</select></td>
 <td class="${TD}"><input type="number" data-mcp-builtin-weight="${id}" data-shipped="${escapeHtml(String(check.weight))}" value="${escapeHtml(String(weight))}" min="0"${maxWeight} aria-label="Weight for ${id}" class="${FIELD} w-20 font-mono text-xs"></td>
@@ -104,7 +104,7 @@ function customRuleRow(rule: CustomRule | undefined, limits: McpGuardPolicyView[
   const maxWt = numAttr('max', limits['maxWeight']);
 
   return `<div data-mcp-custom-row data-mcp-row class="space-y-2 border border-border-strong p-3">
-<div class="flex items-center justify-between gap-2">${tag('custom', 'CUSTOM')}<span class="font-mono text-[10px] uppercase text-faint">custom manifest rule</span></div>
+<div class="flex items-center justify-between gap-2"><span class="font-mono text-[10px] uppercase text-faint">manifest rule</span></div>
 <div class="grid gap-2 sm:grid-cols-3">
 <div><label class="${LABEL}">ID (custom-slug)</label><input type="text" data-custom-field="id" value="${id}"${maxId} placeholder="custom-my-rule" autocomplete="off" spellcheck="false" class="${FIELD} font-mono text-xs"></div>
 <div class="sm:col-span-2"><label class="${LABEL}">Description</label><input type="text" data-custom-field="description" value="${description}"${maxDesc} placeholder="What this rule flags" class="${FIELD} text-xs"></div>

@@ -29,6 +29,7 @@ import { createCustomSourceRegistry, seedConfiguredCustomSources } from './dockw
 import { connectCustomSourceFeeds, createCustomSourcesPort } from './dockwatch-sources-admin.js';
 import { createGuardedFetchText } from './services/dockwatch-sources/adapters/fetcher.js';
 import { compileClassifier, compileProcessor } from './services/dockwatch-sources/adapters/transpile.js';
+import { mergeStarterPackSources } from './services/dockwatch-sources/starter-pack.js';
 import { buildDockwatchEvents } from './dockwatch-events.js';
 import { createMcpGuardStore } from './services/database/adapters/mcp-guard-store.js';
 import { hostname } from 'node:os';
@@ -241,9 +242,14 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const fetchText = createGuardedFetchText({
     resolveSecret: async (name) => env['SPLICEDOCK_SOURCE_SECRET_' + name.toUpperCase().replace(/-/g, '_')] || undefined,
   });
-  if (config.mcp_guard.custom_sources.length > 0) {
-    const seeded = await seedConfiguredCustomSources(sourcesRepo, config.mcp_guard.custom_sources);
-    if (seeded > 0) logger.info('Seeded configured custom Dockwatch sources', { count: seeded });
+  const sourcesToSeed = mergeStarterPackSources(
+    config.mcp_guard.starter_pack,
+    config.mcp_guard.custom_sources,
+    env['SPLICEDOCK_DOCKWATCH_STARTER_PACK'],
+  );
+  if (sourcesToSeed.length > 0) {
+    const seeded = await seedConfiguredCustomSources(sourcesRepo, sourcesToSeed);
+    if (seeded > 0) logger.info('Seeded Dockwatch threat sources', { count: seeded });
   }
   const registry = createCustomSourceRegistry({
     repo: sourcesRepo, fetchText, compile: compileClassifier, compileProcessor,

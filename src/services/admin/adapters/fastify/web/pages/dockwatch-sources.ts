@@ -90,7 +90,7 @@ function bundledRow(b: DockwatchPageSource): string {
   const total = Object.values(b.indicatorCounts).reduce((a, n) => a + n, 0);
   const freshness = b.fresh ? tag('healthy', 'fresh') : tag('degraded', 'stale');
   return `<tr data-bundled-row="${escapeHtml(b.source)}" class="border-b border-border-strong/60 bg-background/40">
-  <td class="${TD}"><div class="flex items-center gap-1.5 whitespace-nowrap">${icon('lock', 'size-3 text-faint')}<span class="font-mono font-semibold">${escapeHtml(b.source)}</span>${tag('bundled', 'BUNDLED')}</div></td>
+  <td class="${TD}"><div class="flex items-center gap-1.5 whitespace-nowrap">${icon('lock', 'size-3 text-faint')}<span class="font-mono font-semibold">${escapeHtml(b.source)}</span></div></td>
   <td class="${TD}"><span class="font-mono text-xs text-faint">fail-closed · read-only</span></td>
   <td class="${TD} font-mono text-xs whitespace-nowrap">${b.revision === null ? '<span class="text-faint">—</span>' : escapeHtml(`#${b.revision}`)}</td>
   <td class="${TD}"><div class="flex items-center gap-2 whitespace-nowrap">${freshness}<span class="font-mono text-xs text-muted-foreground">${escapeHtml(`${total} indicators`)}</span></div></td>
@@ -121,7 +121,7 @@ function row(s: CustomSourceSummary): string {
         })
       : '';
   return `<tr data-source-row="${id}" class="border-b border-border-strong/60 transition-colors hover:bg-secondary/50">
-  <td class="${TD}"><div class="flex items-center gap-1.5 whitespace-nowrap"><span class="font-mono font-semibold text-foreground">${id}</span>${tag('custom', 'CUSTOM')}</div></td>
+  <td class="${TD}"><span class="font-mono font-semibold text-foreground whitespace-nowrap">${id}</span></td>
   <td class="${TD}"><div class="text-sm text-foreground">${escapeHtml(s.name)}</div>${description}</td>
   <td class="${TD}">${versionCell(s)}</td>
   <td class="${TD}">${snapshotCell(s)}</td>

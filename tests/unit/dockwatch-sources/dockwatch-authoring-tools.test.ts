@@ -18,6 +18,7 @@ import {
 import { builtinTool } from '../../../src/services/mcp/adapters/express/tools/builtin.js';
 import { renderDockwatchAuthoringBanner } from '../../../src/services/admin/adapters/fastify/web/pages/dockwatch-authoring-banner.js';
 import { renderCustomSourcesSection } from '../../../src/services/admin/adapters/fastify/web/pages/dockwatch-sources.js';
+import { mergeStarterPackSources } from '../../../src/services/dockwatch-sources/starter-pack.js';
 
 function validDef(over: Record<string, unknown> = {}) {
   return {
@@ -254,5 +255,27 @@ describe('Dockwatch agent-authoring UI banners', () => {
     const sourcesHtml = renderCustomSourcesSection({ sources: [] });
     expect(sourcesHtml).toContain('dockwatch__propose_source');
     expect(sourcesHtml).toContain(DOCKWATCH_AUTHORING_SKILL_URI);
+    expect(sourcesHtml).not.toContain('>CUSTOM<');
+  });
+});
+
+describe('opt-in Dockwatch starter pack seeding', () => {
+  it('returns nothing by default, seeds curated sources when enabled, and lets explicit definitions win', () => {
+    expect(mergeStarterPackSources(false, [])).toHaveLength(0);
+    const all = mergeStarterPackSources(true, []);
+    expect(all.map((s) => s.definition.id)).toEqual(['certpl-domains', 'threatcafe']);
+    expect(all.every((s) => s.mode === 'audit' && s.active)).toBe(true);
+
+    const viaEnv = mergeStarterPackSources(false, [], 'certpl-domains');
+    expect(viaEnv.map((s) => s.definition.id)).toEqual(['certpl-domains']);
+
+    const override = {
+      mode: 'block' as const,
+      active: true,
+      definition: { ...all[0]!.definition, title: 'Operator override' },
+    };
+    const merged = mergeStarterPackSources(true, [override]);
+    expect(merged).toHaveLength(2);
+    expect(merged.find((s) => s.definition.id === 'certpl-domains')?.mode).toBe('block');
   });
 });

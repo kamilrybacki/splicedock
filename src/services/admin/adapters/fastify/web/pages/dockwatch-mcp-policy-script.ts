@@ -335,7 +335,7 @@ export const MCP_POLICY_SCRIPT = `(function () {
           var m = re.exec(text);
           if (m) {
             hasReview = true;
-            hits.push('BUNDLED · ' + pid + ' matched "' + m[0] + '"');
+            hits.push(pid + ' matched "' + m[0] + '"');
           }
         } catch (e) {}
       }
@@ -355,7 +355,7 @@ export const MCP_POLICY_SCRIPT = `(function () {
           if (cm) {
             if (ceff === 'review') hasReview = true;
             else weightSum += cwt;
-            hits.push('CUSTOM · ' + cid + ' (' + ceff + ') matched "' + cm[0] + '"');
+            hits.push(cid + ' (' + ceff + ') matched "' + cm[0] + '"');
           }
         } catch (e) {}
       }

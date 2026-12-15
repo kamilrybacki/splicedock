@@ -159,7 +159,7 @@ describe('renderDockwatchPage awaiting approval', () => {
     expect(html.indexOf('Awaiting approval')).toBeLessThan(html.indexOf('Sources'));
   });
 
-  it('renders unified BUNDLED and CUSTOM source badges and event filter controls', () => {
+  it('renders unified source modes without CUSTOM/BUNDLED labels and event filter controls', () => {
     const html = renderDockwatchPage(
       ok({
         sources: [
@@ -171,8 +171,9 @@ describe('renderDockwatchPage awaiting approval', () => {
         ],
       }),
     );
-    expect(html).toContain('BUNDLED');
-    expect(html).toContain('CUSTOM');
+    expect(html).not.toContain('>BUNDLED<');
+    expect(html).not.toContain('>CUSTOM<');
+    expect(html).toContain('fail-closed');
     expect(html).toContain('data-dw-event-filter="warn"');
     expect(html).toContain('id="dw-event-search"');
   });

@@ -125,15 +125,13 @@ function sourceRow(
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([kind, n]) => tag('', `${kind} ${n}`))
     .join(' ');
-  const originCell = isCustom
-    ? `<div class="flex flex-wrap items-center gap-1">${tag('custom', 'CUSTOM')}${customMeta?.activeVersion !== null && customMeta?.activeVersion !== undefined ? `<span class="font-mono text-[11px] text-faint">v${escapeHtml(String(customMeta.activeVersion))}</span>` : ''}${customMeta ? tag(customMeta.mode, customMeta.mode) : tag('audit', 'optional')}</div>`
-    : `<div class="flex flex-wrap items-center gap-1">${tag('bundled', 'BUNDLED')}<span class="inline-flex items-center gap-1 font-mono text-[11px] text-faint">${icon('lock', 'size-3')}fail-closed</span></div>`;
-  const sourceLabel = isCustom
-    ? `<span class="break-all font-mono font-semibold">${escapeHtml(s.source)}</span>`
-    : `<span class="inline-flex items-center gap-1.5 break-all font-mono font-semibold">${escapeHtml(s.source)}</span>`;
+  const modeCell = isCustom
+    ? `<div class="flex flex-wrap items-center gap-1.5">${customMeta ? tag(customMeta.mode, customMeta.mode) : tag('audit', 'audit')}${customMeta?.activeVersion !== null && customMeta?.activeVersion !== undefined ? `<span class="font-mono text-[11px] text-faint">v${escapeHtml(String(customMeta.activeVersion))}</span>` : ''}</div>`
+    : `<div class="flex flex-wrap items-center gap-1.5">${tag('block', 'fail-closed')}</div>`;
+  const sourceLabel = `<span class="break-all font-mono font-semibold">${escapeHtml(s.source)}</span>`;
   return `<tr class="border-b border-border-strong last:border-b-0 hover:bg-secondary/50">
 <td class="${TD}">${sourceLabel}</td>
-<td class="${TD}">${originCell}</td>
+<td class="${TD}">${modeCell}</td>
 <td class="${TD}"><div class="flex flex-wrap gap-1">${tag(s.fresh ? 'healthy' : 'degraded', s.fresh ? 'fresh' : 'stale')}${blocks ? tag('deny', 'Blocks remote MCP proxies') : ''}</div></td>
 <td class="${TD} font-mono">${s.revision === null ? '<span class="text-faint">never published</span>' : escapeHtml(`#${s.revision}`)}</td>
 <td class="${TD}">${timeCell(s.publishedAt, now)}</td>
@@ -508,7 +506,7 @@ export function renderDockwatchPage(
     const sourcesPanel = panel({
       title: 'Sources',
       action: manageAction,
-      body: `<p class="mb-3 font-mono text-[11px] uppercase text-faint">${escapeHtml(meta)}</p>${table(['Source', 'Origin & Mode', 'Status', 'Revision', 'Published', 'Indicators'], state.sources.map((s) => sourceRow(s, state.now, customById)).join(''))}`,
+      body: `<p class="mb-3 font-mono text-[11px] uppercase text-faint">${escapeHtml(meta)}</p>${table(['Source', 'Mode', 'Status', 'Revision', 'Published', 'Indicators'], state.sources.map((s) => sourceRow(s, state.now, customById)).join(''))}`,
     });
     headerAction = `${heldCount > 0 ? tag('held', `${heldCount} awaiting approval`) : ''}${refreshLink(activeTab)}`;
     feedsBody = `${summary(state, healthy)}${banner}${reviewsPanel(state)}${sourcesPanel}${eventLog(state)}`;
@@ -534,7 +532,7 @@ export function renderDockwatchPage(
       label: 'Sources & Wizard',
       sub: 'ADR 0018 unified registry',
       icon: 'layers',
-      ...(customCount !== undefined ? { badge: `${customCount} custom` } : {}),
+      ...(customCount !== undefined ? { badge: `${customCount} active` } : {}),
     },
     {
       id: 'policies',
