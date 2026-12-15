@@ -1,3 +1,4 @@
+import type { CodeModeJudgeState } from './code-mode-judge-resolver.js';
 import type { AdmissionService } from './services/mcp-guard/admission.js';
 import type { ToolHooks } from './services/tools/hooks.js';
 import type { CircuitBreaker } from './services/policy/breaker/index.js';
@@ -30,7 +31,7 @@ export type CodeModeGate = (code: string) => Promise<ArgsGuardOutcome>;
 
 /** Same idea as the args guard slot, for the Code Mode judge. With the judge
  *  off there is no gate at all; with it on, scripts are refused until `bind`. */
-export function createCodeModeGateSlot(config: JudgeConfig | undefined): { readonly gate: CodeModeGate | undefined; bind(next: CodeModeGate): void } {
+export function createCodeModeGateSlot(config: JudgeConfig | true | undefined): { readonly gate: CodeModeGate | undefined; bind(next: CodeModeGate): void } {
   if (!config) return { gate: undefined, bind: () => undefined };
   let current: CodeModeGate | undefined;
   return {
@@ -57,7 +58,7 @@ export function createJudgeGate(config: JudgeConfig, deps: ToolHooksDeps): CodeM
 
 /** Slot for the in-process preflight trace reviewer. With the judge off there
  *  is none (the `_REVIEW_URL` sidecar applies); with it on, traces are refused until `bind`. */
-export function createTraceReviewSlot(config: JudgeConfig | undefined): { readonly review: TraceReview | undefined; bind(next: TraceReview): void } {
+export function createTraceReviewSlot(config: JudgeConfig | true | undefined): { readonly review: TraceReview | undefined; bind(next: TraceReview): void } {
   if (!config) return { review: undefined, bind: () => undefined };
   let current: TraceReview | undefined;
   return {
@@ -73,6 +74,28 @@ export function createJudgeTraceReviewer(config: JudgeConfig, deps: ToolHooksDep
     judge: createTraceJudge(config),
     decision: e => deps.metrics.policyDecisions.inc(e as unknown as Record<string, string>),
   });
+}
+
+const offSettle = {
+  dispatched: async () => undefined,
+  preSendFailure: async () => undefined,
+  result: async () => undefined,
+};
+
+export function createRuntimeCodeModeHooks(resolve: () => Promise<CodeModeJudgeState>, deps: ToolHooksDeps) {
+  const review: TraceReview = Object.assign(async (...args: Parameters<TraceReview>) => {
+    const state = await resolve();
+    return state.kind === 'active' ? createJudgeTraceReviewer(state.config, deps)(...args) : false;
+  }, {
+    available: async () => (await resolve()).kind === 'active',
+  });
+  const gate: CodeModeGate = async code => {
+    const state = await resolve();
+    if (state.kind === 'off') return { kind: 'proceed', settle: offSettle };
+    if (state.kind === 'active') return createJudgeGate(state.config, deps)(code);
+    return { kind: 'blocked', message: 'Code Mode judge configuration is unavailable' };
+  };
+  return { gate, review };
 }
 
 /** The argument-policy guard for every tool type, on the same sinks,

@@ -425,7 +425,8 @@ export function buildMcpServer(
       const mock = process.env.SPLICEDOCK_CODE_MODE_MOCK_URL;
       const review = process.env.SPLICEDOCK_CODE_MODE_REVIEW_URL;
       const caller = currentCaller();
-      if (!mock || (!review && !traceReview) || !caller?.authenticated || !['observe', 'enforce'].includes(mode)) {
+      if (!mock || !caller?.authenticated || !['observe', 'enforce'].includes(mode) ||
+          (!review && (!traceReview || await traceReview.available?.() === false))) {
         return { content: [{ type: 'text', text: 'Code Mode preflight requires an authenticated profile and configured local sidecars' }], isError: true };
       }
       const projections: Projection[] = [];

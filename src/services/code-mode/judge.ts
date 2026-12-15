@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { scrubJudgeReason, type JudgeCriterion } from '../../common/judge-policy.js';
 
 /** LLM-as-judge for Code Mode scripts. The judge reads a `code_mode__execute`
  *  script before it runs and answers `allow` or `escalate`. It can never deny:
@@ -22,6 +23,9 @@ export interface JudgeConfig {
   readonly readOnlyTools?: readonly string[] | undefined;
   /** Scripts with more static call sites than this are escalated; undefined uses the default. */
   readonly maxStaticCalls?: number | undefined;
+  readonly scriptPrompt?: string;
+  readonly tracePrompt?: string;
+  readonly criteria?: readonly JudgeCriterion[];
 }
 
 export interface JudgeVerdict {
@@ -33,7 +37,6 @@ export interface JudgeVerdict {
 export type ScriptJudge = (code: string) => Promise<JudgeVerdict>;
 
 const PREFIX = 'SPLICEDOCK_CODE_MODE_JUDGE';
-const MAX_REASON_CHARS = 200;
 const MAX_RESPONSE_BYTES = 64 * 1024;
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_SCRIPT_CHARS = 16_000;
@@ -82,11 +85,14 @@ function parseBaseUrl(raw: string | undefined, failure: (message: string) => nev
 
 /** Reads the judge settings. Returns undefined when the judge is off and throws
  *  on an invalid configuration so a typo never silently disables the gate. */
-export function loadJudgeConfig(env: NodeJS.ProcessEnv): JudgeConfig | undefined {
+export function loadJudgeConfig(
+  env: NodeJS.ProcessEnv,
+  connection?: Pick<JudgeConfig, 'baseUrl' | 'model' | 'apiKey' | 'timeoutMs'>,
+): JudgeConfig | undefined {
   const mode = env[PREFIX]?.trim();
   if (mode === undefined || mode === '' || mode === 'off') return undefined;
   if (mode !== 'observe' && mode !== 'enforce') return fail('must be off, observe or enforce');
-  const model = env[`${PREFIX}_MODEL`]?.trim();
+  const model = connection?.model ?? env[`${PREFIX}_MODEL`]?.trim();
   if (!model) fail('_MODEL is required');
   const profiles = env[`${PREFIX}_PROFILES`]?.split(',').map(p => p.trim()).filter(Boolean);
   const readOnlyTools = env[`${PREFIX}_READ_ONLY_TOOLS`]?.split(',').map(p => p.trim()).filter(Boolean);
@@ -95,10 +101,10 @@ export function loadJudgeConfig(env: NodeJS.ProcessEnv): JudgeConfig | undefined
   }
   return {
     mode,
-    baseUrl: parseBaseUrl(env[`${PREFIX}_BASE_URL`]?.trim()),
+    baseUrl: connection?.baseUrl ?? parseBaseUrl(env[`${PREFIX}_BASE_URL`]?.trim()),
     model: model as string,
-    apiKey: env[`${PREFIX}_API_KEY`]?.trim() || undefined,
-    timeoutMs: positiveInt(env[`${PREFIX}_TIMEOUT_MS`], DEFAULT_TIMEOUT_MS, '_TIMEOUT_MS'),
+    apiKey: connection ? connection.apiKey : env[`${PREFIX}_API_KEY`]?.trim() || undefined,
+    timeoutMs: positiveInt(env[`${PREFIX}_TIMEOUT_MS`], connection?.timeoutMs ?? DEFAULT_TIMEOUT_MS, '_TIMEOUT_MS'),
     maxScriptChars: positiveInt(env[`${PREFIX}_MAX_SCRIPT_CHARS`], DEFAULT_MAX_SCRIPT_CHARS, '_MAX_SCRIPT_CHARS'),
     profiles: profiles && profiles.length > 0 ? profiles : undefined,
     readOnlyTools: readOnlyTools && readOnlyTools.length > 0 ? readOnlyTools : undefined,
@@ -142,14 +148,14 @@ const systemPrompt = (nonce: string): string => [
 
 const escalate = (reason: string): JudgeVerdict => ({ verdict: 'escalate', reason });
 
-function parseOutcome(content: unknown): JudgeOutcome {
+function parseOutcome(content: unknown, key: string | undefined): JudgeOutcome {
   const malformed: JudgeOutcome = { kind: 'malformed' };
   if (typeof content !== 'string') return malformed;
   let parsed: unknown;
   try { parsed = JSON.parse(content); } catch { return malformed; }
   if (typeof parsed !== 'object' || parsed === null) return malformed;
   const { verdict, reason } = parsed as { verdict?: unknown; reason?: unknown };
-  const text = typeof reason === 'string' ? reason.replace(/\s+/g, ' ').trim().slice(0, MAX_REASON_CHARS) : '';
+  const text = typeof reason === 'string' ? scrubJudgeReason(reason, key) : '';
   if (verdict === 'allow' || verdict === 'escalate') return { kind: verdict, reason: text || 'no reason given' };
   return malformed;
 }
@@ -248,7 +254,7 @@ export async function requestJudgeOutcome(
   fetchImpl: typeof fetch = fetch,
 ): Promise<JudgeOutcome> {
   const raw = await requestJudgeContent(config, buildSystem, data, fetchImpl);
-  return raw.kind === 'content' ? parseOutcome(raw.content) : { kind: raw.kind };
+  return raw.kind === 'content' ? parseOutcome(raw.content, config.apiKey) : { kind: raw.kind };
 }
 
 /** Same request for callers that only need an allow/escalate verdict; a failure
@@ -264,10 +270,19 @@ export async function requestVerdict(
   return escalate(outcome.kind === 'unavailable' ? 'judge_unavailable' : 'judge_malformed');
 }
 
+/** Operator additions supplement both fixed prompts without changing the JSON contract. */
+export function judgeInstructions(config: JudgeConfig, extra: string | undefined): readonly string[] {
+  const criteria = (config.criteria ?? []).filter(item => item.enabled);
+  return [
+    ...(extra === undefined ? [] : [`Additional operator guidance: ${extra}`]),
+    ...criteria.map(({ name, prompt }) => `Escalate if this criterion applies (${name}): ${prompt}`),
+  ];
+}
+
 /** Builds the script judge client. */
 export function createScriptJudge(config: JudgeConfig, fetchImpl: typeof fetch = fetch): ScriptJudge {
   return async code => {
     if (code.length > config.maxScriptChars) return escalate('script_too_large');
-    return requestVerdict(config, systemPrompt, code, fetchImpl);
+    return requestVerdict(config, nonce => [systemPrompt(nonce), ...judgeInstructions(config, config.scriptPrompt)].join('\n'), code, fetchImpl);
   };
 }
