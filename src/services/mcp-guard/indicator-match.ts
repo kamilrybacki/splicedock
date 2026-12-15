@@ -74,11 +74,14 @@ const findIn = async (
 export async function indicatorMatchFacts(
   repo: Repo, sources: readonly string[], subject: MatchSubject, options: IndicatorMatchOptions = {},
 ): Promise<IndicatorMatchFacts> {
-  if (sources.length === 0) return { complete: false, matches: [] };
+  const optionalSources = options.optionalSources ?? [];
+  // No required sources is fail-closed, unless optional sources are configured: then the match
+  // only looks at those (a missing optional snapshot is skipped, so it stays complete).
+  if (sources.length === 0 && optionalSources.length === 0) return { complete: false, matches: [] };
   const hosts = [...new Set(subject.hosts.flatMap(hostCandidates))];
   const packages = [...new Set(subject.packages.flatMap(packageCandidates))];
   const required = new Set(sources);
-  const optional = [...new Set(options.optionalSources ?? [])].filter(s => !required.has(s));
+  const optional = [...new Set(optionalSources)].filter(s => !required.has(s));
   try {
     const matches: IndicatorMatch[] = [];
     for (const source of sources) {

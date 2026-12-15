@@ -95,18 +95,23 @@ const MATCH_CHECK: CheckDescriptor = { id: 'indicator-match', version: 1, phase:
 export interface DefaultPlanOptions {
   /** Hold the route until the required Dockwatch snapshots are current. Off unless Dockwatch is wired. */
   readonly requireIndicatorSnapshot?: boolean;
+  /** Match indicators without requiring a current snapshot; for deployments with only optional sources. */
+  readonly matchIndicators?: boolean;
 }
 
 export function buildDefaultPlan(options: DefaultPlanOptions = {}): Plan {
   const snap = options.requireIndicatorSnapshot === true;
+  const match = snap || options.matchIndicators === true;
   return compilePlan(
     {
       weights: { 'hidden-text': 5, injection: 5 },
       categoryCaps: {},
       reviewThreshold: 5,
-      requiredChecks: snap ? ['manifest-hygiene', 'indicator-snapshot', 'indicator-match'] : ['manifest-hygiene'],
+      requiredChecks: snap
+        ? ['manifest-hygiene', 'indicator-snapshot', 'indicator-match']
+        : match ? ['manifest-hygiene', 'indicator-match'] : ['manifest-hygiene'],
       judge: { enabled: false, required: false },
     },
-    { checks: snap ? [CHECK, SNAPSHOT_CHECK, MATCH_CHECK] : [CHECK], gates: [] },
+    { checks: snap ? [CHECK, SNAPSHOT_CHECK, MATCH_CHECK] : match ? [CHECK, MATCH_CHECK] : [CHECK], gates: [] },
   );
 }

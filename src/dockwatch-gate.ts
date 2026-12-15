@@ -89,12 +89,19 @@ export function gateIndicatorHooks(d: GateDeps): GatedHooks {
       currentSnapshot: async (src) => { if (failed) throw failure; return rows.get(src) ?? null; },
       findIndicators: (src, rev, kind, values) => d.repo.findIndicators(src, rev, kind, values),
     };
-    const base = await indicatorEvidenceToken(repo, req);
     const optParts = [...opt].sort().flatMap((src) => {
       const row = rows.get(src);
       return row ? [`${src}@${row.revision}`] : [];
     });
-    const evidence = base === null ? null : optParts.length ? `${base};${optParts.join(',')}` : base;
+    // With no required sources there is no base token: the optional parts stand alone (or null).
+    // With required sources nothing changes: a missing required snapshot keeps the token null.
+    let evidence: string | null;
+    if (req.length === 0) {
+      evidence = optParts.length ? optParts.join(',') : null;
+    } else {
+      const base = await indicatorEvidenceToken(repo, req);
+      evidence = base === null ? null : optParts.length ? `${base};${optParts.join(',')}` : base;
+    }
     return { repo, evidence };
   };
   const report = (matches: readonly IndicatorMatch[]): void => {
@@ -145,7 +152,11 @@ export function gateIndicatorHooks(d: GateDeps): GatedHooks {
     },
     evidenceFresh: async () => {
       const m = await mode();
-      return m === 'enforce' ? (await indicatorSnapshotFacts(d.repo, await sources(), d.maxAgeMs, now())).current : true;
+      if (m !== 'enforce') return true;
+      const required = await sources();
+      // Nothing required can be stale; with required sources a missing/stale one is not fresh.
+      if (required.length === 0) return true;
+      return (await indicatorSnapshotFacts(d.repo, required, d.maxAgeMs, now())).current;
     },
   };
 }
