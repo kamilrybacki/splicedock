@@ -179,14 +179,18 @@ export async function createClassifierSandbox(
     instance = null;
     // Top-level code runs again on rebuild, so it needs the same deadline as the first load
     // (Math.random/Date make a load that passed once able to loop the next time).
+    // A rebuild is charged to the total budget, otherwise a source that burns the whole load
+    // allowance on every rebuild multiplies the main-thread time it can consume.
+    const started = Date.now();
     inCall = true;
-    deadline = Date.now() + limits.loadMs;
+    deadline = started + Math.min(limits.loadMs, Math.max(0, limits.totalMs - usedMs));
     try {
       instance = buildInstance(module, js, limits, interrupt);
     } catch {
       instance = null;
     } finally {
       inCall = false;
+      usedMs += Date.now() - started;
     }
   };
 

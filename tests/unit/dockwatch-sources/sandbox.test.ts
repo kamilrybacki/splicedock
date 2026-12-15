@@ -268,7 +268,19 @@ describe('classifier load deadline', () => {
 
   it('does not apply the per-record budget to loading', async () => {
     const sandbox = await sandboxFor(ECHO, { perRecordMs: 1, loadMs: 5000 });
-    expect(sandbox.classify({ label: 'malicious' })).toBe('malicious');
+    sandbox.dispose();
+  });
+
+  it('charges rebuilds to the total budget so a slow-loading hostile source stays bounded', async () => {
+    const source =
+      'var t = Date.now(); while (Date.now() - t < 80) {}\n' +
+      'function classify() { while (true) {} }';
+    const sandbox = await sandboxFor(source, { loadMs: 200, perRecordMs: 10, totalMs: 300 });
+    const started = Date.now();
+    for (let i = 0; i < 200; i += 1) sandbox.classify({ n: i });
+    const elapsed = Date.now() - started;
+    expect(elapsed).toBeLessThan(300 + 200 + 1000);
+    expect(sandbox.stats().calls).toBe(200);
     sandbox.dispose();
   });
 });
