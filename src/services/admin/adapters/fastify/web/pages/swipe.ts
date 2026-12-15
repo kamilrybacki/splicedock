@@ -25,46 +25,46 @@ body { padding-top: env(safe-area-inset-top); }
 /* A card flying off-screen (translate 150vw) must not widen the document, and a
    sideways drag must never pan the page: clip horizontal overflow on this page. */
 html, body { overflow-x: hidden; overflow-x: clip; overscroll-behavior-x: none; }
-#swipe-deck { position: relative; height: min(62vh, 520px); margin: 0 auto; }
+#swipe-deck { position: relative; height: min(58vh, 460px); margin: 0 auto; }
 .swipe-card {
   position: absolute; inset: 0; display: flex; flex-direction: column; gap: .75rem;
-  padding: 1rem; background: var(--card); border: 1px solid var(--border-strong);
-  box-shadow: 4px 4px 0 0 var(--border); overflow: hidden;
+  padding: 1.125rem; background: var(--card); border: 1px solid var(--border);
+  border-radius: 16px; box-shadow: 0 8px 24px oklch(0 0 0 / 0.08); overflow: hidden;
   touch-action: pan-y; user-select: none; -webkit-user-select: none;
   transition: transform .25s ease, opacity .25s ease; will-change: transform;
 }
-.swipe-card.under { transform: scale(.95) translateY(12px); opacity: .6; pointer-events: none; }
-.swipe-card.under2 { transform: scale(.9) translateY(24px); opacity: .3; pointer-events: none; }
-.swipe-card .tool { font-family: var(--font-mono, monospace); font-size: 1.25rem; font-weight: 700; color: var(--foreground); word-break: break-all; }
+.swipe-card.under { transform: scale(.96) translateY(10px); opacity: .65; pointer-events: none; }
+.swipe-card.under2 { transform: scale(.92) translateY(20px); opacity: .35; pointer-events: none; }
+.swipe-card .tool { font-family: var(--font-mono, monospace); font-size: 1.125rem; font-weight: 700; color: var(--foreground); word-break: break-all; }
 .swipe-card pre.argv {
   margin: 0; padding: .75rem; background: var(--background); border: 1px solid var(--border);
-  white-space: pre-wrap; word-break: break-all; flex: 1 1 auto; overflow-y: auto;
-  color: var(--primary); font-family: var(--font-mono, monospace); font-size: .75rem;
+  border-radius: 10px; white-space: pre-wrap; word-break: break-all; flex: 1 1 auto; overflow-y: auto;
+  color: var(--foreground); font-family: var(--font-mono, monospace); font-size: .75rem; line-height: 1.5;
 }
 .swipe-card .meta { font-family: var(--font-mono, monospace); font-size: .75rem; color: var(--muted-foreground); word-break: break-all; }
-.swipe-card .meta b { color: var(--faint); font-weight: 400; text-transform: uppercase; font-size: 11px; }
+.swipe-card .meta b { color: var(--faint); font-weight: 500; font-size: 11px; }
 .swipe-card .foot { display: flex; justify-content: space-between; font-family: var(--font-mono, monospace); font-size: .75rem; color: var(--muted-foreground); }
-.swipe-card .countdown { color: var(--warning); }
+.swipe-card .countdown { color: var(--warning); font-weight: 600; }
 .swipe-card .strong-note { color: var(--warning); font-size: .75rem; }
 .swipe-card .swipe-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: .75rem; touch-action: pan-y; }
 .swipe-card .swipe-body > * { flex: none; }
-.swipe-card .details-link { font-family: var(--font-mono, monospace); font-size: 11px; text-transform: uppercase; color: var(--primary); align-self: flex-start; }
+.swipe-card .details-link { font-size: 12px; font-weight: 600; color: var(--primary); align-self: flex-start; }
 .swipe-card button.details-link { background: none; border: 0; padding: 0; cursor: pointer; }
 .stamp {
-  position: absolute; top: 18px; padding: 4px 10px; border: 3px solid;
-  font-family: var(--font-mono, monospace); font-size: 1.25rem; font-weight: 700; letter-spacing: .1em;
+  position: absolute; top: 18px; padding: 4px 10px; border: 2px solid; border-radius: 8px;
+  font-family: var(--font-mono, monospace); font-size: 1.1rem; font-weight: 700; letter-spacing: .08em;
   opacity: 0; pointer-events: none;
 }
-.stamp.approve { left: 18px; color: var(--success); border-color: var(--success); transform: rotate(-14deg); }
-.stamp.reject { right: 18px; color: var(--destructive); border-color: var(--destructive); transform: rotate(14deg); }
-.swipe-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .5rem; border: 1px solid var(--border); background: var(--card); color: var(--muted-foreground); text-align: center; font-size: .875rem; }
+.stamp.approve { left: 18px; color: var(--success); border-color: var(--success); transform: rotate(-12deg); }
+.stamp.reject { right: 18px; color: var(--destructive); border-color: var(--destructive); transform: rotate(12deg); }
+.swipe-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .5rem; border: 1px solid var(--border); border-radius: 16px; background: var(--card); color: var(--muted-foreground); text-align: center; font-size: .875rem; padding: 1.5rem; }
 .swipe-empty .big { font-size: 2rem; color: var(--success); }
 .swipe-actions { padding-bottom: env(safe-area-inset-bottom); }
 .swipe-actions button:disabled { opacity: .35; cursor: not-allowed; }
 #swipe-toast {
   position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: 90vw;
-  padding: 8px 14px; background: var(--popover); border: 1px solid var(--border-strong);
-  font-family: var(--font-mono, monospace); font-size: .75rem; opacity: 0; transition: opacity .2s;
+  padding: 8px 14px; background: var(--popover); border: 1px solid var(--border-strong); border-radius: 10px;
+  font-size: .8rem; font-weight: 500; opacity: 0; transition: opacity .2s;
   pointer-events: none; z-index: 50;
 }
 #swipe-toast.show { opacity: 1; }
@@ -390,12 +390,15 @@ const SCRIPT = `
 export function renderSwipePage(): string {
   return `<style>${STYLES}</style>
 <section class="mx-auto max-w-md" aria-label="Swipe deck">
-<p class="mb-3 font-mono text-[11px] uppercase text-muted-foreground">Swipe right to approve, left to reject · <span id="swipe-count">loading…</span></p>
-<button type="button" id="swipe-push" class="mb-3 inline-flex w-full items-center justify-center gap-2 border border-border-strong px-3 py-2 font-mono text-xs uppercase hover:bg-secondary" hidden>Enable notifications</button>
+<div class="mb-3 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+  <span>Swipe right to approve, left to reject</span>
+  <span id="swipe-count" class="rounded-full bg-secondary px-2 py-0.5 font-mono text-[11px] font-semibold text-foreground">loading…</span>
+</div>
+<button type="button" id="swipe-push" class="mb-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-border-strong bg-card px-3 py-2 text-xs font-semibold text-foreground hover:bg-secondary" hidden>Enable notifications</button>
 <div id="swipe-deck" aria-live="polite"></div>
 <div class="swipe-actions mt-4 grid grid-cols-2 gap-3">
-  <button type="button" id="swipe-no" class="inline-flex items-center justify-center gap-2 border border-destructive px-3 py-2.5 font-mono text-xs uppercase text-destructive hover:bg-destructive/10" aria-label="reject" disabled>Reject</button>
-  <button type="button" id="swipe-yes" class="inline-flex items-center justify-center gap-2 bg-success px-3 py-2.5 font-mono text-xs uppercase text-background hover:bg-success/90" aria-label="approve" disabled>Approve</button>
+  <button type="button" id="swipe-no" class="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-destructive/70 bg-card px-3 py-2.5 text-sm font-semibold text-destructive hover:bg-destructive/10" aria-label="reject" disabled>Reject</button>
+  <button type="button" id="swipe-yes" class="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-primary px-3 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary/90" aria-label="approve" disabled>Approve</button>
 </div>
 </section>
 <div id="swipe-toast" role="status"></div>
