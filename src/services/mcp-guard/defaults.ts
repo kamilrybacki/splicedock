@@ -5,6 +5,7 @@
 import type { CheckDescriptor, CheckResult, Plan, Signal } from '../../contracts/internal/mcp-guard/pipeline.js';
 import type { JsonValue } from '../../contracts/internal/mcp-guard/subject.js';
 import { compilePlan } from './plan.js';
+import { enforcementOf } from './indicator-match.js';
 
 import { HIDDEN_UNICODE, INSTRUCTION_PATTERNS } from './policy/catalog.js';
 
@@ -74,11 +75,18 @@ function indicatorMatch(facts: Readonly<Record<string, JsonValue>>): CheckResult
   }
   const matches = (f as { matches?: JsonValue }).matches;
   if (!Array.isArray(matches)) return { coverage: 'failed', signals: [] };
-  const signals: Signal[] = matches.map((m) => {
+  const signals: Signal[] = [];
+  for (const m of matches) {
     const o = (m !== null && typeof m === 'object' && !Array.isArray(m) ? m : {}) as Record<string, JsonValue>;
     const id = `${String(o['source'])}:${String(o['kind'])}:${String(o['value'])}`;
-    return { kind: 'known-bad-indicator', category: 'indicator', group: `indicator:${id}`, evidenceIds: [`indicator:${id}`], critical: true };
-  });
+    const base: Signal = { kind: 'known-bad-indicator', category: 'indicator', group: `indicator:${id}`, evidenceIds: [`indicator:${id}`] };
+    const mode = o['mode'];
+    // Built-in sources carry no mode and stay critical; custom sources derive the action from mode x label.
+    if (mode === undefined) { signals.push({ ...base, critical: true }); continue; }
+    const action = enforcementOf(String(mode), String(o['severity']));
+    if (action === 'critical') signals.push({ ...base, critical: true });
+    else if (action === 'review') signals.push({ ...base, review: true });
+  }
   return { coverage: 'complete', signals };
 }
 

@@ -6,8 +6,38 @@ import type { DockwatchRepository, IndicatorInput } from '../../contracts/outbou
 
 export interface PackageRef { readonly ecosystem: string; readonly name: string; readonly version?: string }
 export interface MatchSubject { readonly hosts: readonly string[]; readonly packages: readonly PackageRef[] }
-export type IndicatorMatch = { readonly source: string; readonly kind: string; readonly value: string; readonly severity: string };
+/** Per-source enforcement mode for custom (optional) sources; built-in sources have none. */
+export type IndicatorMode = 'audit' | 'review' | 'block';
+export type IndicatorMatch = {
+  readonly source: string;
+  readonly kind: string;
+  readonly value: string;
+  readonly severity: string;
+  readonly mode?: IndicatorMode;
+};
 export type IndicatorMatchFacts = { readonly complete: boolean; readonly matches: readonly IndicatorMatch[] };
+
+export interface IndicatorMatchOptions {
+  /** Custom sources matched when they have a snapshot; missing/errored ones are skipped (never fail closed). */
+  readonly optionalSources?: readonly string[];
+  /** Enforcement mode for a source; built-in sources return undefined (and carry no mode). */
+  readonly modeOf?: (source: string) => IndicatorMode | undefined;
+}
+
+/**
+ * Effective enforcement of a labelled match under a mode (ADR 0018). `none` means no signal.
+ * An unknown mode or label never denies: a bad custom source can at worst log a warning.
+ */
+export function enforcementOf(mode: string, label: string): 'critical' | 'review' | 'none' {
+  if (label !== 'malicious' && label !== 'suspicious' && label !== 'informational') return 'none';
+  if (mode === 'block') {
+    if (label === 'malicious') return 'critical';
+    if (label === 'suspicious') return 'review';
+    return 'none';
+  }
+  if (mode === 'review') return label === 'informational' ? 'none' : 'review';
+  return 'none';
+}
 
 const HOST_RE = /^[a-z0-9_.-]+$/;
 
@@ -34,20 +64,41 @@ export function packageCandidates(p: PackageRef): string[] {
 
 type Repo = Pick<DockwatchRepository, 'currentSnapshot' | 'findIndicators'>;
 
-export async function indicatorMatchFacts(repo: Repo, sources: readonly string[], subject: MatchSubject): Promise<IndicatorMatchFacts> {
+const findIn = async (
+  repo: Repo, source: string, revision: number, hosts: readonly string[], packages: readonly string[],
+): Promise<IndicatorInput[]> => [
+  ...(hosts.length ? await repo.findIndicators(source, revision, 'host', hosts) : []),
+  ...(packages.length ? await repo.findIndicators(source, revision, 'package', packages) : []),
+];
+
+export async function indicatorMatchFacts(
+  repo: Repo, sources: readonly string[], subject: MatchSubject, options: IndicatorMatchOptions = {},
+): Promise<IndicatorMatchFacts> {
   if (sources.length === 0) return { complete: false, matches: [] };
   const hosts = [...new Set(subject.hosts.flatMap(hostCandidates))];
   const packages = [...new Set(subject.packages.flatMap(packageCandidates))];
+  const required = new Set(sources);
+  const optional = [...new Set(options.optionalSources ?? [])].filter(s => !required.has(s));
   try {
     const matches: IndicatorMatch[] = [];
     for (const source of sources) {
       const snap = await repo.currentSnapshot(source);
       if (snap === null) return { complete: false, matches: [] };
-      const found: IndicatorInput[] = [
-        ...(hosts.length ? await repo.findIndicators(source, snap.revision, 'host', hosts) : []),
-        ...(packages.length ? await repo.findIndicators(source, snap.revision, 'package', packages) : []),
-      ];
-      for (const f of found) matches.push({ source, kind: f.kind, value: f.value, severity: f.severity });
+      for (const f of await findIn(repo, source, snap.revision, hosts, packages)) {
+        matches.push({ source, kind: f.kind, value: f.value, severity: f.severity });
+      }
+    }
+    for (const source of optional) {
+      const mode = options.modeOf?.(source);
+      try {
+        const snap = await repo.currentSnapshot(source);
+        if (snap === null) continue;
+        for (const f of await findIn(repo, source, snap.revision, hosts, packages)) {
+          matches.push(mode === undefined
+            ? { source, kind: f.kind, value: f.value, severity: f.severity }
+            : { source, kind: f.kind, value: f.value, severity: f.severity, mode });
+        }
+      } catch { /* an optional source never fails the match closed */ }
     }
     return { complete: true, matches };
   } catch {
