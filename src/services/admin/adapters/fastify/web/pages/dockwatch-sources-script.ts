@@ -501,8 +501,8 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
     currentCategory = cat;
     document.querySelectorAll('[data-dw-preset]').forEach(function (c) {
       c.className = c.getAttribute('data-dw-preset') === cat
-        ? 'flex flex-col justify-between border border-primary bg-accent/40 p-3 text-left transition-colors'
-        : 'flex flex-col justify-between border border-border bg-background p-3 text-left transition-colors hover:bg-secondary';
+        ? 'flex flex-col justify-between rounded-xl border border-primary bg-accent/40 p-4 text-left transition-colors'
+        : 'flex flex-col justify-between rounded-xl border border-border bg-background p-4 text-left transition-colors hover:bg-secondary';
     });
   }
 
@@ -561,8 +561,8 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
 
   // Stepper navigation
   var curStep = 0;
-  var STEP_ACTIVE = 'flex w-full items-center justify-between border border-primary bg-primary px-2.5 py-2 text-left font-mono text-[11px] font-bold uppercase text-primary-foreground transition-colors';
-  var STEP_IDLE = 'flex w-full items-center justify-between border border-border bg-background px-2.5 py-2 text-left font-mono text-[11px] uppercase text-muted-foreground hover:bg-secondary transition-colors';
+  var STEP_ACTIVE = 'flex w-full items-center justify-between rounded-lg border border-primary bg-primary px-3 py-2 text-left text-[13.5px] font-semibold text-primary-foreground transition-colors';
+  var STEP_IDLE = 'flex w-full items-center justify-between rounded-lg border border-border bg-background px-3 py-2 text-left text-[13.5px] text-muted-foreground hover:bg-secondary transition-colors';
 
   function setStep(idx) {
     curStep = Math.max(0, Math.min(3, idx));

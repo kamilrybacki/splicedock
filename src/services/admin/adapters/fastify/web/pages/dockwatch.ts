@@ -99,8 +99,8 @@ export function sourceBlocksProxies(s: DockwatchPageSource): boolean {
   return !s.fresh || s.revision === null || s.publishedAt === null;
 }
 
-const TH = 'px-3.5 py-2 text-left font-mono text-[11px] font-normal uppercase tracking-wider text-faint';
-const TD = 'px-3.5 py-2.5 align-top';
+const TH = 'px-4 py-2.5 text-left text-[13px] font-medium text-faint whitespace-nowrap';
+const TD = 'px-4 py-3 align-middle';
 
 function table(columns: readonly string[], rows: string, id?: string): string {
   const idAttr = id ? ` id="${escapeHtml(id)}"` : '';
@@ -234,10 +234,10 @@ const REVIEW_SCRIPT = `(function(){
 })();`;
 
 const DOCKWATCH_CHROME_SCRIPT = `(function(){
-  var TAB_ACTIVE='flex items-center justify-between gap-2 border border-primary bg-primary px-3.5 py-2.5 text-left text-primary-foreground shadow-hard transition-colors';
-  var TAB_IDLE='flex items-center justify-between gap-2 border border-border bg-card px-3.5 py-2.5 text-left text-muted-foreground hover:border-border-strong hover:bg-secondary hover:text-foreground transition-colors';
-  var PILL_ACTIVE='border border-primary bg-primary px-2.5 py-1 font-mono text-xs uppercase text-primary-foreground';
-  var PILL_IDLE='border border-border px-2.5 py-1 font-mono text-xs uppercase text-muted-foreground hover:bg-secondary';
+  var TAB_ACTIVE='flex items-center justify-between gap-2 rounded-xl border border-primary/60 bg-accent px-4 py-3 text-left text-foreground transition-colors';
+  var TAB_IDLE='flex items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3 text-left text-muted-foreground hover:border-border-strong hover:bg-secondary hover:text-foreground transition-colors';
+  var PILL_ACTIVE='rounded-full border border-primary bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground';
+  var PILL_IDLE='rounded-full border border-border px-3 py-1 text-xs font-medium text-muted-foreground hover:bg-secondary';
 
   function activateTab(id){
     var tabs=document.querySelectorAll('[data-dw-tab]');
@@ -358,7 +358,7 @@ function reviewsPanel(state: Extract<DockwatchPageState, { kind: 'ok' }>): strin
 }
 
 function head(action?: string): string {
-  return `<div class="mb-6 flex flex-wrap items-end justify-between gap-3"><div><h1 class="text-3xl font-bold tracking-tight sm:text-4xl">Dockwatch</h1><p class="mt-1 text-muted-foreground">Threat-feed freshness, ADR 0018 custom sources, and unified MCP defense policies.</p></div><div class="flex flex-wrap items-center gap-2">${action ?? ''}</div></div>`;
+  return `<div class="mb-6 flex flex-wrap items-end justify-between gap-4"><div><h1 class="text-[32px] font-bold leading-tight tracking-tight">Protections</h1><p class="mt-1.5 text-[15px] text-muted-foreground">What Splicedock checks before a tool call goes through. Powered by Dockwatch and MCP Guard.</p></div><div class="flex flex-wrap items-center gap-2">${action ?? ''}</div></div>`;
 }
 
 function refreshLink(activeTab: DockwatchTab): string {
@@ -430,30 +430,30 @@ interface SubtabDef {
 }
 
 const TAB_ACTIVE =
-  'flex items-center justify-between gap-2 border border-primary bg-primary px-3.5 py-2.5 text-left text-primary-foreground shadow-hard transition-colors';
+  'flex items-center justify-between gap-2 rounded-xl border border-primary/60 bg-accent px-4 py-3 text-left text-foreground transition-colors';
 const TAB_IDLE =
-  'flex items-center justify-between gap-2 border border-border bg-card px-3.5 py-2.5 text-left text-muted-foreground hover:border-border-strong hover:bg-secondary hover:text-foreground transition-colors';
+  'flex items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3 text-left text-muted-foreground hover:border-border-strong hover:bg-secondary hover:text-foreground transition-colors';
 
 function renderSubtabNav(tabs: readonly SubtabDef[], activeTab: DockwatchTab): string {
   const buttons = tabs
     .map((t) => {
       const active = t.id === activeTab;
       const badgeCls = active
-        ? 'shrink-0 border border-primary-foreground/40 bg-primary-foreground/15 px-1.5 py-px font-mono text-[10px] uppercase text-primary-foreground'
+        ? 'shrink-0 rounded-full bg-primary/20 px-2.5 py-0.5 text-xs font-semibold text-primary'
         : t.warnBadge
-          ? 'shrink-0 border border-warning/70 px-1.5 py-px font-mono text-[10px] uppercase text-warning'
-          : 'shrink-0 border border-border-strong px-1.5 py-px font-mono text-[10px] uppercase text-faint';
+          ? 'shrink-0 rounded-full bg-warning/20 px-2.5 py-0.5 text-xs font-semibold text-warning'
+          : 'shrink-0 rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium text-muted-foreground';
       const badgeHtml = t.badge ? `<span class="${badgeCls}">${escapeHtml(t.badge)}</span>` : '';
-      const subCls = active ? 'mt-0.5 truncate text-xs opacity-80' : 'mt-0.5 truncate text-xs text-faint';
+      const subCls = active ? 'mt-0.5 truncate text-[13px] text-muted-foreground' : 'mt-0.5 truncate text-[13px] text-faint';
       return `<button type="button" data-dw-tab="${t.id}" class="${active ? TAB_ACTIVE : TAB_IDLE}"${active ? ' aria-current="page"' : ''}>
 <div class="min-w-0">
-<div class="flex items-center gap-2 font-mono text-xs font-bold uppercase tracking-wider">${icon(t.icon, 'size-3.5 shrink-0')}<span class="truncate">${escapeHtml(t.label)}</span></div>
+<div class="flex items-center gap-2 text-[15px] font-semibold">${icon(t.icon, 'size-4 shrink-0 text-primary')}<span class="truncate">${escapeHtml(t.label)}</span></div>
 <div class="${subCls}">${escapeHtml(t.sub)}</div>
 </div>${badgeHtml}
 </button>`;
     })
     .join('');
-  return `<nav aria-label="Dockwatch sections" class="mb-6 grid gap-2 sm:grid-cols-3">${buttons}</nav>`;
+  return `<nav aria-label="Dockwatch sections" class="mb-6 grid gap-3 sm:grid-cols-3">${buttons}</nav>`;
 }
 
 export function renderDockwatchPage(

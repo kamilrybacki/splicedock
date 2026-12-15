@@ -11,8 +11,8 @@ import { DIALOG_SCRIPT, DIALOG_STYLES } from './dialog-assets.js';
 import { LEGACY_STYLES } from './legacy-styles.js';
 import { icon, mark, type IconName } from './ui.js';
 
-/** Brand lockup (mark + wordmark), used by the shell header and the login page. */
-export const BRAND = `<span class="flex items-center gap-2.5">${mark()}<span class="font-mono text-sm font-bold uppercase tracking-widest">SpliceDock</span></span>`;
+/** Brand lockup (mark + wordmark), used by the shell sidebar and the login page. */
+export const BRAND = `<span class="flex items-center gap-2.5">${mark()}<span class="text-lg font-bold tracking-tight text-foreground">Splicedock</span></span>`;
 
 export function HEAD(title: string): string {
   return `<!doctype html>
@@ -45,49 +45,55 @@ interface NavLink {
   readonly label: string;
   readonly key: NavKey;
   readonly icon: IconName;
+  readonly group?: string;
 }
 
 const NAV_LINKS: ReadonlyArray<NavLink> = [
-  { href: '/admin/', label: 'overview', key: 'overview', icon: 'gauge' },
-  { href: '/admin/tools', label: 'tools', key: 'tools', icon: 'boxes' },
-  { href: '/admin/monitor', label: 'monitor', key: 'monitor', icon: 'activity' },
-  { href: '/admin/approvals', label: 'approvals', key: 'approvals', icon: 'shieldCheck' },
-  { href: '/admin/skills', label: 'skills', key: 'skills', icon: 'terminalSquare' },
-  { href: '/admin/dockwatch', label: 'dockwatch', key: 'dockwatch', icon: 'shieldAlert' },
-  { href: '/admin/config', label: 'config', key: 'config', icon: 'slidersHorizontal' },
+  { href: '/admin/', label: 'Home', key: 'overview', icon: 'gauge' },
+  { href: '/admin/monitor', label: 'Activity', key: 'monitor', icon: 'activity', group: 'Monitor' },
+  { href: '/admin/approvals', label: 'Approvals', key: 'approvals', icon: 'shieldCheck' },
+  { href: '/admin/dockwatch', label: 'Protections', key: 'dockwatch', icon: 'shieldAlert', group: 'Protect' },
+  { href: '/admin/tools', label: 'Tools', key: 'tools', icon: 'boxes', group: 'Manage' },
+  { href: '/admin/skills', label: 'Skills', key: 'skills', icon: 'terminalSquare' },
+  { href: '/admin/config', label: 'Settings', key: 'config', icon: 'slidersHorizontal' },
 ];
 
 const NAV_ITEM =
-  'flex shrink-0 items-center gap-1.5 px-2.5 py-1.5 font-mono text-xs uppercase text-muted-foreground hover:bg-secondary hover:text-foreground';
-const NAV_ITEM_ACTIVE = 'flex shrink-0 items-center gap-1.5 px-2.5 py-1.5 font-mono text-xs uppercase bg-primary text-primary-foreground';
+  'flex shrink-0 items-center gap-2.5 min-h-[40px] rounded-lg px-3 py-1.5 text-[14.5px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground';
+const NAV_ITEM_ACTIVE =
+  'flex shrink-0 items-center gap-2.5 min-h-[40px] rounded-lg px-3 py-1.5 text-[14.5px] font-semibold bg-accent text-foreground';
 
 function navItem(l: NavLink, active: boolean, pending: number, dockwatchHeld: number): string {
   const badge =
     l.key === 'approvals' && pending > 0
-      ? `<span class="bg-warning px-1 text-[10px] text-primary-foreground" aria-label="${pending} pending">${pending}</span>`
+      ? `<span class="ml-auto rounded-full bg-warning/20 px-2 py-0.5 text-xs font-semibold text-warning" aria-label="${pending} pending">${pending}</span>`
       : l.key === 'dockwatch' && dockwatchHeld > 0
-        ? `<span class="bg-warning px-1 text-[10px] text-primary-foreground" aria-label="${dockwatchHeld} held">${dockwatchHeld} held</span>`
+        ? `<span class="ml-auto rounded-full bg-warning/20 px-2 py-0.5 text-xs font-semibold text-warning" aria-label="${dockwatchHeld} held">${dockwatchHeld}</span>`
         : '';
   const current = active ? ' aria-current="page"' : '';
-  return `<a href="${l.href}" class="${active ? NAV_ITEM_ACTIVE : NAV_ITEM}"${current}>${icon(l.icon)}${escapeHtml(l.label)}${badge}</a>`;
+  const groupHeading = l.group
+    ? `<div class="hidden md:block px-3 pt-3.5 pb-1 text-xs font-medium text-faint">${escapeHtml(l.group)}</div>`
+    : '';
+  return `${groupHeading}<a href="${l.href}" class="${active ? NAV_ITEM_ACTIVE : NAV_ITEM}"${current}>${icon(l.icon, 'size-[18px] shrink-0')}<span>${escapeHtml(l.label)}</span>${badge}</a>`;
 }
 
 export function NAV(active?: string, pendingCount = 0, dockwatchHeldCount = 0): string {
   const links = NAV_LINKS.map((l) => navItem(l, active === l.key, pendingCount, dockwatchHeldCount)).join('');
-  return `<a href="#admin-main" class="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:bg-primary focus:px-3 focus:py-1 focus:text-primary-foreground">Skip to content</a>
-<header class="sticky top-0 z-40 border-b border-border bg-background/95 backdrop-blur">
-<div class="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5">
+  return `<a href="#admin-main" class="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-lg focus:bg-primary focus:px-3 focus:py-1.5 focus:text-primary-foreground">Skip to content</a>
+<aside class="border-b border-sidebar-border bg-sidebar md:sticky md:top-0 md:flex md:h-screen md:w-[228px] md:shrink-0 md:flex-col md:border-r md:border-b-0">
+<div class="flex items-center justify-between gap-3 px-4 py-3.5 md:px-4 md:pt-5 md:pb-4">
 <a href="/admin/" class="flex items-center gap-2.5">${BRAND}</a>
-<nav aria-label="Main" class="order-3 flex w-full gap-1 overflow-x-auto md:order-none md:w-auto">${links}</nav>
-<div class="ml-auto flex items-center gap-3 font-mono text-[11px] uppercase text-faint">
-<span class="hidden items-center gap-1.5 sm:flex"><span class="size-2 bg-success sd-pulse"></span>gateway live</span>
-<form action="/admin/logout" method="post" class="logout-form"><button type="submit" class="flex items-center gap-1.5 px-2 py-1 uppercase hover:bg-secondary hover:text-foreground">${icon('logOut', 'size-3')}logout</button></form>
+<form action="/admin/logout" method="post" class="logout-form md:hidden"><button type="submit" class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground">${icon('logOut', 'size-3.5')}Sign out</button></form>
 </div>
+<nav aria-label="Main" class="flex gap-1 overflow-x-auto px-3 pb-3 md:flex-1 md:flex-col md:gap-0.5 md:overflow-y-auto md:px-3 md:pb-4">${links}</nav>
+<div class="hidden md:flex md:flex-col md:gap-2 border-t border-sidebar-border px-4 py-3.5 text-[13px] text-faint">
+<div class="flex items-center gap-2"><span class="size-2 rounded-full bg-success sd-pulse" aria-hidden="true"></span><span>Gateway online</span></div>
+<form action="/admin/logout" method="post" class="logout-form"><button type="submit" class="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground">${icon('logOut', 'size-3.5')}Sign out</button></form>
 </div>
-</header>`;
+</aside>`;
 }
 
-/** Render a full page: HEAD + optional NAV + <main>body</main> + FOOT. */
+/** Render a full page: HEAD + optional sidebar NAV + <main>body</main> + FOOT. */
 export function renderPage(opts: {
   title: string;
   navKey?: string;
@@ -96,10 +102,12 @@ export function renderPage(opts: {
   pendingCount?: number;
   dockwatchHeldCount?: number;
 }): string {
-  const nav = opts.navKey !== undefined ? NAV(opts.navKey, opts.pendingCount ?? 0, opts.dockwatchHeldCount ?? 0) : '';
-  return `${HEAD(opts.title)}<div class="min-h-screen">${nav}
-<main id="admin-main" tabindex="-1" class="mx-auto max-w-[1200px] px-[clamp(1rem,3vw,1.8rem)] py-8 focus:outline-none">
-${opts.body}
+  const hasNav = opts.navKey !== undefined;
+  const nav = hasNav ? NAV(opts.navKey, opts.pendingCount ?? 0, opts.dockwatchHeldCount ?? 0) : '';
+  const shellCls = hasNav ? 'min-h-screen md:flex' : 'min-h-screen';
+  return `${HEAD(opts.title)}<div class="${shellCls}">${nav}
+<main id="admin-main" tabindex="-1" class="min-w-0 flex-1 px-4 py-6 sm:px-8 sm:py-8 focus:outline-none">
+<div class="mx-auto max-w-[1080px]">${opts.body}</div>
 </main></div>
 ${FOOT}`;
 }

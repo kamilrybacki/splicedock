@@ -11,14 +11,19 @@ import type { DockwatchPageSource } from './dockwatch.js';
 import { renderDockwatchAuthoringBanner } from './dockwatch-authoring-banner.js';
 import { DOCKWATCH_SOURCES_SCRIPT } from './dockwatch-sources-script.js';
 
-const TH = 'px-3.5 py-2 text-left font-mono text-[11px] font-normal uppercase tracking-wider text-faint whitespace-nowrap';
-const TD = 'px-3.5 py-2.5 align-middle';
-const LABEL = 'mb-1 block font-mono text-[11px] uppercase text-muted-foreground';
+const TH = 'px-4 py-2.5 text-left text-[13px] font-medium text-faint whitespace-nowrap';
+const TD = 'px-4 py-3 align-middle';
+const LABEL = 'mb-1.5 block text-[13px] font-medium text-muted-foreground';
 const MODES: readonly SourceModeView[] = ['audit', 'review', 'block'];
+const MODE_LABEL: Record<SourceModeView, string> = {
+  audit: 'Watching (audit)',
+  review: 'Ask me (review)',
+  block: 'Blocking (block)',
+};
 const MODE_SELECT_CLS: Record<SourceModeView, string> = {
-  audit: 'border-border-strong text-muted-foreground',
-  review: 'border-warning/70 text-warning',
-  block: 'border-destructive/70 text-destructive',
+  audit: 'border-info/50 text-info',
+  review: 'border-warning/60 text-warning',
+  block: 'border-destructive/60 text-destructive',
 };
 
 export interface CustomSourcesView {
@@ -59,13 +64,13 @@ const CATEGORIES: ReadonlyArray<{
 
 function table(columns: readonly string[], rows: string): string {
   const lastIdx = columns.length - 1;
-  return `<div class="-mx-3.5 -mb-3.5 overflow-x-auto border-t border-border-strong"><table class="w-full min-w-[48rem] border-collapse text-sm"><thead><tr class="border-b border-border-strong">${columns
+  return `<div class="-mx-5 -mb-5 overflow-x-auto border-t border-border"><table class="w-full min-w-[48rem] border-collapse text-sm"><thead><tr class="border-b border-border">${columns
     .map((c, idx) => `<th scope="col" class="${TH}${idx === lastIdx ? ' text-right' : ''}">${escapeHtml(c)}</th>`)
     .join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 function modeOptions(selected: SourceModeView): string {
-  return MODES.map((mode) => `<option value="${mode}"${mode === selected ? ' selected' : ''}>${mode.toUpperCase()}</option>`).join('');
+  return MODES.map((mode) => `<option value="${mode}"${mode === selected ? ' selected' : ''}>${escapeHtml(MODE_LABEL[mode])}</option>`).join('');
 }
 
 function snapshotCell(s: CustomSourceSummary): string {
@@ -125,7 +130,7 @@ function row(s: CustomSourceSummary): string {
   <td class="${TD}"><div class="text-sm text-foreground">${escapeHtml(s.name)}</div>${description}</td>
   <td class="${TD}">${versionCell(s)}</td>
   <td class="${TD}">${snapshotCell(s)}</td>
-  <td class="${TD}"><select data-source-mode="${id}" data-mode="${s.mode}" aria-label="Mode for ${id}" class="h-7 w-[6.5rem] cursor-pointer border bg-background px-2 font-mono text-[11px] uppercase focus-visible:outline-2 ${MODE_SELECT_CLS[s.mode]}">${modeOptions(s.mode)}</select></td>
+  <td class="${TD}"><select data-source-mode="${id}" data-mode="${s.mode}" aria-label="Mode for ${id}" class="h-8 w-[10.5rem] cursor-pointer rounded-lg border bg-background px-2.5 text-[13px] font-semibold focus-visible:outline-2 ${MODE_SELECT_CLS[s.mode]}">${modeOptions(s.mode)}</select></td>
   <td class="${TD} text-right"><div class="inline-flex flex-nowrap items-center justify-end gap-1.5">
     ${btn('Edit / YAML', { variant: 'outline', compact: true, attrs: `data-source-edit="${id}"` })}
     ${activateBtn}
@@ -137,40 +142,40 @@ function row(s: CustomSourceSummary): string {
 function wizardPanel(template: unknown): string {
   const starter = template === undefined ? '' : escapeHtml(JSON.stringify(template, null, 2));
   const categoryCards = CATEGORIES.map(
-    (c, idx) => `<button type="button" data-dw-preset="${c.key}" class="flex flex-col justify-between border ${idx === 0 ? 'border-primary bg-accent/40' : 'border-border bg-background hover:bg-secondary'} p-3 text-left transition-colors">
+    (c, idx) => `<button type="button" data-dw-preset="${c.key}" class="flex flex-col justify-between rounded-xl border ${idx === 0 ? 'border-primary bg-accent/40' : 'border-border bg-background hover:bg-secondary'} p-4 text-left transition-colors">
   <div>
     <div class="flex items-center justify-between gap-2">
-      <span class="font-mono text-xs font-bold uppercase text-foreground">${escapeHtml(c.name)}</span>
-      <span class="border border-border-strong px-1.5 py-px font-mono text-[10px] text-primary">${c.badge}</span>
+      <span class="text-[15px] font-semibold text-foreground">${escapeHtml(c.name)}</span>
+      <span class="rounded-full border border-border px-2 py-0.5 font-mono text-[11px] text-primary">${c.badge}</span>
     </div>
-    <p class="mt-1.5 text-xs leading-snug text-muted-foreground">${escapeHtml(c.blurb)}</p>
+    <p class="mt-1.5 text-[13.5px] leading-snug text-muted-foreground">${escapeHtml(c.blurb)}</p>
   </div>
-  <div class="mt-2.5 font-mono text-[10px] uppercase tracking-wider text-faint">${escapeHtml(c.protocol)}</div>
+  <div class="mt-3 text-xs text-faint">${escapeHtml(c.protocol)}</div>
 </button>`,
   ).join('');
 
   const stepButtons = [
-    ['0', '1. Protocol & Fetch'],
-    ['1', '2. Parse & Sample'],
-    ['2', '3. TS Processor (OSINT)'],
-    ['3', '4. Decision & Deploy'],
+    ['0', '1. Choose & Connect'],
+    ['1', '2. Parse & Preview'],
+    ['2', '3. Transform (OSINT)'],
+    ['3', '4. Start Safely'],
   ]
     .map(
-      ([idx, title]) => `<button type="button" data-dw-wiz-step="${idx}" class="flex w-full items-center justify-between border ${idx === '0' ? 'border-primary bg-primary font-bold text-primary-foreground' : 'border-border bg-background text-muted-foreground hover:bg-secondary'} px-2.5 py-2 text-left font-mono text-[11px] uppercase transition-colors">
+      ([idx, title]) => `<button type="button" data-dw-wiz-step="${idx}" class="flex w-full items-center justify-between rounded-lg border ${idx === '0' ? 'border-primary bg-primary font-semibold text-primary-foreground' : 'border-border bg-background text-muted-foreground hover:bg-secondary'} px-3 py-2 text-left text-[13.5px] transition-colors">
   <span class="truncate">${title}</span>
 </button>`,
     )
     .join('');
 
-  const pipelineStrip = `<div class="flex flex-wrap items-center gap-1.5 border border-border bg-background px-3 py-2 font-mono text-[11px]">
-  <span class="uppercase text-faint">OSINT Pipeline:</span>
-  <span class="border border-border-strong px-1.5 py-px text-foreground">Source (Dataset / API / Feed)</span>
+  const pipelineStrip = `<div class="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-background px-3.5 py-2.5 text-[13px]">
+  <span class="font-medium text-faint">OSINT Pipeline:</span>
+  <span class="rounded-md bg-secondary px-2 py-0.5 text-foreground">Source</span>
   <span class="text-faint">→</span>
-  <span class="border border-border-strong px-1.5 py-px text-primary">TS Processor</span>
+  <span class="rounded-md bg-accent px-2 py-0.5 font-medium text-primary">TS Processor</span>
   <span class="text-faint">→</span>
-  <span class="border border-border-strong px-1.5 py-px text-foreground">{ kind, value, label }</span>
+  <span class="rounded-md bg-secondary px-2 py-0.5 font-mono text-xs text-foreground">{ kind, value, label }</span>
   <span class="text-faint">→</span>
-  <span class="border border-warning/60 px-1.5 py-px text-warning">Guard Decision</span>
+  <span class="rounded-md bg-warning/15 px-2 py-0.5 font-medium text-warning">Decision</span>
 </div>`;
 
   const body = `<div id="dw-source-wizard" class="space-y-4">

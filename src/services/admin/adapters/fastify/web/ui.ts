@@ -74,59 +74,59 @@ export function icon(name: IconName, cls = 'size-3.5'): string {
 // Primitives
 
 export function mark(): string {
-  return '<img src="/admin/brand/splicedock-mark.svg" width="36" height="36" alt="" class="size-9 border border-border-strong">';
+  return '<img src="/admin/brand/splicedock-mark.svg" width="32" height="32" alt="" class="size-8 rounded-lg border border-border">';
 }
 
-/** sd-card section with an optional mono header and the primary corner notch. `title` and `action` are raw HTML. */
+/** Rounded card section with a clean sentence-case header. `title` and `action` are raw HTML. */
 export function panel(opts: { title?: string; action?: string; body: string; cls?: string; bodyCls?: string }): string {
   const header = opts.title
-    ? `<header class="relative flex items-center justify-between gap-2 border-b border-border-strong bg-secondary px-3.5 py-2">
-<h2 class="truncate font-mono text-xs uppercase tracking-wider text-muted-foreground">${opts.title}</h2>${opts.action ?? ''}
-<span aria-hidden="true" class="absolute right-0 top-0 size-3 bg-[linear-gradient(225deg,var(--color-primary)_50%,transparent_50%)]"></span>
+    ? `<header class="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3.5">
+<h2 class="truncate text-[17px] font-semibold text-foreground">${opts.title}</h2>${opts.action ?? ''}
 </header>`
     : '';
-  return `<section class="sd-card min-w-0${opts.cls ? ` ${opts.cls}` : ''}">${header}<div class="${opts.bodyCls ?? 'p-3.5'}">${opts.body}</div></section>`;
+  return `<section class="sd-card min-w-0${opts.cls ? ` ${opts.cls}` : ''}">${header}<div class="${opts.bodyCls ?? 'p-5'}">${opts.body}</div></section>`;
 }
 
-const TAG_STYLE: Readonly<Record<string, string>> = {
-  allow: 'border-success/60 text-success',
-  deny: 'border-destructive/60 text-destructive',
-  approval: 'border-warning/60 text-warning',
-  pending: 'border-warning/60 text-warning',
-  approved: 'border-success/60 text-success',
-  consumed: 'border-success/60 text-success',
-  rejected: 'border-destructive/60 text-destructive',
-  failed: 'border-destructive/60 text-destructive',
-  reserved: 'border-warning/60 text-warning',
-  expired: 'border-border-strong text-faint',
-  healthy: 'border-success/60 text-success',
-  degraded: 'border-warning/60 text-warning',
-  down: 'border-destructive/60 text-destructive',
-  bundled: 'border-primary/60 text-primary bg-accent/40',
-  custom: 'border-info/60 text-info',
-  audit: 'border-border-strong text-muted-foreground',
-  review: 'border-warning/70 text-warning',
-  block: 'border-destructive/70 text-destructive',
-  malicious: 'border-destructive/70 text-destructive',
-  suspicious: 'border-warning/70 text-warning',
-  informational: 'border-info/70 text-info',
-  held: 'border-warning/70 text-warning',
-  enforce: 'border-destructive/70 text-destructive',
-  observe: 'border-warning/70 text-warning',
-  off: 'border-border-strong text-faint',
+const TAG_STYLE: Readonly<Record<string, { readonly cls: string; readonly dot?: string }>> = {
+  allow: { cls: 'bg-success/15 text-success border-success/30', dot: 'bg-success' },
+  deny: { cls: 'bg-destructive/15 text-destructive border-destructive/30', dot: 'bg-destructive' },
+  approval: { cls: 'bg-warning/15 text-warning border-warning/30', dot: 'bg-warning' },
+  pending: { cls: 'bg-warning/15 text-warning border-warning/30', dot: 'bg-warning' },
+  approved: { cls: 'bg-success/15 text-success border-success/30', dot: 'bg-success' },
+  consumed: { cls: 'bg-success/15 text-success border-success/30', dot: 'bg-success' },
+  rejected: { cls: 'bg-destructive/15 text-destructive border-destructive/30', dot: 'bg-destructive' },
+  failed: { cls: 'bg-destructive/15 text-destructive border-destructive/30', dot: 'bg-destructive' },
+  reserved: { cls: 'bg-warning/15 text-warning border-warning/30', dot: 'bg-warning' },
+  expired: { cls: 'bg-secondary text-faint border-border', dot: 'bg-faint' },
+  healthy: { cls: 'bg-success/15 text-success border-success/30', dot: 'bg-success' },
+  degraded: { cls: 'bg-warning/15 text-warning border-warning/30', dot: 'bg-warning' },
+  down: { cls: 'bg-destructive/15 text-destructive border-destructive/30', dot: 'bg-destructive' },
+  bundled: { cls: 'bg-accent text-primary border-primary/35' },
+  custom: { cls: 'bg-info/15 text-info border-info/30', dot: 'bg-info' },
+  audit: { cls: 'bg-info/15 text-info border-info/30', dot: 'bg-info' },
+  review: { cls: 'bg-warning/15 text-warning border-warning/30', dot: 'bg-warning' },
+  block: { cls: 'bg-destructive/15 text-destructive border-destructive/30', dot: 'bg-destructive' },
+  malicious: { cls: 'bg-destructive/15 text-destructive border-destructive/30', dot: 'bg-destructive' },
+  suspicious: { cls: 'bg-warning/15 text-warning border-warning/30', dot: 'bg-warning' },
+  informational: { cls: 'bg-info/15 text-info border-info/30', dot: 'bg-info' },
+  held: { cls: 'bg-warning/15 text-warning border-warning/30', dot: 'bg-warning' },
+  enforce: { cls: 'bg-destructive/15 text-destructive border-destructive/30', dot: 'bg-destructive' },
+  observe: { cls: 'bg-warning/15 text-warning border-warning/30', dot: 'bg-warning' },
+  off: { cls: 'bg-secondary text-faint border-border', dot: 'bg-faint' },
 };
-const TAG_DEFAULT = 'border-border-strong text-muted-foreground';
+const TAG_DEFAULT = { cls: 'bg-secondary text-muted-foreground border-border' };
 
-/** Small uppercase mono tag. `value` selects the colour; `label` (escaped) defaults to the value. */
+/** Rounded status pill with dot + word + color. `value` selects the tone; `label` (escaped) defaults to value. */
 export function tag(value: string, label?: string): string {
-  const style = TAG_STYLE[value] ?? TAG_DEFAULT;
-  return `<span class="inline-flex items-center gap-1 border px-1.5 py-px font-mono text-[11px] uppercase ${style}">${escapeHtml(label ?? value)}</span>`;
+  const entry = TAG_STYLE[value] ?? TAG_DEFAULT;
+  const dot = entry.dot ? `<span aria-hidden="true" class="size-1.5 rounded-full ${entry.dot}"></span>` : '';
+  return `<span class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[12.5px] font-semibold leading-snug ${entry.cls}">${dot}${escapeHtml(label ?? value)}</span>`;
 }
 
 /** Same as tag() but with raw-HTML content (e.g. an icon + text). */
 export function tagHtml(value: string, inner: string): string {
-  const style = TAG_STYLE[value] ?? TAG_DEFAULT;
-  return `<span class="inline-flex items-center gap-1 border px-1.5 py-px font-mono text-[11px] uppercase ${style}">${inner}</span>`;
+  const entry = TAG_STYLE[value] ?? TAG_DEFAULT;
+  return `<span class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[12.5px] font-semibold leading-snug ${entry.cls}">${inner}</span>`;
 }
 
 export type KpiTone = 'deny' | 'warn' | undefined;
@@ -135,27 +135,27 @@ const KPI_TONE = { deny: ' text-destructive', warn: ' text-warning' } as const;
 /** `mono` renders the value as a truncated mono string (hostnames, ids) instead of a big number. */
 export function kpi(opts: { label: string; value: string | number; hint?: string; tone?: KpiTone; mono?: boolean }): string {
   const tone = opts.tone ? KPI_TONE[opts.tone] : '';
-  const hint = opts.hint ? `<div class="mt-0.5 text-xs text-muted-foreground">${escapeHtml(opts.hint)}</div>` : '';
+  const hint = opts.hint ? `<div class="mt-0.5 text-[13px] text-faint">${escapeHtml(opts.hint)}</div>` : '';
   const text = escapeHtml(String(opts.value));
   const value = opts.mono
-    ? `<div class="mt-2 truncate font-mono text-lg font-semibold${tone}" title="${text}">${text}</div>`
-    : `<div class="mt-1 text-3xl font-bold tabular-nums${tone}">${text}</div>`;
-  return `<div class="sd-card min-w-0 border-t-2 border-t-primary p-3.5">
-<div class="font-mono text-[11px] uppercase tracking-wider text-faint">${escapeHtml(opts.label)}</div>
+    ? `<div class="mt-1.5 truncate font-mono text-base font-semibold${tone}" title="${text}">${text}</div>`
+    : `<div class="mt-1 text-[28px] font-bold leading-tight tabular-nums${tone}">${text}</div>`;
+  return `<div class="sd-card min-w-0 p-4">
+<div class="text-[13px] font-medium text-muted-foreground">${escapeHtml(opts.label)}</div>
 ${value}${hint}
 </div>`;
 }
 
 export type BtnVariant = 'primary' | 'outline' | 'ghost' | 'danger';
 const BTN_BASE =
-  'inline-flex items-center justify-center gap-1.5 px-3 py-1.5 font-mono text-xs uppercase tracking-wide transition-colors disabled:pointer-events-none disabled:opacity-40';
+  'inline-flex min-h-[38px] items-center justify-center gap-2 rounded-lg px-4 py-1.5 text-sm font-semibold transition-colors disabled:pointer-events-none disabled:opacity-40';
 const BTN_COMPACT =
-  'inline-flex h-7 items-center justify-center gap-1.5 whitespace-nowrap px-2.5 font-mono text-[11px] uppercase tracking-wide transition-colors disabled:pointer-events-none disabled:opacity-40';
+  'inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] font-semibold transition-colors disabled:pointer-events-none disabled:opacity-40';
 const BTN_VARIANT: Readonly<Record<BtnVariant, string>> = {
   primary: 'bg-primary text-primary-foreground hover:bg-primary/85',
-  outline: 'border border-border-strong hover:bg-secondary',
+  outline: 'border border-border-strong text-foreground hover:bg-secondary',
   ghost: 'hover:bg-secondary text-muted-foreground hover:text-foreground',
-  danger: 'border border-destructive text-destructive hover:bg-destructive/10',
+  danger: 'border border-destructive/70 text-destructive hover:bg-destructive/10',
 };
 
 /** Class list for a button or button-styled link. */
@@ -178,13 +178,13 @@ export function linkBtn(href: string, inner: string, variant: BtnVariant = 'prim
 }
 
 export const FIELD =
-  'w-full border border-input bg-background px-2.5 py-1.5 text-sm placeholder:text-faint focus-visible:outline-2';
+  'w-full rounded-lg border border-input bg-background px-3 py-2 text-sm placeholder:text-faint focus-visible:outline-2';
 
 /** Page title block. `action` is raw HTML. */
 export function pageHead(title: string, sub?: string, action?: string): string {
-  const subHtml = sub ? `<p class="mt-1 text-muted-foreground">${escapeHtml(sub)}</p>` : '';
-  return `<div class="mb-6 grid grid-cols-[minmax(0,1fr)_auto] items-end gap-3">
-<div class="min-w-0"><h1 class="text-3xl font-bold tracking-tight sm:text-4xl">${escapeHtml(title)}</h1>${subHtml}</div>${action ?? ''}
+  const subHtml = sub ? `<p class="mt-1.5 text-[15px] text-muted-foreground">${escapeHtml(sub)}</p>` : '';
+  return `<div class="mb-6 flex flex-wrap items-end justify-between gap-4">
+<div class="min-w-0 flex-1"><h1 class="text-[32px] font-bold leading-tight tracking-tight">${escapeHtml(title)}</h1>${subHtml}</div>${action ?? ''}
 </div>`;
 }
 
