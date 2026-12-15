@@ -46,6 +46,8 @@ export interface DockwatchRepository {
   publishSnapshot(input: PublishInput, leaseTtlMs: number): Promise<SnapshotRow | null>;
   currentSnapshot(source: string): Promise<SnapshotRow | null>;
   listIndicators(source: string, revision: number): Promise<readonly IndicatorInput[]>;
+  /** Fast grouped count per indicator kind for a published revision (avoids streaming 100k+ rows). */
+  countIndicatorsByKind?(source: string, revision: number): Promise<Readonly<Record<string, number>>>;
   /** Indexed lookup of the indicators of one kind whose value is in `values` (chunked internally). */
   findIndicators(source: string, revision: number, kind: string, values: readonly string[]): Promise<readonly IndicatorInput[]>;
   listAssertions(source: string, revision: number): Promise<readonly AssertionInput[]>;

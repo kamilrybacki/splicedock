@@ -149,6 +149,8 @@ ${value}${hint}
 export type BtnVariant = 'primary' | 'outline' | 'ghost' | 'danger';
 const BTN_BASE =
   'inline-flex items-center justify-center gap-1.5 px-3 py-1.5 font-mono text-xs uppercase tracking-wide transition-colors disabled:pointer-events-none disabled:opacity-40';
+const BTN_COMPACT =
+  'inline-flex h-7 items-center justify-center gap-1.5 whitespace-nowrap px-2.5 font-mono text-[11px] uppercase tracking-wide transition-colors disabled:pointer-events-none disabled:opacity-40';
 const BTN_VARIANT: Readonly<Record<BtnVariant, string>> = {
   primary: 'bg-primary text-primary-foreground hover:bg-primary/85',
   outline: 'border border-border-strong hover:bg-secondary',
@@ -157,18 +159,22 @@ const BTN_VARIANT: Readonly<Record<BtnVariant, string>> = {
 };
 
 /** Class list for a button or button-styled link. */
-export function btnCls(variant: BtnVariant = 'primary'): string {
-  return `${BTN_BASE} ${BTN_VARIANT[variant]}`;
+export function btnCls(variant: BtnVariant = 'primary', compact = false): string {
+  return `${compact ? BTN_COMPACT : BTN_BASE} ${BTN_VARIANT[variant]}`;
 }
 
 /** `<button>`; `inner` is raw HTML, `attrs` raw attribute text (escape values yourself). */
-export function btn(inner: string, opts: { variant?: BtnVariant; attrs?: string; type?: 'button' | 'submit' } = {}): string {
-  return `<button type="${opts.type ?? 'button'}" class="${btnCls(opts.variant)}"${opts.attrs ? ` ${opts.attrs}` : ''}>${inner}</button>`;
+export function btn(
+  inner: string,
+  opts: { variant?: BtnVariant; attrs?: string; type?: 'button' | 'submit'; compact?: boolean } = {},
+): string {
+  return `<button type="${opts.type ?? 'button'}" class="${btnCls(opts.variant, opts.compact)}"${opts.attrs ? ` ${opts.attrs}` : ''}>${inner}</button>`;
 }
 
 /** Link styled as a button. `href` is escaped, `inner` is raw HTML. */
-export function linkBtn(href: string, inner: string, variant: BtnVariant = 'primary'): string {
-  return `<a href="${escapeHtml(href)}" class="${btnCls(variant)}">${inner}</a>`;
+export function linkBtn(href: string, inner: string, variant: BtnVariant = 'primary', attrs?: string): string {
+  const extra = attrs ? ` ${attrs}` : '';
+  return `<a href="${escapeHtml(href)}" class="${btnCls(variant)}"${extra}>${inner}</a>`;
 }
 
 export const FIELD =

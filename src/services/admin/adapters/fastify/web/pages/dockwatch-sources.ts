@@ -10,11 +10,15 @@ import { FIELD, btn, icon, panel, tag } from '../ui.js';
 import type { DockwatchPageSource } from './dockwatch.js';
 import { DOCKWATCH_SOURCES_SCRIPT } from './dockwatch-sources-script.js';
 
-const TH = 'px-3.5 py-2 text-left font-mono text-[11px] font-normal uppercase tracking-wider text-faint';
-const TD = 'px-3.5 py-2.5 align-top';
+const TH = 'px-3.5 py-2 text-left font-mono text-[11px] font-normal uppercase tracking-wider text-faint whitespace-nowrap';
+const TD = 'px-3.5 py-2.5 align-middle';
 const LABEL = 'mb-1 block font-mono text-[11px] uppercase text-muted-foreground';
 const MODES: readonly SourceModeView[] = ['audit', 'review', 'block'];
-const MODE_TAG: Record<SourceModeView, string> = { audit: 'audit', review: 'review', block: 'block' };
+const MODE_SELECT_CLS: Record<SourceModeView, string> = {
+  audit: 'border-border-strong text-muted-foreground',
+  review: 'border-warning/70 text-warning',
+  block: 'border-destructive/70 text-destructive',
+};
 
 export interface CustomSourcesView {
   readonly sources?: readonly CustomSourceSummary[];
@@ -53,55 +57,78 @@ const CATEGORIES: ReadonlyArray<{
 ];
 
 function table(columns: readonly string[], rows: string): string {
+  const lastIdx = columns.length - 1;
   return `<div class="-mx-3.5 -mb-3.5 overflow-x-auto border-t border-border-strong"><table class="w-full min-w-[48rem] border-collapse text-sm"><thead><tr class="border-b border-border-strong">${columns
-    .map((c) => `<th scope="col" class="${TH}">${escapeHtml(c)}</th>`)
+    .map((c, idx) => `<th scope="col" class="${TH}${idx === lastIdx ? ' text-right' : ''}">${escapeHtml(c)}</th>`)
     .join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 function modeOptions(selected: SourceModeView): string {
-  return MODES.map((mode) => `<option value="${mode}"${mode === selected ? ' selected' : ''}>${mode}</option>`).join('');
+  return MODES.map((mode) => `<option value="${mode}"${mode === selected ? ' selected' : ''}>${mode.toUpperCase()}</option>`).join('');
 }
 
 function snapshotCell(s: CustomSourceSummary): string {
   if (!s.snapshot) return '<span class="text-faint">—</span>';
   const freshness = s.snapshot.stale ? tag('degraded', 'stale') : tag('healthy', 'fresh');
-  return `<div class="flex flex-wrap items-center gap-1">${freshness}<span class="font-mono text-[11px] text-faint">${escapeHtml(
+  return `<div class="flex items-center gap-2 whitespace-nowrap">${freshness}<span class="font-mono text-xs text-muted-foreground">${escapeHtml(
     `${s.snapshot.indicators} indicators`,
   )}</span></div>`;
+}
+
+function versionCell(s: CustomSourceSummary): string {
+  if (s.activeVersion === null) {
+    return `<span class="font-mono text-xs whitespace-nowrap"><span class="text-faint">inactive</span> <span class="text-muted-foreground">${escapeHtml(`#${s.latestVersion}`)}</span></span>`;
+  }
+  if (s.activeVersion === s.latestVersion) {
+    return `<span class="font-mono text-xs text-foreground whitespace-nowrap">${escapeHtml(`#${s.activeVersion}`)}</span>`;
+  }
+  return `<span class="font-mono text-xs whitespace-nowrap">${escapeHtml(`#${s.activeVersion}`)} <span class="text-warning">→ ${escapeHtml(`#${s.latestVersion}`)}</span></span>`;
 }
 
 function bundledRow(b: DockwatchPageSource): string {
   const total = Object.values(b.indicatorCounts).reduce((a, n) => a + n, 0);
   const freshness = b.fresh ? tag('healthy', 'fresh') : tag('degraded', 'stale');
   return `<tr data-bundled-row="${escapeHtml(b.source)}" class="border-b border-border-strong/60 bg-background/40">
-  <td class="${TD}"><div class="flex items-center gap-1.5">${icon('lock', 'size-3 text-faint')}<span class="break-all font-mono font-semibold">${escapeHtml(b.source)}</span></div></td>
-  <td class="${TD}">${tag('bundled', 'BUNDLED')} <span class="font-mono text-[11px] text-faint">fail-closed · read-only</span></td>
-  <td class="${TD} font-mono">${b.revision === null ? '<span class="text-faint">—</span>' : escapeHtml(`#${b.revision}`)}</td>
-  <td class="${TD} font-mono text-faint">built-in</td>
+  <td class="${TD}"><div class="flex items-center gap-1.5 whitespace-nowrap">${icon('lock', 'size-3 text-faint')}<span class="font-mono font-semibold">${escapeHtml(b.source)}</span>${tag('bundled', 'BUNDLED')}</div></td>
+  <td class="${TD}"><span class="font-mono text-xs text-faint">fail-closed · read-only</span></td>
+  <td class="${TD} font-mono text-xs whitespace-nowrap">${b.revision === null ? '<span class="text-faint">—</span>' : escapeHtml(`#${b.revision}`)}</td>
+  <td class="${TD}"><div class="flex items-center gap-2 whitespace-nowrap">${freshness}<span class="font-mono text-xs text-muted-foreground">${escapeHtml(`${total} indicators`)}</span></div></td>
   <td class="${TD}">${tag('block', 'fail-closed')}</td>
-  <td class="${TD}"><div class="flex flex-wrap items-center gap-1">${freshness}<span class="font-mono text-[11px] text-faint">${escapeHtml(`${total} indicators`)}</span></div></td>
-  <td class="${TD}"><span class="font-mono text-[11px] uppercase text-faint">managed by config</span></td>
+  <td class="${TD} text-right"><span class="font-mono text-[11px] uppercase text-faint whitespace-nowrap">managed by config</span></td>
 </tr>`;
 }
 
 function row(s: CustomSourceSummary): string {
   const id = escapeHtml(s.id);
-  const active = s.activeVersion === null ? '<span class="text-faint">—</span>' : escapeHtml(`#${s.activeVersion}`);
   const description = s.description
     ? `<div class="mt-0.5 text-[11px] text-faint">${escapeHtml(s.description)}</div>`
     : '';
-  return `<tr data-source-row="${id}" class="border-b border-border-strong/60 hover:bg-secondary/50">
-  <td class="${TD}"><div class="flex flex-wrap items-center gap-1.5"><span class="break-all font-mono font-semibold">${id}</span>${tag('custom', 'CUSTOM')}</div></td>
-  <td class="${TD}">${escapeHtml(s.name)}${description}</td>
-  <td class="${TD} font-mono">${active}</td>
-  <td class="${TD} font-mono">${escapeHtml(`#${s.latestVersion}`)}</td>
-  <td class="${TD}">${tag(MODE_TAG[s.mode], s.mode)}</td>
+  const needsActivate = s.activeVersion !== s.latestVersion;
+  const activateBtn = needsActivate
+    ? btn(`Activate #${s.latestVersion}`, {
+        variant: 'outline',
+        compact: true,
+        attrs: `data-source-activate="${id}" data-latest-version="${escapeHtml(String(s.latestVersion))}"`,
+      })
+    : '';
+  const deactivateBtn =
+    s.activeVersion !== null
+      ? btn('Deactivate', {
+          variant: 'danger',
+          compact: true,
+          attrs: `data-source-deactivate="${id}"`,
+        })
+      : '';
+  return `<tr data-source-row="${id}" class="border-b border-border-strong/60 transition-colors hover:bg-secondary/50">
+  <td class="${TD}"><div class="flex items-center gap-1.5 whitespace-nowrap"><span class="font-mono font-semibold text-foreground">${id}</span>${tag('custom', 'CUSTOM')}</div></td>
+  <td class="${TD}"><div class="text-sm text-foreground">${escapeHtml(s.name)}</div>${description}</td>
+  <td class="${TD}">${versionCell(s)}</td>
   <td class="${TD}">${snapshotCell(s)}</td>
-  <td class="${TD}"><div class="flex flex-wrap items-center gap-2">
-    ${btn('Edit / YAML', { variant: 'outline', attrs: `data-source-edit="${id}"` })}
-    ${btn('Activate latest', { variant: 'outline', attrs: `data-source-activate="${id}" data-latest-version="${escapeHtml(String(s.latestVersion))}"` })}
-    ${btn('Deactivate', { variant: 'danger', attrs: `data-source-deactivate="${id}"` })}
-    <select data-source-mode="${id}" data-mode="${s.mode}" aria-label="Mode for ${id}" class="${FIELD} w-auto font-mono text-xs">${modeOptions(s.mode)}</select>
+  <td class="${TD}"><select data-source-mode="${id}" data-mode="${s.mode}" aria-label="Mode for ${id}" class="h-7 w-[6.5rem] cursor-pointer border bg-background px-2 font-mono text-[11px] uppercase focus-visible:outline-2 ${MODE_SELECT_CLS[s.mode]}">${modeOptions(s.mode)}</select></td>
+  <td class="${TD} text-right"><div class="inline-flex flex-nowrap items-center justify-end gap-1.5">
+    ${btn('Edit / YAML', { variant: 'outline', compact: true, attrs: `data-source-edit="${id}"` })}
+    ${activateBtn}
+    ${deactivateBtn}
   </div></td>
 </tr>`;
 }
@@ -146,6 +173,13 @@ function wizardPanel(template: unknown): string {
 </div>`;
 
   const body = `<div id="dw-source-wizard" class="space-y-4">
+<div id="dw-wiz-editing-banner" class="hidden flex-wrap items-center justify-between gap-2 border border-primary bg-accent/40 px-3 py-2 font-mono text-xs">
+  <span id="dw-wiz-editing-label" class="font-bold text-primary"></span>
+  <div class="flex flex-wrap items-center gap-2">
+    <button type="button" id="dw-wiz-open-step1" class="border border-border-strong bg-background px-2 py-0.5 text-[11px] uppercase text-foreground hover:bg-secondary">Edit Fields (Steps 1–3)</button>
+    <button type="button" id="dw-wiz-reset-new" class="border border-border-strong bg-background px-2 py-0.5 text-[11px] uppercase text-muted-foreground hover:bg-secondary">+ New Source</button>
+  </div>
+</div>
 ${pipelineStrip}
 <div class="grid grid-cols-2 gap-1.5 sm:grid-cols-4" role="tablist" aria-label="Custom source wizard steps">${stepButtons}</div>
 
@@ -365,15 +399,16 @@ export function renderCustomSourcesSection(
   const bundledRows = bundledSources.map(bundledRow).join('');
   const customRows = sources.map(row).join('');
   const allRows = `${bundledRows}${customRows}`;
+  const cols = ['Source', 'Name', 'Version', 'Snapshot', 'Mode', 'Actions'];
   const tableHtml =
     sources.length === 0
-      ? `${bundledRows ? table(['Source', 'Name / Origin', 'Active', 'Latest', 'Mode', 'Snapshot', 'Actions'], bundledRows) : ''}<p class="mt-3 text-sm text-muted-foreground">No custom sources yet.</p>`
-      : table(['Source', 'Name / Origin', 'Active', 'Latest', 'Mode', 'Snapshot', 'Actions'], allRows);
+      ? `${bundledRows ? table(cols, bundledRows) : ''}<p class="mt-3 text-sm text-muted-foreground">No custom sources yet.</p>`
+      : table(cols, allRows);
 
   const registryPanel = panel({
     title: 'Custom sources',
     action: btn(`${icon('plus')} Add Threat Source`, { variant: 'primary', attrs: 'id="dw-wizard-jump"' }),
-    body: `${NOTE}${tableHtml}`,
+    body: `${NOTE}<p id="dw-sources-table-msg" class="mb-2.5 empty:hidden font-mono text-xs text-muted-foreground" role="status" aria-live="polite"></p>${tableHtml}`,
   });
 
   return `${registryPanel}${wizardPanel(view.template)}<script>${DOCKWATCH_SOURCES_SCRIPT}</script>`;

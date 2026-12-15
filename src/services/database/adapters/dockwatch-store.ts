@@ -118,6 +118,15 @@ export function createDockwatchStore(db: SqlDb): DockwatchRepository {
       return rows.map((r) => ({ kind: r.kind, value: r.value, severity: r.severity }));
     },
 
+    async countIndicatorsByKind(source, revision) {
+      const rows = (await db
+        .prepare('SELECT kind, COUNT(*) AS cnt FROM dockwatch_indicators WHERE source = ? AND revision = ? GROUP BY kind')
+        .all(source, revision)) as { kind: string; cnt: N }[];
+      const acc: Record<string, number> = {};
+      for (const r of rows) acc[r.kind] = num(r.cnt);
+      return acc;
+    },
+
     async findIndicators(source, revision, kind, values) {
       const out: IndicatorInput[] = [];
       const unique = [...new Set(values)];

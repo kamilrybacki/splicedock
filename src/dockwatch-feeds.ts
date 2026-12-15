@@ -204,7 +204,7 @@ export function startFeedLoop(d: FeedLoopDeps): FeedLoopHandle {
   });
 }
 
-type StatusRepo = Pick<DockwatchRepository, 'currentSnapshot' | 'listIndicators' | 'findIndicators'>;
+type StatusRepo = Pick<DockwatchRepository, 'currentSnapshot' | 'listIndicators' | 'findIndicators' | 'countIndicatorsByKind'>;
 
 /** Admin status port. Counts are cached per (source, revision): a published revision is immutable. */
 export function buildDockwatchStatusPort(repo: StatusRepo, sourcesIn: readonly string[] | (() => Promise<readonly string[]>), maxAgeMs: number, now: () => number = Date.now): DockwatchStatusPort {
@@ -229,9 +229,13 @@ export function buildDockwatchStatusPort(repo: StatusRepo, sourcesIn: readonly s
       const k = `${source}#${snap.revision}`;
       let counts = cache.get(k);
       if (!counts) {
-        const acc: Record<string, number> = {};
-        for (const i of await repo.listIndicators(source, snap.revision)) acc[i.kind] = (acc[i.kind] ?? 0) + 1;
-        counts = acc;
+        if (repo.countIndicatorsByKind) {
+          counts = await repo.countIndicatorsByKind(source, snap.revision);
+        } else {
+          const acc: Record<string, number> = {};
+          for (const i of await repo.listIndicators(source, snap.revision)) acc[i.kind] = (acc[i.kind] ?? 0) + 1;
+          counts = acc;
+        }
         cache.set(k, counts);
       }
       return { source, revision: snap.revision, publishedAt: snap.publishedAt, fresh, indicatorCounts: counts };

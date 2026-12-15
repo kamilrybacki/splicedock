@@ -258,7 +258,10 @@ const DOCKWATCH_CHROME_SCRIPT = `(function(){
     try{
       var url=new URL(window.location.href);
       if(id==='feeds')url.searchParams.delete('tab');else url.searchParams.set('tab',id);
-      window.history.replaceState(null,'',url.pathname+url.search+url.hash);
+      var nextHref=url.pathname+url.search+url.hash;
+      window.history.replaceState(null,'',nextHref);
+      var refLink=document.getElementById('dw-refresh-link');
+      if(refLink)refLink.setAttribute('href',url.pathname+url.search);
     }catch(e){}
   }
 
@@ -348,7 +351,10 @@ function head(action?: string): string {
   return `<div class="mb-6 flex flex-wrap items-end justify-between gap-3"><div><h1 class="text-3xl font-bold tracking-tight sm:text-4xl">Dockwatch</h1><p class="mt-1 text-muted-foreground">Threat-feed freshness, ADR 0018 custom sources, and unified MCP defense policies.</p></div><div class="flex flex-wrap items-center gap-2">${action ?? ''}</div></div>`;
 }
 
-const REFRESH = linkBtn('/admin/dockwatch', `${icon('refreshCw')} Refresh`, 'outline');
+function refreshLink(activeTab: DockwatchTab): string {
+  const href = activeTab === 'feeds' ? '/admin/dockwatch' : `/admin/dockwatch?tab=${activeTab}`;
+  return linkBtn(href, `${icon('refreshCw')} Refresh`, 'outline', 'id="dw-refresh-link"');
+}
 
 function statusPanel(inner: string): string {
   return panel({ title: 'Status', body: inner });
@@ -462,7 +468,6 @@ export function renderDockwatchPage(
 
   let feedsBody: string;
   let headerAction = '';
-  let refreshMeta = '';
   let heldCount = 0;
 
   if (state.kind === 'not_configured') {
@@ -493,14 +498,13 @@ export function renderDockwatchPage(
       action: manageAction,
       body: `<p class="mb-3 font-mono text-[11px] uppercase text-faint">${escapeHtml(meta)}</p>${table(['Source', 'Origin & Mode', 'Status', 'Revision', 'Published', 'Indicators'], state.sources.map((s) => sourceRow(s, state.now, customById)).join(''))}`,
     });
-    refreshMeta = '<meta http-equiv="refresh" content="60">';
-    headerAction = `${heldCount > 0 ? tag('held', `${heldCount} awaiting approval`) : ''}${REFRESH}`;
+    headerAction = `${heldCount > 0 ? tag('held', `${heldCount} awaiting approval`) : ''}${refreshLink(activeTab)}`;
     feedsBody = `${summary(state, healthy)}${banner}${reviewsPanel(state)}${sourcesPanel}${eventLog(state)}`;
   }
 
   const hasSecondaryTabs = Boolean(customHtml || policySectionsHtml);
   if (!hasSecondaryTabs) {
-    return `${refreshMeta}${head(headerAction)}${feedsBody}<script>${DOCKWATCH_CHROME_SCRIPT}</script>`;
+    return `${head(headerAction)}${feedsBody}<script>${DOCKWATCH_CHROME_SCRIPT}</script>`;
   }
 
   const judgeMode = policies?.codeMode?.view?.policy.mode;
@@ -556,7 +560,7 @@ export function renderDockwatchPage(
 
   const judgeBadge = judgeMode ? tag(judgeMode, `judge: ${judgeMode}`) : '';
 
-  return `${refreshMeta}${head(`${judgeBadge}${headerAction}`)}${renderSubtabNav(tabs, effectiveTab)}
+  return `${head(`${judgeBadge}${headerAction}`)}${renderSubtabNav(tabs, effectiveTab)}
 <div data-dw-panel="feeds" class="${effectiveTab === 'feeds' ? '' : 'hidden'}">${feedsBody}</div>
 <div data-dw-panel="sources" class="${effectiveTab === 'sources' ? '' : 'hidden'}">${sourcesTabHtml}</div>
 <div data-dw-panel="policies" class="${effectiveTab === 'policies' ? '' : 'hidden'}">${policiesTabHtml}</div>

@@ -6,8 +6,14 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
   var editor = document.getElementById('dockwatch-source-editor');
   if (!editor) return;
   var msg = document.getElementById('dockwatch-source-msg');
+  var tableMsg = document.getElementById('dw-sources-table-msg');
   var errList = document.getElementById('dockwatch-source-errors');
   var out = document.getElementById('dockwatch-source-test-output');
+  var editBanner = document.getElementById('dw-wiz-editing-banner');
+  var editLabel = document.getElementById('dw-wiz-editing-label');
+  var openStep1Btn = document.getElementById('dw-wiz-open-step1');
+  var resetNewBtn = document.getElementById('dw-wiz-reset-new');
+  var wizRoot = document.getElementById('dw-source-wizard');
 
   var wizId = document.getElementById('dw-wiz-id');
   var wizTitle = document.getElementById('dw-wiz-title');
@@ -38,6 +44,8 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
 
   var currentCategory = 'static-dataset';
   var preservedSignature = undefined;
+  var preservedExternalId = undefined;
+  var preservedAttributes = undefined;
 
   var SAMPLES_BY_FORMAT = {
     text: '# Static HTTPS dataset (1 host per line)\\nphish-login.bad.example\\nmalicious-cdn.evil.example\\ndropper.darknet.example',
@@ -151,9 +159,48 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
     while (el.firstChild) el.removeChild(el.firstChild);
   }
   function say(text, ok) {
-    if (!msg) return;
-    msg.className = ok ? 'text-sm text-success empty:hidden' : 'text-sm text-destructive empty:hidden';
-    msg.textContent = text;
+    if (msg) {
+      msg.className = ok ? 'text-sm text-success empty:hidden' : 'text-sm text-destructive empty:hidden';
+      msg.textContent = text;
+    }
+    if (tableMsg) {
+      tableMsg.className = ok
+        ? 'mb-2.5 empty:hidden font-mono text-xs text-success'
+        : 'mb-2.5 empty:hidden font-mono text-xs text-destructive';
+      tableMsg.textContent = text;
+    }
+  }
+  function setEditingRow(id) {
+    var editBtns = document.querySelectorAll('[data-source-edit]');
+    for (var i = 0; i < editBtns.length; i += 1) {
+      var tr = editBtns[i].closest ? editBtns[i].closest('tr') : null;
+      if (!tr) continue;
+      if (id && editBtns[i].getAttribute('data-source-edit') === id) tr.classList.add('bg-accent/25');
+      else tr.classList.remove('bg-accent/25');
+    }
+  }
+  function showEditingBanner(id, activeVer, latestVer, mode) {
+    if (!editBanner || !editLabel) return;
+    var activeTxt = activeVer === null || activeVer === undefined ? 'inactive' : 'v' + String(activeVer);
+    var latestTxt = latestVer ? ' · latest v' + String(latestVer) : '';
+    var modeTxt = mode ? ' · mode ' + String(mode).toUpperCase() : '';
+    editLabel.textContent = 'EDITING custom:' + String(id) + ' (' + activeTxt + latestTxt + modeTxt + ')';
+    editBanner.classList.remove('hidden');
+    editBanner.classList.add('flex');
+  }
+  function hideEditingBanner() {
+    if (!editBanner) return;
+    editBanner.classList.add('hidden');
+    editBanner.classList.remove('flex');
+    setEditingRow(null);
+  }
+  function focusWizard() {
+    if (!wizRoot) return;
+    var panelEl = wizRoot.parentElement ? wizRoot.parentElement.parentElement : wizRoot;
+    var target = panelEl || wizRoot;
+    if (target.scrollIntoView) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    target.classList.add('ring-2', 'ring-primary');
+    window.setTimeout(function () { target.classList.remove('ring-2', 'ring-primary'); }, 1400);
   }
   function clearOut() {
     clearNode(errList);
@@ -441,6 +488,8 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
         value: (wizValue && wizValue.value.trim()) || '$',
         transform: wizTransform ? wizTransform.value : 'lowercase'
       };
+      if (preservedExternalId) def.mapping.externalId = preservedExternalId;
+      if (preservedAttributes) def.mapping.attributes = preservedAttributes;
       if (pMode === 'classify' && wizClassify && wizClassify.value.trim()) {
         def.classify = { language: 'ts', source: wizClassify.value };
       }
@@ -476,6 +525,8 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
     if (!def || typeof def !== 'object') return;
     if (def.category && PRESETS[def.category]) highlightCategory(def.category);
     preservedSignature = def.fetch && def.fetch.signature ? def.fetch.signature : undefined;
+    preservedExternalId = def.mapping && def.mapping.externalId ? def.mapping.externalId : undefined;
+    preservedAttributes = def.mapping && def.mapping.attributes ? def.mapping.attributes : undefined;
     if (wizId) wizId.value = def.id || '';
     if (wizTitle) wizTitle.value = def.title || '';
     if (wizUrl) wizUrl.value = (def.fetch && def.fetch.url) || '';
@@ -543,11 +594,34 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
   if (wizPrev) wizPrev.addEventListener('click', function () { setStep(curStep - 1); });
   if (wizNext) wizNext.addEventListener('click', function () { setStep(curStep + 1); });
 
+  function resetToNewSource() {
+    stopRefresh();
+    hideEditingBanner();
+    clearOut();
+    preservedSignature = undefined;
+    preservedExternalId = undefined;
+    preservedAttributes = undefined;
+    highlightCategory('static-dataset');
+    if (wizSample) wizSample.value = PRESETS['static-dataset'].sample;
+    populateWizardFromDef(PRESETS['static-dataset'].def);
+    syncFromWizard();
+    setStep(0);
+    say('', true);
+  }
+
+  if (openStep1Btn) openStep1Btn.addEventListener('click', function () {
+    setStep(0);
+    focusWizard();
+  });
+  if (resetNewBtn) resetNewBtn.addEventListener('click', function () {
+    resetToNewSource();
+    focusWizard();
+  });
+
   var jumpBtn = document.getElementById('dw-wizard-jump');
   if (jumpBtn) jumpBtn.addEventListener('click', function () {
-    setStep(0);
-    var wizRoot = document.getElementById('dw-source-wizard');
-    if (wizRoot && wizRoot.scrollIntoView) wizRoot.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    resetToNewSource();
+    focusWizard();
   });
 
   // Category cards
@@ -782,30 +856,53 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
     }).catch(unreachable);
   });
 
-  function loadSource(id) {
+  function loadSource(id, button) {
+    stopRefresh();
+    clearOut();
+    var origText = button ? button.textContent : 'Edit / YAML';
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading…';
+    }
     say('Loading ' + id + '…', true);
     fetch('/admin/dockwatch/sources/' + encodeURIComponent(id), { credentials: 'same-origin', redirect: 'manual' })
       .then(function (r) {
         if (r.type === 'opaqueredirect') { say('Session expired. Reload the page and sign in again.', false); return; }
         return r.json().catch(function () { return {}; }).then(function (j) {
-          if (!r.ok || !j || typeof j !== 'object') { say('Could not load the source (HTTP ' + r.status + ').', false); return; }
+          if (!r.ok || !j || typeof j !== 'object' || !j.definition) {
+            say('Could not load ' + id + ' (HTTP ' + r.status + ').', false);
+            return;
+          }
           editor.value = JSON.stringify(j.definition, null, 2);
           if (wizSample && isDefaultSample(wizSample.value)) {
             var loadedFmt = (j.definition && j.definition.parser && j.definition.parser.type) || 'text';
             wizSample.value = sampleForFormat(loadedFmt);
           }
           populateWizardFromDef(j.definition);
+          setEditingRow(String(j.id || id));
+          showEditingBanner(j.id || id, j.activeVersion, j.latestVersion, j.mode);
           setStep(3);
+          focusWizard();
           var active = j.activeVersion === null ? 'none' : String(j.activeVersion);
           say('Loaded ' + String(j.id) + ' (active version ' + active + ').', true);
         });
-      }).catch(unreachable);
+      })
+      .catch(unreachable)
+      .then(function () {
+        if (button) {
+          button.disabled = false;
+          button.textContent = origText;
+        }
+      });
   }
 
   var edits = document.querySelectorAll('[data-source-edit]');
   for (var e = 0; e < edits.length; e += 1) {
     (function (el) {
-      el.addEventListener('click', function () { var id = el.getAttribute('data-source-edit'); if (id) loadSource(id); });
+      el.addEventListener('click', function () {
+        var id = el.getAttribute('data-source-edit');
+        if (id) loadSource(id, el);
+      });
     })(edits[e]);
   }
 

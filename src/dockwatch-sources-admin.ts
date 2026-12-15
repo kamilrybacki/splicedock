@@ -9,7 +9,7 @@ import type { CustomSourceRegistry, CustomSourceRegistryDeps } from './dockwatch
 
 interface CustomSourcesAdminDeps {
   readonly repo: DockwatchSourcesRepository;
-  readonly dockwatch?: Pick<DockwatchRepository, 'currentSnapshot' | 'listIndicators'>;
+  readonly dockwatch?: Pick<DockwatchRepository, 'currentSnapshot' | 'listIndicators' | 'countIndicatorsByKind'>;
   readonly fetchText: GuardedFetchText;
   readonly compile: CustomSourceRegistryDeps['compile'];
   readonly compileProcessor?: CustomSourceRegistryDeps['compileProcessor'];
@@ -53,13 +53,31 @@ async function previewSource(d: CustomSourcesAdminDeps, definition: SourceDefini
 }
 
 function sourceViews(d: CustomSourcesAdminDeps, now: () => number): Pick<CustomSourcesPort, 'list' | 'get'> {
+  const countCache = new Map<string, number>();
+  const indicatorCount = async (source: string, revision: number): Promise<number> => {
+    const key = `${source}#${revision}`;
+    const cached = countCache.get(key);
+    if (cached !== undefined) return cached;
+    const { dockwatch } = d;
+    if (!dockwatch) return 0;
+    let total: number;
+    if (dockwatch.countIndicatorsByKind) {
+      const byKind = await dockwatch.countIndicatorsByKind(source, revision);
+      total = Object.values(byKind).reduce((a, n) => a + n, 0);
+    } else {
+      total = (await dockwatch.listIndicators(source, revision)).length;
+    }
+    countCache.set(key, total);
+    return total;
+  };
+
   const summary = async (state: SourceStateRow, latest: SourceVersionRow | undefined): Promise<CustomSourceSummary> => {
     const parsed = parseSourceDefinition(readDefinition(latest));
     const definition = parsed.ok ? parsed.value : undefined;
     const source = `custom:${state.id}`;
     const { dockwatch } = d;
     const snap = await dockwatch?.currentSnapshot(source);
-    const indicators = dockwatch && snap ? (await dockwatch.listIndicators(source, snap.revision)).length : 0;
+    const indicators = snap ? await indicatorCount(source, snap.revision) : 0;
     const stale = !snap || now() - snap.publishedAt > (definition?.fetch.maxAgeMs ?? d.maxAgeMs);
     return {
       id: state.id, name: definition?.title ?? state.id,
