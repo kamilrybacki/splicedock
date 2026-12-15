@@ -18,7 +18,7 @@ export function createRuntimePolicyCache<T>(options: {
     if (pending) return pending;
     const readGeneration = generation;
     pending = Promise.resolve().then(options.load).catch(() => {
-      options.onError?.();
+      try { options.onError?.(); } catch { /* Reporting cannot prevent fallback. */ }
       return options.fallback();
     }).then(value => {
       if (readGeneration !== generation) return current();

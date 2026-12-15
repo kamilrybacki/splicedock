@@ -57,7 +57,10 @@ const unique = (items: readonly { readonly id: string }[]) => new Set(items.map(
 
 export function validateMcpGuardPolicy(input: unknown): Validation {
   const parsed = schema.safeParse(input);
-  if (!parsed.success) return { ok: false, errors: parsed.error.issues.map(i => `${i.path.join('.') || 'policy'}: invalid value`) };
+  if (!parsed.success) return { ok: false, errors: parsed.error.issues.map(issue => {
+    const path = issue.path.filter((part, index) => index === 0 || typeof part === 'number');
+    return `${path.join('.') || 'policy'}: invalid value`;
+  }) };
   const policy = parsed.data as McpGuardPolicy;
   const errors: string[] = [];
   if (!unique(policy.custom ?? [])) errors.push('custom: duplicate ids');

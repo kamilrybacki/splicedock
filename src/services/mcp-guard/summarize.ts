@@ -1,5 +1,8 @@
 import type { Contribution, Policy, Signal, Summary } from '../../contracts/internal/mcp-guard/pipeline.js';
 
+const ownNumber = (record: Readonly<Record<string, number>>, key: string): number | undefined =>
+  Object.hasOwn(record, key) ? record[key] : undefined;
+
 const uniqSorted = (xs: Iterable<string>): string[] => [...new Set(xs)].sort();
 
 /**
@@ -14,16 +17,16 @@ export function summarize(signals: readonly Signal[], policy: Policy): Summary {
   const contributions: Contribution[] = [];
   const criticalGroups: string[] = [];
   const reviewGroups: string[] = [];
-  const counts: Record<string, number> = {};
+  const counts = new Map<string, number>();
   for (const id of ids) {
     const members = groups.get(id) ?? [];
     if (members.some(m => m.critical)) criticalGroups.push(id);
     if (members.some(m => m.review)) reviewGroups.push(id);
-    for (const kind of uniqSorted(members.map(m => m.kind))) counts[kind] = (counts[kind] ?? 0) + 1;
+    for (const kind of uniqSorted(members.map(m => m.kind))) counts.set(kind, (counts.get(kind) ?? 0) + 1);
     const strongest = [...members].sort(
-      (a, b) => (policy.weights[b.kind] ?? 0) - (policy.weights[a.kind] ?? 0) || (a.category < b.category ? -1 : 1),
+      (a, b) => (ownNumber(policy.weights, b.kind) ?? 0) - (ownNumber(policy.weights, a.kind) ?? 0) || (a.category < b.category ? -1 : 1),
     )[0];
-    const weight = policy.weights[strongest.kind] ?? 0;
+    const weight = ownNumber(policy.weights, strongest.kind) ?? 0;
     if (weight > 0) {
       contributions.push({
         group: id,
@@ -34,12 +37,10 @@ export function summarize(signals: readonly Signal[], policy: Policy): Summary {
     }
   }
 
-  const raw: Record<string, number> = {};
-  for (const c of contributions) raw[c.category] = (raw[c.category] ?? 0) + c.weight;
-  const categoryTotals: Record<string, number> = {};
-  for (const [category, total] of Object.entries(raw)) {
-    categoryTotals[category] = Math.min(total, policy.categoryCaps[category] ?? total);
-  }
+  const raw = new Map<string, number>();
+  for (const c of contributions) raw.set(c.category, (raw.get(c.category) ?? 0) + c.weight);
+  const categoryTotals = Object.fromEntries([...raw].map(([category, total]) =>
+    [category, Math.min(total, ownNumber(policy.categoryCaps, category) ?? total)]));
   const score = Object.values(categoryTotals).reduce((a, b) => a + b, 0);
   return {
     criticalGroups,
@@ -48,6 +49,6 @@ export function summarize(signals: readonly Signal[], policy: Policy): Summary {
     categoryTotals,
     score,
     riskReview: score >= policy.reviewThreshold,
-    counts,
+    counts: Object.fromEntries(counts),
   };
 }

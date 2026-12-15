@@ -19,24 +19,39 @@ export function collectManifestStrings(value: JsonValue, depth: number, out: str
   }
 }
 
-function manifestHygiene(facts: Readonly<Record<string, JsonValue>>): CheckResult {
-  const manifest = facts['manifest'];
-  if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)) {
-    return { coverage: 'failed', signals: [] };
-  }
+export interface HygieneOptions {
+  readonly hidden?: 'off' | 'review' | 'weight';
+  readonly instruction?: 'off' | 'review' | 'weight';
+  readonly instructionPatterns?: readonly RegExp[];
+}
+
+export function manifestTools(manifest: JsonValue | undefined): readonly JsonValue[] | undefined {
+  if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)) return undefined;
   const tools = (manifest as { tools?: JsonValue }).tools;
-  if (!Array.isArray(tools)) return { coverage: 'failed', signals: [] };
+  return Array.isArray(tools) ? tools : undefined;
+}
+
+export function manifestToolName(tool: JsonValue | undefined, index: number): string {
+  const name = (tool as { name?: unknown } | null | undefined)?.name;
+  return typeof name === 'string' ? name : `#${index}`;
+}
+
+const DEFAULT_PATTERNS = INSTRUCTION_PATTERNS.map(({ pattern }) => pattern);
+
+export function manifestHygiene(facts: Readonly<Record<string, JsonValue>>, options: HygieneOptions = {}): CheckResult {
+  const tools = manifestTools(facts['manifest']);
+  if (!tools) return { coverage: 'failed', signals: [] };
+  const patterns = options.instructionPatterns ?? DEFAULT_PATTERNS;
   const signals: Signal[] = [];
   tools.forEach((tool, i) => {
-    const name = tool !== null && typeof tool === 'object' && !Array.isArray(tool) && typeof tool['name'] === 'string'
-      ? tool['name'] : `#${i}`;
+    const name = manifestToolName(tool, i);
     const texts: string[] = [];
     collectManifestStrings(tool, 0, texts);
-    if (texts.some(t => HIDDEN_UNICODE.test(t))) {
-      signals.push({ kind: 'hidden-unicode', category: 'hidden-text', group: `hidden:${name}`, evidenceIds: [`tool:${name}`], review: true });
+    if (options.hidden !== 'off' && texts.some(t => HIDDEN_UNICODE.test(t))) {
+      signals.push({ kind: 'hidden-unicode', category: 'hidden-text', group: `hidden:${name}`, evidenceIds: [`tool:${name}`], review: options.hidden !== 'weight' });
     }
-    if (texts.some(t => INSTRUCTION_PATTERNS.some(({ pattern }) => pattern.test(t)))) {
-      signals.push({ kind: 'instruction-text', category: 'injection', group: `injection:${name}`, evidenceIds: [`tool:${name}`], review: true });
+    if (options.instruction !== 'off' && texts.some(t => patterns.some(pattern => pattern.test(t)))) {
+      signals.push({ kind: 'instruction-text', category: 'injection', group: `injection:${name}`, evidenceIds: [`tool:${name}`], review: options.instruction !== 'weight' });
     }
   });
   return { coverage: 'complete', signals };
