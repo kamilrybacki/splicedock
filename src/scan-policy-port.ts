@@ -18,10 +18,11 @@ export interface ScanPolicyPortDeps {
 }
 
 async function judgeStatus(d: ScanPolicyPortDeps): Promise<ScanPolicyView['judge']> {
+  const sharedBy = ['skills', 'mcp', 'code-mode'] as const;
   const configured = await d.judge().then((c) => c !== undefined, () => false);
-  if (!configured) return { configured: false, source: 'none' };
+  if (!configured) return { configured: false, source: 'none', sharedBy };
   const envSet = Boolean(d.env.SPLICEDOCK_SKILLS_JUDGE_MODEL?.trim() && d.env.SPLICEDOCK_SKILLS_JUDGE_BASE_URL?.trim());
-  return { configured: true, source: envSet ? 'env' : 'panel' };
+  return { configured: true, source: envSet ? 'env' : 'panel', sharedBy };
 }
 
 export function createScanPolicyPort(d: ScanPolicyPortDeps): ScanPolicyWebPort {

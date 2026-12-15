@@ -18,3 +18,28 @@ describe('createCacheSync scan-policy invalidation', () => {
     await invalidationBus.stop();
   });
 });
+
+describe('createCacheSync MCP policy invalidation', () => {
+  it('reloads policy on a sibling notification and reconciles missed changes', async () => {
+    const reload = vi.fn(async () => undefined);
+    let revision = 'one';
+    const deps = {
+      store: { isPostgres: false, notify: vi.fn(), runtimeFingerprint: async () => ({
+        tools: 'tools', profiles: 'profiles', policy: 'policy', 'mcp-guard': revision,
+      }) },
+      dbTarget: 'sqlite',
+      config: { server: { cli_whitelist: [] } },
+      reloadMcpGuard: reload,
+    } as unknown as CacheSyncDeps;
+    const { cacheSync } = await createCacheSync(deps);
+    await cacheSync.prime();
+    revision = 'two';
+    await cacheSync.applyMessage({ kind: 'mcp-guard', origin: 'other' });
+    await cacheSync.reconcile();
+    expect(reload).toHaveBeenCalledTimes(1);
+    revision = 'three';
+    await cacheSync.reconcile();
+    expect(reload).toHaveBeenCalledTimes(2);
+    cacheSync.stop();
+  });
+});

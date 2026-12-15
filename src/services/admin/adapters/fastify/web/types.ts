@@ -251,7 +251,7 @@ export interface ScanPolicyView {
   /** Skills served without review under an exemption (last registry refresh). */
   readonly exemptedPaths: readonly string[];
   /** Whether the LLM judge can run, and where its endpoint comes from. The API key is never exposed. */
-  readonly judge: { readonly configured: boolean; readonly source: 'env' | 'panel' | 'none' };
+  readonly judge: { readonly configured: boolean; readonly source: 'env' | 'panel' | 'none'; readonly sharedBy?: readonly ['skills', 'mcp', 'code-mode'] };
   readonly updatedAt: number | null;
   readonly updatedBy: string | null;
 }
@@ -263,6 +263,64 @@ export interface ScanPolicyWebPort {
   save(input: unknown, actor: string): Promise<{ ok: true } | { ok: false; errors: readonly string[] }>;
   /** Back to the shipped rules, no exemptions, judge off. */
   reset(actor: string): Promise<void>;
+}
+
+type PolicySetting = {
+  readonly updatedAt: number | null;
+  readonly updatedBy: string | null;
+};
+
+type JudgeCriteria = ScanPolicyShape['judge']['criteria'];
+type GuardEffect = 'review' | 'weight';
+type GuardOverride = { readonly enabled?: boolean; readonly severity?: GuardEffect; readonly weight?: number };
+
+export interface McpGuardPolicyView extends PolicySetting {
+  readonly policy: {
+    readonly version?: 1;
+    readonly builtins?: Readonly<Record<string, GuardOverride>>;
+    readonly custom?: ReadonlyArray<{
+      readonly id: string; readonly description: string; readonly pattern: string; readonly flags: string;
+      readonly scope: 'any' | 'name' | 'description' | 'schema'; readonly category: string;
+      readonly effect: GuardEffect; readonly weight?: number; readonly enabled: boolean;
+    }>;
+    readonly scoring?: {
+      readonly reviewThreshold?: number;
+      readonly weights?: Readonly<Record<string, number>>;
+      readonly categoryCaps?: Readonly<Record<string, number>>;
+    };
+    readonly judge?: {
+      readonly enabled: boolean; readonly required: boolean; readonly criteria: JudgeCriteria;
+      readonly maxChars?: number; readonly cacheTtlMs?: number;
+    };
+  };
+  readonly builtins: ReadonlyArray<{
+    readonly id: string; readonly category: string; readonly enabled: boolean;
+    readonly severity: GuardEffect; readonly weight: number;
+    readonly patterns?: ReadonlyArray<{
+      readonly id: string; readonly enabled: boolean; readonly pattern: string; readonly flags: string;
+    }>;
+  }>;
+  readonly limits: Readonly<Record<string, number>>;
+}
+
+export interface CodeModePolicyView extends PolicySetting {
+  readonly policy: {
+    readonly version: 1;
+    readonly mode?: 'off' | 'observe' | 'enforce';
+    readonly model?: string; readonly scriptPrompt?: string; readonly tracePrompt?: string;
+    readonly criteria?: JudgeCriteria;
+    readonly timeoutMs?: number; readonly maxScriptChars?: number; readonly maxStaticCalls?: number;
+  };
+  readonly limits: Readonly<Record<string, number>>;
+}
+
+export type PolicyWebPort<View extends PolicySetting> = Pick<ScanPolicyWebPort, 'save'> & {
+  get(): Promise<View>;
+};
+
+export interface DockwatchPolicyPorts {
+  readonly mcp: PolicyWebPort<McpGuardPolicyView>;
+  readonly codeMode: PolicyWebPort<CodeModePolicyView>;
 }
 
 /** Structural MCP-guard review port (admin layer must not import mcp-guard). */
@@ -292,6 +350,7 @@ export interface WebUiOptions {
   featureSecrets?: FeatureSecretsPort;
   /** Skill-scan policy editor (Dockwatch → Skill scanning). */
   scanPolicy?: ScanPolicyWebPort;
+  dockwatchPolicies?: DockwatchPolicyPorts;
   /** Dockwatch feed health; absent when no feeds are configured. */
   dockwatch?: DockwatchWebPort;
   expectedToken: string;

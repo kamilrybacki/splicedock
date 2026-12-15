@@ -63,84 +63,96 @@ async function mergeFacts(
   try { return { ...facts, ...(await extra(facts)) }; } catch { return facts; }
 }
 
+async function evidenceScope(deps: AdmissionDeps): Promise<{
+  readonly evidence: string | null;
+  readonly extraFacts: AdmissionDeps['extraFacts'];
+}> {
+  if (deps.capture) {
+    try { return await deps.capture(); } catch { return { evidence: null, extraFacts: undefined }; }
+  }
+  let evidence: string | null;
+  try { evidence = (await deps.evidence?.()) ?? null; } catch { evidence = null; }
+  return { evidence, extraFacts: deps.extraFacts };
+}
+
+type Assessment = Awaited<ReturnType<typeof assessManifest>>;
+type Generation = Awaited<ReturnType<McpGuardRepository['advanceGeneration']>>;
+
+async function reviewInput(
+  repo: McpGuardRepository, key: string, digest: string, findingsDigest: string, wasAdmitted: boolean,
+): Promise<ReviewInput> {
+  const review = await repo.getReview(key, digest, findingsDigest);
+  const live = review && review.status !== 'superseded' ? review : null;
+  return {
+    state: live && (live.status === 'approved' || live.status === 'rejected') ? live.status : 'none',
+    matches: live !== null,
+    candidateNew: !wasAdmitted,
+  };
+}
+
+async function applyAssessment(deps: AdmissionDeps, result: {
+  readonly key: string;
+  readonly digest: string;
+  readonly gen: Generation;
+  readonly assessment: Assessment;
+  readonly decision: Decision;
+  readonly now: number;
+  readonly wasAdmitted: boolean;
+  readonly evidence: string | null;
+}): Promise<boolean> {
+  const { repo } = deps;
+  const { key, digest, gen, assessment, decision, now, wasAdmitted, evidence } = result;
+  const seq = gen.assessmentSeq;
+  // Revoke first so a failed audit write cannot leave a previous admission standing.
+  if (decision.action !== 'admit') await repo.revokeIfCurrent(key, digest, seq, now);
+  const findings = { ...assessment.findings, reasons: decision.reasons };
+  await repo.insertAssessment({
+    id: deps.newId(), subjectKey: key, subjectDigest: digest, generation: gen.generation,
+    verdict: decision.verdict, action: decision.action,
+    findingsJson: canonicalize({
+      ...findings, policyRevision: assessment.policyRevision, judgeStatus: assessment.judgeStatus,
+      ...(assessment.flags?.length ? { judgeFlags: assessment.flags } : {}),
+    }),
+    createdAt: now,
+  });
+
+  // All writes bind this assessment's start sequence, including the review proposal.
+  if (decision.action === 'admit') {
+    return (wasAdmitted && await repo.refreshEvidence(key, digest, seq, evidence)) ||
+      await repo.admitIfCurrent(key, digest, seq, deps.newId(), now, evidence);
+  }
+  if (decision.action === 'hold') {
+    await repo.openReviewIfLatest(key, digest, assessment.findingsDigest, now, canonicalize(findings), seq);
+  }
+  return false;
+}
+
 export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
   const { repo } = deps;
-  // A failing supplier records no revision, which the call guard treats as stale.
-  const currentEvidence = async (): Promise<string | null> => {
-    try { return (await deps.evidence?.()) ?? null; } catch { return null; }
-  };
-  // A failing capture records no revision (stale at the call guard) and adds no facts (failed coverage).
-  const scope = async (): Promise<{ evidence: string | null; extraFacts: AdmissionDeps['extraFacts'] }> => {
-    if (!deps.capture) return { evidence: await currentEvidence(), extraFacts: deps.extraFacts };
-    try { return await deps.capture(); } catch { return { evidence: null, extraFacts: undefined }; }
-  };
   return {
     async admit(input) {
       if (!(await guardOn(deps.enabled))) return { admitted: true };
       const now = deps.now();
+      const key = input.subjectKey;
       const subject: SubjectSections = {
         ...input.sections,
         capabilities: { declared: input.sections.capabilities, manifest: manifestDigest(input.manifest) },
       };
       const digest = subjectDigest(subject);
-      const gen = await repo.advanceGeneration(input.subjectKey, digest, now);
-      const wasAdmitted = gen.admittedGeneration !== null && (await repo.isAdmitted(input.subjectKey, digest));
+      const gen = await repo.advanceGeneration(key, digest, now);
+      const wasAdmitted = gen.admittedGeneration !== null && (await repo.isAdmitted(key, digest));
 
-      // Read the revision BEFORE the facts: the verdict then reflects this revision or a newer one,
-      // and the admission is bound to this (never a newer, unevaluated) one. A snapshot published
-      // meanwhile mismatches at the call guard, which forces a re-assessment.
-      const { evidence, extraFacts } = await scope();
+      // Capture the evidence revision before its facts so the admission binds evaluated evidence.
+      const { evidence, extraFacts } = await evidenceScope(deps);
       const plan = await resolveAdmissionPlan(deps.plan, deps.fallbackPlan);
       const assessment = await assessManifest({
         plan, manifest: input.manifest, subjectDigest: digest,
         facts: await mergeFacts(input.facts, extraFacts), judge: deps.judge,
       });
-      const { constraints, summary, findingsDigest, findings } = assessment;
-
-      const review = await repo.getReview(input.subjectKey, digest, findingsDigest);
-      // A superseded review no longer speaks for these findings; it counts as absent.
-      const live = review && review.status !== 'superseded' ? review : null;
-      const reviewInput: ReviewInput = {
-        state: live && (live.status === 'approved' || live.status === 'rejected') ? live.status : 'none',
-        matches: live !== null,
-        // Every not-yet-admitted candidate (first registration or changed subject) needs review.
-        candidateNew: !wasAdmitted,
-      };
-      // A subject already admitted at this digest only needs the deterministic gates re-run.
-      const decision = reduceDecision(constraints, wasAdmitted ? { ...reviewInput, candidateNew: false } : reviewInput, summary);
-
-      // A hold or deny is recorded BEFORE the audit row: an audit-write failure must not discard the
-      // decision and leave a previous admission standing.
-      if (decision.action !== 'admit') await repo.revokeIfCurrent(input.subjectKey, digest, gen.assessmentSeq, now);
-      await repo.insertAssessment({
-        id: deps.newId(), subjectKey: input.subjectKey, subjectDigest: digest, generation: gen.generation,
-        verdict: decision.verdict, action: decision.action,
-        findingsJson: canonicalize({
-          ...findings, reasons: decision.reasons, policyRevision: assessment.policyRevision, judgeStatus: assessment.judgeStatus,
-          ...(assessment.flags?.length ? { judgeFlags: assessment.flags } : {}),
-        }),
-        createdAt: now,
-      });
-
-      // Every outcome is applied under this assessment's start-time sequence, so the assessment that
-      // started last wins whatever order the results arrive in. An allow admits only while it is still the
-      // latest-started assessment (otherwise the newer one decides, which also covers a digest that went
-      // A -> B -> A); a hold or deny is recorded even when nothing is admitted yet, which is what stops an
-      // older allow that is still running from admitting after it.
-      const seq = gen.assessmentSeq;
-      let admitted = false;
-      if (decision.action === 'admit') {
-        // An already-admitted subject only re-binds its evidence; if a revocation by an older assessment
-        // landed meanwhile, this newer allow admits afresh.
-        admitted = (wasAdmitted && (await repo.refreshEvidence(input.subjectKey, digest, seq, evidence))) ||
-          (await repo.admitIfCurrent(input.subjectKey, digest, seq, deps.newId(), now, evidence));
-      } else {
-        // Record the hold FIRST: if opening the review fails, the subject is still held and the error
-        // propagates afterwards. A stale hold opens no review (it must not supersede the winner's).
-        if (decision.action === 'hold') {
-          await repo.openReviewIfLatest(input.subjectKey, digest, findingsDigest, now, canonicalize({ ...findings, reasons: decision.reasons }), seq);
-        }
-      }
+      const { constraints, summary, findingsDigest } = assessment;
+      const review = await reviewInput(repo, key, digest, findingsDigest, wasAdmitted);
+      const decision = reduceDecision(constraints, review, summary);
+      const admitted = await applyAssessment(deps, { key, digest, gen, assessment, decision, now, wasAdmitted, evidence });
       return { admitted, decision, subjectDigest: digest, findingsDigest, generation: gen.generation };
     },
   };

@@ -260,15 +260,18 @@ export class SplicedockStore
    * hashing also catches deletes, which a max(updated_at) would miss.
    */
   async runtimeFingerprint(): Promise<RuntimeFingerprint> {
-    const [tools, profiles, policy] = await Promise.all([
+    const [tools, profiles, policy, dockwatchPolicy] = await Promise.all([
       this.digest('SELECT id, config_json FROM runtime_tools ORDER BY id'),
       this.digest('SELECT name, manifest_yaml, revision, origin, created_at, updated_at FROM runtime_profiles ORDER BY name'),
       Promise.all([
         this.digest('SELECT tool_name, policy_json, updated_at FROM policy_overrides ORDER BY tool_name'),
         this.digest('SELECT tool_name, profile, policy_json, updated_at FROM profile_policy_overrides ORDER BY tool_name, profile'),
       ]).then(([a, b]) => createHash('sha256').update(a + b).digest('hex')),
+      this.digest(`SELECT key, CASE WHEN key = 'secret.skills.judge' THEN NULL ELSE value END AS value, updated_at
+        FROM runtime_settings
+        WHERE key IN ('mcp.guard.policy', 'code-mode.judge.policy', 'skills.scan.policy', 'secret.skills.judge') ORDER BY key`),
     ]);
-    return { tools, profiles, policy };
+    return { tools, profiles, policy, 'mcp-guard': dockwatchPolicy };
   }
 
   private async digest(sql: string): Promise<string> {

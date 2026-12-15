@@ -17,6 +17,7 @@ import type { McpUpstreamManager } from './services/upstreams/base.js';
 type InvalidationBus = ReturnType<typeof createInvalidationBus>;
 
 export interface CacheSyncDeps {
+  readonly reloadMcpGuard?: () => Promise<unknown>;
   readonly store: SplicedockStore;
   readonly dbTarget: string;
   readonly config: SplicedockConfig;
@@ -60,6 +61,7 @@ export async function createCacheSync(deps: CacheSyncDeps): Promise<{ invalidati
     // minted itself and the serving replica did not list; it never lists the store.
     forgetProfile: name => deps.credentials.forgetProfile(name),
     reloadSkills: deps.skills ? async () => { deps.invalidateScanPolicy?.(); await deps.skills?.refresh(); } : undefined,
+    reloadMcpGuard: deps.reloadMcpGuard,
     log: logger,
   });
   if (store.isPostgres) {

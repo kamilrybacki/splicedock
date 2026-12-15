@@ -111,6 +111,7 @@ export interface RuntimeFingerprint {
   readonly tools: string;
   readonly profiles: string;
   readonly policy: string;
+  readonly 'mcp-guard'?: string;
 }
 
 export interface ApprovalRowInsert {

@@ -2,7 +2,7 @@
 // The Postgres LISTEN/NOTIFY implementation lives in
 // services/database/adapters/invalidation-bus.ts.
 
-export type InvalidationKind = 'tools' | 'profiles' | 'policy' | 'skills' | 'mcp_guard' | 'dockwatch';
+export type InvalidationKind = 'tools' | 'profiles' | 'policy' | 'skills' | 'mcp_guard' | 'mcp-guard' | 'dockwatch';
 
 export interface InvalidationMessage {
   readonly kind: InvalidationKind;
