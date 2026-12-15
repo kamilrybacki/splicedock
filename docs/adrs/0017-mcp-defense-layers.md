@@ -359,6 +359,49 @@ Decisions: (1) policy edits are audited by a log line and "last changed by/at" i
 
 Limits to know: (a) custom regexes run per line in 2048-character overlapping windows (with the static check and the 50 ms probe budget), so a match longer than about 256 characters that straddles a window boundary can be missed (an evasion by padding), and `^`/`$` also match at window edges inside a very long line; (b) the registry rescan only rewrites a stored verdict when it gets worse (ADR 0013), so disabling or downgrading a rule does not release skills already held, and those are released by a review decision. The same holds for the outage fallback: one failed policy read during a refresh scans exempted skills with the shipped rules, and a worse verdict stored then stays until a human review clears it; (c) the judge base URL must be https (or http on localhost) with no credentials, query or fragment, and judge reasons are scrubbed of the API key before they are stored; (d) a sibling replica drops its cached policy before it rescans on a `skills` invalidation.
 
+## Addendum: MCP policy & judges (2026-12-15)
+
+Dockwatch stores version 1 MCP manifest policy under `mcp.guard.policy` and Code Mode judge policy
+under `code-mode.judge.policy`. The MCP policy is resolved for each admission and cached for five
+seconds. An unreadable or invalid MCP policy uses the shipped plan plus custom rules from the
+replica's last valid read. The empty document uses the shipped plan. The normal indicator
+configuration determines which indicator checks are required. The policy cannot remove those
+checks, grant critical severity, or change the MCP Guard feature switch.
+
+MCP manifest rules support review or weighted signals. Up to 32 custom patterns may be saved, each
+up to 500 characters. They run in overlapping 2048-character windows with a 50 ms budget per rule
+across the manifest. A timeout fails required coverage. Anchors apply to individual windows and
+matches longer than the 1024-character overlap can straddle windows. Weights range from 0 to 100,
+category caps from 0 to 1000, and the review threshold from 1 to 1000. Built-in check and pattern
+identities are stable. The expression engine remains outside the policy API.
+
+The optional manifest judge can flag only an existing tool against an enabled criterion. Its
+scaffold and JSON contract are fixed. It adds review signals keyed by tool and criterion, while
+free-text reasons are scrubbed of the key and capped at 200 characters. Assessment rows include
+the policy revision hash and judge status. Reasons and policy metadata stay out of the findings
+digest. An unavailable judge produces no signal. A required judge uses the existing hold gate.
+
+The model receives at most 64 tools, 64 prompts, and 1,000–64,000 manifest characters per call
+(16,000 by default). Each policy supports up to 16 criteria of 1,000 prompt characters each.
+Requests time out within 15 seconds, with at most two concurrent requests and 30 requests per
+minute per replica. Replicas share verdicts and in-flight leases for the subject, criteria and
+model through `mcp_judge_cache`. Verdicts expire after an hour by default (configurable from one
+minute to one day). Failed requests are cached for 15 seconds. The cache claims are independent
+of admission sequence and approvals. The cache table is created on both SQLite and Postgres
+at startup.
+
+All three planes use the shared connection from the skills policy or its environment configuration
+and the existing encrypted key. The Code Mode policy's optional model field is a shared model
+override. Code Mode also accepts separate script and trace prompts, criteria, mode and numeric
+thresholds. Omitted Code Mode fields fall back to the environment or shipped defaults. When a
+stored policy cannot be applied, Code Mode checks the legacy environment configuration and blocks
+if no suitable gate can run.
+
+Policy saves publish an `mcp-guard` invalidation, which clears the runtime caches and prompts
+a new upstream probe on each replica. Periodic runtime fingerprint reconciliation retries missed
+notifications. Saves are audited by actor and policy name, and the settings store records the
+last change time and actor.
+
 ## Consequences
 
 The operator pays for explicit baseline reviews, occasional full-server pauses and shared authorization state on the call path. The benefit is a reproducible answer to which interface was approved, which evidence justified access and when access ended. Availability depends on the review store and required Dockwatch evidence. The first release intentionally excludes network-dependent managed servers and unguarded protocol extensions.

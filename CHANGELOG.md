@@ -8,13 +8,15 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- **Dockwatch MCP and Code Mode policies.** Operators can edit manifest rules, scoring, and judge criteria or update the Code Mode gate through the admin API. Manifest judges can only add review, with verdicts cached across replicas. All three judge planes share the skills connection and encrypted API key. Policy saves trigger upstream re-probes across replicas.
+
 - **Skill-scanning policy in Dockwatch** (`/admin/dockwatch`, section *Skill scanning*): the built-in deterministic rules can be disabled or have their severity changed, and custom rules can be added without a redeploy: regex rules (checked for catastrophic backtracking and run with a match budget) and LLM-judge rules (a name plus a criterion prompt). The judge is escalate-only (ADR 0013): it can send a skill to human review, never clear or block one. Judge settings (base URL, model, timeout, max chars) live in the panel; its API key is write-only and encrypted like the URLhaus key (env > saved > none), and `SPLICEDOCK_SKILLS_JUDGE_*` keeps working when nothing is set in the panel. Upload, learn and the registry refresh all read the same effective rules; if the policy store fails they fall back to the shipped rules plus the last good custom rules. Custom regexes run in 2048-character line windows, disabling a rule does not release skills already held (ADR 0013 rescan only worsens), and the judge URL may not carry a query or fragment. Changes apply within 5 s, are audited by log line (actor and counts only) plus "last changed by/at" in the panel.
 - **Scan exemptions**: `policy.exemptions` is a list of operator-origin skill paths (exact, or `prefix/*`, each with a required note) that are not scanned.
 - **MCP reviews appear in Approvals**: a 60 s sweep opens each pending MCP review (at most 25 per sweep) as an `mcp_review` approval with the findings as context, so it can be approved or rejected from the central queue and the swipe view. The explicit Dockwatch Approve/Reject request keeps its approve-only semantics.
 
 ### Changed
 
-- `.dependency-cruiser.cjs`: the core package allowlist gains `node:vm` (used by the regex safety budget).
+- The common regex safety module uses `node:vm` to time-limit MCP policy regex matching.
 
 ## [7.0.0] - 2026-12-14
 

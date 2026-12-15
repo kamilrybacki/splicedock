@@ -177,13 +177,39 @@ result_files:
   no read tool. Profiles that hold a `result_files` tool get a "not available yet" note in the
   `initialize` instructions saying so, so an agent does not try `readMcpResource` on the path.
 
+## Dockwatch runtime MCP and Code Mode policies
+
+Use the same admin session as the skill-scan panel. Read `GET /admin/dockwatch/mcp-policy` or
+`GET /admin/dockwatch/codemode-policy` for the policy, limits, and last change metadata. MCP responses
+also include built-in defaults and pattern IDs. Replace the whole policy with `PUT` to the same URL
+and supply `X-Splicedock-CSRF`. Send `{}` to restore defaults. A save is validated before it is stored
+and queues an upstream re-probe on each replica. The MCP Guard feature switch still controls whether
+admission runs.
+
+- **MCP policy.** Use `builtins` for check overrides and individual instruction-pattern toggles.
+  `custom` rules target names, descriptions, schemas or any manifest tool text. `scoring` controls
+  weights, category caps and the review threshold. Set `judge.enabled` and configure criteria to send
+  bounded manifests to the shared endpoint. Set `judge.required` to hold admissions when the judge
+  cannot produce a verdict.
+- **Code Mode policy.** Use `mode`, `scriptPrompt`, `tracePrompt` and `criteria` to configure the
+  script gate and local trace review. Optional `timeoutMs`, `maxScriptChars` and `maxStaticCalls`
+  tune Code Mode. The optional `model` field changes the shared model for all three planes.
+  The legacy Code Mode endpoint and key variables remain the fallback when the shared connection
+  is unconfigured.
+- **Shared judge connection.** Set the endpoint and default model under *Skill scanning* in
+  Dockwatch, or through `SPLICEDOCK_SKILLS_JUDGE_*`. Save the write-only API key under *Config → API keys*.
+  `GET /admin/dockwatch/scan-policy` returns the connection status and `judge.sharedBy`.
+  Only HTTPS and local HTTP endpoints are supported. URLs must omit credentials, queries and fragments.
+
+See [ADR 0017](adrs/0017-mcp-defense-layers.md) for rule, payload, and verdict-cache limits.
+
 ## Code Mode LLM judge
 
 An optional gate that reviews each `code_mode__execute` script before it runs. A model reads the script
 and answers `allow` or `escalate`. The judge can never deny: anything other than a well-formed `allow`
 (HTTP error, timeout, malformed JSON, oversized script, exception) becomes `escalate` and goes to a human
 approver, with the judge's reason in the approval payload. It is a heuristic triage step, not a security
-boundary. It is off unless `SPLICEDOCK_CODE_MODE_JUDGE` is set.
+boundary. Set its mode in the Dockwatch Code Mode policy or with `SPLICEDOCK_CODE_MODE_JUDGE`.
 
 Approval cards for Code Mode show the whole script, never a truncated or masked preview, because the approval binds the exact script text.
 
@@ -273,8 +299,8 @@ pending approval nobody has answered.
 ### Skills semantic judge
 
 `skills.scan.semantic: true` (ADR 0013) sends each new skill's text to a model that can only escalate it
-to human review. It reuses the Code Mode judge transport but has its own variables, and startup fails if
-the flag is on and the configuration is invalid.
+to human review. It uses the shared judge connection. A missing or invalid connection leaves
+new skills pending review.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -284,7 +310,7 @@ the flag is on and the configuration is invalid.
 | `SPLICEDOCK_SKILLS_JUDGE_TIMEOUT_MS` | `15000` | Per-request timeout. |
 | `SPLICEDOCK_SKILLS_JUDGE_MAX_CHARS` | `16000` | Larger skills are escalated without being sent. |
 
-**Panel configuration.** Everything above can also be managed in `/admin/dockwatch` → *Skill scanning*: built-in rules can be disabled or re-rated, custom regex and LLM-judge rules added, judge settings and a write-only judge key saved, and operator skill paths exempted. Saved values win over the variables for the settings they cover (the key: env, then saved); with nothing saved the variables above apply unchanged. Changes take effect within about 5 s, no restart.
+**Panel configuration.** Everything above can also be managed in `/admin/dockwatch` → *Skill scanning*: built-in rules can be disabled or re-rated, custom regex and LLM-judge rules added, judge settings and a write-only judge key saved, and operator skill paths exempted. A valid environment endpoint and model take precedence over the stored connection. The stored connection uses the effective API key from the existing key store. Changes take effect within about 5 s, no restart.
 
 A refresh makes at most 20 semantic calls. If the endpoint is down, affected skills stay `pending_review`
 and are retried on the next refresh.
@@ -330,9 +356,9 @@ Audit rules: `trace_check` / `trace_judge` (enforce, deny or allow), and in `obs
 live, `trace_check_observed`, `trace_judge_observed` and `trace_static_disagree`. `_PROFILES` does not
 narrow the trace review: preflight is already opt-in per profile.
 
-To disable the judge, unset the variable or set it to `off`, then restart. An invalid configuration fails
-startup rather than silently disabling the gate. Audit entries and metrics never contain the script; the
-script is sent only to the endpoint you configure.
+Set `mode: "off"` in the Code Mode policy to disable the judge live. An invalid stored policy falls
+back to the legacy environment gate and blocks if no suitable gate can run. Audit entries and metrics
+never contain the script. The script is sent to the configured endpoint.
 
 Small models: a 1-4B instruction model on a local endpoint works for triage but has to answer within the
 timeout. On a shared single-slot server, requests can time out under load (they then escalate, which is
