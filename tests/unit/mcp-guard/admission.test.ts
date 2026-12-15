@@ -6,6 +6,7 @@ import { createMcpGuardStore } from '../../../src/services/database/adapters/mcp
 import type { McpGuardRepository } from '../../../src/contracts/outbound/mcp-guard.js';
 import { createAdmissionService, type AdmissionInput } from '../../../src/services/mcp-guard/admission.js';
 import type { Plan } from '../../../src/contracts/internal/mcp-guard/pipeline.js';
+import { buildPolicyPlan } from '../../../src/services/mcp-guard/policy/index.js';
 
 const emptyPlan: Plan = {
   checks: [], gates: [],
@@ -108,6 +109,51 @@ describe('admission service', () => {
     rev = 's:2';
     expect((await s2.admit(input())).admitted).toBe(true);
     expect((await repo.getGeneration('mcp:svc'))?.admittedEvidence).toBe('s:2');
+  });
+
+  it('resolves the policy on each admission and keeps judge reasons out of approval bindings', async () => {
+    const criteria = [{ id: 'mismatch', name: 'Mismatch', prompt: 'Check the declared purpose', severity: 'medium', enabled: true }] as const;
+    const candidate = input({ facts: { manifest: { tools: [{ name: 'a', description: 'x' }] } } });
+    let plan = buildPolicyPlan({});
+    let reason = 'first explanation';
+    let criterion = 'mismatch';
+    const service = createAdmissionService({
+      repo, enabled: true, plan: async () => plan, now: () => 100 + n++, newId: () => `judge-${n++}`,
+      judge: async () => [{ tool: 'a', criterion, reason }],
+    });
+    const first = await service.admit(candidate);
+    await repo.decideReview(candidate.subjectKey, first.subjectDigest!, first.findingsDigest!, 'approved', 'op', 200);
+    expect((await service.admit(candidate)).admitted).toBe(true);
+    plan = buildPolicyPlan({ judge: { enabled: true, required: false, criteria } });
+    const flagged = await service.admit(candidate);
+    expect(flagged.admitted).toBe(false);
+    expect(flagged.findingsDigest).not.toBe(first.findingsDigest);
+    const audit = JSON.parse((await repo.listRecentAssessments(1))[0].findingsJson);
+    expect(audit).toMatchObject({ policyRevision: plan.revision, signals: [{ kind: 'judge:mismatch', evidenceIds: ['tool:a'] }] });
+    await repo.decideReview(candidate.subjectKey, flagged.subjectDigest!, flagged.findingsDigest!, 'approved', 'op', 210);
+    reason = 'another explanation';
+    expect(await service.admit(candidate)).toMatchObject({ findingsDigest: flagged.findingsDigest, admitted: true });
+    criterion = 'another-criterion';
+    expect((await service.admit(candidate)).admitted).toBe(false);
+  });
+
+  it('holds on a required judge outage and safely falls back if the plan supplier rejects', async () => {
+    const pending = input({ facts: { manifest: { tools: [{ name: 'a' }] } } });
+    const criteria = [{ id: 'test', name: 'Test', prompt: 'Check the purpose', severity: 'low', enabled: true }] as const;
+    const service = createAdmissionService({
+      repo, enabled: true, now: () => 100 + n++, newId: () => `outage-${n++}`,
+      plan: async () => buildPolicyPlan({ judge: { enabled: true, required: true, criteria } }),
+      judge: async () => { throw new Error('test outage'); },
+    });
+    const result = await service.admit(pending);
+    expect(result.decision?.reasons).toContain('hold:judge-required');
+    expect(JSON.parse((await repo.listRecentAssessments(1))[0].findingsJson)).toMatchObject({ signals: [], judgeStatus: 'unavailable' });
+
+    const fallback = createAdmissionService({
+      repo, enabled: true, now: () => 100 + n++, newId: () => `fallback-${n++}`,
+      plan: async () => { throw new Error('test outage'); }, fallbackPlan: buildPolicyPlan({}),
+    });
+    expect((await fallback.admit(pending)).findingsDigest).toBe(result.findingsDigest);
   });
 
   describe('assessments that overlap: the one that started last wins, whatever the finish order', () => {

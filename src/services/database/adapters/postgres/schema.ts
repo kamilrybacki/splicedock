@@ -1,3 +1,4 @@
+import { MCP_JUDGE_CACHE_SCHEMA } from '../mcp-judge-cache.js';
 // Final-state Postgres schema. SQLite grows its schema through ALTER-based
 // migrations (PRAGMA table_info); Postgres has no legacy installs, so it is
 // created in one idempotent step. Keep in sync with SCHEMA in store.ts and
@@ -145,6 +146,7 @@ CREATE TABLE IF NOT EXISTS dockwatch_metadata_cache (
   key TEXT PRIMARY KEY, value_json TEXT NOT NULL, fetched_at BIGINT NOT NULL, expires_at BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS runtime_settings (
   key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at BIGINT NOT NULL, updated_by TEXT NOT NULL);
+${MCP_JUDGE_CACHE_SCHEMA}
 CREATE TABLE IF NOT EXISTS mcp_sensitivity (
   profile TEXT NOT NULL, agent TEXT NOT NULL, token_id TEXT NOT NULL, expires_at BIGINT NOT NULL,
   PRIMARY KEY (profile, agent, token_id));
