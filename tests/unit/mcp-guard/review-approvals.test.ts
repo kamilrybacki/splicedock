@@ -98,6 +98,29 @@ describe('mcp review approvals (consent flow)', () => {
       expect(await b.svc.onDecision({ id: 'ap1', tool: MCP_REVIEW_TOOL, decision: 'rejected', by: 'bob' })).toBe(true);
       expect(b.decide).toHaveBeenCalledWith({ subjectKey: 'mcp_proxy:a', subjectDigest: 'd-mcp_proxy:a', findingsDigest: 'f-mcp_proxy:a', status: 'rejected', by: 'bob' });
     });
+    it('refuses a swipe on an overdue proposal even if the row still reads as decided', async () => {
+      const decide = vi.fn().mockResolvedValue('decided');
+      const review = { listPending: async () => [], decide, check: vi.fn() } as unknown as ReviewService;
+      const rows = new Map<string, { argv: readonly string[]; status: string; expires_at: number }>();
+      const svc = createReviewApprovals({
+        review, now: () => 1000,
+        approvals: { requestSystemApproval: vi.fn(), get: async (id: string) => rows.get(id) ?? null },
+      });
+      rows.set('old', { argv: ['k', 'd', 'f'], status: 'rejected', expires_at: 1000 });
+      expect(await svc.onDecision({ id: 'old', tool: MCP_REVIEW_TOOL, decision: 'rejected', by: 'b' })).toBe(false);
+      rows.set('live', { argv: ['k', 'd', 'f'], status: 'rejected', expires_at: 1001 });
+      expect(await svc.onDecision({ id: 'live', tool: MCP_REVIEW_TOOL, decision: 'rejected', by: 'b' })).toBe(true);
+      expect(decide).toHaveBeenCalledOnce();
+    });
+    it('rotates the sweep window so reviews past the cap are eventually proposed', async () => {
+      const many = Array.from({ length: 30 }, (_, i) => row(`mcp_proxy:r${i}`));
+      const { svc, approvals } = proposals(many);
+      const keys = () => approvals.requestSystemApproval.mock.calls.map((c) => (c[0] as { argv: string[] }).argv[0]);
+      expect(await svc.openPending()).toBe(25);
+      expect(new Set(keys()).size).toBe(25);
+      await svc.openPending();
+      expect(new Set(keys()).size).toBe(30);
+    });
     it('a rejected explicit "approve" request still does nothing', async () => {
       const { svc, decide, rows } = proposals([]);
       rows.set('x', { argv: ['k', 'd', 'f', 'approved'], status: 'rejected' });

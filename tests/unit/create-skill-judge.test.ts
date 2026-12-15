@@ -135,4 +135,14 @@ describe('createSkillSemanticReview with operator criteria', () => {
     await lazy(files, criteria);
     expect(resolver).toHaveBeenCalledTimes(2);
   });
+
+  it('scrubs the API key out of reasons a model echoes back', async () => {
+    const echo = vi.fn(async () => flags([{ id: 'tone', reason: `leaked ${config.apiKey} here` }]));
+    const result = await review(echo)(files, criteria);
+    expect(JSON.stringify(result)).not.toContain(config.apiKey);
+    expect(JSON.stringify(result)).toContain('[redacted]');
+    const legacy = vi.fn(async () => reply({ verdict: 'escalate', reason: `key ${config.apiKey}` }));
+    const old = await createSkillSemanticReview(config, legacy as unknown as typeof fetch)(files);
+    expect(JSON.stringify(old)).not.toContain(config.apiKey);
+  });
 });

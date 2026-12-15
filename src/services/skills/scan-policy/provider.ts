@@ -44,7 +44,9 @@ export function createScanPolicyProvider(options: ScanPolicyProviderOptions): Sc
         return policy;
       } catch (error) {
         options.onError?.(`scan policy read failed: ${error instanceof Error ? error.name : 'error'}`);
-        return lastGood;
+        // Fail toward the shipped rules: a built-in the operator disabled or re-rated must not stay weakened
+        // during an outage. Custom rules only add checks, so the last good ones are kept; exemptions and judge are dropped.
+        return { ...EMPTY_POLICY, custom: lastGood.custom };
       }
     },
     invalidate() {

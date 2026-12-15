@@ -57,6 +57,24 @@ describe('scan policy provider', () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
+  it('on an outage keeps the last good custom rules but drops exemptions, judge and built-in overrides', async () => {
+    const full = JSON.stringify({
+      ...EMPTY_POLICY,
+      builtins: { 'remote-shell': { enabled: false } },
+      exemptions: [{ path: 'team/*', note: 'internal' }],
+      custom: [{ id: 'custom-hello', description: 'hello', pattern: 'hello', flags: 'i', severity: 'high', enabled: true }],
+    });
+    const repo = memoryRepo(full);
+    const provider = createScanPolicyProvider({ repo, onError: vi.fn(), ttlMs: 0 });
+    await provider.current();
+    repo.fail = true;
+    expect(await provider.current()).toEqual({ ...EMPTY_POLICY, custom: expect.any(Array) });
+    const fallback = await provider.current();
+    expect(fallback.custom.map(rule => rule.id)).toEqual(['custom-hello']);
+    expect(fallback.builtins).toEqual({});
+    expect(fallback.exemptions).toEqual([]);
+  });
+
   it('falls back to the empty policy when the very first read fails', async () => {
     const repo = memoryRepo(customPolicy);
     repo.fail = true;

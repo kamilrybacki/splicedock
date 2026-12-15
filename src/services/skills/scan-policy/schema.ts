@@ -38,7 +38,7 @@ const isLocalHost = (host: string): boolean => host === 'localhost' || host === 
 export function judgeUrlAllowed(raw: string): boolean {
   try {
     const u = new URL(raw);
-    if (u.username !== '' || u.password !== '') return false;
+    if (u.username !== '' || u.password !== '' || u.search !== '' || u.hash !== '' || /[?#]/.test(raw)) return false;
     return u.protocol === 'https:' || (u.protocol === 'http:' && isLocalHost(u.hostname));
   } catch {
     return false;

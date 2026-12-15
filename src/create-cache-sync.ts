@@ -28,6 +28,8 @@ export interface CacheSyncDeps {
   readonly credentials: CredentialBroker;
   /** Skill catalog to re-scan on a `skills` message or a resync; absent when skills are disabled. */
   readonly skills?: Pick<SkillRegistry, 'refresh'>;
+  /** Drops this replica's cached skill-scan policy; called before a rescan so a sibling's saved policy applies at once. */
+  readonly invalidateScanPolicy?: () => void;
 }
 
 /** Cross-replica cache invalidation (a no-op on SQLite). Order matters: record
@@ -57,7 +59,7 @@ export async function createCacheSync(deps: CacheSyncDeps): Promise<{ invalidati
     // This replica's own state (cache, mint records) plus a provider revoke of what it
     // minted itself and the serving replica did not list; it never lists the store.
     forgetProfile: name => deps.credentials.forgetProfile(name),
-    reloadSkills: deps.skills ? async () => { await deps.skills?.refresh(); } : undefined,
+    reloadSkills: deps.skills ? async () => { deps.invalidateScanPolicy?.(); await deps.skills?.refresh(); } : undefined,
     log: logger,
   });
   if (store.isPostgres) {

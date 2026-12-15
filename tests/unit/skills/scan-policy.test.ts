@@ -8,6 +8,7 @@ import {
   activeCriteria,
   effectiveRules,
   isExempt,
+  judgeUrlAllowed,
   parseStoredPolicy,
   validatePolicy,
 } from '../../../src/services/skills/scan-policy/index.js';
@@ -231,5 +232,33 @@ describe('parseStoredPolicy (lenient read)', () => {
   it('round-trips a valid policy', () => {
     const policy = ok({ ...base, builtins: { 'remote-shell': { enabled: false } } });
     expect(parseStoredPolicy(JSON.stringify(policy))).toEqual(policy);
+  });
+});
+
+describe('judge URL hardening', () => {
+  it('rejects a base URL with a query string or fragment', () => {
+    for (const u of ['https://judge.example/v1?key=x', 'https://judge.example/v1#frag', 'https://judge.example/v1?']) {
+      expect(judgeUrlAllowed(u)).toBe(false);
+    }
+    expect(judgeUrlAllowed('https://judge.example/v1')).toBe(true);
+  });
+});
+
+describe('custom regex line windowing (ReDoS bound)', () => {
+  const policy = ok({
+    ...base,
+    custom: [{ id: 'custom-needle', description: 'needle', pattern: 'needle', flags: '', severity: 'high', enabled: true }],
+  });
+  const scan = (text: string) => scanSkill([{ path: 'SKILL.md', bytes: enc(text) }], effectiveRules(policy));
+
+  it('still finds a match in a very long single line', () => {
+    const long = `${'a '.repeat(5000)}needle${' b'.repeat(5000)}`;
+    expect(JSON.stringify(scan(long))).toContain('custom-needle');
+  });
+
+  it('finds a match that straddles a window boundary', () => {
+    for (let pad = 2030; pad < 2050; pad++) {
+      expect(JSON.stringify(scan(`${'x'.repeat(pad)}needle${'y'.repeat(3000)}`))).toContain('custom-needle');
+    }
   });
 });

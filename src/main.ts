@@ -338,7 +338,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     config, profileService, toolRegistry, proxyConfigs, podResolver, metrics, store, credentials: reg.credentials, skills,
   });
 
-  const { invalidationBus, cacheSync } = await createCacheSync({ store, dbTarget, config, toolRegistry, toolService, profileRegistry, upstreams, credentials: reg.credentials, skills });
+  const { invalidationBus, cacheSync } = await createCacheSync({ store, dbTarget, config, toolRegistry, toolService, profileRegistry, upstreams, credentials: reg.credentials, skills, invalidateScanPolicy: () => scanPolicyProvider.invalidate() });
   // A skill_review decision must reach sibling replicas, which only rescan on a 'skills' message.
   skillReviews.bindPublisher(invalidationBus);
   // Re-register UI/API-added tools and profiles persisted from previous runs.
