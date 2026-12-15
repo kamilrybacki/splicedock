@@ -99,7 +99,7 @@ function trafficPanel(input: OverviewInput, buckets: ReadonlyArray<number>): str
     : '<p class="mt-3 text-sm text-muted-foreground">No calls recorded yet.</p>';
   return panel({
     title: 'Traffic · last 24h',
-    action: panelLink('/admin/monitor', 'Open monitor'),
+    action: panelLink('/admin/monitor', 'Open Audit'),
     body: `${sparkline(buckets, 'Calls per hour, last 24 hours')}${rows}`,
   });
 }
@@ -166,7 +166,7 @@ ${tag('deny', e.rule ?? 'Blocked')}
         )
         .join('')}</ul>`
     : '<p class="text-sm text-muted-foreground">No blocked calls yet.</p>';
-  return panel({ title: 'Recent blocks', action: panelLink('/admin/monitor', 'Open activity'), body });
+  return panel({ title: 'Recent blocks', action: panelLink('/admin/monitor', 'Open Audit'), body });
 }
 
 export function renderOverviewPage(input: OverviewInput): string {
@@ -183,7 +183,7 @@ export function renderOverviewPage(input: OverviewInput): string {
   return `${pageHead(
     verdict,
     subtitle,
-    `<div class="flex flex-wrap items-center gap-2">${linkBtn('/admin/dockwatch', `${icon('shieldAlert', 'size-4')}Protections`, 'outline')}${linkBtn('/admin/tools/new', `${icon('plus', 'size-4')}Add tool`)}</div>`,
+    `<div class="flex flex-wrap items-center gap-2">${linkBtn('/admin/dockwatch', `${icon('shieldAlert', 'size-4')}Guard`, 'outline')}${linkBtn('/admin/tools/new', `${icon('plus', 'size-4')}Add tool`)}</div>`,
   )}
 ${decisionPanel(input)}
 ${kpis(input, buckets)}

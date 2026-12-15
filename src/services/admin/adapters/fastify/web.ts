@@ -28,6 +28,7 @@ import { renderToolNewPage } from './web/pages/tool-new.js';
 import { renderMonitorPage, parseDecisionFilter } from './web/pages/monitor.js';
 import { renderMetricsPage } from './web/pages/metrics.js';
 import { renderConfigPage } from './web/pages/config.js';
+import { renderGuardSettingsPage } from './web/pages/guard-settings.js';
 import { renderSkillsPage } from './web/pages/skills.js';
 import { parseDockwatchTab, renderDockwatchPage, type DockwatchPageReview, type DockwatchPageState, type DockwatchPoliciesSection } from './web/pages/dockwatch.js';
 import { registerSkillsUploadRoute } from './web/skills-upload-route.js';
@@ -69,6 +70,8 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
   const legacy: ReadonlyArray<[string, string]> = [
     ['/admin/profiles', '/admin/config'],
     ['/admin/swipe', '/admin/approvals'],
+    ['/admin/centralize', '/admin/tools'],
+    ['/admin/guard', '/admin/dockwatch'],
   ];
   for (const [from, to] of legacy) {
     app.get(from, async (req, reply) => {
@@ -170,36 +173,41 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
       pending,
       skills: await skillsOverview(),
     });
-    reply.type('text/html').send(renderPage({ title: 'Overview', navKey: 'overview', body, pendingCount: pending?.length ?? 0 }));
+    const heldCount = await heldReviewCount();
+    reply.type('text/html').send(renderPage({ title: 'Overview', navKey: 'overview', body, pendingCount: pending?.length ?? 0, dockwatchHeldCount: heldCount }));
   });
 
   app.get('/admin/tools', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    const [{ policies, recent_denies, metrics }, pending_approvals_count, proposals] = await Promise.all([
+    const [{ policies, recent_denies, metrics }, pending_approvals_count, heldCount, proposals] = await Promise.all([
       opts.snapshot(),
       pendingCount(),
+      heldReviewCount(),
       opts.pendingToolProposals ? opts.pendingToolProposals().catch(() => []) : Promise.resolve([]),
     ]);
     reply.type('text/html').send(
       renderPage({
-        title: 'Tools',
-        navKey: 'tools',
+        title: 'Tools · Centralize',
+        navKey: 'centralize',
+        subKey: 'tools',
         body: renderToolsPage({ policies, recent_denies, metrics, pending_approvals_count, proposals }),
         pendingCount: pending_approvals_count,
+        dockwatchHeldCount: heldCount,
       }),
     );
   });
 
   app.get('/admin/tools/new', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    reply.type('text/html').send(renderPage({ title: 'Add tool', navKey: 'tools', body: renderToolNewPage(), pendingCount: await pendingCount() }));
+    const [pending, heldCount] = await Promise.all([pendingCount(), heldReviewCount()]);
+    reply.type('text/html').send(renderPage({ title: 'Add tool · Centralize', navKey: 'centralize', subKey: 'tools', body: renderToolNewPage(), pendingCount: pending, dockwatchHeldCount: heldCount }));
   });
 
   app.get<{ Params: { name: string }; Querystring: { profile?: string } }>('/admin/tools/:name', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    const [d, count] = await Promise.all([opts.detail(req.params.name, req.query.profile || undefined), pendingCount()]);
-    if (!d) { reply.code(404).type('text/html').send(renderPage({ title: '404', navKey: 'tools', body: notice('Tool not found', `No tool named ${escapeHtml(req.params.name)} is registered.`, '/admin/tools', 'All tools'), pendingCount: count })); return; }
-    reply.type('text/html').send(renderPage({ title: d.view.tool as string, navKey: 'tools', body: renderToolDetail({ tool: req.params.name, view: d.view, profiles: d.profiles, profile: d.profile, profile_override: d.profile_override, metric: d.metric, recent: d.recent }), pendingCount: count }));
+    const [d, count, heldCount] = await Promise.all([opts.detail(req.params.name, req.query.profile || undefined), pendingCount(), heldReviewCount()]);
+    if (!d) { reply.code(404).type('text/html').send(renderPage({ title: '404', navKey: 'centralize', subKey: 'tools', body: notice('Tool not found', `No tool named ${escapeHtml(req.params.name)} is registered.`, '/admin/tools', 'All tools'), pendingCount: count, dockwatchHeldCount: heldCount })); return; }
+    reply.type('text/html').send(renderPage({ title: d.view.tool as string, navKey: 'centralize', subKey: 'tools', body: renderToolDetail({ tool: req.params.name, view: d.view, profiles: d.profiles, profile: d.profile, profile_override: d.profile_override, metric: d.metric, recent: d.recent }), pendingCount: count, dockwatchHeldCount: heldCount }));
   });
 
   app.get<{ Querystring: { decision?: string } }>('/admin/audit', async (req, reply) => {
@@ -210,23 +218,22 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
 
   app.get('/admin/metrics', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    const [raw, count] = await Promise.all([opts.metricsList(), pendingCount()]);
+    const [raw, count, heldCount] = await Promise.all([opts.metricsList(), pendingCount(), heldReviewCount()]);
     const metrics = raw.map((m) => ({ ...m, last_ts: m.last_ts ?? 0 }));
     const hourly = opts.metricsHourly?.() ?? null;
-    reply.type('text/html').send(renderPage({ title: 'Metrics', navKey: 'monitor', body: `<div class="legacy-ui">${renderMetricsPage({ metrics, ...(hourly ? { hourly } : {}) })}</div>`, pendingCount: count }));
+    reply.type('text/html').send(renderPage({ title: 'Metrics · Audit', navKey: 'audit', subKey: 'metrics', body: `<div class="legacy-ui">${renderMetricsPage({ metrics, ...(hourly ? { hourly } : {}) })}</div>`, pendingCount: count, dockwatchHeldCount: heldCount }));
   });
 
   app.get<{ Querystring: { tool?: string; decision?: string } }>('/admin/monitor', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    const [entries, raw, count] = await Promise.all([opts.auditList(200), opts.metricsList(), pendingCount()]);
+    const [entries, raw, count, heldCount] = await Promise.all([opts.auditList(200), opts.metricsList(), pendingCount(), heldReviewCount()]);
     const tools = Array.from(new Set(entries.map((e) => e.tool)));
     const metrics = raw.map((m) => ({ ...m, last_ts: m.last_ts ?? 0 }));
-    reply.type('text/html').send(renderPage({ title: 'Monitor', navKey: 'monitor', body: renderMonitorPage({ entries, tools, metrics, initialTool: typeof req.query.tool === 'string' ? req.query.tool.slice(0, 200) : undefined, initialDecision: parseDecisionFilter(req.query.decision) }), pendingCount: count }));
+    reply.type('text/html').send(renderPage({ title: 'Activity · Audit', navKey: 'audit', subKey: 'activity', body: renderMonitorPage({ entries, tools, metrics, initialTool: typeof req.query.tool === 'string' ? req.query.tool.slice(0, 200) : undefined, initialDecision: parseDecisionFilter(req.query.decision) }), pendingCount: count, dockwatchHeldCount: heldCount }));
   });
 
-  app.get('/admin/config', async (req, reply) => {
+  app.get('/admin/guard/settings', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    const skillsStatus = await opts.skillsStatus?.();
     let features: Awaited<ReturnType<FeatureTogglesPort['list']>> | undefined;
     try {
       features = await opts.featureToggles?.list();
@@ -239,11 +246,26 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     } catch (error) {
       logger.warn('feature secrets unavailable', { error: error instanceof Error ? error.message : String(error) });
     }
+    const [pending, heldCount] = await Promise.all([pendingCount(), heldReviewCount()]);
     reply.type('text/html').send(renderPage({
-      title: 'Config',
-      navKey: 'config',
-      body: renderConfigPage({ ...(skillsStatus ? { skillsStatus } : {}), ...(features ? { features } : {}), ...(secrets ? { secrets } : {}) }),
-      pendingCount: await pendingCount(),
+      title: 'Guard settings · Guard',
+      navKey: 'guard',
+      subKey: 'guard-settings',
+      body: renderGuardSettingsPage({ ...(features ? { features } : {}), ...(secrets ? { secrets } : {}) }),
+      pendingCount: pending,
+      dockwatchHeldCount: heldCount,
+    }));
+  });
+
+  app.get('/admin/config', async (req, reply) => {
+    if (!requireSession(req, reply, authCtx)) return;
+    const [pending, heldCount] = await Promise.all([pendingCount(), heldReviewCount()]);
+    reply.type('text/html').send(renderPage({
+      title: 'Settings',
+      navKey: 'settings',
+      body: renderConfigPage({}),
+      pendingCount: pending,
+      dockwatchHeldCount: heldCount,
     }));
   });
 
@@ -322,8 +344,9 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     }
     const heldCount = state.kind === 'ok' && state.reviews ? state.reviews.length : await heldReviewCount();
     reply.type('text/html').send(renderPage({
-      title: 'Dockwatch',
-      navKey: 'dockwatch',
+      title: 'Protections · Guard',
+      navKey: 'guard',
+      subKey: 'protections',
       body: renderDockwatchPage(state, scan, policies, customSources, activeTab),
       pendingCount: await pendingCount(),
       dockwatchHeldCount: heldCount,
@@ -338,12 +361,18 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     } catch (error) {
       logger.warn('skills catalog unavailable', { error: error instanceof Error ? error.message : String(error) });
     }
-    const usage = catalog?.enabled ? await skillUsage() : undefined;
+    const [usage, pending, heldCount] = await Promise.all([
+      catalog?.enabled ? skillUsage() : Promise.resolve(undefined),
+      pendingCount(),
+      heldReviewCount(),
+    ]);
     reply.type('text/html').send(renderPage({
-      title: 'Skills',
-      navKey: 'skills',
+      title: 'Skills · Centralize',
+      navKey: 'centralize',
+      subKey: 'skills',
       body: renderSkillsPage({ ...(catalog ? { catalog } : {}), ...(usage ? { usage } : {}), ...(opts.skillsContents ? { contents: true } : {}), ...(opts.skillsWithdraw ? { withdraw: true } : {}), ...(opts.skillsUpload ? { upload: opts.skillsUpload.limits } : {}) }),
-      pendingCount: await pendingCount(),
+      pendingCount: pending,
+      dockwatchHeldCount: heldCount,
     }));
   });
 
@@ -388,23 +417,25 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
 
   app.get<{ Querystring: { status?: string; id?: string } }>('/admin/approvals', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    if (!opts.approvalsList) { reply.code(503).type('text/html').send(renderPage({ title: 'Approvals', navKey: 'approvals', body: notice('Approvals not enabled', 'No approval service is wired in this splicedock instance.') })); return; }
+    const heldCount = await heldReviewCount();
+    if (!opts.approvalsList) { reply.code(503).type('text/html').send(renderPage({ title: 'Approvals · Guard', navKey: 'guard', subKey: 'approvals', body: notice('Approvals not enabled', 'No approval service is wired in this splicedock instance.'), dockwatchHeldCount: heldCount })); return; }
     const activeTab = (req.query.status && ['pending','approved','rejected','expired','reserved','consumed','failed','all','grant','automatic'].includes(req.query.status)) ? req.query.status : 'pending';
     if (activeTab === 'automatic') {
-      reply.type('text/html').send(renderPage({ title: 'Automatic approvals', navKey: 'approvals', body: renderAutomaticApprovals(), pendingCount: await pendingCount() }));
+      reply.type('text/html').send(renderPage({ title: 'Automatic approvals · Guard', navKey: 'guard', subKey: 'automatic', body: renderAutomaticApprovals(), pendingCount: await pendingCount(), dockwatchHeldCount: heldCount }));
       return;
     }
     const [rows, count] = await Promise.all([opts.approvalsList(activeTab === 'all' ? undefined : activeTab), pendingCount()]);
     const selectedId = typeof req.query.id === 'string' ? req.query.id : undefined;
-    reply.type('text/html').send(renderPage({ title: 'Approvals', navKey: 'approvals', body: renderApprovalsPage({ rows, activeTab, selectedId }), pendingCount: count }));
+    reply.type('text/html').send(renderPage({ title: 'Approvals · Guard', navKey: 'guard', subKey: 'approvals', body: renderApprovalsPage({ rows, activeTab, selectedId }), pendingCount: count, dockwatchHeldCount: heldCount }));
   });
 
   app.get<{ Params: { id: string } }>('/admin/approvals/:id', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    if (!opts.approvalDetail) { reply.code(503).type('text/html').send(renderPage({ title: 'Approval', navKey: 'approvals', body: notice('Approvals not enabled', 'No approval service is wired in this splicedock instance.') })); return; }
+    const heldCount = await heldReviewCount();
+    if (!opts.approvalDetail) { reply.code(503).type('text/html').send(renderPage({ title: 'Approval · Guard', navKey: 'guard', subKey: 'approvals', body: notice('Approvals not enabled', 'No approval service is wired in this splicedock instance.'), dockwatchHeldCount: heldCount })); return; }
     const [row, count] = await Promise.all([opts.approvalDetail(req.params.id), pendingCount()]);
-    if (!row) { reply.code(404).type('text/html').send(renderPage({ title: 'Approval', navKey: 'approvals', body: notice('Approval not found', 'It may have expired or been removed.', '/admin/approvals', 'All approvals'), pendingCount: count })); return; }
-    reply.type('text/html').send(renderPage({ title: `Approval ${row.id}`, navKey: 'approvals', body: renderApprovalDetail({ row }), pendingCount: count }));
+    if (!row) { reply.code(404).type('text/html').send(renderPage({ title: 'Approval', navKey: 'guard', subKey: 'approvals', body: notice('Approval not found', 'It may have expired or been removed.', '/admin/approvals', 'All approvals'), pendingCount: count, dockwatchHeldCount: heldCount })); return; }
+    reply.type('text/html').send(renderPage({ title: `Approval ${row.id} · Guard`, navKey: 'guard', subKey: 'approvals', body: renderApprovalDetail({ row }), pendingCount: count, dockwatchHeldCount: heldCount }));
   });
 
   const brandAssets = {

@@ -10,10 +10,11 @@
 //  - the "Policy editor" tab: the real editor is the YAML manifest editor;
 //  - "Validate & save" is split into the existing Validate and Save buttons.
 
-import { FIELD, btnCls, icon, pageHead, panel, tag } from '../ui.js';
+import { FIELD, btnCls, icon, pageHead, panel } from '../ui.js';
 import { escapeHtml } from '../components.js';
 import type { FeatureToggleView, SecretFieldView, SkillsStatus } from '../types.js';
 import { secretsPanel } from './config-secrets.js';
+import { renderFeaturesPanel } from './guard-settings.js';
 
 // CodeMirror renders its own DOM, so its chrome is styled by selector.
 const EDITOR_STYLES = `
@@ -126,57 +127,29 @@ function skillsPanel(status: SkillsStatus): string {
   });
 }
 
-const TOGGLE_SCRIPT = `(function(){
-  var msg=document.getElementById('features-msg');
-  function say(t){if(msg)msg.textContent=t;}
-  document.querySelectorAll('[data-feature-key]').forEach(function(el){
-    el.addEventListener('click',function(){
-      var next=el.getAttribute('aria-checked')!=='true';
-      var w=el.getAttribute('data-warning');
-      if(!next&&w&&!window.confirm('Turn off?\\n\\n'+w))return;
-      el.disabled=true;
-      fetch('/admin/config/features/'+encodeURIComponent(el.getAttribute('data-feature-key')),{
-        method:'POST',credentials:'same-origin',redirect:'manual',
-        headers:{'x-splicedock-csrf':'1','content-type':'application/json'},
-        body:JSON.stringify({enabled:next})
-      }).then(function(r){
-        if(r.type==='opaqueredirect'){say('Session expired. Reload the page and sign in again.');el.disabled=false;return;}
-        if(!r.ok){say('Could not save the setting (HTTP '+r.status+').');el.disabled=false;return;}
-        window.location.reload();
-      }).catch(function(){say('Could not reach the gateway.');el.disabled=false;});
-    });
-  });
-})();`;
-
-function featureRow(f: FeatureToggleView): string {
-  const on = f.enabled;
-  const meta = f.updatedAt === null ? 'default' : `changed ${new Date(f.updatedAt).toISOString()} by ${f.updatedBy ?? 'unknown'}`;
-  const warn = f.warning ? `<p class="mt-1 text-xs text-warning">${escapeHtml(f.warning)}</p>` : '';
-  const na = f.available ? '' : ` ${tag('', 'not available here')}`;
-  const switchBtn = `<button type="button" role="switch" aria-checked="${on}" aria-label="${escapeHtml(f.label)}" data-feature-key="${escapeHtml(f.key)}" data-warning="${escapeHtml(f.warning ?? '')}"${f.available ? '' : ' disabled'} class="shrink-0 border px-2 py-1 font-mono text-xs uppercase ${on ? 'border-primary text-primary' : 'border-border-strong text-muted-foreground'}">${on ? 'On' : 'Off'}</button>`;
-  return `<li class="flex items-start justify-between gap-3 border-b border-border-strong py-3 last:border-b-0"><div class="min-w-0"><p class="font-semibold">${escapeHtml(f.label)}${na}</p><p class="mt-0.5 text-sm text-muted-foreground">${escapeHtml(f.description)}</p>${warn}<p class="mt-1 font-mono text-[11px] uppercase text-faint">${escapeHtml(meta)} · <code>${escapeHtml(f.key)}</code></p></div>${switchBtn}</li>`;
-}
-
-function featuresPanel(features: readonly FeatureToggleView[]): string {
-  return panel({
-    title: 'Features',
-    cls: 'mb-4',
-    body: `<p class="mb-2 text-sm text-muted-foreground">Runtime switches. Changes apply without a redeploy and persist across restarts.</p><ul>${features.map(featureRow).join('')}</ul><p id="features-msg" role="status" class="mt-2 text-sm text-destructive"></p><script>${TOGGLE_SCRIPT}</script>`,
-  });
-}
-
 export interface ConfigPageInput {
   features?: readonly FeatureToggleView[];
   secrets?: readonly SecretFieldView[];
   skillsStatus?: SkillsStatus;
 }
 
+function guardSettingsCallout(): string {
+  return `<div class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3 text-sm">
+  <div class="flex items-center gap-2 text-muted-foreground">${icon('shieldAlert', 'size-4 shrink-0 text-primary')}<span>Security switches, threat feed keys, and LLM Judge API keys live under <strong class="text-foreground">Guard → Guard settings</strong>.</span></div>
+  <a href="/admin/guard/settings" class="text-[13px] font-semibold text-primary hover:underline">Open Guard settings →</a>
+</div>`;
+}
+
 export function renderConfigPage(input: ConfigPageInput = {}): string {
-  const skills = (input.features ? featuresPanel(input.features) : '') + (input.secrets ? secretsPanel(input.secrets) : '') + (input.skillsStatus ? skillsPanel(input.skillsStatus) : '');
+  const extras =
+    (input.features ? renderFeaturesPanel(input.features) : '') +
+    (input.secrets ? secretsPanel(input.secrets) : '') +
+    (input.skillsStatus ? skillsPanel(input.skillsStatus) : '');
   return `<style>${EDITOR_STYLES}</style>
 <section id="profiles-page">
-${pageHead('Config', 'Agent profiles: edit manifests with optimistic revision checks. YAML is validated by the server before it is saved.')}
-${skills}
+${pageHead('Settings', 'General Splicedock configuration: manage agent profiles, tool access globs, and YAML manifests.')}
+${guardSettingsCallout()}
+${extras}
 <div class="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
 ${catalogPanel()}
 ${editorPanel()}

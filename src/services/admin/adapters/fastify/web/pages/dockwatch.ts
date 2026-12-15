@@ -537,7 +537,7 @@ export function renderDockwatchPage(
     );
   } else if (state.kind === 'disabled') {
     feedsBody = statusPanel(
-      `<p class="font-semibold text-warning">Dockwatch enforcement is off</p><p class="mt-1 text-sm text-muted-foreground">Remote MCP proxies are admitted without indicator checks (fail-open). Feed health is not enforced.</p><div class="mt-3">${linkBtn('/admin/config', 'Open Config → Features', 'outline')}</div>`,
+      `<p class="font-semibold text-warning">Dockwatch enforcement is off</p><p class="mt-1 text-sm text-muted-foreground">Remote MCP proxies are admitted without indicator checks (fail-open). Feed health is not enforced.</p><div class="mt-3">${linkBtn('/admin/guard/settings', 'Open Guard → Guard settings', 'outline')}</div>`,
     );
   } else if (state.kind === 'error') {
     feedsBody = statusPanel(

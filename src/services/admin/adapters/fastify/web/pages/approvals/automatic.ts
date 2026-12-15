@@ -58,8 +58,7 @@ function exceptionsPanel(): string {
 
 /** Inner body for the automatic approvals tab; the caller wraps it in the layout. */
 export function renderAutomaticApprovals(): string {
-  return `<p class="mb-3"><a href="/admin/approvals" class="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-primary">${icon('chevronLeft', 'size-3.5')}Back to approvals</a></p>
-${pageHead('Automatic approvals', 'Standing grants let repeat operations through without asking again.', '<span id="state" class="rounded-full border border-border bg-secondary px-2.5 py-0.5 text-xs font-semibold text-faint">…</span>')}
+  return `${pageHead('Automatic approvals', 'Standing grants let repeat operations through without asking again.', '<span id="state" class="rounded-full border border-border bg-secondary px-2.5 py-0.5 text-xs font-semibold text-faint">…</span>')}
 <p id="state-note" class="mb-4 text-sm text-muted-foreground"></p>
 <div class="grid gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] lg:items-start">
 ${grantsPanel()}

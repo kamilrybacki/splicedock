@@ -136,8 +136,8 @@ describe('DELETE /admin/config/secrets/:id', () => {
   });
 });
 
-describe('Config → Features secrets panel', () => {
-  const getConfig = (a: NonNullable<typeof app>) => a.inject({ method: 'GET', url: '/admin/config', headers: { cookie } });
+describe('Guard → Guard settings secrets panel', () => {
+  const getConfig = (a: NonNullable<typeof app>) => a.inject({ method: 'GET', url: '/admin/guard/settings', headers: { cookie } });
   const render = async (over: Partial<SecretFieldView>) => (await getConfig(await build(port({ list: async () => [field(over)] })))).body;
 
   it('renders a write-only password input with no value attribute', async () => {

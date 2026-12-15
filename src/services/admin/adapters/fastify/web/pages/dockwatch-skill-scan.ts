@@ -153,7 +153,7 @@ function judgeSection(view: ScanPolicyView): string {
 <div>
 <h3 class="${SUBHEAD}">LLM judge (escalate only)</h3>
 <p class="mt-1 flex flex-wrap items-center gap-2">${judgeStatusLine(view.judge)}</p>
-<p class="mt-1 text-xs text-muted-foreground">API key is managed in <a href="/admin/config" class="text-primary hover:underline">Config → API keys</a>.</p>${sharedNote}
+<p class="mt-1 text-xs text-muted-foreground">API key is managed in <a href="/admin/guard/settings" class="text-primary hover:underline">Guard → Guard settings</a>.</p>${sharedNote}
 <p class="mt-1 text-xs text-muted-foreground">The judge only escalates (never clears or blocks). A new or changed LLM rule applies only to new or changed skill content, not already-scanned skills.</p>
 </div>
 <label class="inline-flex items-center gap-2 text-sm"><input type="checkbox" id="scan-judge-enabled"${j.enabled ? ' checked' : ''}><span>Enable LLM judge</span></label>

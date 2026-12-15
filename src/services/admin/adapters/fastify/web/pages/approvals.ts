@@ -16,7 +16,7 @@
 //   POST /api/v1/approvals/:id/reject
 
 import { escapeHtml } from '../components.js';
-import { btnCls, icon, linkBtn, pageHead, panel, strongConsentHint, tag } from '../ui.js';
+import { btnCls, icon, pageHead, panel, strongConsentHint, tag } from '../ui.js';
 import type { SkillReviewView } from '../types.js';
 import { renderSwipePage } from './swipe.js';
 
@@ -361,9 +361,8 @@ ${selected ? detailPanel(selected, redirect) : ''}
 </div>`;
     content = swipe ? `<div class="md:hidden">${renderSwipePage()}</div>${grid}` : grid;
   }
-  const headAction = linkBtn('/admin/approvals?status=automatic', `${icon('slidersHorizontal')}Automatic approvals`, 'outline');
   return `<script>${ACTION_SCRIPT}</script>
-${pageHead('Approvals', 'Sensitive tool calls paused for your decision before execution.', headAction)}
+${pageHead('Approvals', 'Sensitive tool calls paused for your decision before execution.')}
 ${renderFilterBar(active, rows.length)}
 ${content}`;
 }

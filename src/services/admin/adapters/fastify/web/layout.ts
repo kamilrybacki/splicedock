@@ -1,4 +1,11 @@
-// Shared page chrome for the Splicedock admin UI (port of the redesign's Shell).
+// Shared page chrome for the Splicedock admin UI.
+//
+// Information architecture:
+//   - Overview    (/admin/)           — live verdict, queue, KPIs
+//   - Centralize  (/admin/tools, /admin/skills) — tools & skills registry
+//   - Guard       (/admin/dockwatch, /admin/approvals, /admin/guard/settings) — security & policies
+//   - Audit       (/admin/monitor, /admin/metrics) — activity logs & metrics
+//   - Settings    (/admin/config)     — general Splicedock configuration (agent profiles)
 //
 // Styling comes from the compiled Tailwind sheet in admin-css.generated.ts
 // (source: admin.input.css, rebuild with `npm run css:build`).
@@ -42,47 +49,79 @@ export function HEAD(title: string): string {
 
 export const FOOT = `</body></html>`;
 
-export type NavKey = 'overview' | 'tools' | 'monitor' | 'approvals' | 'skills' | 'dockwatch' | 'config';
+/** Primary 5-section navigation keys plus legacy aliases kept for backward compatibility. */
+export type NavKey =
+  | 'overview'
+  | 'centralize'
+  | 'guard'
+  | 'audit'
+  | 'settings'
+  | 'tools'
+  | 'skills'
+  | 'approvals'
+  | 'dockwatch'
+  | 'monitor'
+  | 'config';
+
+export type SectionKey = 'overview' | 'centralize' | 'guard' | 'audit' | 'settings';
+
+export type SubNavKey =
+  | 'tools'
+  | 'skills'
+  | 'protections'
+  | 'approvals'
+  | 'automatic'
+  | 'guard-settings'
+  | 'activity'
+  | 'metrics';
+
+function normalizeSection(key?: string): SectionKey | undefined {
+  if (!key) return undefined;
+  if (key === 'overview') return 'overview';
+  if (key === 'centralize' || key === 'tools' || key === 'skills') return 'centralize';
+  if (key === 'guard' || key === 'approvals' || key === 'dockwatch') return 'guard';
+  if (key === 'audit' || key === 'monitor') return 'audit';
+  if (key === 'settings' || key === 'config') return 'settings';
+  return undefined;
+}
 
 interface NavLink {
   readonly href: string;
   readonly label: string;
-  readonly key: NavKey;
+  readonly key: SectionKey;
   readonly icon: IconName;
-  readonly group?: string;
+  readonly dividerBefore?: boolean;
 }
 
 const NAV_LINKS: ReadonlyArray<NavLink> = [
-  { href: '/admin/', label: 'Home', key: 'overview', icon: 'gauge' },
-  { href: '/admin/monitor', label: 'Activity', key: 'monitor', icon: 'activity', group: 'Monitor' },
-  { href: '/admin/approvals', label: 'Approvals', key: 'approvals', icon: 'shieldCheck' },
-  { href: '/admin/dockwatch', label: 'Protections', key: 'dockwatch', icon: 'shieldAlert', group: 'Protect' },
-  { href: '/admin/tools', label: 'Tools', key: 'tools', icon: 'boxes', group: 'Manage' },
-  { href: '/admin/skills', label: 'Skills', key: 'skills', icon: 'terminalSquare' },
-  { href: '/admin/config', label: 'Settings', key: 'config', icon: 'slidersHorizontal' },
+  { href: '/admin/', label: 'Overview', key: 'overview', icon: 'gauge' },
+  { href: '/admin/tools', label: 'Centralize', key: 'centralize', icon: 'boxes' },
+  { href: '/admin/dockwatch', label: 'Guard', key: 'guard', icon: 'shieldAlert' },
+  { href: '/admin/monitor', label: 'Audit', key: 'audit', icon: 'activity' },
+  { href: '/admin/config', label: 'Settings', key: 'settings', icon: 'slidersHorizontal', dividerBefore: true },
 ];
 
 const NAV_ITEM =
-  'flex shrink-0 items-center gap-2 min-h-[34px] md:min-h-[40px] rounded-lg px-2.5 md:px-3 py-1 md:py-1.5 text-[13px] md:text-[14.5px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground';
+  'flex shrink-0 items-center gap-2.5 min-h-[34px] md:min-h-[42px] rounded-lg px-2.5 md:px-3 py-1 md:py-2 text-[13px] md:text-[14.5px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground';
 const NAV_ITEM_ACTIVE =
-  'flex shrink-0 items-center gap-2 min-h-[34px] md:min-h-[40px] rounded-lg px-2.5 md:px-3 py-1 md:py-1.5 text-[13px] md:text-[14.5px] font-semibold bg-sidebar-accent text-sidebar-accent-foreground';
+  'flex shrink-0 items-center gap-2.5 min-h-[34px] md:min-h-[42px] rounded-lg px-2.5 md:px-3 py-1 md:py-2 text-[13px] md:text-[14.5px] font-semibold bg-sidebar-accent text-sidebar-accent-foreground';
 
 function navItem(l: NavLink, active: boolean, pending: number, dockwatchHeld: number): string {
+  const guardAlerts = pending + dockwatchHeld;
   const badge =
-    l.key === 'approvals' && pending > 0
-      ? `<span class="ml-auto rounded-full bg-warning/20 px-2 py-0.5 text-xs font-semibold text-warning" aria-label="${pending} pending">${pending}</span>`
-      : l.key === 'dockwatch' && dockwatchHeld > 0
-        ? `<span class="ml-auto rounded-full bg-warning/20 px-2 py-0.5 text-xs font-semibold text-warning" aria-label="${dockwatchHeld} held">${dockwatchHeld}</span>`
-        : '';
+    l.key === 'guard' && guardAlerts > 0
+      ? `<span class="ml-auto rounded-full bg-warning/20 px-2 py-0.5 text-xs font-semibold text-warning" aria-label="${guardAlerts} needing attention">${guardAlerts}</span>`
+      : '';
   const current = active ? ' aria-current="page"' : '';
-  const groupHeading = l.group
-    ? `<div class="hidden md:block px-3 pt-3.5 pb-1 text-xs font-medium text-faint">${escapeHtml(l.group)}</div>`
+  const divider = l.dividerBefore
+    ? '<div class="hidden md:block my-2 border-t border-sidebar-border" aria-hidden="true"></div>'
     : '';
-  return `${groupHeading}<a href="${l.href}" class="${active ? NAV_ITEM_ACTIVE : NAV_ITEM}"${current}>${icon(l.icon, 'size-[18px] shrink-0')}<span>${escapeHtml(l.label)}</span>${badge}</a>`;
+  return `${divider}<a href="${l.href}" class="${active ? NAV_ITEM_ACTIVE : NAV_ITEM}"${current}>${icon(l.icon, 'size-[18px] shrink-0')}<span>${escapeHtml(l.label)}</span>${badge}</a>`;
 }
 
 export function NAV(active?: string, pendingCount = 0, dockwatchHeldCount = 0): string {
-  const links = NAV_LINKS.map((l) => navItem(l, active === l.key, pendingCount, dockwatchHeldCount)).join('');
+  const section = normalizeSection(active);
+  const links = NAV_LINKS.map((l) => navItem(l, section === l.key, pendingCount, dockwatchHeldCount)).join('');
   return `<a href="#admin-main" class="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-lg focus:bg-primary focus:px-3 focus:py-1.5 focus:text-primary-foreground">Skip to content</a>
 <aside class="w-full max-w-full border-b border-sidebar-border bg-sidebar md:sticky md:top-0 md:flex md:h-screen md:w-[228px] md:shrink-0 md:flex-col md:border-r md:border-b-0">
 <div class="flex items-center justify-between gap-2 px-3.5 py-2.5 md:px-4 md:pt-5 md:pb-4">
@@ -93,7 +132,7 @@ export function NAV(active?: string, pendingCount = 0, dockwatchHeldCount = 0): 
 <form action="/admin/logout" method="post" class="logout-form"><button type="submit" class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground">${icon('logOut', 'size-3.5')}Sign out</button></form>
 </div>
 </div>
-<nav aria-label="Main" class="flex gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:flex-1 md:flex-col md:gap-0.5 md:overflow-y-auto md:px-3 md:pb-4">${links}</nav>
+<nav aria-label="Main" class="flex gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:flex-1 md:flex-col md:gap-1 md:overflow-y-auto md:px-3 md:pb-4">${links}</nav>
 <div class="hidden md:flex md:flex-col md:gap-1.5 border-t border-sidebar-border px-4 py-3.5 text-[13px] text-faint">
 <div class="flex items-center gap-2 pb-1"><span class="size-2 rounded-full bg-success sd-pulse" aria-hidden="true"></span><span>Gateway online</span></div>
 <button type="button" data-sd-theme-toggle aria-label="Switch color theme" class="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"><span class="hidden dark:inline-flex items-center gap-2">${icon('sun', 'size-3.5')}Light theme</span><span class="inline-flex dark:hidden items-center gap-2">${icon('moon', 'size-3.5')}Dark theme</span></button>
@@ -102,21 +141,98 @@ export function NAV(active?: string, pendingCount = 0, dockwatchHeldCount = 0): 
 </aside>`;
 }
 
-/** Render a full page: HEAD + optional sidebar NAV + <main>body</main> + FOOT. */
+interface SubTabDef {
+  readonly key: SubNavKey;
+  readonly href: string;
+  readonly label: string;
+  readonly icon: IconName;
+  readonly badge?: number;
+  readonly badgeUnit?: string;
+}
+
+function sectionSubTabs(
+  section: SectionKey | undefined,
+  pendingCount: number,
+  dockwatchHeldCount: number,
+): ReadonlyArray<SubTabDef> {
+  if (section === 'centralize') {
+    return [
+      { key: 'tools', href: '/admin/tools', label: 'Tools', icon: 'boxes' },
+      { key: 'skills', href: '/admin/skills', label: 'Skills', icon: 'terminalSquare' },
+    ];
+  }
+  if (section === 'guard') {
+    return [
+      { key: 'protections', href: '/admin/dockwatch', label: 'Protections', icon: 'shieldAlert', badge: dockwatchHeldCount, badgeUnit: 'held' },
+      { key: 'approvals', href: '/admin/approvals', label: 'Approvals', icon: 'shieldCheck', badge: pendingCount, badgeUnit: 'pending' },
+      { key: 'automatic', href: '/admin/approvals?status=automatic', label: 'Automatic approvals', icon: 'layers' },
+      { key: 'guard-settings', href: '/admin/guard/settings', label: 'Guard settings', icon: 'slidersHorizontal' },
+    ];
+  }
+  if (section === 'audit') {
+    return [
+      { key: 'activity', href: '/admin/monitor', label: 'Activity & Logs', icon: 'activity' },
+      { key: 'metrics', href: '/admin/metrics', label: 'Metrics', icon: 'gauge' },
+    ];
+  }
+  return [];
+}
+
+function defaultSubKey(navKey?: string): SubNavKey | undefined {
+  if (navKey === 'tools' || navKey === 'centralize') return 'tools';
+  if (navKey === 'skills') return 'skills';
+  if (navKey === 'dockwatch' || navKey === 'guard') return 'protections';
+  if (navKey === 'approvals') return 'approvals';
+  if (navKey === 'monitor' || navKey === 'audit') return 'activity';
+  return undefined;
+}
+
+function renderSectionTabs(
+  section: SectionKey | undefined,
+  subKey: SubNavKey | undefined,
+  pendingCount: number,
+  dockwatchHeldCount: number,
+): string {
+  const tabs = sectionSubTabs(section, pendingCount, dockwatchHeldCount);
+  if (tabs.length === 0) return '';
+  const items = tabs
+    .map((t) => {
+      const active = t.key === subKey;
+      const cls = active
+        ? 'border-primary/35 bg-accent text-accent-foreground font-semibold'
+        : 'border-transparent text-muted-foreground hover:bg-secondary hover:text-foreground';
+      const badgeAria = t.badgeUnit ? ` aria-label="${t.badge} ${t.badgeUnit}"` : '';
+      const badge =
+        t.badge && t.badge > 0
+          ? `<span class="rounded-full ${active ? 'bg-background/70 text-foreground' : 'bg-warning/20 text-warning'} px-1.5 py-px font-mono text-[11px] font-semibold"${badgeAria}>${t.badge}</span>`
+          : '';
+      return `<a href="${t.href}"${active ? ' aria-current="page"' : ''} class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[13.5px] font-medium transition-colors ${cls}">${icon(t.icon, 'size-3.5 shrink-0')}<span>${escapeHtml(t.label)}</span>${badge}</a>`;
+    })
+    .join('');
+  return `<nav aria-label="Section navigation" class="mb-4 sm:mb-5 flex items-center gap-1 overflow-x-auto rounded-xl border border-border bg-card p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">${items}</nav>`;
+}
+
+/** Render a full page: HEAD + optional sidebar NAV + optional section subtabs + <main>body</main> + FOOT. */
 export function renderPage(opts: {
   title: string;
   navKey?: string;
+  subKey?: SubNavKey;
   body: string;
   status?: number;
   pendingCount?: number;
   dockwatchHeldCount?: number;
 }): string {
   const hasNav = opts.navKey !== undefined;
-  const nav = hasNav ? NAV(opts.navKey, opts.pendingCount ?? 0, opts.dockwatchHeldCount ?? 0) : '';
+  const pending = opts.pendingCount ?? 0;
+  const held = opts.dockwatchHeldCount ?? 0;
+  const nav = hasNav ? NAV(opts.navKey, pending, held) : '';
+  const section = normalizeSection(opts.navKey);
+  const resolvedSub = opts.subKey ?? defaultSubKey(opts.navKey);
+  const subTabs = hasNav ? renderSectionTabs(section, resolvedSub, pending, held) : '';
   const shellCls = hasNav ? 'min-h-screen w-full overflow-x-clip md:flex' : 'min-h-screen w-full overflow-x-clip';
   return `${HEAD(opts.title)}<div class="${shellCls}">${nav}
 <main id="admin-main" tabindex="-1" class="min-w-0 w-full flex-1 px-3.5 py-4 sm:px-8 sm:py-8 focus:outline-none">
-<div class="mx-auto w-full max-w-[1080px]">${opts.body}</div>
+<div class="mx-auto w-full max-w-[1080px]">${subTabs}${opts.body}</div>
 </main></div>
 ${FOOT}`;
 }

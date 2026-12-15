@@ -73,8 +73,8 @@ describe('POST /admin/config/features/:key', () => {
   });
 });
 
-describe('Config → Features panel', () => {
-  const getConfig = (a: NonNullable<typeof app>) => a.inject({ method: 'GET', url: '/admin/config', headers: { cookie } });
+describe('Guard → Guard settings features panel', () => {
+  const getConfig = (a: NonNullable<typeof app>) => a.inject({ method: 'GET', url: '/admin/guard/settings', headers: { cookie } });
   it('renders toggles with state, warning when off, and escapes strings', async () => {
     const res = await getConfig(await build({ list: async () => [
       view({ enabled: false, updatedAt: 1_700_000_000_000, updatedBy: '<img src=x>' }),
