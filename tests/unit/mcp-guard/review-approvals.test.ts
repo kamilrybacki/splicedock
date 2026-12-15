@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createReviewApprovals, MCP_REVIEW_TOOL } from '../../../src/services/mcp-guard/review-approvals.js';
+import { createReviewApprovals, MCP_REVIEW_TOOL, startProposalSweep } from '../../../src/services/mcp-guard/review-approvals.js';
 import type { ReviewService } from '../../../src/services/mcp-guard/review.js';
 
 const input = { subjectKey: 'mcp_proxy:a', subjectDigest: 'd', findingsDigest: 'f', status: 'approved' as const, by: 'alice' };
@@ -42,5 +42,103 @@ describe('mcp review approvals (consent flow)', () => {
     expect(await svc.onDecision({ id: 'ap1', tool: 'skill_review', decision: 'approved', by: 'b' })).toBe(false);
     expect(await svc.onDecision({ id: 'nope', tool: MCP_REVIEW_TOOL, decision: 'approved', by: 'b' })).toBe(false);
     expect(decide).not.toHaveBeenCalled();
+  });
+
+  describe('auto-opened proposals (swipe)', () => {
+    const row = (k: string, reasons: string[] = ['tool poisoning']) => ({
+      subjectKey: k, subjectDigest: `d-${k}`, findingsDigest: `f-${k}`, status: 'pending' as const,
+      findingsJson: JSON.stringify({ reasons }), decidedBy: null, decidedAt: null, createdAt: 1,
+    });
+    function proposals(pending: ReturnType<typeof row>[]) {
+      const decide = vi.fn().mockResolvedValue('decided');
+      const review = { listPending: async () => pending, decide, check: vi.fn() } as unknown as ReviewService;
+      const rows = new Map<string, { argv: readonly string[]; status: string }>();
+      let n = 0;
+      const approvals = {
+        requestSystemApproval: vi.fn(async (r: { argv: readonly string[]; approvalContext?: string }) => {
+          const id = `ap${++n}`; rows.set(id, { argv: r.argv, status: 'approved' }); return { id, expires_at: 9 };
+        }),
+        get: vi.fn(async (id: string) => rows.get(id) ?? null),
+      };
+      return { decide, approvals, rows, svc: createReviewApprovals({ review, approvals }) };
+    }
+
+    it('opens one three-part approval per pending review, with the reasons as context', async () => {
+      const { svc, approvals } = proposals([row('mcp_proxy:a', ['tool poisoning', 'shadowing']), row('mcp_proxy:b')]);
+      expect(await svc.openPending()).toBe(2);
+      const first = approvals.requestSystemApproval.mock.calls[0]![0] as { argv: string[]; approvalContext: string; tool: string };
+      expect(first.tool).toBe(MCP_REVIEW_TOOL);
+      expect(first.argv).toEqual(['mcp_proxy:a', 'd-mcp_proxy:a', 'f-mcp_proxy:a']);
+      expect(first.approvalContext).toContain('mcp_proxy:a');
+      expect(first.approvalContext).toContain('tool poisoning');
+      expect(first.approvalContext).toContain('shadowing');
+    });
+    it('keeps opening the rest when one request fails, and caps a sweep', async () => {
+      const many = Array.from({ length: 40 }, (_, i) => row(`mcp_proxy:${i}`));
+      const { svc, approvals } = proposals(many);
+      approvals.requestSystemApproval.mockRejectedValueOnce(new Error('db down'));
+      const opened = await svc.openPending();
+      expect(opened).toBe(24);
+      expect(approvals.requestSystemApproval).toHaveBeenCalledTimes(25);
+    });
+    it('truncates a hostile reason list in the context', async () => {
+      const { svc, approvals } = proposals([row('mcp_proxy:a', ['x'.repeat(5000)])]);
+      await svc.openPending();
+      const ctx = (approvals.requestSystemApproval.mock.calls[0]![0] as { approvalContext: string }).approvalContext;
+      expect(ctx.length).toBeLessThanOrEqual(600);
+    });
+    it('approving a proposal approves the review; swiping it away rejects the review', async () => {
+      const a = proposals([row('mcp_proxy:a')]);
+      await a.svc.openPending();
+      expect(await a.svc.onDecision({ id: 'ap1', tool: MCP_REVIEW_TOOL, decision: 'approved', by: 'bob' })).toBe(true);
+      expect(a.decide).toHaveBeenCalledWith({ subjectKey: 'mcp_proxy:a', subjectDigest: 'd-mcp_proxy:a', findingsDigest: 'f-mcp_proxy:a', status: 'approved', by: 'bob' });
+      const b = proposals([row('mcp_proxy:a')]);
+      await b.svc.openPending();
+      b.rows.set('ap1', { argv: b.rows.get('ap1')!.argv, status: 'rejected' });
+      expect(await b.svc.onDecision({ id: 'ap1', tool: MCP_REVIEW_TOOL, decision: 'rejected', by: 'bob' })).toBe(true);
+      expect(b.decide).toHaveBeenCalledWith({ subjectKey: 'mcp_proxy:a', subjectDigest: 'd-mcp_proxy:a', findingsDigest: 'f-mcp_proxy:a', status: 'rejected', by: 'bob' });
+    });
+    it('a rejected explicit "approve" request still does nothing', async () => {
+      const { svc, decide, rows } = proposals([]);
+      rows.set('x', { argv: ['k', 'd', 'f', 'approved'], status: 'rejected' });
+      expect(await svc.onDecision({ id: 'x', tool: MCP_REVIEW_TOOL, decision: 'rejected', by: 'b' })).toBe(false);
+      expect(decide).not.toHaveBeenCalled();
+    });
+    it('does not apply when the stored approval status disagrees with the event', async () => {
+      const { svc, decide, rows } = proposals([]);
+      rows.set('x', { argv: ['k', 'd', 'f'], status: 'pending' });
+      expect(await svc.onDecision({ id: 'x', tool: MCP_REVIEW_TOOL, decision: 'approved', by: 'b' })).toBe(false);
+      expect(decide).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe('startProposalSweep', () => {
+  it('sweeps now and on every tick, survives a failure, and stops', async () => {
+    vi.useFakeTimers();
+    try {
+      const openPending = vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValue(1);
+      const stop = startProposalSweep({ openPending }, 1000);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(openPending).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(openPending).toHaveBeenCalledTimes(3);
+      stop();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(openPending).toHaveBeenCalledTimes(3);
+    } finally { vi.useRealTimers(); }
+  });
+  it('never overlaps sweeps', async () => {
+    vi.useFakeTimers();
+    try {
+      let release: () => void = () => undefined;
+      const openPending = vi.fn(() => new Promise<number>(r => { release = () => r(0); }));
+      const stop = startProposalSweep({ openPending }, 1000);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(openPending).toHaveBeenCalledTimes(1);
+      release(); await vi.advanceTimersByTimeAsync(1000);
+      expect(openPending).toHaveBeenCalledTimes(2);
+      stop();
+    } finally { vi.useRealTimers(); }
   });
 });

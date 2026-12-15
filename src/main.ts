@@ -5,7 +5,7 @@ import { createReplayProjectionStore } from './services/database/adapters/replay
 import { createCallGuard } from './services/mcp-guard/call-guard.js';
 import { createPatternSecretMatcher } from './services/mcp-guard/secret-patterns.js';
 import { createReviewService } from './services/mcp-guard/review.js';
-import { createReviewApprovals, type ReviewApprovals } from './services/mcp-guard/review-approvals.js';
+import { createReviewApprovals, startProposalSweep, type ReviewApprovals } from './services/mcp-guard/review-approvals.js';
 import type { McpReviewPort } from './services/admin/adapters/fastify/routes/mcp-reviews.js';
 import { gateIndicatorHooks } from './dockwatch-gate.js';
 import { createRuntimeFlags, DOCKWATCH_BLOCKING, DOCKWATCH_ENFORCEMENT, DOCKWATCH_FEEDS, MCP_GUARD, feedFeatureKey, feedFeatures, isFeedFeatureKey, type RuntimeFlags } from './services/runtime-settings/index.js';
@@ -83,6 +83,8 @@ import { drainTimeoutMs, registerShutdown } from './shutdown.js';
 
 const CONFIG_PATH = process.env['SPLICEDOCK_CONFIG'] ?? '/etc/splicedock/splicedock.yaml';
 const REPROBE_DEBOUNCE_MS = 60_000;
+/** How often pending MCP reviews are (re)proposed in the Approvals queue. */
+const MCP_PROPOSAL_SWEEP_MS = 60_000;
 
 setLogSink(stdoutLogSink);
 if (logLevelFromEnv(process.env)) setLogLevel(logLevelFromEnv(process.env) ?? 'info');
@@ -265,7 +267,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   // Guard off: no review API and no replay capture (behaviour identical to before).
   const mcpReviewService = config.mcp_guard.enabled ? createReviewService({ repo: guardRepo }) : undefined;
   // Decisions go through the operator consent flow; the approval service is built later.
-  const mcpApprovalsSlot: { current?: ReviewApprovals } = {};
+  const mcpApprovalsSlot: { current?: ReviewApprovals; stopSweep?: () => void } = {};
   const mcpReviews: McpReviewPort | undefined = mcpReviewService && {
     listPending: () => mcpReviewService.listPending(),
     async decide(input) {
@@ -403,7 +405,11 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
       if (info.decision === 'approved' || info.decision === 'rejected') await db.mcpApprovalsSlot.current?.onDecision(info);
     },
   });
-  if (db.mcpReviewService) db.mcpApprovalsSlot.current = createReviewApprovals({ review: db.mcpReviewService, approvals: approvalService });
+  if (db.mcpReviewService) {
+    db.mcpApprovalsSlot.current = createReviewApprovals({ review: db.mcpReviewService, approvals: approvalService });
+    // Held MCP subjects show up in the central Approvals queue (swipe) without a click in Dockwatch.
+    db.mcpApprovalsSlot.stopSweep = startProposalSweep(db.mcpApprovalsSlot.current, MCP_PROPOSAL_SWEEP_MS);
+  }
   db.skillReviews.bindApprovals(approvalService);
   // The catalog was scanned before the approval service existed; rescan now so
   // suspicious skills get their first (capped) batch of review requests. A
@@ -512,7 +518,7 @@ function installShutdown(env: NodeJS.ProcessEnv, reg: Registries, db: Persistenc
   registerShutdown({
     mcpServer: db.mcpServer,
     drainTimeoutMs: drainTimeoutMs(env),
-    stops: [() => adminServer.close(), () => db.cacheSync.stop(), () => db.invalidationBus.stop(), () => svc.toolMetrics.stop(), () => svc.approvalService.stop(), () => Promise.all(db.skillDrivers.map((driver) => driver.disconnect().catch(() => undefined))), () => reg.credentials.close(), db.stopTokenSweep, db.stopFeeds, () => db.skillUsage?.stop(), () => db.store.close(), stopTracing],
+    stops: [() => adminServer.close(), () => db.cacheSync.stop(), () => db.invalidationBus.stop(), () => svc.toolMetrics.stop(), () => svc.approvalService.stop(), () => Promise.all(db.skillDrivers.map((driver) => driver.disconnect().catch(() => undefined))), () => reg.credentials.close(), db.stopTokenSweep, db.stopFeeds, () => db.mcpApprovalsSlot.stopSweep?.(), () => db.skillUsage?.stop(), () => db.store.close(), stopTracing],
   });
 }
 
