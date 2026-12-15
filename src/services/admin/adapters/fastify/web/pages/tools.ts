@@ -10,8 +10,10 @@
 // Alpine.js with a `data-tool` attribute, so no tool name is ever embedded
 // in a JS string literal.
 
+import type { ToolProposalView } from '../../../../../tools/adapters/proposals.js';
 import { escapeHtml } from '../components.js';
 import { FIELD, icon, linkBtn, pageHead, panel, tag } from '../ui.js';
+import { renderProposedToolsPanel, renderToolAuthoringBanner } from './tool-authoring-banner.js';
 
 interface ToolRow {
   tool: string;
@@ -41,6 +43,8 @@ export interface ToolsViewInput {
   metrics: Metric[];
   /** Caller passes the pending approvals count; 0 if approvals are not wired. */
   pending_approvals_count?: number;
+  /** Agent-proposed runtime tool drafts awaiting operator review. */
+  proposals?: readonly ToolProposalView[];
 }
 
 const FILTER_EXPR = '!q || $el.dataset.tool.toLowerCase().includes(q.toLowerCase())';
@@ -132,5 +136,7 @@ function renderToolsPanel(view: ToolsViewInput): string {
 
 export function renderToolsPage(view: ToolsViewInput): string {
   return `${pageHead('Tools', 'Register, inspect and govern the tools your agents can reach.', linkBtn('/admin/tools/new', `${icon('plus')}Add tool`))}
+${renderToolAuthoringBanner()}
+${renderProposedToolsPanel(view.proposals)}
 ${renderToolsPanel(view)}`;
 }

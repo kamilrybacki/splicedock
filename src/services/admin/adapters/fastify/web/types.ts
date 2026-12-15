@@ -3,6 +3,7 @@
 import type { AdminTokenSet } from '../auth.js';
 import type { AuditEntry } from '../../../../audit/base.js';
 import type { InvalidationPublisher } from '../../../../../contracts/outbound/invalidation/bus.js';
+import type { ToolProposalView } from '../../../../tools/adapters/proposals.js';
 
 /** One untrusted finding from the skill scanner. Rendered escaped and truncated. */
 export interface SkillReviewFindingView {
@@ -461,6 +462,8 @@ export interface WebUiOptions {
   skillsWithdraw?: SkillsWithdrawPort;
   /** Announces a rescan to sibling replicas (Postgres only). */
   invalidation?: InvalidationPublisher;
+  /** Pending agent-proposed runtime tool drafts shown on /admin/tools. */
+  pendingToolProposals?: () => Promise<readonly ToolProposalView[]>;
   grantsEnabled?: boolean;
   approvalsList?: (status?: string) => Promise<
     Array<{

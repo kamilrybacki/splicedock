@@ -37,6 +37,18 @@ export const SHARED_SCRIPTS: string = `
   document.addEventListener('click', function (event) {
     var target = event.target;
     if (!(target instanceof Element)) return;
+    var copyBtn = target.closest('[data-copy-text]');
+    if (copyBtn) {
+      var text = copyBtn.getAttribute('data-copy-text') || '';
+      if (text && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        var orig = copyBtn.textContent;
+        navigator.clipboard.writeText(text).then(function () {
+          copyBtn.textContent = 'Copied!';
+          setTimeout(function () { copyBtn.textContent = orig; }, 1800);
+        }).catch(function () {});
+      }
+      return;
+    }
     var btn = target.closest('[data-sd-theme-toggle]');
     if (!btn) return;
     var isDark = document.documentElement.classList.toggle('dark');

@@ -14,6 +14,8 @@ import { resolveNamedAdminTokens } from './tokens.js';
 import { registerMcpUpstreamRoutes } from './routes/mcp/upstreams.js';
 import type { McpUpstreamManager } from '../../../upstreams/base.js';
 import { registerToolRoutes } from './routes/tools.js';
+import { registerToolProposalRoutes } from './routes/tool-proposals.js';
+import { rowToToolProposalView } from '../../../tools/adapters/proposals.js';
 import { registerProfileRoutes } from './routes/profiles.js';
 import { registerProfileTokenRoutes } from './routes/profiles/tokens.js';
 import { registerManifestRoutes } from './routes/manifest.js';
@@ -207,6 +209,17 @@ export async function createAdminServer(
     if(consent) registerEnrollmentRoutes(authed,consent);
     registerStatusRoutes(authed, toolRegistry, proxyDrivers);
     registerToolRoutes(authed, toolRegistry, toolService, extras?.store, config.server.cli_whitelist, extras?.invalidation);
+    if (extras?.store) {
+      registerToolProposalRoutes(authed, {
+        store: extras.store,
+        toolRegistry,
+        toolService,
+        mcpUpstreams: extras.mcpUpstreams,
+        cliWhitelist: config.server.cli_whitelist,
+        mcpUpstreamAllowlist: config.server.mcp_upstream_allowlist,
+        invalidation: extras.invalidation,
+      });
+    }
     if (extras?.mcpUpstreams) registerMcpUpstreamRoutes(authed, extras.mcpUpstreams, config.server.mcp_upstream_allowlist, extras.invalidation);
     registerProfileRoutes(authed, profileRegistry, profileService, extras?.store, extras?.invalidation, undefined, extras?.credentials);
     registerManifestRoutes(authed, toolRegistry, profileRegistry, config.server);
@@ -278,6 +291,12 @@ export async function createAdminServer(
       ...(extras.scanPolicy ? { scanPolicy: extras.scanPolicy } : {}),
       ...(extras.dockwatchPolicies ? { dockwatchPolicies: extras.dockwatchPolicies } : {}),
       ...(extras.dockwatchSources ? { dockwatchSources: extras.dockwatchSources } : {}),
+      ...(extras.store
+        ? {
+            pendingToolProposals: async () =>
+              (await extras.store!.listToolProposals({ status: 'pending', limit: 25 })).map(rowToToolProposalView),
+          }
+        : {}),
       skillsCatalog: extras.skillsCatalog,
       skillUsage: extras.skillUsage,
       refreshSkills: extras.refreshSkills,

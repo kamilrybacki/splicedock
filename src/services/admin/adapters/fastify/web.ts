@@ -175,8 +175,19 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
 
   app.get('/admin/tools', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    const [{ policies, recent_denies, metrics }, pending_approvals_count] = await Promise.all([opts.snapshot(), pendingCount()]);
-    reply.type('text/html').send(renderPage({ title: 'Tools', navKey: 'tools', body: renderToolsPage({ policies, recent_denies, metrics, pending_approvals_count }), pendingCount: pending_approvals_count }));
+    const [{ policies, recent_denies, metrics }, pending_approvals_count, proposals] = await Promise.all([
+      opts.snapshot(),
+      pendingCount(),
+      opts.pendingToolProposals ? opts.pendingToolProposals().catch(() => []) : Promise.resolve([]),
+    ]);
+    reply.type('text/html').send(
+      renderPage({
+        title: 'Tools',
+        navKey: 'tools',
+        body: renderToolsPage({ policies, recent_denies, metrics, pending_approvals_count, proposals }),
+        pendingCount: pending_approvals_count,
+      }),
+    );
   });
 
   app.get('/admin/tools/new', async (req, reply) => {

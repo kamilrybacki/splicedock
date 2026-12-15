@@ -83,6 +83,7 @@ import { createSkillsWithdraw } from './create-skills-withdraw.js';
 import { createSkillsLearn } from './create-skills-learn.js';
 import { registerSkillLearnTool } from './services/mcp/adapters/express/tools/skill-learn-builtin.js';
 import { registerDockwatchBuiltinTools } from './services/mcp/adapters/express/tools/dockwatch-builtin.js';
+import { registerToolAuthoringBuiltinTools } from './services/mcp/adapters/express/tools/tool-authoring-builtin.js';
 import { createAdmissionSlot, createArgsGuardSlot, createCodeModeGateSlot, createTraceReviewSlot, createRuntimeCodeModeHooks, createToolArgsGuard, createToolHooks } from './create-hooks.js';
 import { createSkillSemanticReview } from './create-skill-judge.js';
 import { buildSkillRegistry, createMcpServer, installSkillsBuiltinTools, type SkillUpstream } from './create-mcp.js';
@@ -434,6 +435,14 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     maxAgeMs: config.mcp_guard.indicator_max_age_ms, onChanged: customFeeds.onChanged,
   });
   registerDockwatchBuiltinTools(dockwatchSources);
+  registerToolAuthoringBuiltinTools({
+    proposals: store,
+    toolRegistry,
+    profileRegistry,
+    mcpUpstreams: upstreams,
+    cliWhitelist: config.server.cli_whitelist,
+    mcpUpstreamAllowlist: config.server.mcp_upstream_allowlist,
+  });
   // Admin Config → API keys; a changed key re-assesses admissions at once.
   const featureSecrets = createFeatureSecretsPort({
     urlhaus: urlhausFeed?.type === 'urlhaus'

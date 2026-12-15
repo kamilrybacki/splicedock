@@ -18,6 +18,7 @@ import { migrateSkillUsage } from './skill-usage.js';
 import { migrateMcpGuard } from './mcp-guard.js';
 import { migrateDockwatch } from './dockwatch.js';
 import { migrateDockwatchSources } from './dockwatch-sources.js';
+import { migrateToolProposals } from './tool-proposals.js';
 import { migrateRuntimeSettings } from './runtime-settings.js';
 
 export async function migrateSqlite(db: SqlDb): Promise<void> {
@@ -39,6 +40,7 @@ export async function migrateSqlite(db: SqlDb): Promise<void> {
   await migrateMcpGuard(db);
   await migrateDockwatch(db);
   await migrateDockwatchSources(db);
+  await migrateToolProposals(db);
   await migrateRuntimeSettings(db);
   await db.exec(MCP_JUDGE_CACHE_SCHEMA);
 }

@@ -149,6 +149,13 @@ CREATE TABLE IF NOT EXISTS dockwatch_source_versions (
   created_at BIGINT NOT NULL, created_by TEXT NOT NULL, PRIMARY KEY (id, version));
 CREATE TABLE IF NOT EXISTS dockwatch_source_state (
   id TEXT PRIMARY KEY, active_version BIGINT, mode TEXT NOT NULL DEFAULT 'audit', updated_at BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS tool_proposals (
+  id TEXT PRIMARY KEY, tool_id TEXT NOT NULL, driver TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+  proposal_json TEXT NOT NULL, auth_requirement_json TEXT, rationale TEXT,
+  findings_json TEXT NOT NULL DEFAULT '[]', matching_profiles_json TEXT NOT NULL DEFAULT '[]',
+  proposed_by TEXT NOT NULL, created_at BIGINT NOT NULL, decided_at BIGINT, decided_by TEXT, decision_note TEXT);
+CREATE INDEX IF NOT EXISTS idx_tool_proposals_status_created ON tool_proposals (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tool_proposals_tool_status ON tool_proposals (tool_id, status);
 CREATE TABLE IF NOT EXISTS runtime_settings (
   key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at BIGINT NOT NULL, updated_by TEXT NOT NULL);
 ${MCP_JUDGE_CACHE_SCHEMA}

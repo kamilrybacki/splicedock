@@ -83,7 +83,7 @@ describe('bundled dockwatch-authoring skill', () => {
       ttlMs: 60_000,
     });
     const list = registry.list(['splicedock/**']);
-    expect(list.skills.map((s) => s.uri)).toEqual([DOCKWATCH_AUTHORING_SKILL_URI]);
+    expect(list.skills.map((s) => s.uri)).toContain(DOCKWATCH_AUTHORING_SKILL_URI);
 
     const skillMd = new TextDecoder().decode(
       (await registry.readFile(DOCKWATCH_AUTHORING_SKILL_URI, 'SKILL.md', ['splicedock/**'])).bytes,

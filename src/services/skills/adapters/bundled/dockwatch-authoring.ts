@@ -9,6 +9,7 @@ import {
   type SkillSourceDirEntry,
   type SkillSourceEntry,
 } from '../../types.js';
+import { TOOL_AUTHORING_SKILL_SPEC } from './tool-authoring.js';
 
 export const DOCKWATCH_AUTHORING_SKILL_NAME = 'dockwatch-authoring';
 export const DOCKWATCH_AUTHORING_SKILL_PATH = `splicedock/${DOCKWATCH_AUTHORING_SKILL_NAME}`;
@@ -147,6 +148,7 @@ const BUNDLED_SKILLS: readonly BundledSkillSpec[] = [
       'policies.md': POLICIES_MD,
     },
   },
+  TOOL_AUTHORING_SKILL_SPEC,
 ];
 
 function sha256(bytes: Uint8Array): string {

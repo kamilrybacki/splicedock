@@ -7,6 +7,7 @@
 
 import { ADD_TOOL_STYLES, ADD_TOOL_ALPINE } from './tools/add/assets.js';
 import { FIELD, btnCls, icon, pageHead, panel } from '../ui.js';
+import { renderToolAuthoringBanner } from './tool-authoring-banner.js';
 
 const LBL = 'mb-1 block font-mono text-xs uppercase text-muted-foreground';
 const HINT = 'text-xs text-faint';
@@ -260,11 +261,25 @@ function tipPanel(): string {
   });
 }
 
+function proposalBanner(): string {
+  return `<div x-cloak x-show="proposalId" class="mb-4 rounded-xl border border-warning/50 bg-warning/10 p-3.5 text-sm">
+<div class="flex flex-wrap items-center justify-between gap-2">
+  <div class="font-semibold text-foreground">Reviewing agent proposal: <code class="font-mono text-primary" x-text="proposalToolId || proposalId"></code></div>
+  <span class="font-mono text-xs text-muted-foreground" x-text="proposalBy ? 'by ' + proposalBy : ''"></span>
+</div>
+<p class="mt-1 text-xs text-muted-foreground" x-show="proposalRationale" x-text="proposalRationale"></p>
+<p class="mt-1.5 text-xs font-medium text-warning" x-show="proposalAuthHint">Credential required (<span x-text="authType"></span>): <span x-text="proposalAuthHint"></span>. Enter your env: or vault: reference below before saving.</p>
+<p class="mt-1 text-xs text-warning" x-show="proposalMatchingProfiles.length > 0">Auto-matching profiles on save: <span class="font-mono" x-text="proposalMatchingProfiles.join(', ')"></span></p>
+</div>`;
+}
+
 export function renderToolNewPage(): string {
   return `<style>${ADD_TOOL_STYLES}</style>
 <a href="/admin/tools" class="mb-3 inline-flex items-center gap-1 font-mono text-xs uppercase text-faint hover:text-foreground">${icon('chevronLeft')}Tools</a>
 ${pageHead('Add a tool', 'Four short steps. Tools are saved to the gateway and can be added to a profile afterwards.')}
+${renderToolAuthoringBanner()}
 <div x-data="addToolForm">
+${proposalBanner()}
 ${stepper()}
 <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
 <div class="space-y-4">
