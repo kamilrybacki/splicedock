@@ -43,7 +43,7 @@ import type { PushSubscriptionStore } from '../../../database/adapters/push/stor
 import type { PushNotifier } from '../../../approvals/adapters/push/web/notifier.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
 import type { InvalidationPublisher } from '../../../../contracts/outbound/invalidation/bus.js';
-import type { FeatureSecretsPort, FeatureTogglesPort, SkillReviewFindingView, SkillReviewView, SkillUsagePort, SkillsCatalog, SkillsRefreshResult, SkillsStatus, SkillsUploadPort, SkillsContentsPort, SkillsWithdrawPort } from './web/types.js';
+import type { FeatureSecretsPort, ScanPolicyWebPort, FeatureTogglesPort, SkillReviewFindingView, SkillReviewView, SkillUsagePort, SkillsCatalog, SkillsRefreshResult, SkillsStatus, SkillsUploadPort, SkillsContentsPort, SkillsWithdrawPort } from './web/types.js';
 import { parseFindings } from '../../../skills/base.js';
 
 export interface AdminExtras {
@@ -58,6 +58,7 @@ export interface AdminExtras {
   dockwatch?: DockwatchStatusPort;
   featureToggles?: FeatureTogglesPort;
   featureSecrets?: FeatureSecretsPort;
+  scanPolicy?: ScanPolicyWebPort;
   breaker?:CircuitBreaker;
   shadow?:ShadowObserver;
   // When present, runtime http/cli tools added via the API are persisted.
@@ -272,6 +273,7 @@ export async function createAdminServer(
       ...(extras.mcpReviews ? { mcpReviews: extras.mcpReviews } : {}),
       ...(extras.featureToggles ? { featureToggles: extras.featureToggles } : {}),
       ...(extras.featureSecrets ? { featureSecrets: extras.featureSecrets } : {}),
+      ...(extras.scanPolicy ? { scanPolicy: extras.scanPolicy } : {}),
       skillsCatalog: extras.skillsCatalog,
       skillUsage: extras.skillUsage,
       refreshSkills: extras.refreshSkills,

@@ -14,7 +14,8 @@ import { createSourceRequirements } from './dockwatch-sources.js';
 import { createFeatureSecretsPort } from './dockwatch-secrets-port.js';
 import { createSkillsJudgeResolver } from './skills-judge-resolver.js';
 import { createSecretStore, SKILLS_JUDGE_SECRET_KEY, URLHAUS_SECRET_KEY } from './services/runtime-settings/secrets.js';
-import { createScanPolicyProvider, rulesSourceFrom } from './services/skills/scan-policy/provider.js';
+import { createScanPolicyProvider, createScanPolicyStore, rulesSourceFrom } from './services/skills/scan-policy/provider.js';
+import { createScanPolicyPort } from './scan-policy-port.js';
 import { createDockwatchStore } from './services/database/adapters/dockwatch-store.js';
 import { buildDockwatchEvents } from './dockwatch-events.js';
 import { createMcpGuardStore } from './services/database/adapters/mcp-guard-store.js';
@@ -360,7 +361,17 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     onKeyChanged: () => stopFeeds.kick('urlhaus:hosts'),
     warn: (m) => logger.warn(m),
   });
-  return { store, mcpReviews, dockwatch, flags, featureSecrets, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, scanPolicyProvider, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
+  // Dockwatch → Skill scanning: edit rules, judge criteria and exemptions without a redeploy.
+  const judgeResolver = createSkillsJudgeResolver({ env, policy: scanPolicyProvider, key: skillsJudgeSecret });
+  const scanPolicyPort = createScanPolicyPort({
+    store: createScanPolicyStore({ repo: runtimeSettings }),
+    provider: scanPolicyProvider,
+    publish: (kind) => invalidationBus.publish(kind),
+    env,
+    judge: judgeResolver,
+    exemptedPaths: () => skills?.exemptedPaths() ?? [],
+  });
+  return { store, mcpReviews, dockwatch, flags, featureSecrets, scanPolicyPort, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, scanPolicyProvider, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
 }
 
 type Persistence = Awaited<ReturnType<typeof openPersistence>>;
@@ -451,7 +462,7 @@ async function startAdminServer(config: Config, reg: Registries, db: Persistence
       auditBuffer: svc.auditBuffer, toolMetrics: svc.toolMetrics, policyStore: svc.policyStore, cliProfiles: builtinCliProfiles, approvalService: svc.approvalService,
       mcpReviews: db.mcpReviews, dockwatch: db.dockwatch,
       featureToggles: createFeatureTogglesPort(db.flags, db.dockwatch !== undefined, config.mcp_guard.enabled),
-      featureSecrets: db.featureSecrets,
+      featureSecrets: db.featureSecrets, scanPolicy: db.scanPolicyPort,
       store: db.store, mcpUpstreams: db.upstreams, breaker: svc.breaker, shadow: svc.shadow,
       pushStore: svc.pushStore, pushNotifier: svc.pushNotifier, invalidation: db.invalidationBus,
       credentials: reg.credentials,
