@@ -41,7 +41,7 @@ import { escapeHtml } from './web/components.js';
 import { pageHead, panel } from './web/ui.js';
 import { renderApprovalsPage, renderApprovalDetail } from './web/pages/approvals.js';
 import { MANIFEST, SERVICE_WORKER, ICON_SIZES, renderIconPng } from './web/pwa.js';
-import type { FeatureSecretsPort, FeatureTogglesPort, SkillUsageView, SkillsCatalog, WebUiOptions } from './web/types.js';
+import type { FeatureSecretsPort, FeatureTogglesPort, ScanPolicyView, SkillUsageView, SkillsCatalog, WebUiOptions } from './web/types.js';
 
 const EVENT_LOG_LIMIT = 100;
 
@@ -265,7 +265,16 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
         logger.warn('feature toggles unavailable', { error: error instanceof Error ? error.message : String(error) });
       }
     }
-    reply.type('text/html').send(renderPage({ title: 'Dockwatch', navKey: 'dockwatch', body: renderDockwatchPage(state), pendingCount: await pendingCount() }));
+    let scan: { view?: ScanPolicyView; unavailable?: boolean } | undefined;
+    if (opts.scanPolicy) {
+      try {
+        scan = { view: await opts.scanPolicy.get() };
+      } catch (error) {
+        logger.warn('skill scan policy unavailable', { error: error instanceof Error ? error.message : String(error) });
+        scan = { unavailable: true };
+      }
+    }
+    reply.type('text/html').send(renderPage({ title: 'Dockwatch', navKey: 'dockwatch', body: renderDockwatchPage(state, scan), pendingCount: await pendingCount() }));
   });
 
   app.get('/admin/skills', async (req, reply) => {

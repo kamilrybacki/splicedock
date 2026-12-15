@@ -107,3 +107,29 @@ describe('POST /admin/dockwatch/scan-policy/reset', () => {
     expect(r).toHaveBeenCalledWith(expect.any(String));
   });
 });
+
+describe('GET /admin/dockwatch skill-scan section', () => {
+  const get = (a: NonNullable<typeof app>, headers: Record<string, string> = { cookie }) =>
+    a.inject({ method: 'GET', url: '/admin/dockwatch', headers });
+
+  it('renders the editor even when Dockwatch itself is not configured', async () => {
+    const res = await get(await build(port()));
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toContain('Dockwatch not configured');
+    expect(res.body).toContain('id="skill-scan-editor"');
+  });
+  it('shows an unavailable panel (and logs a warning) when the port throws', async () => {
+    const res = await get(await build(port({ get: async () => { throw new Error('db down'); } })));
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toContain('Skill scanning policy unavailable');
+    expect(res.body).not.toContain('db down');
+  });
+  it('renders no skill-scan section when no port is wired', async () => {
+    const res = await get(await build());
+    expect(res.body).not.toContain('skill-scan-editor');
+    expect(res.body).not.toContain('Skill scanning');
+  });
+  it('requires a session', async () => {
+    expect((await get(await build(port()), {})).statusCode).toBe(302);
+  });
+});
