@@ -12,12 +12,22 @@ const LEASE_MS = 20_000;
 type Verdict = readonly ManifestJudgeFlag[] | undefined;
 type Cached = { readonly verdict: Verdict; readonly expires: number };
 
+function readCached(value: string): Cached | undefined {
+  const entry = JSON.parse(value) as { verdict?: unknown; expires?: unknown } | null;
+  if (typeof entry?.expires !== 'number' || !Number.isFinite(entry.expires)) return undefined;
+  if (entry.verdict !== undefined) {
+    if (!Array.isArray(entry.verdict) || !entry.verdict.every(flag =>
+      typeof flag?.tool === 'string' && typeof flag?.criterion === 'string' && typeof flag?.reason === 'string')) return undefined;
+  }
+  return { verdict: entry.verdict as Verdict, expires: entry.expires };
+}
+
 async function waitForVerdict(repo: McpJudgeCache, key: string, now: () => number): Promise<Cached | undefined> {
   const started = Date.now();
   do {
     const row = await repo.read(key, now());
     if (!row) return undefined;
-    if (row.value !== null) return JSON.parse(row.value) as Cached;
+    if (row.value !== null) return readCached(row.value);
     await delay(250);
   } while (Date.now() - started < LEASE_MS);
   return undefined;
@@ -26,8 +36,7 @@ async function waitForVerdict(repo: McpJudgeCache, key: string, now: () => numbe
 export function createManifestVerdictCache(now: () => number, shared?: McpJudgeCache) {
   const cache = new Map<string, Cached>();
   const pending = new Map<string, Promise<Verdict>>();
-  let windowStart = -Infinity;
-  let requests = 0;
+  let window = { start: -Infinity, requests: 0 };
 
   async function produce(key: string, ttl: number, request: () => Promise<Verdict>): Promise<Cached | undefined> {
     const owner = randomUUID();
@@ -36,13 +45,14 @@ export function createManifestVerdictCache(now: () => number, shared?: McpJudgeC
       if (row) return waitForVerdict(shared, key, now);
     }
     const time = now();
-    if (time - windowStart >= 60_000) {
-      windowStart = time;
-      requests = 0;
+    if (time - window.start >= 60_000) window = { start: time, requests: 0 };
+    const budget = window;
+    if (budget.requests >= MAX_REQUESTS_PER_MINUTE) return undefined;
+    budget.requests++;
+    if (shared && !await shared.claim(key, owner, time, time + LEASE_MS)) {
+      budget.requests--;
+      return waitForVerdict(shared, key, now);
     }
-    if (requests >= MAX_REQUESTS_PER_MINUTE) return undefined;
-    if (shared && !await shared.claim(key, owner, time, time + LEASE_MS)) return waitForVerdict(shared, key, now);
-    requests++;
     const verdict = await request().catch(() => undefined);
     const expires = now() + (verdict === undefined ? FAILURE_TTL_MS : ttl);
     const entry = { verdict, expires };

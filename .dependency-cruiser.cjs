@@ -1,3 +1,4 @@
+/* global module */
 // Layer rules for src/. See docs/architecture.md.
 // Service adapters (src/services/<svc>/adapters/**) and root files (src/*.ts)
 // are exempt: no rule below matches them as the importing side.
