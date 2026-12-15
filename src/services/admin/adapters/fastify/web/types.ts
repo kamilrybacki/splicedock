@@ -323,6 +323,45 @@ export interface DockwatchPolicyPorts {
   readonly codeMode: PolicyWebPort<CodeModePolicyView>;
 }
 
+/** Dockwatch enforcement mode for a custom source (ADR 0018). */
+export type SourceModeView = 'audit' | 'review' | 'block';
+
+/** One custom Dockwatch source as the admin UI needs it. */
+export interface CustomSourceSummary {
+  id: string;
+  name: string;
+  description?: string;
+  activeVersion: number | null;
+  latestVersion: number;
+  mode: SourceModeView;
+  updatedAt: number;
+  snapshot?: { fetchedAt: number | null; indicators: number; stale: boolean };
+}
+
+/** Full detail for editing one source, including the saved definition. */
+export interface CustomSourceDetail extends CustomSourceSummary {
+  versions: { version: number; author: string; createdAt: number }[];
+  definition: unknown;
+}
+
+/** Structural port for custom Dockwatch sources (admin layer must not import the service). */
+export interface CustomSourcesPort {
+  list(): Promise<readonly CustomSourceSummary[]>;
+  get(id: string): Promise<CustomSourceDetail | undefined>;
+  save(
+    definition: unknown,
+    actor: string,
+  ): Promise<{ ok: true; id: string; version: number } | { ok: false; errors: readonly string[] }>;
+  activate(id: string, version: number, actor: string): Promise<boolean>;
+  deactivate(id: string, actor: string): Promise<void>;
+  setMode(id: string, mode: SourceModeView, actor: string): Promise<boolean>;
+  test(definition: unknown): Promise<
+    | { ok: true; indicators: number; labels: Record<string, number>; sample: { kind: string; label: string }[] }
+    | { ok: false; error: string }
+  >;
+  template(): unknown;
+}
+
 /** Structural MCP-guard review port (admin layer must not import mcp-guard). */
 export interface McpReviewWebPort {
   listPending(): Promise<ReadonlyArray<{
@@ -351,6 +390,8 @@ export interface WebUiOptions {
   /** Skill-scan policy editor (Dockwatch → Skill scanning). */
   scanPolicy?: ScanPolicyWebPort;
   dockwatchPolicies?: DockwatchPolicyPorts;
+  /** Custom Dockwatch sources; absent when the store is not wired. */
+  dockwatchSources?: CustomSourcesPort;
   /** Dockwatch feed health; absent when no feeds are configured. */
   dockwatch?: DockwatchWebPort;
   expectedToken: string;

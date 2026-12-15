@@ -9,6 +9,7 @@ import { btn, icon, kpi, linkBtn, panel, tag } from '../ui.js';
 import { renderCodeModePolicySection } from './dockwatch-codemode-policy.js';
 import { renderMcpPolicySection } from './dockwatch-mcp-policy.js';
 import { renderSkillScanSection } from './dockwatch-skill-scan.js';
+import { renderCustomSourcesSection, type CustomSourcesView } from './dockwatch-sources.js';
 
 export interface DockwatchPageSource {
   readonly source: string;
@@ -219,7 +220,9 @@ export function renderDockwatchPage(
   state: DockwatchPageState,
   scan?: { readonly view?: ScanPolicyView; readonly unavailable?: boolean },
   policies?: DockwatchPoliciesSection,
+  customSources?: CustomSourcesView,
 ): string {
+  const custom = renderCustomSourcesSection(customSources);
   const skillScan = scan ? renderSkillScanSection(scan.view, scan.unavailable) : '';
   const mcpPolicy = policies?.mcp ? renderMcpPolicySection(policies.mcp.view, policies.mcp.unavailable) : '';
   const codeModePolicy = policies?.codeMode
@@ -227,13 +230,13 @@ export function renderDockwatchPage(
     : '';
   const policySections = `${skillScan}${mcpPolicy}${codeModePolicy}`;
   if (state.kind === 'not_configured') {
-    return `${statusPanel('<p class="font-semibold">Dockwatch not configured</p><p class="mt-1 text-sm text-muted-foreground">No Dockwatch feeds are configured on this gateway.</p>')}${policySections}`;
+    return `${statusPanel('<p class="font-semibold">Dockwatch not configured</p><p class="mt-1 text-sm text-muted-foreground">No Dockwatch feeds are configured on this gateway.</p>')}${policySections}${custom}`;
   }
   if (state.kind === 'disabled') {
-    return `${statusPanel(`<p class="font-semibold text-warning">Dockwatch enforcement is off</p><p class="mt-1 text-sm text-muted-foreground">Remote MCP proxies are admitted without indicator checks (fail-open). Feed health is not enforced.</p><div class="mt-3">${linkBtn('/admin/config', 'Open Config → Features', 'outline')}</div>`)}${policySections}`;
+    return `${statusPanel(`<p class="font-semibold text-warning">Dockwatch enforcement is off</p><p class="mt-1 text-sm text-muted-foreground">Remote MCP proxies are admitted without indicator checks (fail-open). Feed health is not enforced.</p><div class="mt-3">${linkBtn('/admin/config', 'Open Config → Features', 'outline')}</div>`)}${policySections}${custom}`;
   }
   if (state.kind === 'error') {
-    return `${statusPanel(`<p class="font-semibold text-destructive">Dockwatch unavailable</p><p class="mt-1 text-sm text-muted-foreground">${escapeHtml(state.message)}</p><div class="mt-3">${linkBtn('/admin/dockwatch', 'Retry', 'outline')}</div>`)}${policySections}`;
+    return `${statusPanel(`<p class="font-semibold text-destructive">Dockwatch unavailable</p><p class="mt-1 text-sm text-muted-foreground">${escapeHtml(state.message)}</p><div class="mt-3">${linkBtn('/admin/dockwatch', 'Retry', 'outline')}</div>`)}${policySections}${custom}`;
   }
   const healthy = state.sources.length > 0 && state.sources.every((s) => !sourceBlocksProxies(s));
   const badge = healthy ? tag('healthy', 'Healthy') : tag('degraded', 'Degraded — remote MCP proxies may be on hold');
@@ -246,5 +249,5 @@ export function renderDockwatchPage(
     action: badge,
     body: `<p class="mb-3 font-mono text-[11px] uppercase text-faint">${escapeHtml(meta)}</p>${table(['Source', 'Status', 'Revision', 'Published', 'Indicators'], state.sources.map((s) => sourceRow(s, state.now)).join(''))}`,
   });
-  return `<meta http-equiv="refresh" content="60">${head(REFRESH)}${summary(state, healthy)}${banner}${reviewsPanel(state)}${sources}${eventLog(state)}${policySections}`;
+  return `<meta http-equiv="refresh" content="60">${head(REFRESH)}${summary(state, healthy)}${banner}${reviewsPanel(state)}${sources}${eventLog(state)}${policySections}${custom}`;
 }
