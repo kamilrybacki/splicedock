@@ -4,6 +4,8 @@
 // (which means the built-in rules exactly as shipped).
 
 import type { RuntimeSettingsRepository } from '../../../contracts/outbound/runtime-settings.js';
+import { DEFAULT_RULES, type ScanRule } from '../scan/index.js';
+import { effectiveRules } from './effective.js';
 import { parseStoredPolicy, validatePolicy, type PolicyValidation } from './schema.js';
 import { EMPTY_POLICY, type ScanPolicy } from './types.js';
 
@@ -87,5 +89,21 @@ export function createScanPolicyStore(options: {
     async reset() {
       await options.repo.delete(SCAN_POLICY_KEY);
     },
+  };
+}
+
+/** Where the scan sites get their rules: one snapshot per call, never rejects. */
+export type ScanRulesSource = () => Promise<readonly ScanRule[]>;
+
+/** Shipped rules only; the default when no policy provider is wired. */
+export const defaultRulesSource: ScanRulesSource = () => Promise.resolve(DEFAULT_RULES);
+
+export function rulesSourceFrom(provider: ScanPolicyProvider): ScanRulesSource {
+  return async () => {
+    try {
+      return effectiveRules(await provider.current());
+    } catch {
+      return DEFAULT_RULES;
+    }
   };
 }

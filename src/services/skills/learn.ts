@@ -12,7 +12,8 @@ import { composeLearnBundle, type LearnDraft } from './learn-bundle.js';
 import { createCallLimiter, createDraftLedger } from './learn-quota.js';
 import { scanLearnSecrets } from './learn-secrets.js';
 import type { SkillReviewStore } from './review.js';
-import { DEFAULT_RULES, aggregateDigest, scanSkill, type Finding, type Verdict } from './scan/index.js';
+import { aggregateDigest, scanSkill, type Finding, type Verdict } from './scan/index.js';
+import { defaultRulesSource, type ScanRulesSource } from './scan-policy/provider.js';
 import type { SkillRejection } from './types.js';
 import { SkillUploadError, type BundleFile, type SkillBundleWriter, type UploadRegistryPort } from './upload.js';
 
@@ -96,6 +97,8 @@ export interface SkillLearnerDeps {
   now?: () => number;
   maxOpenDrafts?: number;
   maxCallsPerHour?: number;
+  /** Effective scan rules (shipped plus operator policy); defaults to the shipped rules. */
+  rules?: ScanRulesSource;
 }
 
 export interface SkillLearner {
@@ -134,7 +137,7 @@ function fail(code: LearnFailureCode, message: string, extra: Partial<LearnFailu
 const refs = (findings: readonly { ruleId: string; file: string; line: number }[]): LearnFindingRef[] =>
   findings.map(({ ruleId, file, line }) => ({ ruleId, file, line }));
 
-function prepare(draft: LearnDraft): Prepared | LearnFailure {
+async function prepare(draft: LearnDraft, rules: ScanRulesSource): Promise<Prepared | LearnFailure> {
   const bundle = composeLearnBundle(draft);
   if (!bundle.ok) return fail('invalid_input', bundle.message);
   const secrets = scanLearnSecrets(bundle.files);
@@ -146,7 +149,7 @@ function prepare(draft: LearnDraft): Prepared | LearnFailure {
     );
   }
   const digest = aggregateDigest(bundle.files.map((file) => ({ path: file.path, digest: sha256(file.bytes) })));
-  const scan = scanSkill(bundle.files, DEFAULT_RULES, {
+  const scan = scanSkill(bundle.files, await rules(), {
     frontmatter: { name: draft.name, description: draft.description.trim() },
   });
   if (scan.verdict === 'dangerous') {
@@ -282,7 +285,7 @@ export function createSkillLearner(deps: SkillLearnerDeps): SkillLearner {
       return fail('quota_exceeded', 'too many skill__learn calls this hour; retry later', { quota: 'rate_limited' });
     }
     try {
-      const prepared = prepare(draft);
+      const prepared = await prepare(draft, deps.rules ?? defaultRulesSource);
       if ('ok' in prepared) return prepared;
       return await serialize(() => commitDraft(caller, prepared));
     } catch {

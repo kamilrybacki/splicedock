@@ -13,7 +13,8 @@
 import { createHash } from 'node:crypto';
 import { buildSkill } from './build.js';
 import { isSafeRelativePath, isValidSkillName } from './paths.js';
-import { DEFAULT_RULES, aggregateDigest, scanSkill, type Finding, type Verdict } from './scan/index.js';
+import { aggregateDigest, scanSkill, type Finding, type Verdict } from './scan/index.js';
+import { defaultRulesSource, type ScanRulesSource } from './scan-policy/provider.js';
 import { SKILL_FILE_NAME, type SkillRejection } from './types.js';
 
 export interface UploadFileInput {
@@ -74,6 +75,8 @@ export interface SkillUploaderDeps {
   limits: UploadLimits;
   /** True when the scanner and review flow are active, i.e. a suspicious bundle is held, not served. */
   scanActive: boolean;
+  /** Effective scan rules (shipped plus operator policy); defaults to the shipped rules. */
+  rules?: ScanRulesSource;
 }
 
 export type SkillUploadState = 'served' | 'pending_review' | 'blocked' | 'rejected' | 'unknown';
@@ -295,7 +298,7 @@ type Prepared =
   | { ok: false; failure: SkillUploadFailure };
 
 /** Validate, decode, build and scan the bundle in memory; nothing here touches the writer. */
-function prepare(deps: SkillUploaderDeps, request: SkillUploadRequest): Prepared {
+async function prepare(deps: SkillUploaderDeps, request: SkillUploadRequest): Promise<Prepared> {
   const shape = checkShape(request, deps.limits);
   if (shape) return { ok: false, failure: shape };
   const decoded = decodeFiles(request.files, deps.limits);
@@ -315,7 +318,7 @@ function prepare(deps: SkillUploaderDeps, request: SkillUploadRequest): Prepared
   );
   if (!built.ok) return { ok: false, failure: fail(400, 'invalid_skill', built.rejection.message) };
 
-  const scan = scanSkill(files, DEFAULT_RULES, { frontmatter: built.value.skill.frontmatter });
+  const scan = scanSkill(files, await (deps.rules ?? defaultRulesSource)(), { frontmatter: built.value.skill.frontmatter });
   if (scan.verdict === 'dangerous') {
     return { ok: false, failure: fail(422, 'dangerous', 'the scanner refused this bundle; nothing was written', scan.findings) };
   }
@@ -336,7 +339,7 @@ function prepare(deps: SkillUploaderDeps, request: SkillUploadRequest): Prepared
 /** Build the upload use case over a writer port and the registry. */
 export function createSkillUploader(deps: SkillUploaderDeps): SkillUploader {
   return async (request) => {
-    const prepared = prepare(deps, request);
+    const prepared = await prepare(deps, request);
     if (!prepared.ok) return prepared.failure;
     const taken = await checkNameFree(deps, request);
     if (taken) return taken;
