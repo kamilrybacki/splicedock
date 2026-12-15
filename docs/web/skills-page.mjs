@@ -25,7 +25,7 @@ export function skillsSections({ terminal, table, paragraph }) {
       ['<code>skills.upload.dir</code>', 'first of <code>dirs</code>', 'Root that uploads are written into. Must be one of <code>skills.dirs</code>.'],
       ['<code>skills.scan.enabled</code>', '<code>true</code>', 'Scan every served file. Turning it off serves skills unscanned.'],
       ['<code>skills.scan.onSuspicious</code>', '<code>review</code>', '<code>review</code> asks a person; <code>reject</code> blocks without asking.'],
-      ['<code>skills.scan.semantic</code>', '<code>false</code>', 'Also ask a model. It can only escalate to review, never clear or block. Needs <code>SPLICEDOCK_SKILLS_JUDGE_*</code>.'],
+      ['<code>skills.scan.semantic</code>', '<code>false</code>', 'Also ask a model. It can only escalate to review, never clear or block. Needs <code>SPLICEDOCK_SKILLS_JUDGE_*</code> or the settings in <strong>Dockwatch → Skill scanning</strong>, where custom regex and judge rules and exemptions are also managed.'],
     ])],
     ['scan', 'How scanning decides', table(['Verdict', 'Result'], [
       ['<code>clean</code>', 'Served.'],

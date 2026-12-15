@@ -284,6 +284,8 @@ the flag is on and the configuration is invalid.
 | `SPLICEDOCK_SKILLS_JUDGE_TIMEOUT_MS` | `15000` | Per-request timeout. |
 | `SPLICEDOCK_SKILLS_JUDGE_MAX_CHARS` | `16000` | Larger skills are escalated without being sent. |
 
+**Panel configuration.** Everything above can also be managed in `/admin/dockwatch` → *Skill scanning*: built-in rules can be disabled or re-rated, custom regex and LLM-judge rules added, judge settings and a write-only judge key saved, and operator skill paths exempted. Saved values win over the variables for the settings they cover (the key: env, then saved); with nothing saved the variables above apply unchanged. Changes take effect within about 5 s, no restart.
+
 A refresh makes at most 20 semantic calls. If the endpoint is down, affected skills stay `pending_review`
 and are retried on the next refresh.
 
