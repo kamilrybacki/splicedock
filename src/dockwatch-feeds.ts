@@ -69,6 +69,8 @@ export interface FeedLoopDeps {
   readonly enabled?: (source: string) => Promise<boolean>;
   /** Per-fetch deadline passed to every run; defaults to FETCH_TIMEOUT_MS. */
   readonly fetchTimeoutMs?: number;
+  /** Per-source interval; falls back to `intervalMs` when it returns undefined. */
+  readonly intervalOf?: (source: string) => number | undefined;
 }
 
 export const DISABLED_RECHECK_MS = 15_000;
@@ -79,65 +81,111 @@ export const NOT_CONFIGURED_RECHECK_MS = 60_000;
 export type FeedLoopHandle = (() => void) & {
   /** Reset the timer and run now (all feeds, or only `source`); a kick during a run queues exactly one re-run. */
   readonly kick: (source?: string) => void;
+  /**
+   * Make the running loops match `next`: add new sources (run immediately), replace a source whose
+   * provider object changed, stop sources that are gone. The same object is left untouched.
+   */
+  readonly reconcile: (providers: readonly FeedProvider[]) => void;
 };
 
-/** Runs every provider now and then each interval; returns a stop function with `.kick`. */
+interface FeedLoop {
+  readonly stop: () => void;
+}
+
+/** Runs every provider now and then each interval; returns a stop function with `.kick` and `.reconcile`. */
 export function startFeedLoop(d: FeedLoopDeps): FeedLoopHandle {
   const timers = new Map<string, NodeJS.Timeout>();
   const kickers = new Map<string, () => void>();
+  const loops = new Map<string, FeedLoop>();
+  const active = new Map<string, FeedProvider>();
   const ac = new AbortController();
   const now = d.now ?? Date.now;
+  const intervalFor = (source: string): number => d.intervalOf?.(source) ?? d.intervalMs;
+
   const tick = async (provider: FeedProvider): Promise<number> => {
+    const interval = intervalFor(provider.source);
     try {
-      if (d.enabled && !(await d.enabled(provider.source).catch(() => true))) return Math.min(d.intervalMs, DISABLED_RECHECK_MS);
-      const out = await runFeed({ repo: d.repo, provider, holder: d.holder, now, leaseTtlMs: Math.max(d.intervalMs, 600_000), runId: randomUUID(), secrets: d.built.secrets, signal: ac.signal, ...(d.fetchTimeoutMs !== undefined ? { fetchTimeoutMs: d.fetchTimeoutMs } : {}) });
+      if (d.enabled && !(await d.enabled(provider.source).catch(() => true))) return Math.min(interval, DISABLED_RECHECK_MS);
+      const out = await runFeed({ repo: d.repo, provider, holder: d.holder, now, leaseTtlMs: Math.max(interval, 600_000), runId: randomUUID(), secrets: d.built.secrets, signal: ac.signal, ...(d.fetchTimeoutMs !== undefined ? { fetchTimeoutMs: d.fetchTimeoutMs } : {}) });
       if (out.status === 'published') await d.onPublished().catch(() => undefined);
       if (out.status === 'skipped' && out.reason === 'no-auth-key') {
         logger.warn('dockwatch feed idle: no auth key (set the env var or add it in Config → Features)', { source: provider.source });
-        return Math.min(d.intervalMs, NOT_CONFIGURED_RECHECK_MS);
+        return Math.min(interval, NOT_CONFIGURED_RECHECK_MS);
       }
       // Another replica is mid-run (e.g. a key was just saved here): look again soon rather than after a full interval.
-      if (out.status === 'skipped' && out.reason === 'lease-held') return Math.min(d.intervalMs, NOT_CONFIGURED_RECHECK_MS);
+      if (out.status === 'skipped' && out.reason === 'lease-held') return Math.min(interval, NOT_CONFIGURED_RECHECK_MS);
       if (out.status === 'failed' || out.status === 'aborted') logger.warn('dockwatch feed run did not publish', { source: provider.source, status: out.status, reason: out.reason });
-      return out.status === 'rate-limited' ? out.retryAfterMs : d.intervalMs;
+      return out.status === 'rate-limited' ? out.retryAfterMs : interval;
     } catch (e) {
       logger.warn('dockwatch feed run threw', { source: provider.source, error: e instanceof Error ? e.message : String(e) });
-      return d.intervalMs;
+      return interval;
     }
   };
-  const loop = (provider: FeedProvider): void => {
+
+  const loop = (provider: FeedProvider): FeedLoop => {
     let running = false;
     let again = false;
+    let dead = false;
     const schedule = (next: number): void => {
+      if (dead || ac.signal.aborted) return;
       const old = timers.get(provider.source);
       if (old) clearTimeout(old);
-      if (ac.signal.aborted) return;
       const t = setTimeout(() => { timers.delete(provider.source); void run(); }, next);
       t.unref();
       timers.set(provider.source, t);
     };
     const run = async (): Promise<void> => {
+      if (dead) return;
       if (running) { again = true; return; }
       running = true;
-      let next = d.intervalMs;
+      let next = intervalFor(provider.source);
       try {
         // A kick that lands mid-run re-runs once afterwards, so a key changed during an in-flight fetch is re-evaluated.
-        do { again = false; next = await tick(provider); } while (again && !ac.signal.aborted);
-      } catch { next = d.intervalMs; } finally { running = false; schedule(next); }
+        do { again = false; next = await tick(provider); } while (again && !dead && !ac.signal.aborted);
+      } catch { next = intervalFor(provider.source); } finally { running = false; if (!dead) schedule(next); }
     };
     kickers.set(provider.source, () => {
-      if (ac.signal.aborted) return;
+      if (dead || ac.signal.aborted) return;
       if (running) { again = true; return; }
       const t = timers.get(provider.source);
       if (t) { clearTimeout(t); timers.delete(provider.source); }
       void run();
     });
     void run();
+    return {
+      stop: (): void => {
+        dead = true;
+        const t = timers.get(provider.source);
+        if (t) { clearTimeout(t); timers.delete(provider.source); }
+        kickers.delete(provider.source);
+      },
+    };
   };
-  for (const p of d.built.providers) loop(p);
+
+  const reconcile = (providers: readonly FeedProvider[]): void => {
+    if (ac.signal.aborted) return;
+    const wanted = new Set<string>();
+    for (const provider of providers) {
+      wanted.add(provider.source);
+      if (active.get(provider.source) === provider) continue;
+      loops.get(provider.source)?.stop();
+      active.set(provider.source, provider);
+      loops.set(provider.source, loop(provider));
+    }
+    for (const source of [...active.keys()]) {
+      if (wanted.has(source)) continue;
+      loops.get(source)?.stop();
+      loops.delete(source);
+      active.delete(source);
+    }
+  };
+
+  reconcile(d.built.providers);
+
   const stop = (): void => { ac.abort(); for (const t of timers.values()) clearTimeout(t); timers.clear(); };
   return Object.assign(stop, {
     kick: (source?: string): void => { for (const [src, k] of kickers) if (source === undefined || src === source) k(); },
+    reconcile,
   });
 }
 
