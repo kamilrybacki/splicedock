@@ -168,9 +168,13 @@ function requestBuffer(p: RequestParams): Promise<Buffer> {
       req.destroy();
     }, p.timeoutMs);
     if (p.signal !== undefined) {
-      if (p.signal.aborted) onAbort();
-      else p.signal.addEventListener('abort', onAbort, { once: true });
+      if (p.signal.aborted) {
+        onAbort();
+        return;
+      }
+      p.signal.addEventListener('abort', onAbort, { once: true });
     }
+    req.end();
   });
 }
 

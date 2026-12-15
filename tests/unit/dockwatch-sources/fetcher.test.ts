@@ -14,6 +14,7 @@ interface FakeResponse extends EventEmitter {
 
 interface FakeRequest extends EventEmitter {
   destroy: () => void;
+  end: () => void;
 }
 
 interface Plan {
@@ -28,11 +29,13 @@ interface Recorder {
   readonly fn: RequestFn;
   readonly calls: { url: URL; options: { headers?: Record<string, string> } }[];
   readonly destroyed: () => number;
+  readonly ended: () => number;
 }
 
 function makeRequest(plan: Plan): Recorder {
   const calls: { url: URL; options: { headers?: Record<string, string> } }[] = [];
   let destroyed = 0;
+  let ended = 0;
   const fn = (
     url: URL,
     options: { headers?: Record<string, string> },
@@ -42,6 +45,9 @@ function makeRequest(plan: Plan): Recorder {
     const req = new EventEmitter() as unknown as FakeRequest;
     req.destroy = () => {
       destroyed += 1;
+    };
+    req.end = () => {
+      ended += 1;
     };
     if (plan.hang === true) return req;
     if (plan.error !== undefined) {
@@ -63,7 +69,7 @@ function makeRequest(plan: Plan): Recorder {
     });
     return req;
   };
-  return { fn: fn as unknown as RequestFn, calls, destroyed: () => destroyed };
+  return { fn: fn as unknown as RequestFn, calls, destroyed: () => destroyed, ended: () => ended };
 }
 
 interface SpecOverrides {
@@ -193,10 +199,11 @@ describe('createGuardedFetchText', () => {
     expect(headers.Authorization).toBeUndefined();
   });
 
-  it('sends no Authorization header without a secretRef', async () => {
+  it('sends no Authorization header without a secretRef and flushes the request with end()', async () => {
     const rec = makeRequest({ status: 200, chunks: ['ok'] });
     const fetchText = createGuardedFetchText({ resolveSecret: noSecret, request: rec.fn });
     await fetchText(spec());
     expect((rec.calls[0].options.headers ?? {}).Authorization).toBeUndefined();
+    expect(rec.ended()).toBe(1);
   });
 });

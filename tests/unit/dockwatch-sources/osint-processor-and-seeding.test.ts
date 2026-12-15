@@ -85,8 +85,9 @@ describe('OSINT contract process(row) sandbox + provider', () => {
 describe('Ed25519 fetch.signature verification', () => {
   function fakeRequest(responses: Record<string, Buffer>) {
     return ((url: URL, _opts: unknown, cb: (res: IncomingMessage) => void) => {
-      const req = new EventEmitter() as EventEmitter & { destroy(): void };
+      const req = new EventEmitter() as EventEmitter & { destroy(): void; end(): void };
       req.destroy = () => undefined;
+      req.end = () => undefined;
       queueMicrotask(() => {
         const res = new EventEmitter() as IncomingMessage;
         const body = responses[url.toString()];
