@@ -102,9 +102,10 @@ export function sourceBlocksProxies(s: DockwatchPageSource): boolean {
 const TH = 'px-4 py-2.5 text-left text-[13px] font-medium text-faint whitespace-nowrap';
 const TD = 'px-4 py-3 align-middle';
 
-function table(columns: readonly string[], rows: string, id?: string): string {
+function table(columns: readonly string[], rows: string, id?: string, desktopOnly = false): string {
   const idAttr = id ? ` id="${escapeHtml(id)}"` : '';
-  return `<div class="-mx-3.5 -mb-3.5 overflow-x-auto border-t border-border-strong"><table${idAttr} class="w-full min-w-[38rem] border-collapse text-sm"><thead><tr class="border-b border-border-strong">${columns.map((c) => `<th scope="col" class="${TH}">${escapeHtml(c)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  const vis = desktopOnly ? 'hidden md:block ' : '';
+  return `<div class="${vis}-mx-3.5 -mb-3.5 sm:-mx-5 sm:-mb-5 overflow-x-auto border-t border-border"><table${idAttr} class="w-full min-w-[38rem] border-collapse text-sm"><thead><tr class="border-b border-border">${columns.map((c) => `<th scope="col" class="${TH}">${escapeHtml(c)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 function timeCell(at: number | null, now: number): string {
@@ -139,6 +140,55 @@ function sourceRow(
 </tr>`;
 }
 
+function mobileSourceHealthCard(
+  s: DockwatchPageSource,
+  now: number,
+  customById: ReadonlyMap<string, CustomSourceSummary>,
+): string {
+  const isCustom = s.source.startsWith('custom:');
+  const customMeta = isCustom ? customById.get(s.source.slice('custom:'.length)) : undefined;
+  const total = Object.values(s.indicatorCounts).reduce((a, n) => a + n, 0);
+  const modePill = isCustom
+    ? customMeta
+      ? tag(customMeta.mode, customMeta.mode)
+      : tag('audit', 'audit')
+    : tag('block', 'fail-closed');
+  const title = customMeta?.name ?? s.source;
+  const rev = s.revision === null ? 'never published' : `#${s.revision}`;
+  return `<div class="py-3 first:pt-1 last:pb-0">
+  <div class="flex items-start justify-between gap-2">
+    <div class="min-w-0">
+      <div class="truncate text-sm font-semibold text-foreground">${escapeHtml(title)}</div>
+      <div class="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-xs text-faint">
+        <span class="truncate">${escapeHtml(s.source)}</span><span>·</span><span>${escapeHtml(rev)}</span><span>·</span><span>${timeCell(s.publishedAt, now)}</span>
+      </div>
+    </div>
+    <div class="shrink-0">${tag(s.fresh ? 'healthy' : 'degraded', s.fresh ? 'fresh' : 'stale')}</div>
+  </div>
+  <div class="mt-2 flex items-center justify-between gap-2">
+    ${modePill}
+    <span class="font-mono text-xs text-muted-foreground">${escapeHtml(total.toLocaleString('en'))} indicators</span>
+  </div>
+</div>`;
+}
+
+function mobileReviewCard(r: DockwatchPageReview, now: number): string {
+  const attrs = (decision: 'approved' | 'rejected'): string =>
+    `data-review-decision="${decision}" data-subject-key="${escapeHtml(r.subjectKey)}" data-subject-digest="${escapeHtml(r.subjectDigest)}" data-findings-digest="${escapeHtml(r.findingsDigest)}"`;
+  const reasons =
+    r.reasons.length === 0 ? '' : r.reasons.map((x) => tag('degraded', x)).join(' ');
+  return `<div class="py-3 first:pt-1 last:pb-0">
+  <div class="flex items-start justify-between gap-2">
+    <span class="break-all font-mono text-sm font-semibold text-foreground">${escapeHtml(r.subjectKey)}</span>
+    <span class="shrink-0 text-xs text-faint">${timeCell(r.since, now)}</span>
+  </div>
+  ${reasons ? `<div class="mt-1.5 flex flex-wrap gap-1">${reasons}</div>` : ''}
+  <div class="mt-2.5 flex items-center gap-2">
+    ${btn(`${icon('check')} Approve`, { variant: 'primary', compact: true, attrs: attrs('approved') })}
+    ${btn(`${icon('x')} Reject`, { variant: 'danger', compact: true, attrs: attrs('rejected') })}
+  </div>
+</div>`;
+}
 const LEVEL_TAG = { ok: 'healthy', info: 'informational', warn: 'degraded', error: 'deny' } as const;
 const EVENT_LEVELS = ['all', 'error', 'warn', 'info', 'ok'] as const;
 
@@ -234,8 +284,8 @@ const REVIEW_SCRIPT = `(function(){
 })();`;
 
 const DOCKWATCH_CHROME_SCRIPT = `(function(){
-  var TAB_ACTIVE='flex items-center justify-between gap-2 rounded-xl border border-primary/60 bg-accent px-4 py-3 text-left text-foreground transition-colors';
-  var TAB_IDLE='flex items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3 text-left text-muted-foreground hover:border-border-strong hover:bg-secondary hover:text-foreground transition-colors';
+  var TAB_ACTIVE='min-w-0 overflow-hidden flex flex-col sm:flex-row items-center justify-center sm:justify-between gap-1 sm:gap-2 rounded-lg sm:rounded-xl border border-primary/50 bg-accent px-1.5 py-2 sm:px-4 sm:py-3 text-center sm:text-left text-foreground transition-colors';
+  var TAB_IDLE='min-w-0 overflow-hidden flex flex-col sm:flex-row items-center justify-center sm:justify-between gap-1 sm:gap-2 rounded-lg sm:rounded-xl border border-transparent sm:border-border bg-transparent sm:bg-card px-1.5 py-2 sm:px-4 sm:py-3 text-center sm:text-left text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors';
   var PILL_ACTIVE='rounded-full border border-primary bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground';
   var PILL_IDLE='rounded-full border border-border px-3 py-1 text-xs font-medium text-muted-foreground hover:bg-secondary';
 
@@ -349,16 +399,17 @@ function reviewsPanel(state: Extract<DockwatchPageState, { kind: 'ok' }>): strin
     });
   }
   const n = state.reviews.length;
+  const mobileReviews = `<div class="divide-y divide-border md:hidden">${state.reviews.map((r) => mobileReviewCard(r, state.now)).join('')}</div>`;
   return panel({
-    title: `<span class="inline-flex items-center gap-2">${icon('alertTriangle', 'size-3.5 text-warning')} Awaiting approval</span>`,
+    title: `<span class="inline-flex items-center gap-2">${icon('alertTriangle', 'size-4 text-warning')} Awaiting approval</span>`,
     cls: 'mb-4 border-warning/60',
     action: tag('held', `${n} held`),
-    body: `<p class="mb-3 text-sm text-muted-foreground">These upstreams passed every check but are new or changed, so the guard exposes <strong>no tools</strong> from them until you approve. Approve or Reject opens a request under <a class="text-primary hover:underline" href="/admin/approvals">Approvals</a>, where you confirm it.</p>${table(['Subject', 'Why held', 'Waiting', 'Decision'], state.reviews.map((r) => reviewRow(r, state.now)).join(''))}<p id="review-msg" class="mt-3 text-sm text-destructive" role="status"></p><script>${REVIEW_SCRIPT}</script>`,
+    body: `<p class="mb-3 text-sm text-muted-foreground">These upstreams passed every check but are new or changed, so the guard exposes <strong>no tools</strong> from them until you approve. Approve or Reject opens a request under <a class="text-primary hover:underline" href="/admin/approvals">Approvals</a>, where you confirm it.</p>${mobileReviews}${table(['Subject', 'Why held', 'Waiting', 'Decision'], state.reviews.map((r) => reviewRow(r, state.now)).join(''), undefined, true)}<p id="review-msg" class="mt-3 text-sm text-destructive" role="status"></p><script>${REVIEW_SCRIPT}</script>`,
   });
 }
 
 function head(action?: string): string {
-  return `<div class="mb-6 flex flex-wrap items-end justify-between gap-4"><div><h1 class="text-[32px] font-bold leading-tight tracking-tight">Protections</h1><p class="mt-1.5 text-[15px] text-muted-foreground">What Splicedock checks before a tool call goes through. Powered by Dockwatch and MCP Guard.</p></div><div class="flex flex-wrap items-center gap-2">${action ?? ''}</div></div>`;
+  return `<div class="mb-4 sm:mb-6 flex flex-col gap-2.5 sm:flex-row sm:items-end sm:justify-between"><div class="min-w-0"><h1 class="text-2xl sm:text-[30px] font-bold leading-tight tracking-tight">Protections</h1><p class="mt-1 text-sm sm:text-[15px] text-muted-foreground">What Splicedock checks before a tool call goes through. Powered by Dockwatch and MCP Guard.</p></div><div class="flex shrink-0 flex-wrap items-center gap-2">${action ?? ''}</div></div>`;
 }
 
 function refreshLink(activeTab: DockwatchTab): string {
@@ -430,30 +481,30 @@ interface SubtabDef {
 }
 
 const TAB_ACTIVE =
-  'flex items-center justify-between gap-2 rounded-xl border border-primary/60 bg-accent px-4 py-3 text-left text-foreground transition-colors';
+  'min-w-0 overflow-hidden flex flex-col sm:flex-row items-center justify-center sm:justify-between gap-1 sm:gap-2 rounded-lg sm:rounded-xl border border-primary/50 bg-accent px-1.5 py-2 sm:px-4 sm:py-3 text-center sm:text-left text-foreground transition-colors';
 const TAB_IDLE =
-  'flex items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3 text-left text-muted-foreground hover:border-border-strong hover:bg-secondary hover:text-foreground transition-colors';
+  'min-w-0 overflow-hidden flex flex-col sm:flex-row items-center justify-center sm:justify-between gap-1 sm:gap-2 rounded-lg sm:rounded-xl border border-transparent sm:border-border bg-transparent sm:bg-card px-1.5 py-2 sm:px-4 sm:py-3 text-center sm:text-left text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors';
 
 function renderSubtabNav(tabs: readonly SubtabDef[], activeTab: DockwatchTab): string {
   const buttons = tabs
     .map((t) => {
       const active = t.id === activeTab;
       const badgeCls = active
-        ? 'shrink-0 rounded-full bg-primary/20 px-2.5 py-0.5 text-xs font-semibold text-primary'
+        ? 'hidden sm:inline-flex shrink-0 rounded-full bg-primary/20 px-2.5 py-0.5 text-xs font-semibold text-primary'
         : t.warnBadge
-          ? 'shrink-0 rounded-full bg-warning/20 px-2.5 py-0.5 text-xs font-semibold text-warning'
-          : 'shrink-0 rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium text-muted-foreground';
+          ? 'hidden sm:inline-flex shrink-0 rounded-full bg-warning/20 px-2.5 py-0.5 text-xs font-semibold text-warning'
+          : 'hidden sm:inline-flex shrink-0 rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium text-muted-foreground';
       const badgeHtml = t.badge ? `<span class="${badgeCls}">${escapeHtml(t.badge)}</span>` : '';
-      const subCls = active ? 'mt-0.5 truncate text-[13px] text-muted-foreground' : 'mt-0.5 truncate text-[13px] text-faint';
+      const subCls = active ? 'hidden sm:block mt-0.5 truncate text-[13px] text-muted-foreground' : 'hidden sm:block mt-0.5 truncate text-[13px] text-faint';
       return `<button type="button" data-dw-tab="${t.id}" class="${active ? TAB_ACTIVE : TAB_IDLE}"${active ? ' aria-current="page"' : ''}>
-<div class="min-w-0">
-<div class="flex items-center gap-2 text-[15px] font-semibold">${icon(t.icon, 'size-4 shrink-0 text-primary')}<span class="truncate">${escapeHtml(t.label)}</span></div>
+<div class="min-w-0 w-full">
+<div class="flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-2 text-[11.5px] sm:text-[15px] font-semibold leading-tight">${icon(t.icon, 'size-4 shrink-0 text-primary')}<span class="max-w-full truncate">${escapeHtml(t.label)}</span></div>
 <div class="${subCls}">${escapeHtml(t.sub)}</div>
 </div>${badgeHtml}
 </button>`;
     })
     .join('');
-  return `<nav aria-label="Dockwatch sections" class="mb-6 grid gap-3 sm:grid-cols-3">${buttons}</nav>`;
+  return `<nav aria-label="Dockwatch sections" class="mb-4 sm:mb-6 grid grid-cols-3 gap-1 rounded-xl border border-border bg-card p-1 sm:gap-3 sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0">${buttons}</nav>`;
 }
 
 export function renderDockwatchPage(
@@ -501,12 +552,13 @@ export function renderDockwatchPage(
       ? ''
       : '<p class="mb-4 border border-warning/60 p-3 text-sm text-warning">At least one source is stale or has never been published. Remote MCP proxies may remain on hold.</p>';
     const manageAction = customHtml
-      ? `<div class="flex flex-wrap items-center gap-2">${badge}${btn('Sources & Wizard →', { variant: 'outline', attrs: 'data-dw-goto="sources"' })}</div>`
+      ? `<div class="flex flex-wrap items-center gap-2">${badge}${btn('Sources & Wizard →', { variant: 'outline', compact: true, attrs: 'data-dw-goto="sources"' })}</div>`
       : badge;
+    const mobileSources = `<div class="divide-y divide-border md:hidden">${state.sources.map((s) => mobileSourceHealthCard(s, state.now, customById)).join('')}</div>`;
     const sourcesPanel = panel({
       title: 'Sources',
       action: manageAction,
-      body: `<p class="mb-3 font-mono text-[11px] uppercase text-faint">${escapeHtml(meta)}</p>${table(['Source', 'Mode', 'Status', 'Revision', 'Published', 'Indicators'], state.sources.map((s) => sourceRow(s, state.now, customById)).join(''))}`,
+      body: `<p class="mb-3 text-xs text-faint">${escapeHtml(meta)}</p>${mobileSources}${table(['Source', 'Mode', 'Status', 'Revision', 'Published', 'Indicators'], state.sources.map((s) => sourceRow(s, state.now, customById)).join(''), undefined, true)}`,
     });
     headerAction = `${heldCount > 0 ? tag('held', `${heldCount} awaiting approval`) : ''}${refreshLink(activeTab)}`;
     feedsBody = `${summary(state, healthy)}${banner}${reviewsPanel(state)}${sourcesPanel}${eventLog(state)}`;

@@ -76,28 +76,32 @@ export function renderDockwatchAuthoringBanner(section: DockwatchAuthoringSectio
         .join('')}</div>`
     : '';
 
-  return `<div data-dw-authoring-banner="${section}" class="mb-5 rounded-xl border border-primary/35 bg-accent/30 px-4 py-3.5">
-  <div class="flex flex-wrap items-start justify-between gap-3">
-    <div class="min-w-0 flex-1">
-      <div class="flex flex-wrap items-center gap-2">
-        ${tag('bundled', spec.badge)}
-        <span class="text-[15px] font-semibold text-foreground">${escapeHtml(spec.headline)}</span>
-      </div>
-      <p class="mt-1.5 text-[13.5px] leading-relaxed text-muted-foreground">${escapeHtml(spec.summary)}</p>
-      <div class="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
-        <span class="text-faint">Skill:</span>
-        <code class="rounded-md border border-primary/35 bg-background px-2 py-0.5 font-mono text-xs text-primary">${escapeHtml(SKILL_URI)}</code>
-      </div>
-      ${toolChips}
-      <p class="mt-2 text-xs text-faint">${escapeHtml(spec.safety)}</p>
+  return `<details data-dw-authoring-banner="${section}" class="group mb-4 rounded-xl border border-primary/35 bg-accent/25">
+  <summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 select-none [&::-webkit-details-marker]:hidden">
+    <div class="flex min-w-0 flex-wrap items-center gap-2">
+      ${tag('bundled', spec.badge)}
+      <span class="truncate text-sm font-semibold text-foreground">${escapeHtml(spec.headline)}</span>
     </div>
-    <div class="shrink-0">
-      ${btn(`${icon('copy')} Copy agent prompt`, {
-        variant: 'outline',
-        compact: true,
-        attrs: `data-dw-copy-prompt="${escapeHtml(spec.prompt)}"`,
-      })}
+    <span class="shrink-0 text-xs font-medium text-primary group-open:hidden">Details ▾</span>
+    <span class="hidden shrink-0 text-xs font-medium text-muted-foreground group-open:inline">Hide ▴</span>
+  </summary>
+  <div class="border-t border-primary/20 px-3.5 py-3">
+    <p class="text-[13.5px] leading-relaxed text-muted-foreground">${escapeHtml(spec.summary)}</p>
+    <div class="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+      <span class="text-faint">Skill:</span>
+      <code class="break-all rounded-md border border-primary/35 bg-background px-2 py-0.5 font-mono text-xs text-primary">${escapeHtml(SKILL_URI)}</code>
+    </div>
+    ${toolChips}
+    <div class="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <p class="text-xs text-faint">${escapeHtml(spec.safety)}</p>
+      <div class="shrink-0">
+        ${btn(`${icon('copy')} Copy agent prompt`, {
+          variant: 'outline',
+          compact: true,
+          attrs: `data-dw-copy-prompt="${escapeHtml(spec.prompt)}"`,
+        })}
+      </div>
     </div>
   </div>
-</div>`;
+</details>`;
 }

@@ -144,8 +144,8 @@
 }
 
 @layer base {
-  html { color-scheme: dark; }
-  body { font-family: var(--font-sans); font-size: 15px; line-height: 1.5; }
+  html { color-scheme: dark; overflow-x: clip; }
+  body { font-family: var(--font-sans); font-size: 15px; line-height: 1.5; overflow-x: clip; }
   :focus-visible { outline: 2px solid var(--color-ring); outline-offset: 2px; }
 }
 
@@ -153,6 +153,7 @@
   background-color: var(--color-card);
   border: 1px solid var(--color-border);
   border-radius: 12px;
+  overflow: hidden;
 }
 
 @utility sd-cut {

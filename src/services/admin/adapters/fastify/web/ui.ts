@@ -74,17 +74,17 @@ export function icon(name: IconName, cls = 'size-3.5'): string {
 // Primitives
 
 export function mark(): string {
-  return '<img src="/admin/brand/splicedock-mark.svg" width="32" height="32" alt="" class="size-8 rounded-lg border border-border">';
+  return '<img src="/admin/brand/splicedock-mark.svg" width="28" height="28" alt="" class="size-7 sm:size-8 rounded-lg border border-border">';
 }
 
 /** Rounded card section with a clean sentence-case header. `title` and `action` are raw HTML. */
 export function panel(opts: { title?: string; action?: string; body: string; cls?: string; bodyCls?: string }): string {
   const header = opts.title
-    ? `<header class="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3.5">
-<h2 class="truncate text-[17px] font-semibold text-foreground">${opts.title}</h2>${opts.action ?? ''}
+    ? `<header class="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3.5 py-2.5 sm:px-5 sm:py-3.5">
+<h2 class="min-w-0 truncate text-[15px] sm:text-[17px] font-semibold text-foreground">${opts.title}</h2>${opts.action ?? ''}
 </header>`
     : '';
-  return `<section class="sd-card min-w-0${opts.cls ? ` ${opts.cls}` : ''}">${header}<div class="${opts.bodyCls ?? 'p-5'}">${opts.body}</div></section>`;
+  return `<section class="sd-card min-w-0${opts.cls ? ` ${opts.cls}` : ''}">${header}<div class="${opts.bodyCls ?? 'p-3.5 sm:p-5'}">${opts.body}</div></section>`;
 }
 
 const TAG_STYLE: Readonly<Record<string, { readonly cls: string; readonly dot?: string }>> = {
@@ -135,22 +135,22 @@ const KPI_TONE = { deny: ' text-destructive', warn: ' text-warning' } as const;
 /** `mono` renders the value as a truncated mono string (hostnames, ids) instead of a big number. */
 export function kpi(opts: { label: string; value: string | number; hint?: string; tone?: KpiTone; mono?: boolean }): string {
   const tone = opts.tone ? KPI_TONE[opts.tone] : '';
-  const hint = opts.hint ? `<div class="mt-0.5 text-[13px] text-faint">${escapeHtml(opts.hint)}</div>` : '';
+  const hint = opts.hint ? `<div class="mt-0.5 truncate text-xs text-faint">${escapeHtml(opts.hint)}</div>` : '';
   const text = escapeHtml(String(opts.value));
   const value = opts.mono
-    ? `<div class="mt-1.5 truncate font-mono text-base font-semibold${tone}" title="${text}">${text}</div>`
-    : `<div class="mt-1 text-[28px] font-bold leading-tight tabular-nums${tone}">${text}</div>`;
-  return `<div class="sd-card min-w-0 p-4">
-<div class="text-[13px] font-medium text-muted-foreground">${escapeHtml(opts.label)}</div>
+    ? `<div class="mt-1 truncate font-mono text-sm sm:text-base font-semibold${tone}" title="${text}">${text}</div>`
+    : `<div class="mt-0.5 text-[22px] sm:text-[26px] font-bold leading-tight tabular-nums${tone}">${text}</div>`;
+  return `<div class="sd-card min-w-0 p-3 sm:p-4">
+<div class="truncate text-xs sm:text-[13px] font-medium text-muted-foreground">${escapeHtml(opts.label)}</div>
 ${value}${hint}
 </div>`;
 }
 
 export type BtnVariant = 'primary' | 'outline' | 'ghost' | 'danger';
 const BTN_BASE =
-  'inline-flex min-h-[38px] items-center justify-center gap-2 rounded-lg px-4 py-1.5 text-sm font-semibold transition-colors disabled:pointer-events-none disabled:opacity-40';
+  'inline-flex min-h-[36px] sm:min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-3.5 sm:px-4 py-1.5 text-[13.5px] sm:text-sm font-semibold transition-colors disabled:pointer-events-none disabled:opacity-40';
 const BTN_COMPACT =
-  'inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] font-semibold transition-colors disabled:pointer-events-none disabled:opacity-40';
+  'inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 sm:px-3 text-[12.5px] sm:text-[13px] font-semibold transition-colors disabled:pointer-events-none disabled:opacity-40';
 const BTN_VARIANT: Readonly<Record<BtnVariant, string>> = {
   primary: 'bg-primary text-primary-foreground hover:bg-primary/85',
   outline: 'border border-border-strong text-foreground hover:bg-secondary',
@@ -182,9 +182,9 @@ export const FIELD =
 
 /** Page title block. `action` is raw HTML. */
 export function pageHead(title: string, sub?: string, action?: string): string {
-  const subHtml = sub ? `<p class="mt-1.5 text-[15px] text-muted-foreground">${escapeHtml(sub)}</p>` : '';
-  return `<div class="mb-6 flex flex-wrap items-end justify-between gap-4">
-<div class="min-w-0 flex-1"><h1 class="text-[32px] font-bold leading-tight tracking-tight">${escapeHtml(title)}</h1>${subHtml}</div>${action ?? ''}
+  const subHtml = sub ? `<p class="mt-1 text-sm sm:text-[15px] text-muted-foreground">${escapeHtml(sub)}</p>` : '';
+  return `<div class="mb-4 sm:mb-6 flex flex-col items-start gap-2.5 sm:flex-row sm:items-end sm:justify-between">
+<div class="min-w-0"><h1 class="text-2xl sm:text-[30px] font-bold leading-tight tracking-tight">${escapeHtml(title)}</h1>${subHtml}</div>${action ?? ''}
 </div>`;
 }
 
@@ -225,5 +225,5 @@ export function clock(ts: number | string): string {
 
 /** Small text link used in panel headers ("Open monitor", "All approvals"). */
 export function panelLink(href: string, label: string): string {
-  return `<a href="${escapeHtml(href)}" class="font-mono text-[11px] uppercase text-primary hover:underline">${escapeHtml(label)}</a>`;
+  return `<a href="${escapeHtml(href)}" class="text-[13px] font-medium text-primary hover:underline">${escapeHtml(label)}</a>`;
 }

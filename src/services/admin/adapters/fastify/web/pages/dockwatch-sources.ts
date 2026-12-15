@@ -64,9 +64,53 @@ const CATEGORIES: ReadonlyArray<{
 
 function table(columns: readonly string[], rows: string): string {
   const lastIdx = columns.length - 1;
-  return `<div class="-mx-5 -mb-5 overflow-x-auto border-t border-border"><table class="w-full min-w-[48rem] border-collapse text-sm"><thead><tr class="border-b border-border">${columns
+  return `<div class="-mx-4 -mb-4 hidden md:block sm:-mx-5 sm:-mb-5 overflow-x-auto border-t border-border"><table class="w-full min-w-[46rem] border-collapse text-sm"><thead><tr class="border-b border-border">${columns
     .map((c, idx) => `<th scope="col" class="${TH}${idx === lastIdx ? ' text-right' : ''}">${escapeHtml(c)}</th>`)
     .join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+function mobileSourceCard(s: CustomSourceSummary): string {
+  const id = escapeHtml(s.id);
+  const freshness = !s.snapshot
+    ? '<span class="text-xs text-faint">No snapshot</span>'
+    : s.snapshot.stale
+      ? tag('degraded', 'stale')
+      : tag('healthy', 'fresh');
+  const countTxt = s.snapshot ? `${s.snapshot.indicators.toLocaleString('en')} indicators` : 'not fetched';
+  const verTxt = s.activeVersion === null ? `inactive #${s.latestVersion}` : s.activeVersion === s.latestVersion ? `#${s.activeVersion}` : `#${s.activeVersion} → #${s.latestVersion}`;
+  const needsActivate = s.activeVersion !== s.latestVersion;
+  const activateBtn = needsActivate
+    ? btn(`Activate #${s.latestVersion}`, {
+        variant: 'outline',
+        compact: true,
+        attrs: `data-source-activate="${id}" data-latest-version="${escapeHtml(String(s.latestVersion))}"`,
+      })
+    : '';
+  const deactivateBtn =
+    s.activeVersion !== null
+      ? btn('Off', {
+          variant: 'danger',
+          compact: true,
+          attrs: `data-source-deactivate="${id}" aria-label="Deactivate ${id}"`,
+        })
+      : '';
+  return `<div data-source-card="${id}" class="py-3 first:pt-1 last:pb-0">
+  <div class="flex items-start justify-between gap-2">
+    <div class="min-w-0">
+      <div class="truncate text-[14.5px] font-semibold text-foreground">${escapeHtml(s.name)}</div>
+      <div class="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-xs text-faint">
+        <span>${id}</span><span>·</span><span>${escapeHtml(verTxt)}</span><span>·</span><span>${escapeHtml(countTxt)}</span>
+      </div>
+    </div>
+    <div class="shrink-0">${freshness}</div>
+  </div>
+  <div class="mt-2.5 flex items-center gap-2">
+    <select data-source-mode="${id}" data-mode="${s.mode}" aria-label="Mode for ${id}" class="h-8 min-w-0 flex-1 cursor-pointer rounded-lg border bg-background px-2 text-xs font-semibold focus-visible:outline-2 ${MODE_SELECT_CLS[s.mode]}">${modeOptions(s.mode)}</select>
+    ${btn('Edit', { variant: 'outline', compact: true, attrs: `data-source-edit="${id}"` })}
+    ${activateBtn}
+    ${deactivateBtn}
+  </div>
+</div>`;
 }
 
 function modeOptions(selected: SourceModeView): string {
@@ -406,10 +450,13 @@ export function renderCustomSourcesSection(
   const customRows = sources.map(row).join('');
   const allRows = `${bundledRows}${customRows}`;
   const cols = ['Source', 'Name', 'Version', 'Snapshot', 'Mode', 'Actions'];
+  const mobileCards = sources.length > 0
+    ? `<div class="divide-y divide-border md:hidden">${sources.map(mobileSourceCard).join('')}</div>`
+    : '';
   const tableHtml =
     sources.length === 0
       ? `${bundledRows ? table(cols, bundledRows) : ''}<p class="mt-3 text-sm text-muted-foreground">No custom sources yet.</p>`
-      : table(cols, allRows);
+      : `${mobileCards}${table(cols, allRows)}`;
 
   const registryPanel = panel({
     title: 'Custom sources',

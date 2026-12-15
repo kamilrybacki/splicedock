@@ -74,7 +74,7 @@ function kpis(input: OverviewInput, buckets: ReadonlyArray<number>): string {
   const decided = allow + deny;
   const rate = decided === 0 ? '—' : `${((deny / decided) * 100).toFixed(1)}%`;
   const calls24 = buckets.reduce((a, b) => a + b, 0);
-  return `<div class="grid grid-cols-2 gap-3 lg:grid-cols-5">
+  return `<div class="grid grid-cols-2 gap-3 lg:grid-cols-5 [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-1">
 ${kpi({ label: 'Calls · 24h', value: fmt(calls24), hint: `${input.toolNames.length} tools registered` })}
 ${kpi({ label: 'Allowed', value: fmt(allow), hint: 'since metrics start' })}
 ${kpi({ label: 'Deny rate', value: rate, tone: 'deny', hint: `${fmt(deny)} blocked` })}
@@ -85,11 +85,11 @@ ${skillsKpi(input.skills)}
 
 function trafficRow(e: OverviewAuditRow): string {
   const op = e.rule ? e.rule : `${e.argv_len} arg${e.argv_len === 1 ? '' : 's'}`;
-  return `<li class="grid grid-cols-[4.5rem_6rem_minmax(0,1fr)_auto] items-center gap-2 py-1.5">
+  return `<li class="flex flex-wrap items-center gap-x-2.5 gap-y-1 py-2 sm:grid sm:grid-cols-[4.5rem_6rem_minmax(0,1fr)_auto]">
 <span class="text-faint">${clock(e.ts)}</span>
-<span class="truncate">${escapeHtml(e.tool)}</span>
-<span class="truncate text-muted-foreground">${escapeHtml(op)}</span>
-${tag(e.decision)}
+<span class="truncate font-semibold text-foreground">${escapeHtml(e.tool)}</span>
+<span class="min-w-0 flex-1 truncate text-muted-foreground">${escapeHtml(op)}</span>
+<span class="ml-auto sm:ml-0">${tag(e.decision)}</span>
 </li>`;
 }
 
@@ -125,7 +125,7 @@ function toolsPanel(input: OverviewInput): string {
 
 function pendingItem(a: OverviewPending): string {
   const strong = a.consent_method ? tag('pending', 'Strong consent') : '';
-  return `<li class="flex flex-wrap items-start justify-between gap-3 py-3.5 first:pt-0 last:pb-0">
+  return `<li class="flex flex-col gap-3 py-3.5 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between">
 <div class="min-w-0 flex-1">
 <div class="flex flex-wrap items-center gap-2">${tag('pending', 'Needs approval')}${strong}<span class="text-xs text-faint">Rule: <code class="font-mono text-muted-foreground">${escapeHtml(a.rule)}</code></span></div>
 <p class="mt-1.5 text-[15px] font-semibold text-foreground"><code class="font-mono text-sm">${escapeHtml(a.tool)}</code> is waiting for your approval</p>
@@ -158,9 +158,9 @@ function deniesPanel(input: OverviewInput): string {
   const body = denies.length
     ? `<ul class="divide-y divide-border text-sm">${denies
         .map(
-          (e) => `<li class="grid grid-cols-[4.5rem_minmax(0,1fr)_auto] items-center gap-3 py-2">
+          (e) => `<li class="flex flex-wrap items-center justify-between gap-2 py-2 sm:grid sm:grid-cols-[4.5rem_minmax(0,1fr)_auto]">
 <span class="font-mono text-xs text-faint">${clock(e.ts)}</span>
-<span class="truncate font-mono text-[13px] text-foreground">${escapeHtml(e.tool)}</span>
+<span class="min-w-0 flex-1 truncate font-mono text-[13px] text-foreground">${escapeHtml(e.tool)}</span>
 ${tag('deny', e.rule ?? 'Blocked')}
 </li>`,
         )

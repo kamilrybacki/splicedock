@@ -12,7 +12,7 @@ import { LEGACY_STYLES } from './legacy-styles.js';
 import { icon, mark, type IconName } from './ui.js';
 
 /** Brand lockup (mark + wordmark), used by the shell sidebar and the login page. */
-export const BRAND = `<span class="flex items-center gap-2.5">${mark()}<span class="text-lg font-bold tracking-tight text-foreground">Splicedock</span></span>`;
+export const BRAND = `<span class="flex items-center gap-2">${mark()}<span class="text-base sm:text-lg font-bold tracking-tight text-foreground">Splicedock</span></span>`;
 
 export function HEAD(title: string): string {
   return `<!doctype html>
@@ -59,9 +59,9 @@ const NAV_LINKS: ReadonlyArray<NavLink> = [
 ];
 
 const NAV_ITEM =
-  'flex shrink-0 items-center gap-2.5 min-h-[40px] rounded-lg px-3 py-1.5 text-[14.5px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground';
+  'flex shrink-0 items-center gap-2 min-h-[34px] md:min-h-[40px] rounded-lg px-2.5 md:px-3 py-1 md:py-1.5 text-[13px] md:text-[14.5px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground';
 const NAV_ITEM_ACTIVE =
-  'flex shrink-0 items-center gap-2.5 min-h-[40px] rounded-lg px-3 py-1.5 text-[14.5px] font-semibold bg-accent text-foreground';
+  'flex shrink-0 items-center gap-2 min-h-[34px] md:min-h-[40px] rounded-lg px-2.5 md:px-3 py-1 md:py-1.5 text-[13px] md:text-[14.5px] font-semibold bg-accent text-foreground';
 
 function navItem(l: NavLink, active: boolean, pending: number, dockwatchHeld: number): string {
   const badge =
@@ -80,12 +80,15 @@ function navItem(l: NavLink, active: boolean, pending: number, dockwatchHeld: nu
 export function NAV(active?: string, pendingCount = 0, dockwatchHeldCount = 0): string {
   const links = NAV_LINKS.map((l) => navItem(l, active === l.key, pendingCount, dockwatchHeldCount)).join('');
   return `<a href="#admin-main" class="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-lg focus:bg-primary focus:px-3 focus:py-1.5 focus:text-primary-foreground">Skip to content</a>
-<aside class="border-b border-sidebar-border bg-sidebar md:sticky md:top-0 md:flex md:h-screen md:w-[228px] md:shrink-0 md:flex-col md:border-r md:border-b-0">
-<div class="flex items-center justify-between gap-3 px-4 py-3.5 md:px-4 md:pt-5 md:pb-4">
-<a href="/admin/" class="flex items-center gap-2.5">${BRAND}</a>
-<form action="/admin/logout" method="post" class="logout-form md:hidden"><button type="submit" class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground">${icon('logOut', 'size-3.5')}Sign out</button></form>
+<aside class="w-full max-w-full border-b border-sidebar-border bg-sidebar md:sticky md:top-0 md:flex md:h-screen md:w-[228px] md:shrink-0 md:flex-col md:border-r md:border-b-0">
+<div class="flex items-center justify-between gap-2 px-3.5 py-2.5 md:px-4 md:pt-5 md:pb-4">
+<a href="/admin/" class="flex items-center gap-2">${BRAND}</a>
+<div class="flex items-center gap-2 md:hidden">
+<span class="inline-flex items-center gap-1.5 rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-semibold text-success"><span class="size-1.5 rounded-full bg-success sd-pulse" aria-hidden="true"></span>Live</span>
+<form action="/admin/logout" method="post" class="logout-form"><button type="submit" class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground">${icon('logOut', 'size-3.5')}Sign out</button></form>
 </div>
-<nav aria-label="Main" class="flex gap-1 overflow-x-auto px-3 pb-3 md:flex-1 md:flex-col md:gap-0.5 md:overflow-y-auto md:px-3 md:pb-4">${links}</nav>
+</div>
+<nav aria-label="Main" class="flex gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:flex-1 md:flex-col md:gap-0.5 md:overflow-y-auto md:px-3 md:pb-4">${links}</nav>
 <div class="hidden md:flex md:flex-col md:gap-2 border-t border-sidebar-border px-4 py-3.5 text-[13px] text-faint">
 <div class="flex items-center gap-2"><span class="size-2 rounded-full bg-success sd-pulse" aria-hidden="true"></span><span>Gateway online</span></div>
 <form action="/admin/logout" method="post" class="logout-form"><button type="submit" class="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground">${icon('logOut', 'size-3.5')}Sign out</button></form>
@@ -104,10 +107,10 @@ export function renderPage(opts: {
 }): string {
   const hasNav = opts.navKey !== undefined;
   const nav = hasNav ? NAV(opts.navKey, opts.pendingCount ?? 0, opts.dockwatchHeldCount ?? 0) : '';
-  const shellCls = hasNav ? 'min-h-screen md:flex' : 'min-h-screen';
+  const shellCls = hasNav ? 'min-h-screen w-full overflow-x-clip md:flex' : 'min-h-screen w-full overflow-x-clip';
   return `${HEAD(opts.title)}<div class="${shellCls}">${nav}
-<main id="admin-main" tabindex="-1" class="min-w-0 flex-1 px-4 py-6 sm:px-8 sm:py-8 focus:outline-none">
-<div class="mx-auto max-w-[1080px]">${opts.body}</div>
+<main id="admin-main" tabindex="-1" class="min-w-0 w-full flex-1 px-3.5 py-4 sm:px-8 sm:py-8 focus:outline-none">
+<div class="mx-auto w-full max-w-[1080px]">${opts.body}</div>
 </main></div>
 ${FOOT}`;
 }
