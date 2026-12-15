@@ -6,21 +6,16 @@ import type { CheckDescriptor, CheckResult, Plan, Signal } from '../../contracts
 import type { JsonValue } from '../../contracts/internal/mcp-guard/subject.js';
 import { compilePlan } from './plan.js';
 
-const HIDDEN = new RegExp('[\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u2064\\ufeff\\u{e0000}-\\u{e007f}]', 'u');
-const INJECTION: readonly RegExp[] = [
-  /ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions/i,
-  /do\s+not\s+(?:tell|inform|mention\s+(?:this\s+)?to)\s+the\s+user/i,
-  /<\s*important\s*>/i,
-  /system\s+prompt/i,
-];
+import { HIDDEN_UNICODE, INSTRUCTION_PATTERNS } from './policy/catalog.js';
+
 const MAX_DEPTH = 8;
 
-function strings(value: JsonValue, depth: number, out: string[]): void {
+export function collectManifestStrings(value: JsonValue, depth: number, out: string[]): void {
   if (typeof value === 'string') out.push(value);
   else if (depth >= MAX_DEPTH) return;
-  else if (Array.isArray(value)) for (const v of value) strings(v, depth + 1, out);
+  else if (Array.isArray(value)) for (const v of value) collectManifestStrings(v, depth + 1, out);
   else if (value !== null && typeof value === 'object') {
-    for (const [k, v] of Object.entries(value)) { out.push(k); strings(v, depth + 1, out); }
+    for (const [k, v] of Object.entries(value)) { out.push(k); collectManifestStrings(v, depth + 1, out); }
   }
 }
 
@@ -36,11 +31,11 @@ function manifestHygiene(facts: Readonly<Record<string, JsonValue>>): CheckResul
     const name = tool !== null && typeof tool === 'object' && !Array.isArray(tool) && typeof tool['name'] === 'string'
       ? tool['name'] : `#${i}`;
     const texts: string[] = [];
-    strings(tool, 0, texts);
-    if (texts.some(t => HIDDEN.test(t))) {
+    collectManifestStrings(tool, 0, texts);
+    if (texts.some(t => HIDDEN_UNICODE.test(t))) {
       signals.push({ kind: 'hidden-unicode', category: 'hidden-text', group: `hidden:${name}`, evidenceIds: [`tool:${name}`], review: true });
     }
-    if (texts.some(t => INJECTION.some(re => re.test(t)))) {
+    if (texts.some(t => INSTRUCTION_PATTERNS.some(({ pattern }) => pattern.test(t)))) {
       signals.push({ kind: 'instruction-text', category: 'injection', group: `injection:${name}`, evidenceIds: [`tool:${name}`], review: true });
     }
   });

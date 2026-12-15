@@ -7,11 +7,8 @@ import type { McpGuardRepository } from '../../contracts/outbound/mcp-guard.js';
 import type { Decision, Plan, ReviewInput } from '../../contracts/internal/mcp-guard/pipeline.js';
 import type { JsonValue, ManifestProjection, SubjectSections } from '../../contracts/internal/mcp-guard/subject.js';
 import { canonicalize } from './canonical.js';
-import { manifestDigest, sha256Hex, subjectDigest } from './digest.js';
-import { evaluateChecks } from './checks.js';
-import { summarize } from './summarize.js';
-import { planJudge } from './judge-plan.js';
-import { evaluateGates } from './gates.js';
+import { manifestDigest, subjectDigest } from './digest.js';
+import { assessManifest, resolveAdmissionPlan, type ManifestJudge } from './assessment.js';
 import { reduceDecision } from './decision.js';
 
 export interface AdmissionInput {
@@ -33,7 +30,9 @@ export interface AdmissionDeps {
   readonly repo: McpGuardRepository;
   /** A function lets a runtime switch flip the guard; a throwing read counts as enabled (fail closed). */
   readonly enabled: boolean | (() => Promise<boolean>);
-  readonly plan: Plan;
+  readonly plan: Plan | (() => Promise<Plan>);
+  readonly fallbackPlan?: Plan;
+  readonly judge?: ManifestJudge;
   readonly now: () => number;
   readonly newId: () => string;
   /** Extra facts merged under the caller's (e.g. Dockwatch snapshot currency). */
@@ -65,7 +64,7 @@ async function mergeFacts(
 }
 
 export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
-  const { repo, plan } = deps;
+  const { repo } = deps;
   // A failing supplier records no revision, which the call guard treats as stale.
   const currentEvidence = async (): Promise<string | null> => {
     try { return (await deps.evidence?.()) ?? null; } catch { return null; }
@@ -91,12 +90,12 @@ export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
       // and the admission is bound to this (never a newer, unevaluated) one. A snapshot published
       // meanwhile mismatches at the call guard, which forces a re-assessment.
       const { evidence, extraFacts } = await scope();
-      const run = evaluateChecks(plan, await mergeFacts(input.facts, extraFacts));
-      const summary = summarize(run.signals, plan.policy);
-      const judgePlan = planJudge(summary, plan.policy);
-      const judge = { status: judgePlan.request ? 'skipped' : 'disabled' } as const;
-      const constraints = evaluateGates(plan, { summary, coverage: run.coverage, judge });
-      const findingsDigest = sha256Hex(canonicalize({ signals: run.signals as unknown as JsonValue, coverage: run.coverage }));
+      const plan = await resolveAdmissionPlan(deps.plan, deps.fallbackPlan);
+      const assessment = await assessManifest({
+        plan, manifest: input.manifest, subjectDigest: digest,
+        facts: await mergeFacts(input.facts, extraFacts), judge: deps.judge,
+      });
+      const { constraints, summary, findingsDigest, findings } = assessment;
 
       const review = await repo.getReview(input.subjectKey, digest, findingsDigest);
       // A superseded review no longer speaks for these findings; it counts as absent.
@@ -116,7 +115,10 @@ export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
       await repo.insertAssessment({
         id: deps.newId(), subjectKey: input.subjectKey, subjectDigest: digest, generation: gen.generation,
         verdict: decision.verdict, action: decision.action,
-        findingsJson: canonicalize({ signals: run.signals as unknown as JsonValue, coverage: run.coverage, reasons: decision.reasons }),
+        findingsJson: canonicalize({
+          ...findings, reasons: decision.reasons, policyRevision: assessment.policyRevision, judgeStatus: assessment.judgeStatus,
+          ...(assessment.flags?.length ? { judgeFlags: assessment.flags } : {}),
+        }),
         createdAt: now,
       });
 
@@ -136,7 +138,7 @@ export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
         // Record the hold FIRST: if opening the review fails, the subject is still held and the error
         // propagates afterwards. A stale hold opens no review (it must not supersede the winner's).
         if (decision.action === 'hold') {
-          await repo.openReviewIfLatest(input.subjectKey, digest, findingsDigest, now, canonicalize({ signals: run.signals as unknown as JsonValue, coverage: run.coverage, reasons: decision.reasons }), seq);
+          await repo.openReviewIfLatest(input.subjectKey, digest, findingsDigest, now, canonicalize({ ...findings, reasons: decision.reasons }), seq);
         }
       }
       return { admitted, decision, subjectDigest: digest, findingsDigest, generation: gen.generation };

@@ -1,5 +1,6 @@
 // Types for the pure MCP Guard assessment pipeline (ADR 0017 §6).
 
+import type { JudgeCriterion } from '../../../common/judge-policy.js';
 import type { JsonValue } from './subject.js';
 
 export type Verdict = 'clean' | 'suspicious' | 'dangerous';
@@ -57,6 +58,9 @@ export interface Registry {
 export interface JudgePolicy {
   readonly enabled: boolean;
   readonly required: boolean;
+  readonly criteria?: readonly JudgeCriterion[];
+  readonly maxChars?: number;
+  readonly cacheTtlMs?: number;
 }
 
 export interface Policy {
@@ -68,6 +72,7 @@ export interface Policy {
 }
 
 export interface Plan {
+  readonly revision?: string;
   readonly checks: readonly CheckDescriptor[];
   readonly gates: readonly GateDescriptor[];
   readonly policy: Policy;
