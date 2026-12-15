@@ -289,7 +289,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     },
   });
   // Guard off: no review API and no replay capture (behaviour identical to before).
-  const mcpReviewService = config.mcp_guard.enabled ? createReviewService({ repo: guardRepo }) : undefined;
+  const mcpReviewService = config.mcp_guard.enabled ? createReviewService({ repo: guardRepo, onDecided: () => refreshService.probeOnce() }) : undefined;
   // Decisions go through the operator consent flow; the approval service is built later.
   const mcpApprovalsSlot: { current?: ReviewApprovals; stopSweep?: () => void } = {};
   const mcpReviews: McpReviewPort | undefined = mcpReviewService && {

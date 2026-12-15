@@ -41,14 +41,16 @@ function reasonsOf(findingsJson: string): readonly string[] {
   }
 }
 
+const isAudit = (a: AssessmentRow, reasons: readonly string[]): boolean => a.action === 'admit' && reasons.some((r) => r.startsWith('audit-only:'));
+
 function guardMessage(a: AssessmentRow): string {
   const reasons = reasonsOf(a.findingsJson);
-  const verb = GUARD_VERB[a.action] ?? a.action;
+  const verb = (GUARD_VERB[a.action] ?? a.action) + (isAudit(a, reasons) ? ' (audit-only)' : '');
   return reasons.length > 0 ? `${verb}: ${reasons.join(', ')}` : verb;
 }
 
 function guardEvent(a: AssessmentRow): DockwatchEvent {
-  return { at: a.createdAt, level: GUARD_LEVEL[a.action] ?? 'info', category: 'guard', subject: a.subjectKey, message: guardMessage(a), count: 1 };
+  return { at: a.createdAt, level: isAudit(a, reasonsOf(a.findingsJson)) ? 'warn' : GUARD_LEVEL[a.action] ?? 'info', category: 'guard', subject: a.subjectKey, message: guardMessage(a), count: 1 };
 }
 
 /** Folds a run of identical decisions for one subject into the newest one with a count. */

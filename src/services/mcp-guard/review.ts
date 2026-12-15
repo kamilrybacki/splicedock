@@ -24,6 +24,8 @@ export interface ReviewService {
 export interface ReviewServiceOptions {
   readonly repo: McpGuardRepository;
   readonly now?: () => number;
+  /** Fires after a decision landed, so the caller can re-assess at once (a rejection must reach a live upstream). Never throws into the decision. */
+  readonly onDecided?: () => void | Promise<unknown>;
 }
 
 export function createReviewService(opts: ReviewServiceOptions): ReviewService {
@@ -46,7 +48,10 @@ export function createReviewService(opts: ReviewServiceOptions): ReviewService {
       const gen = await opts.repo.getGeneration(input.subjectKey);
       if (!gen || gen.subjectDigest !== input.subjectDigest) return 'stale';
       const ok = await opts.repo.decideReview(input.subjectKey, input.subjectDigest, input.findingsDigest, input.status, by, now());
-      if (ok) return 'decided';
+      if (ok) {
+        try { void Promise.resolve(opts.onDecided?.()).catch(() => undefined); } catch { /* a failing hook never undoes a decision */ }
+        return 'decided';
+      }
       // The conditional update lost: either another decision won or the subject moved on meanwhile.
       const after = await opts.repo.getReview(input.subjectKey, input.subjectDigest, input.findingsDigest);
       return after && after.status !== 'pending' ? 'already-decided' : 'stale';

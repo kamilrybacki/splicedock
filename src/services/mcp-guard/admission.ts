@@ -108,7 +108,7 @@ async function applyAssessment(deps: AdmissionDeps, result: {
   readonly now: number;
   readonly wasAdmitted: boolean;
   readonly evidence: string | null;
-  /** Audit-only: keep a pending review open for a subject that was admitted anyway. */
+  /** Audit-only: keep a pending review open (hold or deny) for a subject that was admitted anyway, so the operator is warned in Approvals. */
   readonly openReview?: boolean;
 }): Promise<boolean> {
   const { repo } = deps;
@@ -181,7 +181,7 @@ export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
       const audit = enforced.action !== 'admit' && !enforced.trace.includes('review-rejected') && !(await isBlocking(deps));
       const decision = audit ? auditDecision(enforced) : enforced;
       const admitted = await applyAssessment(deps, {
-        key, digest, gen, assessment, decision, now, wasAdmitted, evidence, openReview: audit && enforced.action === 'hold',
+        key, digest, gen, assessment, decision, now, wasAdmitted, evidence, openReview: audit,
       });
       const auditOverride = audit ? { wouldHave: enforced.action as 'hold' | 'deny', reasons: enforced.reasons } : undefined;
       if (auditOverride) {

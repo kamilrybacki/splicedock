@@ -402,6 +402,20 @@ a new upstream probe on each replica. Periodic runtime fingerprint reconciliatio
 notifications. Saves are audited by actor and policy name, and the settings store records the
 last change time and actor.
 
+### Audit-only admission (`mcp_guard.blocking`)
+
+`dockwatch.blocking` only softens the indicator layer. Admission itself holds every new or changed
+manifest until a human approves it, so an upstream whose manifest changes loses its tools until
+someone clicks. The runtime toggle `mcp_guard.blocking` (Config → Features, default on) is the
+guard-wide audit-only switch. Off, a hold or deny from the pipeline is recorded as
+`audit-only:would-hold` or `audit-only:would-deny`, the upstream is admitted, a review stays open
+in Approvals, the Dockwatch event log shows it as a warning, and the override is logged (subject
+and reason codes only). An operator's explicit rejection is still enforced, a failing flag read
+enforces, and the call guard (outbound secrets, sensitive sessions) is unchanged. Re-enabling
+blocking does not re-hold subjects admitted while it was off; they stay admitted until their
+manifest changes or a pending review is rejected. A decided review now triggers an immediate
+re-probe, so a rejection reaches a live upstream without waiting for the next refresh.
+
 ## Consequences
 
 The operator pays for explicit baseline reviews, occasional full-server pauses and shared authorization state on the call path. The benefit is a reproducible answer to which interface was approved, which evidence justified access and when access ended. Availability depends on the review store and required Dockwatch evidence. The first release intentionally excludes network-dependent managed servers and unguarded protocol extensions.

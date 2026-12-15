@@ -75,6 +75,14 @@ describe('dockwatch event log', () => {
     expect(events[0]?.level).toBe('ok');
   });
 
+  it('shows an audit-only admit as a warning that names what enforcement would have done', async () => {
+    await assess('x', 'mcp_proxy:vault', 'admit', ['hold:required-coverage:x', 'audit-only:would-hold'], 300);
+    const [e] = await buildDockwatchEvents(dw, guard, 50);
+    expect(e?.level).toBe('warn');
+    expect(e?.message).toMatch(/^admitted \(audit-only\)/);
+    expect(e?.message).toContain('audit-only:would-hold');
+  });
+
   it('shows an unfinished feed run as in progress', async () => {
     await dw.startRun({ id: 'r1', source: 'certpl:domains', startedAt: 100, urlTemplate: 'u' });
     const events = await buildDockwatchEvents(dw, guard, 50);

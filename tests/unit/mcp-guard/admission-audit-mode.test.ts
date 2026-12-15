@@ -97,4 +97,21 @@ describe('MCP guard audit-only mode (blocking off): warn, never auto-block', () 
     expect(out.admitted).toBe(true);
     expect(events).toEqual([{ subjectKey: KEY, wouldHave: 'hold', reasons: expect.any(Array) }]);
   });
+
+  it('a would-be DENY is admitted too, flagged audit-only:would-deny, and still opens a review', async () => {
+    const base = buildDefaultPlan({ requireIndicatorSnapshot: false });
+    const plan = { ...base, gates: [...base.gates, { id: 'test-deny', version: 1, phase: 99, evaluate: () => ({ action: 'deny' as const, reason: 'test-deny' }) }] };
+    const svc = createAdmissionService({
+      repo: guard, enabled: true, plan, now: () => 1_000 + n++, newId: () => `id${n++}`, blocking: async () => false,
+    });
+    const out = await svc.admit({
+      subjectKey: KEY, manifest,
+      sections: { identity: { url: 'https://svc.example' }, capabilities: {}, execution: {}, policy: {} },
+      facts: { manifest, subject: { hosts: [], packages: [] } } as never,
+    });
+    expect(out.admitted).toBe(true);
+    expect(out.decision?.reasons).toContain('audit-only:would-deny');
+    expect(out.auditOverride?.wouldHave).toBe('deny');
+    expect((await guard.listReviews('pending')).length).toBe(1);
+  });
 });

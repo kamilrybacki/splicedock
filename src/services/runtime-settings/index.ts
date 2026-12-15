@@ -64,7 +64,7 @@ export const FEATURES: readonly FeatureDef[] = [
     key: MCP_GUARD_BLOCKING,
     label: 'MCP guard blocking',
     description: 'Hold or deny MCP upstreams automatically. Off = audit-only: a new or changed manifest, or a failed check, is recorded and flagged for review but the upstream stays available.',
-    warning: 'Off = audit-only: upstreams that would be held or denied are admitted anyway and only warned about. An explicit rejection by an operator is still enforced.',
+    warning: 'Off = audit-only: upstreams that would be held or denied — including by a critical finding or a Dockwatch indicator — are admitted anyway and only warned about (pending review in Approvals). Re-enabling does NOT re-hold upstreams admitted while off. An explicit operator rejection is still enforced.',
     defaultEnabled: true,
   },
   {
