@@ -35,6 +35,7 @@ import { registerSkillsContentsRoutes } from './web/skills-contents-route.js';
 import { registerFeatureToggleRoute } from './web/features-route.js';
 import { registerDockwatchReviewRoute } from './web/dockwatch-reviews-route.js';
 import { registerSecretRoutes } from './web/secrets-route.js';
+import { registerScanPolicyRoutes } from './web/scan-policy-route.js';
 import { registerSkillsWithdrawRoute } from './web/skills-withdraw-route.js';
 import { escapeHtml } from './web/components.js';
 import { pageHead, panel } from './web/ui.js';
@@ -316,6 +317,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
   registerDockwatchReviewRoute(app, authCtx, opts.mcpReviews);
   if (opts.featureToggles) registerFeatureToggleRoute(app, authCtx, opts.featureToggles);
   if (opts.featureSecrets) registerSecretRoutes(app, authCtx, opts.featureSecrets);
+  if (opts.scanPolicy) registerScanPolicyRoutes(app, authCtx, opts.scanPolicy);
   if (opts.skillsUpload) registerSkillsUploadRoute(app, opts, authCtx, opts.skillsUpload);
   if (opts.skillsContents) registerSkillsContentsRoutes(app, authCtx, opts.skillsContents);
   if (opts.skillsWithdraw) registerSkillsWithdrawRoute(app, opts, authCtx, opts.skillsWithdraw);

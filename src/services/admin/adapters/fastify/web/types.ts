@@ -226,6 +226,45 @@ export interface FeatureSecretsPort {
   clear(id: string, actor: string): Promise<{ ok: true } | { ok: false; reason: 'unknown' | 'unavailable' }>;
 }
 
+/** Structural mirror of the skill-scan policy (admin layer must not import skills). */
+export interface ScanPolicyShape {
+  readonly version: number;
+  readonly builtins: Readonly<Record<string, { readonly enabled?: boolean; readonly severity?: 'low' | 'medium' | 'high' | 'critical' }>>;
+  readonly custom: ReadonlyArray<{
+    readonly id: string; readonly description: string; readonly pattern: string; readonly requires?: string;
+    readonly flags: string; readonly severity: 'low' | 'medium' | 'high' | 'critical'; readonly enabled: boolean;
+  }>;
+  readonly judge: {
+    readonly enabled: boolean; readonly baseUrl?: string; readonly model?: string;
+    readonly timeoutMs?: number; readonly maxChars?: number;
+    readonly criteria: ReadonlyArray<{ readonly id: string; readonly name: string; readonly prompt: string; readonly severity: 'low' | 'medium' | 'high'; readonly enabled: boolean }>;
+  };
+  readonly exemptions: ReadonlyArray<{ readonly path: string; readonly note: string }>;
+}
+
+export interface ScanPolicyView {
+  readonly policy: ScanPolicyShape;
+  /** Shipped rules the operator may disable or retune. */
+  readonly builtins: ReadonlyArray<{ readonly id: string; readonly severity: 'low' | 'medium' | 'high' | 'critical'; readonly description: string }>;
+  /** Always-on checks that no policy changes. */
+  readonly fixedChecks: ReadonlyArray<{ readonly id: string; readonly description: string }>;
+  /** Skills served without review under an exemption (last registry refresh). */
+  readonly exemptedPaths: readonly string[];
+  /** Whether the LLM judge can run, and where its endpoint comes from. The API key is never exposed. */
+  readonly judge: { readonly configured: boolean; readonly source: 'env' | 'panel' | 'none' };
+  readonly updatedAt: number | null;
+  readonly updatedBy: string | null;
+}
+
+/** Skill-scan rules, judge criteria and exemptions edited from the Dockwatch panel. */
+export interface ScanPolicyWebPort {
+  get(): Promise<ScanPolicyView>;
+  /** Validates the whole policy server-side; nothing is stored unless it is valid. */
+  save(input: unknown, actor: string): Promise<{ ok: true } | { ok: false; errors: readonly string[] }>;
+  /** Back to the shipped rules, no exemptions, judge off. */
+  reset(actor: string): Promise<void>;
+}
+
 /** Structural MCP-guard review port (admin layer must not import mcp-guard). */
 export interface McpReviewWebPort {
   listPending(): Promise<ReadonlyArray<{
@@ -251,6 +290,8 @@ export interface WebUiOptions {
   featureToggles?: FeatureTogglesPort;
   /** Write-only operator secrets (Config → API keys). */
   featureSecrets?: FeatureSecretsPort;
+  /** Skill-scan policy editor (Dockwatch → Skill scanning). */
+  scanPolicy?: ScanPolicyWebPort;
   /** Dockwatch feed health; absent when no feeds are configured. */
   dockwatch?: DockwatchWebPort;
   expectedToken: string;
