@@ -14,7 +14,7 @@ import { createReviewService } from './services/mcp-guard/review.js';
 import { createReviewApprovals, startProposalSweep, type ReviewApprovals } from './services/mcp-guard/review-approvals.js';
 import type { McpReviewPort } from './services/admin/adapters/fastify/routes/mcp-reviews.js';
 import { gateIndicatorHooks } from './dockwatch-gate.js';
-import { createRuntimeFlags, DOCKWATCH_BLOCKING, DOCKWATCH_ENFORCEMENT, DOCKWATCH_FEEDS, MCP_GUARD, feedFeatureKey, feedFeatures, isFeedFeatureKey, type RuntimeFlags } from './services/runtime-settings/index.js';
+import { createRuntimeFlags, DOCKWATCH_BLOCKING, DOCKWATCH_ENFORCEMENT, DOCKWATCH_FEEDS, MCP_GUARD, MCP_GUARD_BLOCKING, feedFeatureKey, feedFeatures, isFeedFeatureKey, type RuntimeFlags } from './services/runtime-settings/index.js';
 import { createRuntimeSettingsStore } from './services/database/adapters/runtime-settings-store.js';
 import { createSourceRequirements } from './dockwatch-sources.js';
 import { createFeatureSecretsPort } from './dockwatch-secrets-port.js';
@@ -260,6 +260,8 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   });
   admissionSlot.bind(createAdmissionService({
     repo: guardRepo, enabled: guardEnabled,
+    blocking: () => flags.isEnabled(MCP_GUARD_BLOCKING),
+    onAudit: (e) => logger.warn('MCP guard audit-only: admitted despite a would-be ' + e.wouldHave, { subject: e.subjectKey, reasons: e.reasons }),
     plan: mcpPolicy.current, fallbackPlan: buildDefaultPlan(planOptions), judge: createMcpManifestJudge(judgeResolver, fetch, Date.now, createMcpJudgeCache(store.consentDatabase())),
     now: Date.now, newId: randomUUID,
     evidence: gate?.evidence,
@@ -472,7 +474,7 @@ type PolicyServices = Awaited<ReturnType<typeof buildPolicyServices>>;
 /** Adapts RuntimeFlags to the admin's structural port; Dockwatch toggles only act when feeds/sources exist. */
 function createFeatureTogglesPort(flags: RuntimeFlags, dockwatchPresent: boolean, guardConfigured: boolean): FeatureTogglesPort {
   const dockwatchKey = (key: string): boolean => key === DOCKWATCH_ENFORCEMENT || key === DOCKWATCH_FEEDS || key === DOCKWATCH_BLOCKING || isFeedFeatureKey(key);
-  const available = (key: string): boolean => key === MCP_GUARD ? guardConfigured : dockwatchPresent || !dockwatchKey(key);
+  const available = (key: string): boolean => key === MCP_GUARD || key === MCP_GUARD_BLOCKING ? guardConfigured : dockwatchPresent || !dockwatchKey(key);
   return {
     list: async () => (await flags.list()).map((f) => ({
       key: f.key, label: f.label, description: f.description, warning: f.warning,

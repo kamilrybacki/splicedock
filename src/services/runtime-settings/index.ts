@@ -19,6 +19,8 @@ export const DOCKWATCH_FEEDS = 'dockwatch.feeds';
 export const DOCKWATCH_BLOCKING = 'dockwatch.blocking';
 /** Runtime kill switch for the whole MCP guard (only effective when the guard was enabled in config). */
 export const MCP_GUARD = 'mcp_guard.enabled';
+/** On = enforce. Off = audit-only for admission: a new or changed manifest is flagged for review but stays available. */
+export const MCP_GUARD_BLOCKING = 'mcp_guard.blocking';
 
 const FEED_PREFIX = 'dockwatch.feed.';
 /** Path-safe toggle key for one OSINT feed source (e.g. `certpl:domains` → `dockwatch.feed.certpl_domains`). */
@@ -56,6 +58,13 @@ export const FEATURES: readonly FeatureDef[] = [
     label: 'Dockwatch blocking',
     description: 'Enforce indicator verdicts. Off = audit-only: would-be denies and holds are logged but admitted.',
     warning: 'Off = audit-only: known-bad hosts and packages are logged, NOT blocked.',
+    defaultEnabled: true,
+  },
+  {
+    key: MCP_GUARD_BLOCKING,
+    label: 'MCP guard blocking',
+    description: 'Hold or deny MCP upstreams automatically. Off = audit-only: a new or changed manifest, or a failed check, is recorded and flagged for review but the upstream stays available.',
+    warning: 'Off = audit-only: upstreams that would be held or denied are admitted anyway and only warned about. An explicit rejection by an operator is still enforced.',
     defaultEnabled: true,
   },
   {

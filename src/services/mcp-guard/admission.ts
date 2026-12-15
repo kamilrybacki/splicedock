@@ -24,6 +24,8 @@ export interface AdmissionOutcome {
   readonly subjectDigest?: string;
   readonly findingsDigest?: string;
   readonly generation?: number;
+  /** Set when audit-only mode admitted a subject that enforcing mode would have held or denied. */
+  readonly auditOverride?: { readonly wouldHave: 'hold' | 'deny'; readonly reasons: readonly string[] };
 }
 
 export interface AdmissionDeps {
@@ -33,6 +35,13 @@ export interface AdmissionDeps {
   readonly plan: Plan | (() => Promise<Plan>);
   readonly fallbackPlan?: Plan;
   readonly judge?: ManifestJudge;
+  /**
+   * Runtime switch. false = audit-only: an automatic hold or deny is recorded as a warning and the
+   * subject is admitted anyway. An operator's rejection is still honoured; a throwing read enforces.
+   */
+  readonly blocking?: () => Promise<boolean>;
+  /** Called (identifiers and reason codes only) when audit-only mode admitted something enforcement would have stopped. */
+  readonly onAudit?: (event: { readonly subjectKey: string; readonly wouldHave: 'hold' | 'deny'; readonly reasons: readonly string[] }) => void;
   readonly now: () => number;
   readonly newId: () => string;
   /** Extra facts merged under the caller's (e.g. Dockwatch snapshot currency). */
@@ -99,9 +108,11 @@ async function applyAssessment(deps: AdmissionDeps, result: {
   readonly now: number;
   readonly wasAdmitted: boolean;
   readonly evidence: string | null;
+  /** Audit-only: keep a pending review open for a subject that was admitted anyway. */
+  readonly openReview?: boolean;
 }): Promise<boolean> {
   const { repo } = deps;
-  const { key, digest, gen, assessment, decision, now, wasAdmitted, evidence } = result;
+  const { key, digest, gen, assessment, decision, now, wasAdmitted, evidence, openReview } = result;
   const seq = gen.assessmentSeq;
   // Revoke first so a failed audit write cannot leave a previous admission standing.
   if (decision.action !== 'admit') await repo.revokeIfCurrent(key, digest, seq, now);
@@ -118,6 +129,7 @@ async function applyAssessment(deps: AdmissionDeps, result: {
 
   // All writes bind this assessment's start sequence, including the review proposal.
   if (decision.action === 'admit') {
+    if (openReview) await repo.openReviewIfLatest(key, digest, assessment.findingsDigest, now, canonicalize(findings), seq);
     return (wasAdmitted && await repo.refreshEvidence(key, digest, seq, evidence)) ||
       await repo.admitIfCurrent(key, digest, seq, deps.newId(), now, evidence);
   }
@@ -125,6 +137,20 @@ async function applyAssessment(deps: AdmissionDeps, result: {
     await repo.openReviewIfLatest(key, digest, assessment.findingsDigest, now, canonicalize(findings), seq);
   }
   return false;
+}
+
+async function isBlocking(deps: AdmissionDeps): Promise<boolean> {
+  if (!deps.blocking) return true;
+  try { return await deps.blocking(); } catch { return true; }
+}
+
+/** Audit-only: turns an automatic hold/deny into an admit that still carries the original warning. */
+function auditDecision(decision: Decision): Decision {
+  return {
+    ...decision, action: 'admit', quarantine: false,
+    reasons: [...decision.reasons, `audit-only:would-${decision.action}`],
+    trace: [...decision.trace, 'audit-only'],
+  };
 }
 
 export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
@@ -151,9 +177,17 @@ export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
       });
       const { constraints, summary, findingsDigest } = assessment;
       const review = await reviewInput(repo, key, digest, findingsDigest, wasAdmitted);
-      const decision = reduceDecision(constraints, review, summary);
-      const admitted = await applyAssessment(deps, { key, digest, gen, assessment, decision, now, wasAdmitted, evidence });
-      return { admitted, decision, subjectDigest: digest, findingsDigest, generation: gen.generation };
+      const enforced = reduceDecision(constraints, review, summary);
+      const audit = enforced.action !== 'admit' && !enforced.trace.includes('review-rejected') && !(await isBlocking(deps));
+      const decision = audit ? auditDecision(enforced) : enforced;
+      const admitted = await applyAssessment(deps, {
+        key, digest, gen, assessment, decision, now, wasAdmitted, evidence, openReview: audit && enforced.action === 'hold',
+      });
+      const auditOverride = audit ? { wouldHave: enforced.action as 'hold' | 'deny', reasons: enforced.reasons } : undefined;
+      if (auditOverride) {
+        try { deps.onAudit?.({ subjectKey: key, ...auditOverride }); } catch { /* logging must never change the verdict */ }
+      }
+      return { admitted, decision, subjectDigest: digest, findingsDigest, generation: gen.generation, ...(auditOverride ? { auditOverride } : {}) };
     },
   };
 }
