@@ -6,6 +6,7 @@ import { escapeHtml } from '../components.js';
 import type { ScanPolicyShape, ScanPolicyView } from '../types.js';
 import { FIELD, btn, icon, panel, tag } from '../ui.js';
 import { SKILL_SCAN_SCRIPT } from './dockwatch-skill-scan-script.js';
+import { renderDockwatchAuthoringBanner } from './dockwatch-authoring-banner.js';
 
 const RULE_SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;
 const JUDGE_SEVERITIES = ['low', 'medium', 'high'] as const;
@@ -228,6 +229,7 @@ export function renderSkillScanSection(view: ScanPolicyView | undefined, unavail
   if (!view) return '';
 
   const body = `<div id="skill-scan-editor" data-policy-version="${escapeHtml(String(view.policy.version))}" class="space-y-5">
+${renderDockwatchAuthoringBanner('skill-scan')}
 <p class="text-sm text-muted-foreground">All skill-scan procedures live here; changes apply without redeploy (other replicas pick them up within ~5 s).</p>
 ${builtinsSection(view)}
 ${customRulesSection(view.policy.custom)}

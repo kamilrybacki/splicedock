@@ -6,6 +6,7 @@ import { escapeHtml } from '../components.js';
 import type { CodeModePolicyView } from '../types.js';
 import { FIELD, btn, icon, panel } from '../ui.js';
 import { CODEMODE_POLICY_SCRIPT } from './dockwatch-codemode-policy-script.js';
+import { renderDockwatchAuthoringBanner } from './dockwatch-authoring-banner.js';
 
 const MODES = ['off', 'observe', 'enforce'] as const;
 const JUDGE_SEVERITIES = ['low', 'medium', 'high'] as const;
@@ -89,6 +90,7 @@ export function renderCodeModePolicySection(view: CodeModePolicyView | undefined
   const maxCriteriaAttr = numAttr('data-max-criteria', view.limits['maxCriteria']);
 
   const body = `<div id="codemode-policy-editor" data-policy-version="${escapeHtml(String(p.version))}" class="space-y-5">
+${renderDockwatchAuthoringBanner('codemode-judge')}
 <p class="text-sm text-muted-foreground">Optional runtime overrides for the Code Mode script gate and local trace review. Leave any field blank (or click Clear) to inherit the default or environment setting.</p>
 
 <div class="grid gap-3 sm:grid-cols-2">

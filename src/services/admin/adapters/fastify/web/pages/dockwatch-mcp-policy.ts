@@ -6,6 +6,7 @@ import { escapeHtml } from '../components.js';
 import type { McpGuardPolicyView } from '../types.js';
 import { FIELD, btn, icon, panel, tag } from '../ui.js';
 import { MCP_POLICY_SCRIPT } from './dockwatch-mcp-policy-script.js';
+import { renderDockwatchAuthoringBanner } from './dockwatch-authoring-banner.js';
 
 const EFFECTS = ['review', 'weight'] as const;
 const SCOPES = ['any', 'name', 'description', 'schema'] as const;
@@ -310,6 +311,7 @@ export function renderMcpPolicySection(view: McpGuardPolicyView | undefined, una
   if (!view) return '';
 
   const body = `<div id="mcp-policy-editor" data-policy-version="${escapeHtml(String(view.policy.version ?? 1))}" class="space-y-5">
+${renderDockwatchAuthoringBanner('mcp-guard')}
 <p class="text-sm text-muted-foreground">Runtime MCP manifest admission checks; saving validates the policy and queues an upstream re-probe across replicas.</p>
 ${builtinsSection(view)}
 ${customRulesSection(view)}

@@ -320,6 +320,18 @@ const DOCKWATCH_CHROME_SCRIPT = `(function(){
     if(searchEl)searchEl.value='';
     applyEventFilter();
   });
+
+  document.querySelectorAll('[data-dw-copy-prompt]').forEach(function(btnEl){
+    btnEl.addEventListener('click',function(){
+      var txt=btnEl.getAttribute('data-dw-copy-prompt')||'';
+      if(!txt||!navigator.clipboard||!navigator.clipboard.writeText)return;
+      var orig=btnEl.textContent;
+      navigator.clipboard.writeText(txt).then(function(){
+        btnEl.textContent='Copied prompt';
+        window.setTimeout(function(){btnEl.textContent=orig;},1800);
+      }).catch(function(){});
+    });
+  });
 })();`;
 
 function reviewsPanel(state: Extract<DockwatchPageState, { kind: 'ok' }>): string {

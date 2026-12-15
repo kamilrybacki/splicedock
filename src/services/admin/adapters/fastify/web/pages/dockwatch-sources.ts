@@ -8,6 +8,7 @@ import { escapeHtml } from '../components.js';
 import type { CustomSourceSummary, SourceModeView } from '../types.js';
 import { FIELD, btn, icon, panel, tag } from '../ui.js';
 import type { DockwatchPageSource } from './dockwatch.js';
+import { renderDockwatchAuthoringBanner } from './dockwatch-authoring-banner.js';
 import { DOCKWATCH_SOURCES_SCRIPT } from './dockwatch-sources-script.js';
 
 const TH = 'px-3.5 py-2 text-left font-mono text-[11px] font-normal uppercase tracking-wider text-faint whitespace-nowrap';
@@ -408,7 +409,7 @@ export function renderCustomSourcesSection(
   const registryPanel = panel({
     title: 'Custom sources',
     action: btn(`${icon('plus')} Add Threat Source`, { variant: 'primary', attrs: 'id="dw-wizard-jump"' }),
-    body: `${NOTE}<p id="dw-sources-table-msg" class="mb-2.5 empty:hidden font-mono text-xs text-muted-foreground" role="status" aria-live="polite"></p>${tableHtml}`,
+    body: `${renderDockwatchAuthoringBanner('sources')}${NOTE}<p id="dw-sources-table-msg" class="mb-2.5 empty:hidden font-mono text-xs text-muted-foreground" role="status" aria-live="polite"></p>${tableHtml}`,
   });
 
   return `${registryPanel}${wizardPanel(view.template)}<script>${DOCKWATCH_SOURCES_SCRIPT}</script>`;

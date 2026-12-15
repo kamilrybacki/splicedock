@@ -81,6 +81,7 @@ import { createSkillsContents } from './create-skills-contents.js';
 import { createSkillsWithdraw } from './create-skills-withdraw.js';
 import { createSkillsLearn } from './create-skills-learn.js';
 import { registerSkillLearnTool } from './services/mcp/adapters/express/tools/skill-learn-builtin.js';
+import { registerDockwatchBuiltinTools } from './services/mcp/adapters/express/tools/dockwatch-builtin.js';
 import { createAdmissionSlot, createArgsGuardSlot, createCodeModeGateSlot, createTraceReviewSlot, createRuntimeCodeModeHooks, createToolArgsGuard, createToolHooks } from './create-hooks.js';
 import { createSkillSemanticReview } from './create-skill-judge.js';
 import { buildSkillRegistry, createMcpServer, installSkillsBuiltinTools, type SkillUpstream } from './create-mcp.js';
@@ -365,7 +366,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     // Always present: the endpoint is resolved per call (env, else panel + stored key). An
     // unconfigured judge reports "unavailable", so new skills wait in pending_review.
     semanticReview: createSkillSemanticReview(judgeResolver),
-  });
+  }, { bundled: true });
   if (skills !== undefined) skillReviews.bindRegistry(skills);
   installSkillsBuiltinTools(skills, profileService, config.skills.maxResponseBytes);
   // skill__learn (ADR 0015): registered only when a learn root is configured;
@@ -426,6 +427,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     repo: sourcesRepo, dockwatch: dockwatchRepo, fetchText, compile: compileClassifier, compileProcessor,
     maxAgeMs: config.mcp_guard.indicator_max_age_ms, onChanged: customFeeds.onChanged,
   });
+  registerDockwatchBuiltinTools(dockwatchSources);
   // Admin Config → API keys; a changed key re-assesses admissions at once.
   const featureSecrets = createFeatureSecretsPort({
     urlhaus: urlhausFeed?.type === 'urlhaus'

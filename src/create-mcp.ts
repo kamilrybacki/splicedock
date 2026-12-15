@@ -17,6 +17,7 @@ import { logger } from './common/logger.js';
 import type { ProfileAccess } from './services/profiles/base.js';
 import type { SkillsConfig } from './config/types.js';
 import { createFsSkillSource } from './services/skills/adapters/fs/index.js';
+import { createBundledSkillSource } from './services/skills/adapters/bundled/dockwatch-authoring.js';
 import type { SkillScanOutcome } from './services/skills/base.js';
 import type { SkillUsageRecorder } from './services/skills/usage.js';
 import { createUpstreamSkillSource } from './services/skills/adapters/upstream/index.js';
@@ -104,6 +105,7 @@ export async function buildSkillRegistry(
   config: SkillsConfig,
   upstreams: readonly SkillUpstream[] = [],
   review?: SkillReviewWiring,
+  options?: { readonly bundled?: boolean },
 ): Promise<SkillRegistry | undefined> {
   if (!config.enabled) return undefined;
 
@@ -120,6 +122,13 @@ export async function buildSkillRegistry(
   const children: CompositeSkillSourceChild[] = [
     { namespace: null, source: fsSource, label: 'filesystem' },
   ];
+  if (options?.bundled === true) {
+    children.push({
+      namespace: 'splicedock',
+      source: createBundledSkillSource(),
+      label: 'bundled:splicedock',
+    });
+  }
   const rejectionsByUpstream = new Map<string, SkillRejection[]>();
 
   for (const upstream of upstreams) {
