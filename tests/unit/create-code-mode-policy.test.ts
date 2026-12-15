@@ -73,4 +73,13 @@ describe('Code Mode runtime judge policy', () => {
     const safe = createCodeModeJudgeResolver({ env: {}, shared: async () => undefined, policy: provider.current, warn });
     expect(await safe()).toEqual({ kind: 'blocked' });
   });
+
+  it('does not downgrade a running enforce gate to env observe when storage becomes unreadable', async () => {
+    const { repo, store, provider, resolve } = setup();
+    await store.save({ mode: 'enforce' }, 'operator');
+    expect(await resolve()).toMatchObject({ kind: 'active', config: { mode: 'enforce' } });
+    await repo.set('code-mode.judge.policy', 'corrupted fixture', 'operator', 100);
+    provider.invalidate();
+    expect(await resolve()).toEqual({ kind: 'blocked' });
+  });
 });

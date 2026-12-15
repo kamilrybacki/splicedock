@@ -222,7 +222,7 @@ Approval cards for Code Mode show the whole script, never a truncated or masked 
 | `SPLICEDOCK_CODE_MODE_JUDGE_TIMEOUT_MS` | `15000` | Per-request timeout; a timeout escalates. |
 | `SPLICEDOCK_CODE_MODE_JUDGE_MAX_SCRIPT_CHARS` | `16000` | Longer scripts are escalated without being sent. |
 | `SPLICEDOCK_CODE_MODE_JUDGE_PROFILES` | all | Comma-separated profiles the judge applies to. |
-| `SPLICEDOCK_CODE_MODE_JUDGE_READ_ONLY_TOOLS` | unset | Comma-separated tool-name globs the static pre-check also treats as read-only (e.g. `n8n__cluster_snapshot`). Each must start with a literal `namespace__` prefix, so `*` is rejected at startup. Names that look like secrets, tokens, keys or certificates never match. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_READ_ONLY_TOOLS` | unset | Comma-separated tool-name globs the static pre-check also treats as read-only (e.g. `n8n__cluster_snapshot`). Each must start with a literal `namespace__` prefix, so `*` makes the judge configuration invalid. Names that look like secrets, tokens, keys or certificates never match. |
 | `SPLICEDOCK_CODE_MODE_JUDGE_MAX_STATIC_CALLS` | `8` | Scripts with more `tools.call` sites than this are escalated. Whole number from 1 to 50 (the executor caps a script at 50 calls). |
 
 ### Skills

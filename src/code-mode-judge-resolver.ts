@@ -24,11 +24,13 @@ export function createCodeModeJudgeResolver(options: {
 }): () => Promise<CodeModeJudgeState> {
   const { env } = options;
   let warned = false;
+  let wasEnforcing = false;
   return async () => {
     const policy = await options.policy().catch(() => undefined);
     const mode = policy?.mode ?? env[PREFIX]?.trim();
     if (policy !== undefined && (!mode || mode === 'off')) {
       warned = false;
+      wasEnforcing = false;
       return { kind: 'off' };
     }
     const merged = {
@@ -44,6 +46,7 @@ export function createCodeModeJudgeResolver(options: {
       const config = loadJudgeConfig(merged, await options.shared());
       if (config) {
         warned = false;
+        wasEnforcing = config.mode === 'enforce';
         return { kind: 'active', config: {
           ...config, scriptPrompt: policy.scriptPrompt, tracePrompt: policy.tracePrompt, criteria: policy.criteria,
         } };
@@ -53,7 +56,7 @@ export function createCodeModeJudgeResolver(options: {
       warned = true;
     }
     const legacy = fallback(env);
-    const needsEnforcement = mode === 'enforce';
+    const needsEnforcement = mode === 'enforce' || (policy === undefined && wasEnforcing);
     if (legacy.kind === 'off' || (needsEnforcement && legacy.kind === 'active' && legacy.config.mode !== 'enforce')) {
       return { kind: 'blocked' };
     }
