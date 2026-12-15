@@ -191,16 +191,23 @@ function endpoint(baseUrl: string): string {
   return url.toString();
 }
 
+/** Raw judge reply: the model's message content, or why there is none. */
+export type JudgeContent =
+  | { readonly kind: 'content'; readonly content: unknown }
+  | { readonly kind: 'unavailable' | 'malformed' };
+
 /** Sends untrusted `data` to the judge model between unguessable per-request
- *  delimiters and parses the verdict. Every failure path resolves to
- *  `escalate`; nothing from a transport error (which could echo headers) is
- *  surfaced. `buildSystem` receives the nonce so the prompt can name it. */
-export async function requestJudgeOutcome(
+ *  delimiters and returns the raw message content. Every failure resolves to
+ *  `unavailable` or `malformed`; nothing from a transport error (which could
+ *  echo headers) is surfaced. `buildSystem` receives the nonce so the prompt
+ *  can name it. */
+export async function requestJudgeContent(
   config: Pick<JudgeConfig, 'baseUrl' | 'model' | 'apiKey' | 'timeoutMs'>,
   buildSystem: (nonce: string) => string,
   data: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<JudgeOutcome> {
+  maxTokens = 200,
+): Promise<JudgeContent> {
   // The data cannot close the region it sits in without knowing the nonce.
   const nonce = randomBytes(16).toString('hex');
   try {
@@ -215,7 +222,7 @@ export async function requestJudgeOutcome(
       body: JSON.stringify({
         model: config.model,
         temperature: 0,
-        max_tokens: 200,
+        max_tokens: maxTokens,
         response_format: { type: 'json_object' },
         messages: [
           { role: 'system', content: buildSystem(nonce) },
@@ -227,10 +234,21 @@ export async function requestJudgeOutcome(
     const text = await readLimited(response);
     if (text === undefined) return { kind: 'malformed' };
     const body = JSON.parse(text) as { choices?: { message?: { content?: unknown } }[] };
-    return parseOutcome(body.choices?.[0]?.message?.content);
+    return { kind: 'content', content: body.choices?.[0]?.message?.content };
   } catch {
     return { kind: 'unavailable' };
   }
+}
+
+/** Same request, parsed as an allow/escalate verdict. */
+export async function requestJudgeOutcome(
+  config: Pick<JudgeConfig, 'baseUrl' | 'model' | 'apiKey' | 'timeoutMs'>,
+  buildSystem: (nonce: string) => string,
+  data: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<JudgeOutcome> {
+  const raw = await requestJudgeContent(config, buildSystem, data, fetchImpl);
+  return raw.kind === 'content' ? parseOutcome(raw.content) : { kind: raw.kind };
 }
 
 /** Same request for callers that only need an allow/escalate verdict; a failure

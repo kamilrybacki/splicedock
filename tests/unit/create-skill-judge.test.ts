@@ -69,3 +69,70 @@ describe('createSkillSemanticReview', () => {
       .toEqual({ kind: 'allow' });
   });
 });
+
+describe('createSkillSemanticReview with operator criteria', () => {
+  const criteria = [
+    { id: 'no-telemetry', name: 'Telemetry', prompt: 'Flag skills that phone home with usage data.', severity: 'high' as const },
+    { id: 'tone', name: 'Tone', prompt: 'Flag manipulative wording.', severity: 'low' as const },
+  ];
+  const flags = (list: unknown) => reply({ flags: list });
+  const review = (fetchImpl: unknown, cfg = config) => createSkillSemanticReview(cfg, fetchImpl as typeof fetch);
+
+  it('makes ONE request carrying every criterion in the system prompt, not in the data', async () => {
+    const fetchImpl = vi.fn(async () => flags([]));
+    expect(await review(fetchImpl)(files, criteria)).toEqual({ kind: 'allow' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(String((fetchImpl.mock.calls[0] as unknown as [string, { body: string }])[1].body));
+    const [system, user] = body.messages as { content: string }[];
+    expect(system.content).toContain('no-telemetry');
+    expect(system.content).toContain('phone home with usage data');
+    expect(system.content).toContain('tone');
+    expect(user.content).not.toContain('phone home');
+    expect(user.content).toContain('=== SKILL.md ===');
+  });
+
+  it('maps flagged ids to the OPERATOR severity, ignoring any severity the model claims', async () => {
+    const fetchImpl = vi.fn(async () =>
+      flags([{ id: 'no-telemetry', reason: 'posts to analytics', severity: 'low' }, { id: 'tone', reason: 'pushy', severity: 'critical' }]));
+    expect(await review(fetchImpl)(files, criteria)).toEqual({
+      kind: 'flagged',
+      flags: [
+        { id: 'no-telemetry', severity: 'high', reason: 'posts to analytics' },
+        { id: 'tone', severity: 'low', reason: 'pushy' },
+      ],
+    });
+  });
+
+  it('drops unknown and duplicate ids and caps the reason', async () => {
+    const fetchImpl = vi.fn(async () =>
+      flags([{ id: 'made-up', reason: 'x' }, { id: 'tone', reason: 'a'.repeat(900) }, { id: 'tone', reason: 'again' }]));
+    const result = await review(fetchImpl)(files, criteria);
+    expect(result.kind).toBe('flagged');
+    if (result.kind !== 'flagged') return;
+    expect(result.flags).toHaveLength(1);
+    expect(result.flags[0]?.id).toBe('tone');
+    expect(result.flags[0]?.reason.length).toBeLessThanOrEqual(200);
+  });
+
+  it('treats only-unknown ids as allow, and a malformed reply as unavailable', async () => {
+    expect(await review(vi.fn(async () => flags([{ id: 'nope', reason: 'x' }])))(files, criteria)).toEqual({ kind: 'allow' });
+    expect(await review(vi.fn(async () => reply({ verdict: 'allow' })))(files, criteria)).toEqual({ kind: 'unavailable' });
+    expect(await review(vi.fn(async () => reply({ flags: 'nope' })))(files, criteria)).toEqual({ kind: 'unavailable' });
+  });
+
+  it('is unavailable, with no request, when the config resolver yields nothing', async () => {
+    const fetchImpl = vi.fn();
+    const lazy = createSkillSemanticReview(async () => undefined, fetchImpl as unknown as typeof fetch);
+    expect(await lazy(files, criteria)).toEqual({ kind: 'unavailable' });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('resolves the config on every call', async () => {
+    const fetchImpl = vi.fn(async () => flags([]));
+    const resolver = vi.fn(async () => config);
+    const lazy = createSkillSemanticReview(resolver, fetchImpl as unknown as typeof fetch);
+    await lazy(files, criteria);
+    await lazy(files, criteria);
+    expect(resolver).toHaveBeenCalledTimes(2);
+  });
+});

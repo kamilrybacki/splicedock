@@ -4,17 +4,34 @@
 import { decodeText, excerpt } from './scan/text.js';
 import type { Finding, Verdict } from './scan/index.js';
 
+/** An operator-defined judge criterion. Severity is the operator's, never the model's. */
+export interface SemanticCriterion {
+  readonly id: string;
+  readonly name: string;
+  readonly prompt: string;
+  readonly severity: 'low' | 'medium' | 'high';
+}
+
+/** One criterion the judge says the skill violates. */
+export interface SemanticFlag {
+  readonly id: string;
+  readonly severity: 'low' | 'medium' | 'high';
+  readonly reason: string;
+}
+
 /** What the judge adapter reports. Outage and size are typed variants, so
  *  model-written reason text can never be mistaken for them. */
 export type SemanticResult =
   | { readonly kind: 'allow' }
   | { readonly kind: 'escalate'; readonly reason: string }
+  | { readonly kind: 'flagged'; readonly flags: readonly SemanticFlag[] }
   | { readonly kind: 'unavailable' }
   | { readonly kind: 'too_large' };
 
 /** Async port: judge the files of one skill. Built at the composition root. */
 export type SemanticReview = (
   files: readonly { path: string; bytes: Uint8Array }[],
+  criteria?: readonly SemanticCriterion[],
 ) => Promise<SemanticResult>;
 
 /** Default semantic calls one catalog refresh may make. */
@@ -23,7 +40,8 @@ export const DEFAULT_SEMANTIC_BUDGET_PER_REFRESH = 20;
 export type SemanticOutcome =
   | { readonly kind: 'clear' }
   | { readonly kind: 'unavailable' }
-  | { readonly kind: 'finding'; readonly finding: Finding };
+  | { readonly kind: 'finding'; readonly finding: Finding }
+  | { readonly kind: 'findings'; readonly findings: readonly Finding[] };
 
 const finding = (ruleId: string, text: string): Finding =>
   ({ ruleId, severity: 'medium', file: '', line: 0, excerpt: excerpt(text) });
@@ -32,10 +50,11 @@ const finding = (ruleId: string, text: string): Finding =>
 export async function runSemanticReview(
   review: SemanticReview,
   files: readonly { path: string; bytes: Uint8Array }[],
+  criteria?: readonly SemanticCriterion[],
 ): Promise<SemanticOutcome> {
   let result: SemanticResult;
   try {
-    result = await review(files);
+    result = await review(files, criteria);
   } catch {
     return { kind: 'unavailable' };
   }
@@ -45,6 +64,15 @@ export async function runSemanticReview(
     case 'too_large':
       return { kind: 'finding', finding: finding('semantic-skipped-too-large', 'skill too large for semantic review') };
     case 'escalate': return { kind: 'finding', finding: finding('semantic-review', result.reason) };
+    case 'flagged':
+      if (result.flags.length === 0) return { kind: 'clear' };
+      return {
+        kind: 'findings',
+        findings: result.flags.map(flag => ({
+          ...finding(`semantic-${flag.id}`, `[${flag.id}] ${flag.reason}`),
+          severity: flag.severity,
+        })),
+      };
     default: return { kind: 'unavailable' };
   }
 }
