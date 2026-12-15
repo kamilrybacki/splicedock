@@ -144,6 +144,11 @@ CREATE TABLE IF NOT EXISTS dockwatch_changes (
   PRIMARY KEY (source, revision));
 CREATE TABLE IF NOT EXISTS dockwatch_metadata_cache (
   key TEXT PRIMARY KEY, value_json TEXT NOT NULL, fetched_at BIGINT NOT NULL, expires_at BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS dockwatch_source_versions (
+  id TEXT NOT NULL, version BIGINT NOT NULL, definition_json TEXT NOT NULL,
+  created_at BIGINT NOT NULL, created_by TEXT NOT NULL, PRIMARY KEY (id, version));
+CREATE TABLE IF NOT EXISTS dockwatch_source_state (
+  id TEXT PRIMARY KEY, active_version BIGINT, mode TEXT NOT NULL DEFAULT 'audit', updated_at BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS runtime_settings (
   key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at BIGINT NOT NULL, updated_by TEXT NOT NULL);
 ${MCP_JUDGE_CACHE_SCHEMA}
