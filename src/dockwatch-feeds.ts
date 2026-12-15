@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { logger } from './common/logger.js';
 import type { SplicedockConfig } from './config/schema.js';
 import type { DockwatchRepository } from './contracts/outbound/dockwatch.js';
-import type { FeedProvider } from './contracts/outbound/dockwatch/provider.js';
+import { FeedNotConfiguredError, RateLimitedError, type FeedProvider } from './contracts/outbound/dockwatch/provider.js';
 import { runFeed } from './services/dockwatch/index.js';
 import { indicatorSnapshotFacts } from './services/mcp-guard/snapshot-facts.js';
 import type { DockwatchStatusPort } from './services/admin/adapters/fastify/routes/dockwatch.js';
@@ -92,6 +92,21 @@ interface FeedLoop {
   readonly stop: () => void;
 }
 
+function safeRunProvider(provider: FeedProvider): FeedProvider {
+  if (!provider.source.startsWith('custom:')) return provider;
+  return {
+    source: provider.source,
+    async fetchFeed(req) {
+      try {
+        return await provider.fetchFeed(req);
+      } catch (error) {
+        if (error instanceof FeedNotConfiguredError || error instanceof RateLimitedError) throw error;
+        return Promise.reject(new Error('Custom source fetch or processing failed'));
+      }
+    },
+  };
+}
+
 /** Runs every provider now and then each interval; returns a stop function with `.kick` and `.reconcile`. */
 export function startFeedLoop(d: FeedLoopDeps): FeedLoopHandle {
   const timers = new Map<string, NodeJS.Timeout>();
@@ -106,7 +121,7 @@ export function startFeedLoop(d: FeedLoopDeps): FeedLoopHandle {
     const interval = intervalFor(provider.source);
     try {
       if (d.enabled && !(await d.enabled(provider.source).catch(() => true))) return Math.min(interval, DISABLED_RECHECK_MS);
-      const out = await runFeed({ repo: d.repo, provider, holder: d.holder, now, leaseTtlMs: Math.max(interval, 600_000), runId: randomUUID(), secrets: d.built.secrets, signal: ac.signal, ...(d.fetchTimeoutMs !== undefined ? { fetchTimeoutMs: d.fetchTimeoutMs } : {}) });
+      const out = await runFeed({ repo: d.repo, provider: safeRunProvider(provider), holder: d.holder, now, leaseTtlMs: Math.max(interval, 600_000), runId: randomUUID(), secrets: d.built.secrets, signal: ac.signal, ...(d.fetchTimeoutMs !== undefined ? { fetchTimeoutMs: d.fetchTimeoutMs } : {}) });
       if (out.status === 'published') await d.onPublished().catch(() => undefined);
       if (out.status === 'skipped' && out.reason === 'no-auth-key') {
         logger.warn('dockwatch feed idle: no auth key (set the env var or add it in Config → Features)', { source: provider.source });

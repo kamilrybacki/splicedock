@@ -260,3 +260,15 @@ describe('createClassifierSandbox record limits', () => {
     }
   });
 });
+
+describe('classifier load deadline', () => {
+  it('rejects a source whose top-level code never returns, bounded by loadMs', async () => {
+    await expect(sandboxFor('while (true) {}\nfunction classify() { return "ignore"; }', { loadMs: 40 })).rejects.toThrow();
+  });
+
+  it('does not apply the per-record budget to loading', async () => {
+    const sandbox = await sandboxFor(ECHO, { perRecordMs: 1, loadMs: 5000 });
+    expect(sandbox.classify({ label: 'malicious' })).toBe('malicious');
+    sandbox.dispose();
+  });
+});

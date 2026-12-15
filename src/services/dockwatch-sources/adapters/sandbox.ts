@@ -18,6 +18,7 @@ export interface SandboxLimits {
   readonly perRecordMs?: number;
   readonly totalMs?: number;
   readonly maxRecords?: number;
+  readonly loadMs?: number;
 }
 
 export interface ClassifierStats {
@@ -37,6 +38,7 @@ interface ResolvedLimits {
   readonly stackBytes: number;
   readonly perRecordMs: number;
   readonly totalMs: number;
+  readonly loadMs: number;
   readonly maxRecords: number;
 }
 
@@ -52,6 +54,9 @@ const DEFAULTS = {
   stackBytes: 512 * 1024,
   perRecordMs: 50,
   totalMs: 5_000,
+  // Loading runs the source's top-level code once; it is not a per-record budget, and a
+  // CPU-starved host must not turn a valid load into a failure.
+  loadMs: 1_000,
   maxRecords: 200_000,
 } as const;
 
@@ -64,6 +69,7 @@ function resolveLimits(overrides: SandboxLimits): ResolvedLimits {
     stackBytes: DEFAULTS.stackBytes,
     perRecordMs: overrides.perRecordMs ?? DEFAULTS.perRecordMs,
     totalMs: overrides.totalMs ?? DEFAULTS.totalMs,
+    loadMs: overrides.loadMs ?? DEFAULTS.loadMs,
     maxRecords: overrides.maxRecords ?? DEFAULTS.maxRecords,
   };
 }
@@ -174,7 +180,7 @@ export async function createClassifierSandbox(
     // Top-level code runs again on rebuild, so it needs the same deadline as the first load
     // (Math.random/Date make a load that passed once able to loop the next time).
     inCall = true;
-    deadline = Date.now() + Math.min(limits.perRecordMs, limits.totalMs);
+    deadline = Date.now() + limits.loadMs;
     try {
       instance = buildInstance(module, js, limits, interrupt);
     } catch {
@@ -269,7 +275,7 @@ export async function createClassifierSandbox(
   };
 
   inCall = true;
-  deadline = Date.now() + Math.min(limits.perRecordMs, limits.totalMs);
+  deadline = Date.now() + limits.loadMs;
   try {
     instance = buildInstance(module, js, limits, interrupt);
   } finally {

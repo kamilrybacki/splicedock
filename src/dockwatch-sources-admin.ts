@@ -1,0 +1,162 @@
+import type { DockwatchRepository } from './contracts/outbound/dockwatch.js';
+import type { DockwatchSourcesRepository, SourceStateRow, SourceVersionRow } from './contracts/outbound/dockwatch-sources.js';
+import type { FeedProvider } from './contracts/outbound/dockwatch/provider.js';
+import type { CustomSourceSummary, CustomSourcesPort } from './services/admin/adapters/fastify/web/types.js';
+import { API_VERSION, parseSourceDefinition, type SourceDefinition } from './services/dockwatch-sources/definition.js';
+import type { GuardedFetchText } from './services/dockwatch-sources/adapters/fetcher.js';
+import { createCustomSourceProvider } from './services/dockwatch-sources/provider.js';
+import type { CustomSourceRegistry, CustomSourceRegistryDeps } from './dockwatch-custom-sources.js';
+
+interface CustomSourcesAdminDeps {
+  readonly repo: DockwatchSourcesRepository;
+  readonly dockwatch?: Pick<DockwatchRepository, 'currentSnapshot' | 'listIndicators'>;
+  readonly fetchText: GuardedFetchText;
+  readonly compile: CustomSourceRegistryDeps['compile'];
+  readonly maxAgeMs: number;
+  readonly now?: () => number;
+  readonly onChanged: () => Promise<void>;
+}
+
+function readDefinition(row: SourceVersionRow | undefined): unknown {
+  if (!row) return null;
+  try {
+    return JSON.parse(row.definitionJson) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+async function previewSource(d: CustomSourcesAdminDeps, definition: SourceDefinition) {
+  const compiled = definition.classify ? await d.compile(definition.classify.source) : undefined;
+  if (compiled?.ok === false) throw new Error('Classifier failed to load');
+  const sandbox = compiled?.sandbox;
+  try {
+    const provider = createCustomSourceProvider({ definition, fetchText: d.fetchText, classify: sandbox?.classify });
+    const { indicators } = await provider.fetchFeed({ cursor: null });
+    const labels: Record<string, number> = {};
+    for (const { severity } of indicators) labels[severity] = (labels[severity] ?? 0) + 1;
+    const sample = indicators.slice(0, 10).map(({ kind, severity }) => ({ kind, label: severity }));
+    return { ok: true as const, indicators: indicators.length, labels, sample };
+  } finally {
+    sandbox?.dispose();
+  }
+}
+
+function sourceViews(d: CustomSourcesAdminDeps, now: () => number): Pick<CustomSourcesPort, 'list' | 'get'> {
+  const summary = async (state: SourceStateRow, latest: SourceVersionRow | undefined): Promise<CustomSourceSummary> => {
+    const parsed = parseSourceDefinition(readDefinition(latest));
+    const definition = parsed.ok ? parsed.value : undefined;
+    const source = `custom:${state.id}`;
+    const { dockwatch } = d;
+    const snap = await dockwatch?.currentSnapshot(source);
+    const indicators = dockwatch && snap ? (await dockwatch.listIndicators(source, snap.revision)).length : 0;
+    const stale = !snap || now() - snap.publishedAt > (definition?.fetch.maxAgeMs ?? d.maxAgeMs);
+    return {
+      id: state.id, name: definition?.title ?? state.id,
+      activeVersion: state.activeVersion, latestVersion: latest?.version ?? 0,
+      mode: state.mode, updatedAt: state.updatedAt,
+      snapshot: { fetchedAt: snap?.publishedAt ?? null, indicators, stale },
+    };
+  };
+
+  return {
+    async list() {
+      const states = await d.repo.listStates();
+      return Promise.all(states.map(async (state) => summary(state, (await d.repo.listVersions(state.id, 1))[0])));
+    },
+    async get(id) {
+      const state = await d.repo.getState(id);
+      if (!state) return undefined;
+      const versions = await d.repo.listVersions(id, Number.MAX_SAFE_INTEGER);
+      const latest = versions[0];
+      const active = versions.find(({ version }) => version === state.activeVersion);
+      return {
+        ...await summary(state, latest),
+        versions: versions.map(({ version, createdBy, createdAt }) => ({ version, author: createdBy, createdAt })),
+        definition: readDefinition(active ?? latest),
+      };
+    },
+  };
+}
+
+function sourceTemplate() {
+  return {
+    apiVersion: API_VERSION,
+    id: 'example-feed',
+    title: 'Example host feed',
+    fetch: { url: 'https://example.org/feed.txt' },
+    parser: { type: 'text' },
+    mapping: { kind: 'host', value: '$' },
+  };
+}
+
+export function createCustomSourcesPort(d: CustomSourcesAdminDeps): CustomSourcesPort {
+  const now = d.now ?? Date.now;
+  return {
+    ...sourceViews(d, now),
+    async save(definition, actor) {
+      const parsed = parseSourceDefinition(definition);
+      if (!parsed.ok) return parsed;
+      const { id } = parsed.value;
+      const version = await d.repo.saveVersion(id, JSON.stringify(parsed.value), actor, now());
+      await d.onChanged();
+      return { ok: true, id, version };
+    },
+    async activate(id, version, _actor) {
+      if (!(await d.repo.getVersion(id, version))) return false;
+      const changed = await d.repo.activate(id, version, now());
+      if (changed) await d.onChanged();
+      return changed;
+    },
+    async deactivate(id, _actor) {
+      if (await d.repo.deactivate(id, now())) await d.onChanged();
+    },
+    async setMode(id, mode, _actor) {
+      const changed = await d.repo.setMode(id, mode, now());
+      if (changed) await d.onChanged();
+      return changed;
+    },
+    async test(definition) {
+      try {
+        const parsed = parseSourceDefinition(definition);
+        if (!parsed.ok) return { ok: false, error: 'Invalid source definition' };
+        return await previewSource(d, parsed.value);
+      } catch {
+        return { ok: false, error: 'Source test failed' };
+      }
+    },
+    template: sourceTemplate,
+  };
+}
+
+/** The registry is loaded at boot, before connecting it to the feed loop. */
+export function connectCustomSourceFeeds(
+  registry: Pick<CustomSourceRegistry, 'reconcile' | 'providers'>,
+  builtIn: readonly FeedProvider[],
+  applyProviders: (providers: readonly FeedProvider[]) => void,
+): { onChanged: () => Promise<void>; stop: () => void } {
+  const apply = () => applyProviders([...builtIn, ...registry.providers()]);
+  apply();
+  let stopped = false;
+  let pending: Promise<void> | undefined;
+  const reconcile = (force: boolean): Promise<void> => {
+    const run = async () => {
+      if (stopped) return;
+      const { changed } = await registry.reconcile();
+      if (!stopped && (force || changed)) apply();
+    };
+    const next = pending ? pending.then(run, run) : run();
+    const completion = next.finally(() => {
+      if (pending === completion) pending = undefined;
+    });
+    pending = completion;
+    return completion;
+  };
+  const timer = setInterval(() => {
+    if (!pending) void reconcile(false).catch(() => undefined);
+  }, 30_000).unref();
+  return {
+    onChanged: () => reconcile(true),
+    stop: () => { stopped = true; clearInterval(timer); },
+  };
+}
