@@ -98,14 +98,16 @@ describe('custom sources section', () => {
 });
 
 describe('dockwatch page wiring', () => {
-  it('appends the section after the base page, and nothing extra without it', () => {
-    const base = renderDockwatchPage(state);
+  it('places the custom sources section inside the Sources & Wizard tab, and omits it when absent', () => {
     const withNone = renderDockwatchPage(state, undefined, undefined, undefined);
-    expect(withNone.startsWith(base)).toBe(true);
     expect(withNone).not.toContain('Custom sources');
     const withSources = renderDockwatchPage(state, undefined, undefined, { sources: [source()] } as CustomSourcesView);
-    expect(withSources.startsWith(base)).toBe(true);
+    expect(withSources).toContain('Feeds &amp; Health');
+    expect(withSources).toContain('Sources &amp; Wizard');
+    expect(withSources).toContain('Defense Policies');
+    expect(withSources).toContain('data-dw-panel="sources"');
     expect(withSources).toContain('Custom sources');
+    expect(withSources).toContain('Custom Threat Source Wizard · ADR 0018');
     expect(withSources).toContain('my-blocklist');
   });
 

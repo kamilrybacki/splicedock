@@ -1,23 +1,70 @@
-// Dockwatch → Custom sources panel (ADR 0018): versioned source definitions, audit-first
-// mode, snapshot freshness, and an editor that validates/tests/saves from the browser.
-// Operator data (names, descriptions, the definition JSON) is always escaped.
+// Dockwatch → Sources & Wizard tab (ADR 0018):
+// Unified BUNDLED + CUSTOM threat source registry, audit-first mode controls,
+// YAML/JSON manifest inspector, and a 4-step ADR 0018 Custom Threat Source Wizard
+// wired to /admin/dockwatch/sources* endpoints.
+// Operator data (names, descriptions, definitions) is always escaped via escapeHtml.
 
 import { escapeHtml } from '../components.js';
 import type { CustomSourceSummary, SourceModeView } from '../types.js';
-import { btn, panel, tag, FIELD } from '../ui.js';
+import { FIELD, btn, icon, panel, tag } from '../ui.js';
+import type { DockwatchPageSource } from './dockwatch.js';
 import { DOCKWATCH_SOURCES_SCRIPT } from './dockwatch-sources-script.js';
 
 const TH = 'px-3.5 py-2 text-left font-mono text-[11px] font-normal uppercase tracking-wider text-faint';
 const TD = 'px-3.5 py-2.5 align-top';
-const SUBHEAD = 'font-mono text-[11px] uppercase tracking-wider text-faint';
+const LABEL = 'mb-1 block font-mono text-[11px] uppercase text-muted-foreground';
 const MODES: readonly SourceModeView[] = ['audit', 'review', 'block'];
-const MODE_TAG: Record<SourceModeView, string> = { audit: 'neutral', review: 'approval', block: 'deny' };
+const MODE_TAG: Record<SourceModeView, string> = { audit: 'audit', review: 'review', block: 'block' };
 
 export interface CustomSourcesView {
   readonly sources?: readonly CustomSourceSummary[];
   readonly unavailable?: boolean;
   readonly template?: unknown;
 }
+
+const PRESETS: ReadonlyArray<{
+  readonly key: string;
+  readonly name: string;
+  readonly badge: string;
+  readonly provider: string;
+  readonly blurb: string;
+}> = [
+  {
+    key: 'urlhaus',
+    name: 'URLhaus API',
+    badge: 'JSON',
+    provider: 'abuse.ch',
+    blurb: 'Recent malware URLs normalized via url-host.',
+  },
+  {
+    key: 'osv',
+    name: 'OSV Packages',
+    badge: 'JSONL',
+    provider: 'osv.dev',
+    blurb: 'Line-delimited MAL-* package advisories.',
+  },
+  {
+    key: 'abuseipdb',
+    name: 'AbuseIPDB Feed',
+    badge: 'CSV',
+    provider: 'AbuseIPDB',
+    blurb: 'CSV blocklist classified by confidence score.',
+  },
+  {
+    key: 'text',
+    name: 'Plain Text List',
+    badge: 'TEXT',
+    provider: 'CERT.pl / Generic',
+    blurb: 'One host per line using whole-row "$" mapping.',
+  },
+  {
+    key: 'custom',
+    name: 'Custom API',
+    badge: 'JSON',
+    provider: 'Partner / Internal',
+    blurb: 'HTTPS JSON API with optional secretRef.',
+  },
+];
 
 function table(columns: readonly string[], rows: string): string {
   return `<div class="-mx-3.5 -mb-3.5 overflow-x-auto border-t border-border-strong"><table class="w-full min-w-[48rem] border-collapse text-sm"><thead><tr class="border-b border-border-strong">${columns
@@ -37,21 +84,35 @@ function snapshotCell(s: CustomSourceSummary): string {
   )}</span></div>`;
 }
 
+function bundledRow(b: DockwatchPageSource): string {
+  const total = Object.values(b.indicatorCounts).reduce((a, n) => a + n, 0);
+  const freshness = b.fresh ? tag('healthy', 'fresh') : tag('degraded', 'stale');
+  return `<tr data-bundled-row="${escapeHtml(b.source)}" class="border-b border-border-strong/60 bg-background/40">
+  <td class="${TD}"><div class="flex items-center gap-1.5">${icon('lock', 'size-3 text-faint')}<span class="break-all font-mono font-semibold">${escapeHtml(b.source)}</span></div></td>
+  <td class="${TD}">${tag('bundled', 'BUNDLED')} <span class="font-mono text-[11px] text-faint">fail-closed · read-only</span></td>
+  <td class="${TD} font-mono">${b.revision === null ? '<span class="text-faint">—</span>' : escapeHtml(`#${b.revision}`)}</td>
+  <td class="${TD} font-mono text-faint">built-in</td>
+  <td class="${TD}">${tag('block', 'fail-closed')}</td>
+  <td class="${TD}"><div class="flex flex-wrap items-center gap-1">${freshness}<span class="font-mono text-[11px] text-faint">${escapeHtml(`${total} indicators`)}</span></div></td>
+  <td class="${TD}"><span class="font-mono text-[11px] uppercase text-faint">managed by config</span></td>
+</tr>`;
+}
+
 function row(s: CustomSourceSummary): string {
   const id = escapeHtml(s.id);
   const active = s.activeVersion === null ? '<span class="text-faint">—</span>' : escapeHtml(`#${s.activeVersion}`);
   const description = s.description
     ? `<div class="mt-0.5 text-[11px] text-faint">${escapeHtml(s.description)}</div>`
     : '';
-  return `<tr data-source-row="${id}" class="border-b border-border-strong/60">
-  <td class="${TD}"><span class="break-all font-mono font-semibold">${id}</span></td>
+  return `<tr data-source-row="${id}" class="border-b border-border-strong/60 hover:bg-secondary/50">
+  <td class="${TD}"><div class="flex flex-wrap items-center gap-1.5"><span class="break-all font-mono font-semibold">${id}</span>${tag('custom', 'CUSTOM')}</div></td>
   <td class="${TD}">${escapeHtml(s.name)}${description}</td>
   <td class="${TD} font-mono">${active}</td>
   <td class="${TD} font-mono">${escapeHtml(`#${s.latestVersion}`)}</td>
   <td class="${TD}">${tag(MODE_TAG[s.mode], s.mode)}</td>
   <td class="${TD}">${snapshotCell(s)}</td>
   <td class="${TD}"><div class="flex flex-wrap items-center gap-2">
-    ${btn('Edit', { variant: 'outline', attrs: `data-source-edit="${id}"` })}
+    ${btn('Edit / YAML', { variant: 'outline', attrs: `data-source-edit="${id}"` })}
     ${btn('Activate latest', { variant: 'outline', attrs: `data-source-activate="${id}" data-latest-version="${escapeHtml(String(s.latestVersion))}"` })}
     ${btn('Deactivate', { variant: 'danger', attrs: `data-source-deactivate="${id}"` })}
     <select data-source-mode="${id}" data-mode="${s.mode}" aria-label="Mode for ${id}" class="${FIELD} w-auto font-mono text-xs">${modeOptions(s.mode)}</select>
@@ -59,27 +120,237 @@ function row(s: CustomSourceSummary): string {
 </tr>`;
 }
 
-function editor(template: unknown): string {
+function wizardPanel(template: unknown): string {
   const starter = template === undefined ? '' : escapeHtml(JSON.stringify(template, null, 2));
-  return `<div class="mt-4 space-y-2 border-t border-border-strong pt-4">
-    <h3 class="${SUBHEAD}">Edit definition</h3>
-    <p class="text-xs text-muted-foreground">Pick Edit on a row to load its newest saved version, or start from the template. Saving creates a new immutable version; it does not activate it.</p>
-    <textarea id="dockwatch-source-editor" rows="14" spellcheck="false" autocomplete="off" class="${FIELD} font-mono text-xs" aria-label="Custom source definition JSON">${starter}</textarea>
-    <div class="flex flex-wrap items-center gap-2">
-      ${btn('Validate', { variant: 'outline', attrs: 'id="dockwatch-source-validate"' })}
-      ${btn('Test', { variant: 'outline', attrs: 'id="dockwatch-source-test"' })}
-      ${btn('Save as new version', { variant: 'primary', attrs: 'id="dockwatch-source-save"' })}
+  const presetCards = PRESETS.map(
+    (p, idx) => `<button type="button" data-dw-preset="${p.key}" class="flex flex-col justify-between border ${idx === 0 ? 'border-primary bg-accent/40' : 'border-border bg-background hover:bg-secondary'} p-2.5 text-left transition-colors">
+  <div>
+    <div class="flex items-center justify-between gap-1">
+      <span class="font-mono text-xs font-bold text-foreground">${escapeHtml(p.name)}</span>
+      <span class="border border-border-strong px-1 font-mono text-[10px] text-primary">${p.badge}</span>
     </div>
-    <p id="dockwatch-source-msg" class="empty:hidden text-sm text-destructive" role="status" aria-live="polite"></p>
-    <ul id="dockwatch-source-errors" class="empty:hidden list-disc pl-5 text-xs text-destructive" role="alert"></ul>
-    <div id="dockwatch-source-test-output" class="text-xs text-muted-foreground"></div>
-  </div>`;
+    <p class="mt-1 text-[11px] leading-snug text-muted-foreground">${escapeHtml(p.blurb)}</p>
+  </div>
+  <div class="mt-2 font-mono text-[10px] uppercase text-faint">${escapeHtml(p.provider)}</div>
+</button>`,
+  ).join('');
+
+  const stepButtons = [
+    ['0', '1. Presets & Fetch'],
+    ['1', '2. Visual Mapping'],
+    ['2', '3. Live TS Classifier'],
+    ['3', '4. Safe Deploy'],
+  ]
+    .map(
+      ([idx, title]) => `<button type="button" data-dw-wiz-step="${idx}" class="flex w-full items-center justify-between border ${idx === '0' ? 'border-primary bg-primary font-bold text-primary-foreground' : 'border-border bg-background text-muted-foreground hover:bg-secondary'} px-2.5 py-2 text-left font-mono text-[11px] uppercase transition-colors">
+  <span class="truncate">${title}</span>
+</button>`,
+    )
+    .join('');
+
+  const body = `<div id="dw-source-wizard" class="space-y-4">
+<div class="grid grid-cols-2 gap-1.5 sm:grid-cols-4" role="tablist" aria-label="Custom source wizard steps">${stepButtons}</div>
+
+<!-- STEP 1: Presets & Fetch -->
+<div data-dw-wiz-pane="0" class="space-y-4">
+  <div>
+    <div class="${LABEL}">Choose a threat feed preset</div>
+    <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">${presetCards}</div>
+  </div>
+  <div class="grid gap-3 sm:grid-cols-2">
+    <div>
+      <label class="${LABEL}" for="dw-wiz-id">Source ID (stored as custom:&lt;id&gt;)</label>
+      <input id="dw-wiz-id" type="text" autocomplete="off" spellcheck="false" placeholder="my-blocklist" class="${FIELD} font-mono text-xs">
+    </div>
+    <div>
+      <label class="${LABEL}" for="dw-wiz-title">Display Title</label>
+      <input id="dw-wiz-title" type="text" placeholder="My Threat Feed" class="${FIELD} text-xs">
+    </div>
+  </div>
+  <div>
+    <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
+      <label class="font-mono text-[11px] uppercase text-muted-foreground" for="dw-wiz-url">Feed Endpoint URL (HTTPS only · SSRF guarded)</label>
+      <div class="flex flex-wrap gap-1.5 font-mono text-[10px]">
+        <button type="button" data-dw-ssrf-demo="http://169.254.169.254/latest/meta-data/" class="border border-border px-1.5 py-0.5 text-faint hover:border-destructive hover:text-destructive">Test SSRF: 169.254.169.254</button>
+        <button type="button" data-dw-ssrf-demo="https://127.0.0.1/feed.json" class="border border-border px-1.5 py-0.5 text-faint hover:border-destructive hover:text-destructive">Test SSRF: 127.0.0.1</button>
+      </div>
+    </div>
+    <input id="dw-wiz-url" type="url" autocomplete="off" spellcheck="false" placeholder="https://example.org/feed.json" class="${FIELD} font-mono text-xs">
+    <p id="dw-wiz-ssrf-status" class="mt-1.5 border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-muted-foreground" role="status">Enter an https:// feed URL to run real-time SSRF validation.</p>
+  </div>
+  <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+    <div>
+      <label class="${LABEL}" for="dw-wiz-secret-ref">secretRef (optional, lowercase)</label>
+      <input id="dw-wiz-secret-ref" type="text" autocomplete="off" spellcheck="false" placeholder="urlhaus-auth-key" class="${FIELD} font-mono text-xs">
+    </div>
+    <div>
+      <label class="${LABEL}" for="dw-wiz-secret-header">secretHeader</label>
+      <input id="dw-wiz-secret-header" type="text" autocomplete="off" spellcheck="false" value="Authorization" class="${FIELD} font-mono text-xs">
+    </div>
+    <div>
+      <label class="${LABEL}" for="dw-wiz-interval">Poll interval (min)</label>
+      <input id="dw-wiz-interval" type="number" min="1" value="60" class="${FIELD} font-mono text-xs">
+    </div>
+    <div>
+      <label class="${LABEL}" for="dw-wiz-maxage">Max age (hours)</label>
+      <input id="dw-wiz-maxage" type="number" min="1" value="24" class="${FIELD} font-mono text-xs">
+    </div>
+  </div>
+</div>
+
+<!-- STEP 2: Visual Mapping -->
+<div data-dw-wiz-pane="1" class="hidden space-y-4">
+  <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+    <div>
+      <label class="${LABEL}" for="dw-wiz-parser">Format</label>
+      <select id="dw-wiz-parser" class="${FIELD} font-mono text-xs">
+        <option value="json">JSON (JSONPath)</option>
+        <option value="jsonl">JSONL (lines)</option>
+        <option value="csv">CSV</option>
+        <option value="text">Text (1 per line)</option>
+      </select>
+    </div>
+    <div id="dw-wiz-path-wrap">
+      <label class="${LABEL}" for="dw-wiz-path">JSON Array Path</label>
+      <input id="dw-wiz-path" type="text" value="$.items" placeholder="$.items" class="${FIELD} font-mono text-xs">
+    </div>
+    <div>
+      <label class="${LABEL}" for="dw-wiz-kind">Indicator Kind</label>
+      <select id="dw-wiz-kind" class="${FIELD} font-mono text-xs">
+        <option value="host">host</option>
+        <option value="package">package</option>
+      </select>
+    </div>
+    <div>
+      <label class="${LABEL}" for="dw-wiz-value">Value Path</label>
+      <input id="dw-wiz-value" type="text" value="$.domain" placeholder="$.domain or $" class="${FIELD} font-mono text-xs">
+    </div>
+    <div>
+      <label class="${LABEL}" for="dw-wiz-transform">Transform</label>
+      <select id="dw-wiz-transform" class="${FIELD} font-mono text-xs">
+        <option value="lowercase">lowercase</option>
+        <option value="url-host">url-host</option>
+        <option value="none">none</option>
+      </select>
+    </div>
+  </div>
+  <div class="grid gap-4 lg:grid-cols-2">
+    <div>
+      <label class="${LABEL}" for="dw-wiz-sample">Sample API Response Payload (paste to preview)</label>
+      <textarea id="dw-wiz-sample" rows="10" spellcheck="false" class="${FIELD} font-mono text-xs"></textarea>
+    </div>
+    <div>
+      <div class="mb-1 flex items-center justify-between font-mono text-[11px] uppercase text-muted-foreground">
+        <span>Visual Record Preview</span>
+        <span id="dw-wiz-preview-count" class="text-primary">0 extracted</span>
+      </div>
+      <div class="max-h-[248px] overflow-auto border border-border bg-background">
+        <table class="w-full text-xs">
+          <thead class="sticky top-0 bg-secondary text-left font-mono uppercase text-faint">
+            <tr class="border-b border-border-strong">
+              <th class="px-2 py-1.5 font-normal">#</th>
+              <th class="px-2 py-1.5 font-normal">Extracted Indicator</th>
+              <th class="px-2 py-1.5 font-normal">Raw Record</th>
+            </tr>
+          </thead>
+          <tbody id="dw-wiz-preview-body" class="font-mono"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- STEP 3: Live TS Classifier -->
+<div data-dw-wiz-pane="2" class="hidden space-y-4">
+  <div class="flex flex-wrap items-center justify-between gap-2 border border-border bg-background px-3 py-2 text-xs">
+    <span class="inline-flex items-center gap-1.5 font-mono text-muted-foreground">${icon('code2', 'size-3.5 text-primary')} QuickJS sandbox · return: <code class="text-primary">ignore | informational | suspicious | malicious | unknown</code></span>
+    <div class="flex flex-wrap items-center gap-3">
+      <label class="inline-flex items-center gap-1.5 font-mono text-xs text-muted-foreground">defaultLabel:
+        <select id="dw-wiz-default-label" class="border border-input bg-card px-2 py-0.5 font-mono text-xs text-foreground">
+          <option value="informational">informational</option>
+          <option value="suspicious" selected>suspicious</option>
+          <option value="malicious">malicious</option>
+        </select>
+      </label>
+      <label class="inline-flex items-center gap-1.5 font-mono text-xs text-muted-foreground">
+        <input id="dw-wiz-classify-on" type="checkbox" checked> Enable classify(record)
+      </label>
+    </div>
+  </div>
+  <div class="grid gap-4 lg:grid-cols-2">
+    <div>
+      <div class="mb-1 flex items-center justify-between">
+        <label class="font-mono text-[11px] uppercase text-muted-foreground" for="dw-wiz-classify">TypeScript Classifier Source</label>
+        ${btn(`${icon('play')} Test against sample`, { variant: 'primary', attrs: 'id="dw-wiz-run-sample"' })}
+      </div>
+      <textarea id="dw-wiz-classify" rows="10" spellcheck="false" class="${FIELD} font-mono text-xs"></textarea>
+    </div>
+    <div>
+      <div class="mb-1 flex items-center justify-between font-mono text-[11px] uppercase text-muted-foreground">
+        <span>Sample Classifier Preview</span>
+        <span id="dw-wiz-classify-summary" class="text-primary"></span>
+      </div>
+      <div id="dw-wiz-classify-out" class="max-h-[248px] overflow-auto border border-border bg-background p-2.5 font-mono text-xs text-muted-foreground">
+        Click "Test against sample" to preview labels on the parsed sample rows, or run "Test live" in Step 4 against the gateway QuickJS sandbox.
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- STEP 4: Safe Deploy -->
+<div data-dw-wiz-pane="3" class="hidden space-y-4">
+  <div class="flex flex-wrap items-center justify-between gap-2 border border-primary/60 bg-accent/35 p-3">
+    <div>
+      <div class="font-mono text-xs font-bold uppercase text-primary">Safe Start Enforced · AUDIT Mode (ADR 0018)</div>
+      <p class="mt-0.5 text-xs text-muted-foreground">Saving creates an immutable version in <strong>AUDIT</strong> mode (optional, never blocks). Activate and promote to <strong>review</strong> or <strong>block</strong> from the registry table above.</p>
+    </div>
+    ${tag('audit', 'initial mode: audit')}
+  </div>
+  <div class="grid gap-4 lg:grid-cols-2">
+    <div>
+      <div class="mb-1 flex items-center justify-between">
+        <span class="font-mono text-[11px] uppercase text-muted-foreground">Generated Manifest YAML (dockwatch.splicedock/v1)</span>
+        ${btn(`${icon('copy')} Copy YAML`, { variant: 'ghost', attrs: 'id="dw-wiz-copy-yaml"' })}
+      </div>
+      <pre id="dw-wiz-yaml" class="max-h-[300px] overflow-auto border border-border bg-background p-3 font-mono text-xs leading-relaxed text-foreground"></pre>
+    </div>
+    <div>
+      <label class="${LABEL}" for="dockwatch-source-editor">Definition JSON (sent to /admin/dockwatch/sources)</label>
+      <textarea id="dockwatch-source-editor" rows="14" spellcheck="false" autocomplete="off" class="${FIELD} font-mono text-xs" aria-label="Custom source definition JSON">${starter}</textarea>
+    </div>
+  </div>
+  <div class="flex flex-wrap items-center gap-2">
+    ${btn('Validate', { variant: 'outline', attrs: 'id="dockwatch-source-validate"' })}
+    ${btn(`${icon('play')} Test live`, { variant: 'outline', attrs: 'id="dockwatch-source-test"' })}
+    ${btn(`${icon('shieldCheck')} Save as new version (AUDIT)`, { variant: 'primary', attrs: 'id="dockwatch-source-save"' })}
+  </div>
+</div>
+
+<div class="flex items-center justify-between border-t border-border-strong pt-3">
+  ${btn(`${icon('chevronLeft')} Back`, { variant: 'outline', attrs: 'id="dw-wiz-prev" disabled' })}
+  <span id="dw-wiz-step-indicator" class="font-mono text-[11px] uppercase text-faint">Step 1 of 4</span>
+  ${btn(`Next ${icon('chevronRight')}`, { variant: 'primary', attrs: 'id="dw-wiz-next"' })}
+</div>
+
+<p id="dockwatch-source-msg" class="empty:hidden text-sm text-destructive" role="status" aria-live="polite"></p>
+<ul id="dockwatch-source-errors" class="empty:hidden list-disc pl-5 text-xs text-destructive" role="alert"></ul>
+<div id="dockwatch-source-test-output" class="text-xs text-muted-foreground"></div>
+</div>`;
+
+  return panel({
+    title: 'Custom Threat Source Wizard · ADR 0018',
+    cls: 'mt-4 border-primary/70',
+    body,
+  });
 }
 
 const NOTE =
   '<p class="mb-3 text-xs text-muted-foreground">New sources start in <strong>AUDIT</strong> mode: findings are logged and shown, never block. Promoting to <strong>review</strong> or <strong>block</strong> requires confirmation. Secrets are referenced by name (<code class="font-mono">secretRef</code>) and are set via environment variables — never typed here.</p>';
 
-export function renderCustomSourcesSection(view: CustomSourcesView | undefined): string {
+export function renderCustomSourcesSection(
+  view: CustomSourcesView | undefined,
+  bundledSources: readonly DockwatchPageSource[] = [],
+): string {
   if (!view) return '';
   if (view.unavailable) {
     return panel({
@@ -89,14 +360,19 @@ export function renderCustomSourcesSection(view: CustomSourcesView | undefined):
     });
   }
   const sources = view.sources ?? [];
-  const rows = sources.map(row).join('');
-  const body =
+  const bundledRows = bundledSources.map(bundledRow).join('');
+  const customRows = sources.map(row).join('');
+  const allRows = `${bundledRows}${customRows}`;
+  const tableHtml =
     sources.length === 0
-      ? '<p class="text-sm text-muted-foreground">No custom sources yet.</p>'
-      : table(['Source', 'Name', 'Active', 'Latest', 'Mode', 'Snapshot', 'Actions'], rows);
-  return panel({
+      ? `${bundledRows ? table(['Source', 'Name / Origin', 'Active', 'Latest', 'Mode', 'Snapshot', 'Actions'], bundledRows) : ''}<p class="mt-3 text-sm text-muted-foreground">No custom sources yet.</p>`
+      : table(['Source', 'Name / Origin', 'Active', 'Latest', 'Mode', 'Snapshot', 'Actions'], allRows);
+
+  const registryPanel = panel({
     title: 'Custom sources',
-    cls: 'mt-4',
-    body: `${NOTE}${body}${editor(view.template)}<script>${DOCKWATCH_SOURCES_SCRIPT}</script>`,
+    action: btn(`${icon('plus')} Add Threat Source`, { variant: 'primary', attrs: 'id="dw-wizard-jump"' }),
+    body: `${NOTE}${tableHtml}`,
   });
+
+  return `${registryPanel}${wizardPanel(view.template)}<script>${DOCKWATCH_SOURCES_SCRIPT}</script>`;
 }

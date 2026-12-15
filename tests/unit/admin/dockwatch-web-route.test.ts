@@ -91,12 +91,13 @@ describe('dockwatch approval queue', () => {
     a.inject({ method: 'POST', url: '/admin/dockwatch/reviews/decide', headers: { 'content-type': 'application/json', ...headers }, payload: payload as object });
   const body = { subject_key: 'mcp_proxy:vault', subject_digest: 'sd1', findings_digest: 'fd1', decision: 'approved' };
 
-  it('renders pending reviews on the page', async () => {
+  it('renders pending reviews on the page and shows held count badge in top nav', async () => {
     const a = await buildWith({ listPending: async () => [view], decide: async () => ({ outcome: 'requested' }) });
     const res = await get(a);
     expect(res.body).toContain('Awaiting approval');
     expect(res.body).toContain('mcp_proxy:vault');
     expect(res.body).toContain('awaiting-review');
+    expect(res.body).toContain('aria-label="1 held"');
   });
 
   it('survives a throwing review port and survives unparseable findings', async () => {

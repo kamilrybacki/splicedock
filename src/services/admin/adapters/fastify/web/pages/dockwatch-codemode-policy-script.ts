@@ -79,6 +79,15 @@ export const CODEMODE_POLICY_SCRIPT = `(function () {
   root.addEventListener('click', function (ev) {
     var node = ev.target;
     while (node && node !== root) {
+      if (node.hasAttribute && node.hasAttribute('data-cm-mode-pill')) {
+        var nextMode = node.getAttribute('data-cm-mode-pill') || '';
+        var modeSel = document.getElementById('cm-mode');
+        if (modeSel) {
+          modeSel.value = nextMode;
+          syncModePills(nextMode);
+        }
+        return;
+      }
       if (node.hasAttribute && node.hasAttribute('data-remove-row')) {
         var row = node.closest ? node.closest('[data-cm-row]') : null;
         if (row && row.parentNode) row.parentNode.removeChild(row);
@@ -93,6 +102,27 @@ export const CODEMODE_POLICY_SCRIPT = `(function () {
       node = node.parentNode;
     }
   });
+
+  function syncModePills(activeMode) {
+    var pills = root.querySelectorAll('[data-cm-mode-pill]');
+    for (var i = 0; i < pills.length; i += 1) {
+      var p = pills[i];
+      var m = p.getAttribute('data-cm-mode-pill') || '';
+      if (m === activeMode) {
+        p.className = m === 'enforce'
+          ? 'bg-destructive px-2.5 py-1 font-mono text-[11px] font-bold uppercase text-destructive-foreground'
+          : m === 'observe'
+            ? 'bg-warning px-2.5 py-1 font-mono text-[11px] font-bold uppercase text-primary-foreground'
+            : 'bg-secondary px-2.5 py-1 font-mono text-[11px] font-bold uppercase text-foreground';
+      } else {
+        p.className = 'px-2.5 py-1 font-mono text-[11px] uppercase text-muted-foreground hover:bg-secondary hover:text-foreground';
+      }
+    }
+  }
+  var modeSelect = document.getElementById('cm-mode');
+  if (modeSelect) {
+    modeSelect.addEventListener('change', function () { syncModePills(String(modeSelect.value || '')); });
+  }
 
   function collectPolicy() {
     var policy = { version: 1 };

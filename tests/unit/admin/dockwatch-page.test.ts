@@ -158,4 +158,22 @@ describe('renderDockwatchPage awaiting approval', () => {
     const html = renderDockwatchPage(ok({ reviews }));
     expect(html.indexOf('Awaiting approval')).toBeLessThan(html.indexOf('Sources'));
   });
+
+  it('renders unified BUNDLED and CUSTOM source badges and event filter controls', () => {
+    const html = renderDockwatchPage(
+      ok({
+        sources: [
+          { source: 'urlhaus:hosts', revision: 7, publishedAt: NOW - 120_000, fresh: true, indicatorCounts: { host: 5 } },
+          { source: 'custom:my-feed', revision: 2, publishedAt: NOW - 60_000, fresh: true, indicatorCounts: { host: 3 } },
+        ],
+        events: [
+          { at: NOW - 60_000, level: 'warn', category: 'guard', subject: 'mcp_proxy:vault', message: 'held: awaiting-review', count: 1 },
+        ],
+      }),
+    );
+    expect(html).toContain('BUNDLED');
+    expect(html).toContain('CUSTOM');
+    expect(html).toContain('data-dw-event-filter="warn"');
+    expect(html).toContain('id="dw-event-search"');
+  });
 });

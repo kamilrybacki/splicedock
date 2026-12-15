@@ -156,7 +156,7 @@ function makeCodeModeView(over: Partial<CodeModePolicyView> = {}): CodeModePolic
 }
 
 describe('renderDockwatchPage with MCP and Code Mode policy sections', () => {
-  it('renders both sections at the end in all 4 page states', () => {
+  it('renders both sections inside the Defense Policies tab in all 4 page states', () => {
     const mcp = makeMcpView();
     const codeMode = makeCodeModeView();
     const states: readonly DockwatchPageState[] = [
@@ -166,11 +166,12 @@ describe('renderDockwatchPage with MCP and Code Mode policy sections', () => {
       OK_STATE,
     ];
     for (const state of states) {
-      const base = renderDockwatchPage(state);
-      const html = renderDockwatchPage(state, undefined, { mcp: { view: mcp }, codeMode: { view: codeMode } });
-      expect(html.startsWith(base)).toBe(true);
+      const html = renderDockwatchPage(state, undefined, { mcp: { view: mcp }, codeMode: { view: codeMode } }, undefined, 'policies');
+      expect(html).toContain('data-dw-panel="policies"');
       expect(html).toContain('MCP guard rules');
+      expect(html).toContain('Payload simulator');
       expect(html).toContain('Code Mode judge');
+      expect(html).toContain('data-cm-mode-pill="enforce"');
     }
   });
 

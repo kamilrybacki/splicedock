@@ -53,7 +53,7 @@ const NAV_LINKS: ReadonlyArray<NavLink> = [
   { href: '/admin/monitor', label: 'monitor', key: 'monitor', icon: 'activity' },
   { href: '/admin/approvals', label: 'approvals', key: 'approvals', icon: 'shieldCheck' },
   { href: '/admin/skills', label: 'skills', key: 'skills', icon: 'terminalSquare' },
-  { href: '/admin/dockwatch', label: 'dockwatch', key: 'dockwatch', icon: 'network' },
+  { href: '/admin/dockwatch', label: 'dockwatch', key: 'dockwatch', icon: 'shieldAlert' },
   { href: '/admin/config', label: 'config', key: 'config', icon: 'slidersHorizontal' },
 ];
 
@@ -61,17 +61,19 @@ const NAV_ITEM =
   'flex shrink-0 items-center gap-1.5 px-2.5 py-1.5 font-mono text-xs uppercase text-muted-foreground hover:bg-secondary hover:text-foreground';
 const NAV_ITEM_ACTIVE = 'flex shrink-0 items-center gap-1.5 px-2.5 py-1.5 font-mono text-xs uppercase bg-primary text-primary-foreground';
 
-function navItem(l: NavLink, active: boolean, pending: number): string {
+function navItem(l: NavLink, active: boolean, pending: number, dockwatchHeld: number): string {
   const badge =
     l.key === 'approvals' && pending > 0
       ? `<span class="bg-warning px-1 text-[10px] text-primary-foreground" aria-label="${pending} pending">${pending}</span>`
-      : '';
+      : l.key === 'dockwatch' && dockwatchHeld > 0
+        ? `<span class="bg-warning px-1 text-[10px] text-primary-foreground" aria-label="${dockwatchHeld} held">${dockwatchHeld} held</span>`
+        : '';
   const current = active ? ' aria-current="page"' : '';
   return `<a href="${l.href}" class="${active ? NAV_ITEM_ACTIVE : NAV_ITEM}"${current}>${icon(l.icon)}${escapeHtml(l.label)}${badge}</a>`;
 }
 
-export function NAV(active?: string, pendingCount = 0): string {
-  const links = NAV_LINKS.map((l) => navItem(l, active === l.key, pendingCount)).join('');
+export function NAV(active?: string, pendingCount = 0, dockwatchHeldCount = 0): string {
+  const links = NAV_LINKS.map((l) => navItem(l, active === l.key, pendingCount, dockwatchHeldCount)).join('');
   return `<a href="#admin-main" class="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:bg-primary focus:px-3 focus:py-1 focus:text-primary-foreground">Skip to content</a>
 <header class="sticky top-0 z-40 border-b border-border bg-background/95 backdrop-blur">
 <div class="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5">
@@ -92,8 +94,9 @@ export function renderPage(opts: {
   body: string;
   status?: number;
   pendingCount?: number;
+  dockwatchHeldCount?: number;
 }): string {
-  const nav = opts.navKey !== undefined ? NAV(opts.navKey, opts.pendingCount ?? 0) : '';
+  const nav = opts.navKey !== undefined ? NAV(opts.navKey, opts.pendingCount ?? 0, opts.dockwatchHeldCount ?? 0) : '';
   return `${HEAD(opts.title)}<div class="min-h-screen">${nav}
 <main id="admin-main" tabindex="-1" class="mx-auto max-w-[1200px] px-[clamp(1rem,3vw,1.8rem)] py-8 focus:outline-none">
 ${opts.body}

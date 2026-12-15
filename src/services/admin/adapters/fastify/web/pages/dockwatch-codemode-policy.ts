@@ -94,6 +94,19 @@ export function renderCodeModePolicySection(view: CodeModePolicyView | undefined
 <div class="grid gap-3 sm:grid-cols-2">
 <div>
 <label for="cm-mode" class="${LABEL}">Mode</label>
+<div class="mb-2 inline-flex border border-border-strong bg-background" role="group" aria-label="Quick Code Mode judge switch">
+${MODES.map((m) => {
+  const active = mode === m;
+  const cls = active
+    ? m === 'enforce'
+      ? 'bg-destructive px-2.5 py-1 font-mono text-[11px] font-bold uppercase text-destructive-foreground'
+      : m === 'observe'
+        ? 'bg-warning px-2.5 py-1 font-mono text-[11px] font-bold uppercase text-primary-foreground'
+        : 'bg-secondary px-2.5 py-1 font-mono text-[11px] font-bold uppercase text-foreground'
+    : 'px-2.5 py-1 font-mono text-[11px] uppercase text-muted-foreground hover:bg-secondary hover:text-foreground';
+  return `<button type="button" data-cm-mode-pill="${m}" class="${cls}">${m.toUpperCase()}</button>`;
+}).join('')}
+</div>
 <select id="cm-mode" class="${FIELD} w-auto font-mono text-xs">
 <option value=""${mode === '' ? ' selected' : ''}>Unset (environment default)</option>
 ${selectOptions(MODES, mode)}

@@ -74,7 +74,7 @@ const OK_STATE: DockwatchPageState = {
 };
 
 describe('renderDockwatchPage with skill scan section', () => {
-  it('renders the skill scanning section at the end in all 4 page states', () => {
+  it('renders the skill scanning section inside the Defense Policies tab in all 4 page states', () => {
     const view = makeView();
     const states: readonly DockwatchPageState[] = [
       { kind: 'not_configured' },
@@ -83,9 +83,8 @@ describe('renderDockwatchPage with skill scan section', () => {
       OK_STATE,
     ];
     for (const state of states) {
-      const base = renderDockwatchPage(state);
-      const html = renderDockwatchPage(state, { view });
-      expect(html.startsWith(base)).toBe(true);
+      const html = renderDockwatchPage(state, { view }, undefined, undefined, 'policies');
+      expect(html).toContain('data-dw-panel="policies"');
       expect(html).toContain('Skill scanning');
       expect(html).toContain('Built-in rules');
     }

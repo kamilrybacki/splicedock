@@ -1,15 +1,25 @@
-// Dockwatch feed-health page (ADR 0017). Server-rendered port of the Lovable section:
-// healthy/degraded badge, per-source revision/age/indicator counts, and the
-// not-configured / error states. A source "blocks remote MCP proxies" when it is
-// stale or has never published (the guard fails closed).
+// Dockwatch control plane (ADR 0017 & ADR 0018).
+// Server-rendered 3-subtab layout matching the Watchtower console redesign:
+//   1. Feeds & Health   — KPI bar, Awaiting approval, Unified BUNDLED+CUSTOM feeds, filterable Event log
+//   2. Sources & Wizard — Unified threat sources registry + 4-step ADR 0018 Custom Source Wizard
+//   3. Defense Policies — MCP Guard (+ live Payload Simulator), Skill Scan, Code Mode Judge
+//
+// All operator data is escaped via escapeHtml; inline scripts use DOM APIs only (never innerHTML).
 
 import { escapeHtml } from '../components.js';
-import type { CodeModePolicyView, McpGuardPolicyView, ScanPolicyView } from '../types.js';
-import { btn, icon, kpi, linkBtn, panel, tag } from '../ui.js';
+import type { CodeModePolicyView, CustomSourceSummary, McpGuardPolicyView, ScanPolicyView } from '../types.js';
+import { FIELD, btn, icon, kpi, linkBtn, panel, tag, type IconName } from '../ui.js';
 import { renderCodeModePolicySection } from './dockwatch-codemode-policy.js';
 import { renderMcpPolicySection } from './dockwatch-mcp-policy.js';
 import { renderSkillScanSection } from './dockwatch-skill-scan.js';
 import { renderCustomSourcesSection, type CustomSourcesView } from './dockwatch-sources.js';
+
+export type DockwatchTab = 'feeds' | 'sources' | 'policies';
+
+export function parseDockwatchTab(raw: unknown): DockwatchTab {
+  if (raw === 'sources' || raw === 'policies') return raw;
+  return 'feeds';
+}
 
 export interface DockwatchPageSource {
   readonly source: string;
@@ -67,7 +77,12 @@ export function formatRelativeAge(ms: number): string {
 
 export function formatDuration(ms: number): string {
   let rest = Math.max(0, Math.floor(ms / 1000));
-  const units: ReadonlyArray<readonly [string, number]> = [['d', 86400], ['h', 3600], ['m', 60], ['s', 1]];
+  const units: ReadonlyArray<readonly [string, number]> = [
+    ['d', 86400],
+    ['h', 3600],
+    ['m', 60],
+    ['s', 1],
+  ];
   const parts: string[] = [];
   for (const [label, size] of units) {
     const n = Math.floor(rest / size);
@@ -87,8 +102,9 @@ export function sourceBlocksProxies(s: DockwatchPageSource): boolean {
 const TH = 'px-3.5 py-2 text-left font-mono text-[11px] font-normal uppercase tracking-wider text-faint';
 const TD = 'px-3.5 py-2.5 align-top';
 
-function table(columns: readonly string[], rows: string): string {
-  return `<div class="-mx-3.5 -mb-3.5 overflow-x-auto border-t border-border-strong"><table class="w-full min-w-[34rem] border-collapse text-sm"><thead><tr class="border-b border-border-strong">${columns.map((c) => `<th scope="col" class="${TH}">${escapeHtml(c)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
+function table(columns: readonly string[], rows: string, id?: string): string {
+  const idAttr = id ? ` id="${escapeHtml(id)}"` : '';
+  return `<div class="-mx-3.5 -mb-3.5 overflow-x-auto border-t border-border-strong"><table${idAttr} class="w-full min-w-[38rem] border-collapse text-sm"><thead><tr class="border-b border-border-strong">${columns.map((c) => `<th scope="col" class="${TH}">${escapeHtml(c)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 function timeCell(at: number | null, now: number): string {
@@ -97,14 +113,27 @@ function timeCell(at: number | null, now: number): string {
   return `<time datetime="${iso}" title="${iso}" class="whitespace-nowrap">${escapeHtml(formatRelativeAge(Math.max(0, now - at)))}</time>`;
 }
 
-function sourceRow(s: DockwatchPageSource, now: number): string {
-  const blocks = sourceBlocksProxies(s);
+function sourceRow(
+  s: DockwatchPageSource,
+  now: number,
+  customById: ReadonlyMap<string, CustomSourceSummary>,
+): string {
+  const isCustom = s.source.startsWith('custom:');
+  const customMeta = isCustom ? customById.get(s.source.slice('custom:'.length)) : undefined;
+  const blocks = !isCustom && sourceBlocksProxies(s);
   const chips = Object.entries(s.indicatorCounts)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([kind, n]) => tag('', `${kind} ${n}`))
     .join(' ');
-  return `<tr class="border-b border-border-strong last:border-b-0">
-<td class="${TD}"><span class="break-all font-mono font-semibold">${escapeHtml(s.source)}</span></td>
+  const originCell = isCustom
+    ? `<div class="flex flex-wrap items-center gap-1">${tag('custom', 'CUSTOM')}${customMeta?.activeVersion !== null && customMeta?.activeVersion !== undefined ? `<span class="font-mono text-[11px] text-faint">v${escapeHtml(String(customMeta.activeVersion))}</span>` : ''}${customMeta ? tag(customMeta.mode, customMeta.mode) : tag('audit', 'optional')}</div>`
+    : `<div class="flex flex-wrap items-center gap-1">${tag('bundled', 'BUNDLED')}<span class="inline-flex items-center gap-1 font-mono text-[11px] text-faint">${icon('lock', 'size-3')}fail-closed</span></div>`;
+  const sourceLabel = isCustom
+    ? `<span class="break-all font-mono font-semibold">${escapeHtml(s.source)}</span>`
+    : `<span class="inline-flex items-center gap-1.5 break-all font-mono font-semibold">${escapeHtml(s.source)}</span>`;
+  return `<tr class="border-b border-border-strong last:border-b-0 hover:bg-secondary/50">
+<td class="${TD}">${sourceLabel}</td>
+<td class="${TD}">${originCell}</td>
 <td class="${TD}"><div class="flex flex-wrap gap-1">${tag(s.fresh ? 'healthy' : 'degraded', s.fresh ? 'fresh' : 'stale')}${blocks ? tag('deny', 'Blocks remote MCP proxies') : ''}</div></td>
 <td class="${TD} font-mono">${s.revision === null ? '<span class="text-faint">never published</span>' : escapeHtml(`#${s.revision}`)}</td>
 <td class="${TD}">${timeCell(s.publishedAt, now)}</td>
@@ -112,11 +141,13 @@ function sourceRow(s: DockwatchPageSource, now: number): string {
 </tr>`;
 }
 
-const LEVEL_TAG = { ok: 'healthy', info: '', warn: 'degraded', error: 'deny' } as const;
+const LEVEL_TAG = { ok: 'healthy', info: 'informational', warn: 'degraded', error: 'deny' } as const;
+const EVENT_LEVELS = ['all', 'error', 'warn', 'info', 'ok'] as const;
 
 function eventRow(e: DockwatchPageEvent, now: number): string {
   const repeat = e.count > 1 ? ` <span class="font-mono text-[11px] text-faint">×${e.count}</span>` : '';
-  return `<tr class="border-b border-border-strong last:border-b-0">
+  const searchBlob = escapeHtml(`${e.level} ${e.category} ${e.subject} ${e.message}`.toLowerCase());
+  return `<tr data-event-row data-event-level="${e.level}" data-event-search="${searchBlob}" class="border-b border-border-strong last:border-b-0 hover:bg-secondary/50">
 <td class="${TD}">${timeCell(e.at, now)}</td>
 <td class="${TD}">${tag(LEVEL_TAG[e.level], e.level)}</td>
 <td class="${TD} font-mono uppercase text-faint">${escapeHtml(e.category)}</td>
@@ -127,24 +158,56 @@ function eventRow(e: DockwatchPageEvent, now: number): string {
 
 function eventLog(state: Extract<DockwatchPageState, { kind: 'ok' }>): string {
   if (state.eventsError) {
-    return panel({ title: 'Event log', cls: 'mt-4', body: '<p class="font-semibold text-destructive">Event log unavailable</p><p class="mt-1 text-sm text-muted-foreground">Could not read recent feed runs and guard decisions.</p>' });
+    return panel({
+      title: 'Event log',
+      cls: 'mt-4',
+      body: '<p class="font-semibold text-destructive">Event log unavailable</p><p class="mt-1 text-sm text-muted-foreground">Could not read recent feed runs and guard decisions.</p>',
+    });
   }
   if (state.events === undefined) return '';
-  const body = state.events.length === 0
-    ? '<p class="text-sm text-muted-foreground">No events yet.</p>'
-    : table(['When', 'Level', 'Kind', 'Subject', 'What happened'], state.events.map((e) => eventRow(e, state.now)).join(''));
-  return panel({ title: 'Event log', cls: 'mt-4', body: `<p class="mb-3 font-mono text-[11px] uppercase text-faint">newest first · feed runs and MCP Guard decisions · repeats are folded</p>${body}` });
+  if (state.events.length === 0) {
+    return panel({
+      title: 'Event log',
+      cls: 'mt-4',
+      body: '<p class="mb-3 font-mono text-[11px] uppercase text-faint">newest first · feed runs and MCP Guard decisions · repeats are folded</p><p class="text-sm text-muted-foreground">No events yet.</p>',
+    });
+  }
+  const counts: Record<string, number> = { all: state.events.length, error: 0, warn: 0, info: 0, ok: 0 };
+  for (const ev of state.events) counts[ev.level] = (counts[ev.level] ?? 0) + 1;
+  const pills = EVENT_LEVELS.map((lvl) => {
+    const active = lvl === 'all';
+    const cls = active
+      ? 'border border-primary bg-primary px-2.5 py-1 font-mono text-xs uppercase text-primary-foreground'
+      : 'border border-border px-2.5 py-1 font-mono text-xs uppercase text-muted-foreground hover:bg-secondary';
+    return `<button type="button" data-dw-event-filter="${lvl}" class="${cls}">${lvl} <span class="opacity-70">${counts[lvl] ?? 0}</span></button>`;
+  }).join('');
+  const toolbar = `<div class="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+<div class="flex flex-wrap gap-1" role="group" aria-label="Filter event log by level">${pills}</div>
+<div class="relative flex-1 sm:ml-auto sm:max-w-sm">
+<input id="dw-event-search" type="search" aria-label="Search event log" placeholder="Search subject, message, category…" class="${FIELD} font-mono text-xs">
+</div>
+${btn('Clear', { variant: 'ghost', attrs: 'id="dw-event-clear"' })}
+</div>`;
+  const rows = state.events.map((e) => eventRow(e, state.now)).join('');
+  const emptyFiltered =
+    '<p id="dw-event-empty" class="hidden py-6 text-center text-sm text-muted-foreground">No events match these filters.</p>';
+  return panel({
+    title: `Event log · ${state.events.length}`,
+    cls: 'mt-4',
+    body: `<p class="mb-3 font-mono text-[11px] uppercase text-faint">newest first · feed runs and MCP Guard decisions · repeats are folded</p>${toolbar}${table(['When', 'Level', 'Kind', 'Subject', 'What happened'], rows, 'dw-event-table')}${emptyFiltered}`,
+  });
 }
 
 function reviewRow(r: DockwatchPageReview, now: number): string {
   const attrs = (decision: 'approved' | 'rejected'): string =>
     `data-review-decision="${decision}" data-subject-key="${escapeHtml(r.subjectKey)}" data-subject-digest="${escapeHtml(r.subjectDigest)}" data-findings-digest="${escapeHtml(r.findingsDigest)}"`;
-  const reasons = r.reasons.length === 0 ? '<span class="text-faint">—</span>' : r.reasons.map((x) => tag('degraded', x)).join(' ');
+  const reasons =
+    r.reasons.length === 0 ? '<span class="text-faint">—</span>' : r.reasons.map((x) => tag('degraded', x)).join(' ');
   return `<tr class="border-b border-border-strong last:border-b-0">
 <td class="${TD}"><span class="break-all font-mono font-semibold">${escapeHtml(r.subjectKey)}</span></td>
 <td class="${TD}"><div class="flex flex-wrap gap-1">${reasons}</div></td>
 <td class="${TD}">${timeCell(r.since, now)}</td>
-<td class="${TD}"><div class="flex gap-2">${btn('Approve', { variant: 'primary', attrs: attrs('approved') })}${btn('Reject', { variant: 'danger', attrs: attrs('rejected') })}</div></td>
+<td class="${TD}"><div class="flex flex-wrap gap-2">${btn(`${icon('check')} Approve`, { variant: 'primary', attrs: attrs('approved') })}${btn(`${icon('x')} Reject`, { variant: 'danger', attrs: attrs('rejected') })}</div></td>
 </tr>`;
 }
 
@@ -159,7 +222,7 @@ const REVIEW_SCRIPT = `(function(){
       el.disabled=true;
       fetch('/admin/dockwatch/reviews/decide',{
         method:'POST',credentials:'same-origin',redirect:'manual',
-        headers:{'content-type':'application/json'},
+        headers:{'content-type':'application/json','x-splicedock-csrf':'1'},
         body:JSON.stringify({subject_key:key,subject_digest:el.getAttribute('data-subject-digest'),findings_digest:el.getAttribute('data-findings-digest'),decision:decision})
       }).then(function(r){
         if(r.type==='opaqueredirect'){say('Session expired. Reload the page and sign in again.');el.disabled=false;return;}
@@ -172,43 +235,168 @@ const REVIEW_SCRIPT = `(function(){
   });
 })();`;
 
+const DOCKWATCH_CHROME_SCRIPT = `(function(){
+  var TAB_ACTIVE='flex items-center justify-between gap-2 border border-primary bg-primary px-3.5 py-2.5 text-left text-primary-foreground shadow-hard transition-colors';
+  var TAB_IDLE='flex items-center justify-between gap-2 border border-border bg-card px-3.5 py-2.5 text-left text-muted-foreground hover:border-border-strong hover:bg-secondary hover:text-foreground transition-colors';
+  var PILL_ACTIVE='border border-primary bg-primary px-2.5 py-1 font-mono text-xs uppercase text-primary-foreground';
+  var PILL_IDLE='border border-border px-2.5 py-1 font-mono text-xs uppercase text-muted-foreground hover:bg-secondary';
+
+  function activateTab(id){
+    var tabs=document.querySelectorAll('[data-dw-tab]');
+    var panels=document.querySelectorAll('[data-dw-panel]');
+    for(var i=0;i<tabs.length;i+=1){
+      var t=tabs[i];
+      var on=t.getAttribute('data-dw-tab')===id;
+      t.className=on?TAB_ACTIVE:TAB_IDLE;
+      if(on)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current');
+    }
+    for(var j=0;j<panels.length;j+=1){
+      var p=panels[j];
+      if(p.getAttribute('data-dw-panel')===id)p.classList.remove('hidden');
+      else p.classList.add('hidden');
+    }
+    try{
+      var url=new URL(window.location.href);
+      if(id==='feeds')url.searchParams.delete('tab');else url.searchParams.set('tab',id);
+      window.history.replaceState(null,'',url.pathname+url.search+url.hash);
+    }catch(e){}
+  }
+
+  document.querySelectorAll('[data-dw-tab]').forEach(function(el){
+    el.addEventListener('click',function(){
+      var id=el.getAttribute('data-dw-tab');
+      if(id)activateTab(id);
+    });
+  });
+  document.querySelectorAll('[data-dw-goto]').forEach(function(el){
+    el.addEventListener('click',function(){
+      var id=el.getAttribute('data-dw-goto');
+      if(id)activateTab(id);
+    });
+  });
+
+  // Client-side level filter + text search
+  var curLevel='all';
+  var searchEl=document.getElementById('dw-event-search');
+  var clearEl=document.getElementById('dw-event-clear');
+  var emptyEl=document.getElementById('dw-event-empty');
+  var filterBtns=document.querySelectorAll('[data-dw-event-filter]');
+
+  function applyEventFilter(){
+    var q=searchEl?String(searchEl.value||'').trim().toLowerCase():'';
+    var rows=document.querySelectorAll('[data-event-row]');
+    var visible=0;
+    for(var i=0;i<rows.length;i+=1){
+      var row=rows[i];
+      var lvl=row.getAttribute('data-event-level')||'';
+      var blob=row.getAttribute('data-event-search')||'';
+      var ok=(curLevel==='all'||lvl===curLevel)&&(!q||blob.indexOf(q)!==-1);
+      if(ok){row.classList.remove('hidden');visible+=1;}else{row.classList.add('hidden');}
+    }
+    if(emptyEl){
+      if(rows.length>0&&visible===0)emptyEl.classList.remove('hidden');
+      else emptyEl.classList.add('hidden');
+    }
+    for(var k=0;k<filterBtns.length;k+=1){
+      var b=filterBtns[k];
+      b.className=b.getAttribute('data-dw-event-filter')===curLevel?PILL_ACTIVE:PILL_IDLE;
+    }
+  }
+
+  for(var f=0;f<filterBtns.length;f+=1){
+    (function(el){
+      el.addEventListener('click',function(){
+        curLevel=el.getAttribute('data-dw-event-filter')||'all';
+        applyEventFilter();
+      });
+    })(filterBtns[f]);
+  }
+  if(searchEl)searchEl.addEventListener('input',applyEventFilter);
+  if(clearEl)clearEl.addEventListener('click',function(){
+    curLevel='all';
+    if(searchEl)searchEl.value='';
+    applyEventFilter();
+  });
+})();`;
+
 function reviewsPanel(state: Extract<DockwatchPageState, { kind: 'ok' }>): string {
   if (state.reviewsError) {
-    return panel({ title: 'Awaiting approval', cls: 'mb-4', body: '<p class="font-semibold text-destructive">Approval queue unavailable</p><p class="mt-1 text-sm text-muted-foreground">Could not read the subjects held for review.</p>' });
+    return panel({
+      title: 'Awaiting approval',
+      cls: 'mb-4',
+      body: '<p class="font-semibold text-destructive">Approval queue unavailable</p><p class="mt-1 text-sm text-muted-foreground">Could not read the subjects held for review.</p>',
+    });
   }
   if (state.reviews === undefined) return '';
   if (state.reviews.length === 0) {
-    return panel({ title: 'Awaiting approval', cls: 'mb-4', body: '<p class="text-sm text-muted-foreground">Nothing is waiting for approval.</p>' });
+    return panel({
+      title: 'Awaiting approval',
+      cls: 'mb-4',
+      body: '<p class="text-sm text-muted-foreground">Nothing is waiting for approval.</p>',
+    });
   }
   const n = state.reviews.length;
   return panel({
-    title: 'Awaiting approval',
-    cls: 'mb-4',
-    action: tag('degraded', `${n} held`),
+    title: `<span class="inline-flex items-center gap-2">${icon('alertTriangle', 'size-3.5 text-warning')} Awaiting approval</span>`,
+    cls: 'mb-4 border-warning/60',
+    action: tag('held', `${n} held`),
     body: `<p class="mb-3 text-sm text-muted-foreground">These upstreams passed every check but are new or changed, so the guard exposes <strong>no tools</strong> from them until you approve. Approve or Reject opens a request under <a class="text-primary hover:underline" href="/admin/approvals">Approvals</a>, where you confirm it.</p>${table(['Subject', 'Why held', 'Waiting', 'Decision'], state.reviews.map((r) => reviewRow(r, state.now)).join(''))}<p id="review-msg" class="mt-3 text-sm text-destructive" role="status"></p><script>${REVIEW_SCRIPT}</script>`,
   });
 }
 
 function head(action?: string): string {
-  return `<div class="mb-6 flex items-end justify-between gap-3"><div><h1 class="text-3xl font-bold tracking-tight sm:text-4xl">Dockwatch</h1><p class="mt-1 text-muted-foreground">Threat-feed freshness and MCP Guard decisions for remote MCP proxies.</p></div>${action ?? ''}</div>`;
+  return `<div class="mb-6 flex flex-wrap items-end justify-between gap-3"><div><h1 class="text-3xl font-bold tracking-tight sm:text-4xl">Dockwatch</h1><p class="mt-1 text-muted-foreground">Threat-feed freshness, ADR 0018 custom sources, and unified MCP defense policies.</p></div><div class="flex flex-wrap items-center gap-2">${action ?? ''}</div></div>`;
 }
 
 const REFRESH = linkBtn('/admin/dockwatch', `${icon('refreshCw')} Refresh`, 'outline');
 
 function statusPanel(inner: string): string {
-  return `${head()}${panel({ title: 'Status', body: inner })}`;
+  return panel({ title: 'Status', body: inner });
 }
 
 function summary(state: Extract<DockwatchPageState, { kind: 'ok' }>, healthy: boolean): string {
+  const required = state.sources.filter((s) => !s.source.startsWith('custom:'));
+  const blockingCount = required.filter((s) => sourceBlocksProxies(s)).length;
   const fresh = state.sources.filter((s) => !sourceBlocksProxies(s)).length;
-  const newest = state.sources.reduce<number | null>((m, s) => (s.publishedAt !== null && (m === null || s.publishedAt > m) ? s.publishedAt : m), null);
+  const newest = state.sources.reduce<number | null>(
+    (m, s) => (s.publishedAt !== null && (m === null || s.publishedAt > m) ? s.publishedAt : m),
+    null,
+  );
   const held = state.reviews?.length;
   const cards = [
-    kpi({ label: 'Feed health', value: healthy ? 'Healthy' : 'Degraded', hint: `${fresh} of ${state.sources.length} feeds fresh`, ...(healthy ? {} : { tone: 'warn' as const }) }),
-    ...(held === undefined ? [] : [kpi({ label: 'Awaiting approval', value: held, hint: held === 0 ? 'nothing held' : 'upstreams hidden until approved', ...(held > 0 ? { tone: 'warn' as const } : {}) })]),
-    kpi({ label: 'Latest publish', value: newest === null ? '—' : formatRelativeAge(Math.max(0, state.now - newest)), hint: `stale after ${formatDuration(state.maxAgeMs)}` }),
+    kpi({
+      label: 'Feed health',
+      value: healthy ? 'Healthy' : 'Degraded',
+      hint: `${fresh} of ${state.sources.length} feeds fresh`,
+      ...(healthy ? {} : { tone: 'warn' as const }),
+    }),
+    ...(held === undefined
+      ? []
+      : [
+          kpi({
+            label: 'Awaiting approval',
+            value: held,
+            hint: held === 0 ? 'nothing held' : 'upstreams hidden until approved',
+            ...(held > 0 ? { tone: 'warn' as const } : {}),
+          }),
+        ]),
+    kpi({
+      label: 'Latest publish',
+      value: newest === null ? '—' : formatRelativeAge(Math.max(0, state.now - newest)),
+      hint: `stale after ${formatDuration(state.maxAgeMs)}`,
+    }),
+    kpi({
+      label: 'Fail-closed gate',
+      value: blockingCount > 0 ? `${blockingCount} blocking` : 'Enforced',
+      hint: blockingCount > 0 ? 'stale required feed holds admission' : 'required snapshots fresh',
+      ...(blockingCount > 0 ? { tone: 'deny' as const } : {}),
+    }),
   ];
-  return `<div class="mb-4 grid gap-3 sm:grid-cols-${cards.length}">${cards.join('')}</div>`;
+  const gridCls =
+    cards.length >= 4
+      ? 'mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4'
+      : 'mb-4 grid gap-3 sm:grid-cols-3';
+  return `<div class="${gridCls}">${cards.join('')}</div>`;
 }
 
 export interface DockwatchPoliciesSection {
@@ -216,38 +404,161 @@ export interface DockwatchPoliciesSection {
   readonly codeMode?: { readonly view?: CodeModePolicyView; readonly unavailable?: boolean };
 }
 
+interface SubtabDef {
+  readonly id: DockwatchTab;
+  readonly label: string;
+  readonly sub: string;
+  readonly icon: IconName;
+  readonly badge?: string;
+  readonly warnBadge?: boolean;
+}
+
+const TAB_ACTIVE =
+  'flex items-center justify-between gap-2 border border-primary bg-primary px-3.5 py-2.5 text-left text-primary-foreground shadow-hard transition-colors';
+const TAB_IDLE =
+  'flex items-center justify-between gap-2 border border-border bg-card px-3.5 py-2.5 text-left text-muted-foreground hover:border-border-strong hover:bg-secondary hover:text-foreground transition-colors';
+
+function renderSubtabNav(tabs: readonly SubtabDef[], activeTab: DockwatchTab): string {
+  const buttons = tabs
+    .map((t) => {
+      const active = t.id === activeTab;
+      const badgeCls = active
+        ? 'shrink-0 border border-primary-foreground/40 bg-primary-foreground/15 px-1.5 py-px font-mono text-[10px] uppercase text-primary-foreground'
+        : t.warnBadge
+          ? 'shrink-0 border border-warning/70 px-1.5 py-px font-mono text-[10px] uppercase text-warning'
+          : 'shrink-0 border border-border-strong px-1.5 py-px font-mono text-[10px] uppercase text-faint';
+      const badgeHtml = t.badge ? `<span class="${badgeCls}">${escapeHtml(t.badge)}</span>` : '';
+      const subCls = active ? 'mt-0.5 truncate text-xs opacity-80' : 'mt-0.5 truncate text-xs text-faint';
+      return `<button type="button" data-dw-tab="${t.id}" class="${active ? TAB_ACTIVE : TAB_IDLE}"${active ? ' aria-current="page"' : ''}>
+<div class="min-w-0">
+<div class="flex items-center gap-2 font-mono text-xs font-bold uppercase tracking-wider">${icon(t.icon, 'size-3.5 shrink-0')}<span class="truncate">${escapeHtml(t.label)}</span></div>
+<div class="${subCls}">${escapeHtml(t.sub)}</div>
+</div>${badgeHtml}
+</button>`;
+    })
+    .join('');
+  return `<nav aria-label="Dockwatch sections" class="mb-6 grid gap-2 sm:grid-cols-3">${buttons}</nav>`;
+}
+
 export function renderDockwatchPage(
   state: DockwatchPageState,
   scan?: { readonly view?: ScanPolicyView; readonly unavailable?: boolean },
   policies?: DockwatchPoliciesSection,
   customSources?: CustomSourcesView,
+  activeTab: DockwatchTab = 'feeds',
 ): string {
-  const custom = renderCustomSourcesSection(customSources);
-  const skillScan = scan ? renderSkillScanSection(scan.view, scan.unavailable) : '';
-  const mcpPolicy = policies?.mcp ? renderMcpPolicySection(policies.mcp.view, policies.mcp.unavailable) : '';
-  const codeModePolicy = policies?.codeMode
+  const bundledSources = state.kind === 'ok' ? state.sources.filter((s) => !s.source.startsWith('custom:')) : [];
+  const customById = new Map<string, CustomSourceSummary>(
+    (customSources?.sources ?? []).map((s) => [s.id, s]),
+  );
+
+  const customHtml = renderCustomSourcesSection(customSources, bundledSources);
+  const skillScanHtml = scan ? renderSkillScanSection(scan.view, scan.unavailable) : '';
+  const mcpPolicyHtml = policies?.mcp ? renderMcpPolicySection(policies.mcp.view, policies.mcp.unavailable) : '';
+  const codeModePolicyHtml = policies?.codeMode
     ? renderCodeModePolicySection(policies.codeMode.view, policies.codeMode.unavailable)
     : '';
-  const policySections = `${skillScan}${mcpPolicy}${codeModePolicy}`;
+  const policySectionsHtml = `${mcpPolicyHtml}${skillScanHtml}${codeModePolicyHtml}`;
+
+  let feedsBody: string;
+  let headerAction = '';
+  let refreshMeta = '';
+  let heldCount = 0;
+
   if (state.kind === 'not_configured') {
-    return `${statusPanel('<p class="font-semibold">Dockwatch not configured</p><p class="mt-1 text-sm text-muted-foreground">No Dockwatch feeds are configured on this gateway.</p>')}${policySections}${custom}`;
+    feedsBody = statusPanel(
+      '<p class="font-semibold">Dockwatch not configured</p><p class="mt-1 text-sm text-muted-foreground">No Dockwatch feeds are configured on this gateway.</p>',
+    );
+  } else if (state.kind === 'disabled') {
+    feedsBody = statusPanel(
+      `<p class="font-semibold text-warning">Dockwatch enforcement is off</p><p class="mt-1 text-sm text-muted-foreground">Remote MCP proxies are admitted without indicator checks (fail-open). Feed health is not enforced.</p><div class="mt-3">${linkBtn('/admin/config', 'Open Config → Features', 'outline')}</div>`,
+    );
+  } else if (state.kind === 'error') {
+    feedsBody = statusPanel(
+      `<p class="font-semibold text-destructive">Dockwatch unavailable</p><p class="mt-1 text-sm text-muted-foreground">${escapeHtml(state.message)}</p><div class="mt-3">${linkBtn('/admin/dockwatch', 'Retry', 'outline')}</div>`,
+    );
+  } else {
+    heldCount = state.reviews?.length ?? 0;
+    const healthy = state.sources.length > 0 && state.sources.every((s) => !sourceBlocksProxies(s));
+    const badge = healthy ? tag('healthy', 'Healthy') : tag('degraded', 'Degraded — remote MCP proxies may be on hold');
+    const meta = `stale after ${formatDuration(state.maxAgeMs)} · ${state.sources.length} source${state.sources.length === 1 ? '' : 's'} · checked ${new Date(state.now).toISOString()}`;
+    const banner = healthy
+      ? ''
+      : '<p class="mb-4 border border-warning/60 p-3 text-sm text-warning">At least one source is stale or has never been published. Remote MCP proxies may remain on hold.</p>';
+    const manageAction = customHtml
+      ? `<div class="flex flex-wrap items-center gap-2">${badge}${btn('Sources & Wizard →', { variant: 'outline', attrs: 'data-dw-goto="sources"' })}</div>`
+      : badge;
+    const sourcesPanel = panel({
+      title: 'Sources',
+      action: manageAction,
+      body: `<p class="mb-3 font-mono text-[11px] uppercase text-faint">${escapeHtml(meta)}</p>${table(['Source', 'Origin & Mode', 'Status', 'Revision', 'Published', 'Indicators'], state.sources.map((s) => sourceRow(s, state.now, customById)).join(''))}`,
+    });
+    refreshMeta = '<meta http-equiv="refresh" content="60">';
+    headerAction = `${heldCount > 0 ? tag('held', `${heldCount} awaiting approval`) : ''}${REFRESH}`;
+    feedsBody = `${summary(state, healthy)}${banner}${reviewsPanel(state)}${sourcesPanel}${eventLog(state)}`;
   }
-  if (state.kind === 'disabled') {
-    return `${statusPanel(`<p class="font-semibold text-warning">Dockwatch enforcement is off</p><p class="mt-1 text-sm text-muted-foreground">Remote MCP proxies are admitted without indicator checks (fail-open). Feed health is not enforced.</p><div class="mt-3">${linkBtn('/admin/config', 'Open Config → Features', 'outline')}</div>`)}${policySections}${custom}`;
+
+  const hasSecondaryTabs = Boolean(customHtml || policySectionsHtml);
+  if (!hasSecondaryTabs) {
+    return `${refreshMeta}${head(headerAction)}${feedsBody}<script>${DOCKWATCH_CHROME_SCRIPT}</script>`;
   }
-  if (state.kind === 'error') {
-    return `${statusPanel(`<p class="font-semibold text-destructive">Dockwatch unavailable</p><p class="mt-1 text-sm text-muted-foreground">${escapeHtml(state.message)}</p><div class="mt-3">${linkBtn('/admin/dockwatch', 'Retry', 'outline')}</div>`)}${policySections}${custom}`;
-  }
-  const healthy = state.sources.length > 0 && state.sources.every((s) => !sourceBlocksProxies(s));
-  const badge = healthy ? tag('healthy', 'Healthy') : tag('degraded', 'Degraded — remote MCP proxies may be on hold');
-  const meta = `stale after ${formatDuration(state.maxAgeMs)} · ${state.sources.length} source${state.sources.length === 1 ? '' : 's'} · checked ${new Date(state.now).toISOString()}`;
-  const banner = healthy
-    ? ''
-    : '<p class="mb-4 border border-warning/60 p-3 text-sm text-warning">At least one source is stale or has never been published. Remote MCP proxies may remain on hold.</p>';
-  const sources = panel({
-    title: 'Sources',
-    action: badge,
-    body: `<p class="mb-3 font-mono text-[11px] uppercase text-faint">${escapeHtml(meta)}</p>${table(['Source', 'Status', 'Revision', 'Published', 'Indicators'], state.sources.map((s) => sourceRow(s, state.now)).join(''))}`,
-  });
-  return `<meta http-equiv="refresh" content="60">${head(REFRESH)}${summary(state, healthy)}${banner}${reviewsPanel(state)}${sources}${eventLog(state)}${policySections}${custom}`;
+
+  const judgeMode = policies?.codeMode?.view?.policy.mode;
+  const customCount = customSources?.sources?.length;
+  const tabs: SubtabDef[] = [
+    {
+      id: 'feeds',
+      label: 'Feeds & Health',
+      sub: 'Operational state & admission gate',
+      icon: 'activity',
+      ...(heldCount > 0 ? { badge: `${heldCount} held`, warnBadge: true } : {}),
+    },
+    {
+      id: 'sources',
+      label: 'Sources & Wizard',
+      sub: 'ADR 0018 unified registry',
+      icon: 'layers',
+      ...(customCount !== undefined ? { badge: `${customCount} custom` } : {}),
+    },
+    {
+      id: 'policies',
+      label: 'Defense Policies',
+      sub: 'MCP Guard, Skill Scan & Judge',
+      icon: 'shield',
+      ...(judgeMode ? { badge: judgeMode } : {}),
+    },
+  ];
+
+  const effectiveTab: DockwatchTab =
+    activeTab === 'sources' && !customHtml
+      ? 'feeds'
+      : activeTab === 'policies' && !policySectionsHtml
+        ? 'feeds'
+        : activeTab;
+
+  const sourcesTabHtml =
+    customHtml ||
+    panel({
+      title: 'Registry',
+      body: '<p class="text-sm text-muted-foreground">No extensible source registry is wired on this gateway.</p>',
+    });
+
+  const policiesNav = policySectionsHtml
+    ? `<div class="mb-4 flex flex-wrap items-center gap-2 font-mono text-xs uppercase text-faint"><span>Jump to:</span>${mcpPolicyHtml ? '<a href="#dw-policy-mcp" class="border border-border px-2 py-0.5 text-muted-foreground hover:border-primary hover:text-primary">MCP Guard</a>' : ''}${skillScanHtml ? '<a href="#dw-policy-skill" class="border border-border px-2 py-0.5 text-muted-foreground hover:border-primary hover:text-primary">Skill Scan</a>' : ''}${codeModePolicyHtml ? '<a href="#dw-policy-codemode" class="border border-border px-2 py-0.5 text-muted-foreground hover:border-primary hover:text-primary">Code Mode Judge</a>' : ''}</div>`
+    : '';
+
+  const policiesTabHtml = policySectionsHtml
+    ? `${policiesNav}<div class="space-y-4">${mcpPolicyHtml ? `<div id="dw-policy-mcp">${mcpPolicyHtml}</div>` : ''}${skillScanHtml ? `<div id="dw-policy-skill">${skillScanHtml}</div>` : ''}${codeModePolicyHtml ? `<div id="dw-policy-codemode">${codeModePolicyHtml}</div>` : ''}</div>`
+    : panel({
+        title: 'Policies',
+        body: '<p class="text-sm text-muted-foreground">No runtime defense policy editors are wired on this gateway.</p>',
+      });
+
+  const judgeBadge = judgeMode ? tag(judgeMode, `judge: ${judgeMode}`) : '';
+
+  return `${refreshMeta}${head(`${judgeBadge}${headerAction}`)}${renderSubtabNav(tabs, effectiveTab)}
+<div data-dw-panel="feeds" class="${effectiveTab === 'feeds' ? '' : 'hidden'}">${feedsBody}</div>
+<div data-dw-panel="sources" class="${effectiveTab === 'sources' ? '' : 'hidden'}">${sourcesTabHtml}</div>
+<div data-dw-panel="policies" class="${effectiveTab === 'policies' ? '' : 'hidden'}">${policiesTabHtml}</div>
+<script>${DOCKWATCH_CHROME_SCRIPT}</script>`;
 }

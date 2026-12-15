@@ -308,4 +308,91 @@ export const MCP_POLICY_SCRIPT = `(function () {
       putPolicy({}, 'Defaults restored. Reloading…', 'restore');
     });
   }
+
+  // Live MCP Guard Payload Simulator (DOM-only, zero markup injection)
+  var simInput = document.getElementById('mcp-sim-input');
+  var simVerdict = document.getElementById('mcp-sim-verdict');
+  var simMatches = document.getElementById('mcp-sim-matches');
+  function runSim() {
+    if (!simInput || !simMatches || !simVerdict) return;
+    while (simMatches.firstChild) simMatches.removeChild(simMatches.firstChild);
+    var text = String(simInput.value || '');
+    var hits = [];
+    var hasReview = false;
+    var weightSum = 0;
+    if (text.trim()) {
+      var patRows = root.querySelectorAll('[data-mcp-pattern-row]');
+      for (var i = 0; i < patRows.length; i += 1) {
+        var pr = patRows[i];
+        var chk = pr.querySelector('[data-mcp-pattern-enabled]');
+        if (!chk || !chk.checked) continue;
+        var psrc = pr.getAttribute('data-mcp-pattern-src') || '';
+        var pflags = pr.getAttribute('data-mcp-pattern-flags') || 'i';
+        var pid = pr.getAttribute('data-mcp-pattern-row') || 'builtin';
+        if (!psrc) continue;
+        try {
+          var re = new RegExp(psrc, pflags);
+          var m = re.exec(text);
+          if (m) {
+            hasReview = true;
+            hits.push('BUNDLED · ' + pid + ' matched "' + m[0] + '"');
+          }
+        } catch (e) {}
+      }
+      var customRows = root.querySelectorAll('#mcp-custom-list [data-mcp-custom-row]');
+      for (var c = 0; c < customRows.length; c += 1) {
+        var cr = customRows[c];
+        if (!checked(cr, '[data-custom-field="enabled"]')) continue;
+        var cpat = val(cr, '[data-custom-field="pattern"]');
+        var cflags = val(cr, '[data-custom-field="flags"]') || 'i';
+        var cid = val(cr, '[data-custom-field="id"]') || 'custom-rule';
+        var ceff = val(cr, '[data-custom-field="effect"]') || 'review';
+        var cwt = Number(val(cr, '[data-custom-field="weight"]') || 0);
+        if (!cpat) continue;
+        try {
+          var cre = new RegExp(cpat, cflags);
+          var cm = cre.exec(text);
+          if (cm) {
+            if (ceff === 'review') hasReview = true;
+            else weightSum += cwt;
+            hits.push('CUSTOM · ' + cid + ' (' + ceff + ') matched "' + cm[0] + '"');
+          }
+        } catch (e) {}
+      }
+    }
+    if (hasReview) {
+      simVerdict.className = 'inline-flex items-center border border-warning/70 px-1.5 py-px font-mono text-[11px] uppercase text-warning';
+      simVerdict.textContent = 'verdict: review';
+    } else if (weightSum > 0) {
+      simVerdict.className = 'inline-flex items-center border border-info/70 px-1.5 py-px font-mono text-[11px] uppercase text-info';
+      simVerdict.textContent = 'verdict: weight +' + String(weightSum);
+    } else {
+      simVerdict.className = 'inline-flex items-center border border-success/60 px-1.5 py-px font-mono text-[11px] uppercase text-success';
+      simVerdict.textContent = 'verdict: allow';
+    }
+    if (hits.length === 0) {
+      var emptyLi = document.createElement('li');
+      emptyLi.textContent = text.trim() ? 'No enabled MCP Guard rules matched this payload.' : 'Enter a payload or pick a sample above to simulate.';
+      simMatches.appendChild(emptyLi);
+    } else {
+      for (var h = 0; h < hits.length; h += 1) {
+        var li = document.createElement('li');
+        li.className = 'border border-border bg-background px-2.5 py-1.5 text-foreground';
+        li.textContent = hits[h];
+        simMatches.appendChild(li);
+      }
+    }
+  }
+  if (simInput) {
+    simInput.addEventListener('input', runSim);
+    root.addEventListener('change', runSim);
+    runSim();
+  }
+  root.querySelectorAll('[data-mcp-sim-sample]').forEach(function (el) {
+    el.addEventListener('click', function () {
+      if (!simInput) return;
+      simInput.value = el.getAttribute('data-mcp-sim-sample') || '';
+      runSim();
+    });
+  });
 })();`;

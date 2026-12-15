@@ -29,7 +29,7 @@ import { renderMonitorPage, parseDecisionFilter } from './web/pages/monitor.js';
 import { renderMetricsPage } from './web/pages/metrics.js';
 import { renderConfigPage } from './web/pages/config.js';
 import { renderSkillsPage } from './web/pages/skills.js';
-import { renderDockwatchPage, type DockwatchPageReview, type DockwatchPageState, type DockwatchPoliciesSection } from './web/pages/dockwatch.js';
+import { parseDockwatchTab, renderDockwatchPage, type DockwatchPageReview, type DockwatchPageState, type DockwatchPoliciesSection } from './web/pages/dockwatch.js';
 import { registerSkillsUploadRoute } from './web/skills-upload-route.js';
 import { registerSkillsContentsRoutes } from './web/skills-contents-route.js';
 import { registerFeatureToggleRoute } from './web/features-route.js';
@@ -128,6 +128,10 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
   }
   async function pendingCount(): Promise<number> {
     return (await pendingRows())?.length ?? 0;
+  }
+  async function heldReviewCount(): Promise<number> {
+    if (!opts.mcpReviews) return 0;
+    try { return (await opts.mcpReviews.listPending()).length; } catch { return 0; }
   }
 
   /** Per-skill reads; undefined (never throws) when the usage lookup fails. */
@@ -232,8 +236,9 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     }));
   });
 
-  app.get('/admin/dockwatch', async (req, reply) => {
+  app.get<{ Querystring: { tab?: string } }>('/admin/dockwatch', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
+    const activeTab = parseDockwatchTab(req.query.tab);
     let state: DockwatchPageState = { kind: 'not_configured' };
     if (opts.dockwatch) {
       try {
@@ -304,7 +309,14 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
         customSources = { unavailable: true };
       }
     }
-    reply.type('text/html').send(renderPage({ title: 'Dockwatch', navKey: 'dockwatch', body: renderDockwatchPage(state, scan, policies, customSources), pendingCount: await pendingCount() }));
+    const heldCount = state.kind === 'ok' && state.reviews ? state.reviews.length : await heldReviewCount();
+    reply.type('text/html').send(renderPage({
+      title: 'Dockwatch',
+      navKey: 'dockwatch',
+      body: renderDockwatchPage(state, scan, policies, customSources, activeTab),
+      pendingCount: await pendingCount(),
+      dockwatchHeldCount: heldCount,
+    }));
   });
 
   app.get('/admin/skills', async (req, reply) => {
