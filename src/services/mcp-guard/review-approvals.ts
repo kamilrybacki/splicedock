@@ -25,7 +25,7 @@ function reasonsOf(findingsJson: string | null): string {
 
 /** The slice of ApprovalService this coordinator depends on. */
 export interface McpReviewApprovalsPort {
-  get(id: string): Promise<{ argv: readonly string[]; status: string; expires_at?: number } | null>;
+  get(id: string): Promise<{ argv: readonly string[]; status: string; expires_at: number } | null>;
   requestSystemApproval(input: {
     tool: string; argv: readonly string[]; rule: string; matched: string | null;
     profile: string; tokenId: string; cwd: string; approvalContext?: string;
@@ -114,7 +114,7 @@ export function createReviewApprovals(deps: { review: ReviewService; approvals: 
       const row = await deps.approvals.get(event.id);
       if (!row || row.status !== event.decision) return false;
       // An overdue row can still read as pending/decided until the expiry sweep runs: never act on it.
-      if (row.expires_at !== undefined && row.expires_at <= now()) return false;
+      if (row.expires_at <= now()) return false;
       // Three-part argv is an auto-opened proposal: the swipe is the decision either way.
       // Four-part argv is an explicit request whose status is baked in; only approving it applies.
       let status: 'approved' | 'rejected';

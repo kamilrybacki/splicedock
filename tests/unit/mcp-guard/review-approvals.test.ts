@@ -2,14 +2,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { createReviewApprovals, MCP_REVIEW_TOOL, startProposalSweep } from '../../../src/services/mcp-guard/review-approvals.js';
 import type { ReviewService } from '../../../src/services/mcp-guard/review.js';
 
+const FAR = Date.now() + 3_600_000;
 const input = { subjectKey: 'mcp_proxy:a', subjectDigest: 'd', findingsDigest: 'f', status: 'approved' as const, by: 'alice' };
 
 function setup(check: 'ok' | 'stale' | 'not-found' | 'already-decided' = 'ok') {
   const decide = vi.fn().mockResolvedValue('decided');
   const review = { listPending: async () => [], decide, check: vi.fn().mockResolvedValue(check) } as unknown as ReviewService;
-  const rows = new Map<string, { argv: readonly string[]; status: string }>();
+  const rows = new Map<string, { argv: readonly string[]; status: string; expires_at: number }>();
   const approvals = {
-    requestSystemApproval: vi.fn(async (r: { argv: readonly string[] }) => { rows.set('ap1', { argv: r.argv, status: 'approved' }); return { id: 'ap1', expires_at: 9 }; }),
+    requestSystemApproval: vi.fn(async (r: { argv: readonly string[] }) => { rows.set('ap1', { argv: r.argv, status: 'approved', expires_at: FAR }); return { id: 'ap1', expires_at: 9 }; }),
     get: vi.fn(async (id: string) => rows.get(id) ?? null),
   };
   return { review, decide, approvals, svc: createReviewApprovals({ review, approvals }) };
@@ -52,11 +53,11 @@ describe('mcp review approvals (consent flow)', () => {
     function proposals(pending: ReturnType<typeof row>[]) {
       const decide = vi.fn().mockResolvedValue('decided');
       const review = { listPending: async () => pending, decide, check: vi.fn() } as unknown as ReviewService;
-      const rows = new Map<string, { argv: readonly string[]; status: string }>();
+      const rows = new Map<string, { argv: readonly string[]; status: string; expires_at: number }>();
       let n = 0;
       const approvals = {
         requestSystemApproval: vi.fn(async (r: { argv: readonly string[]; approvalContext?: string }) => {
-          const id = `ap${++n}`; rows.set(id, { argv: r.argv, status: 'approved' }); return { id, expires_at: 9 };
+          const id = `ap${++n}`; rows.set(id, { argv: r.argv, status: 'approved', expires_at: FAR }); return { id, expires_at: 9 };
         }),
         get: vi.fn(async (id: string) => rows.get(id) ?? null),
       };
@@ -94,7 +95,7 @@ describe('mcp review approvals (consent flow)', () => {
       expect(a.decide).toHaveBeenCalledWith({ subjectKey: 'mcp_proxy:a', subjectDigest: 'd-mcp_proxy:a', findingsDigest: 'f-mcp_proxy:a', status: 'approved', by: 'bob' });
       const b = proposals([row('mcp_proxy:a')]);
       await b.svc.openPending();
-      b.rows.set('ap1', { argv: b.rows.get('ap1')!.argv, status: 'rejected' });
+      b.rows.set('ap1', { argv: b.rows.get('ap1')!.argv, status: 'rejected', expires_at: FAR });
       expect(await b.svc.onDecision({ id: 'ap1', tool: MCP_REVIEW_TOOL, decision: 'rejected', by: 'bob' })).toBe(true);
       expect(b.decide).toHaveBeenCalledWith({ subjectKey: 'mcp_proxy:a', subjectDigest: 'd-mcp_proxy:a', findingsDigest: 'f-mcp_proxy:a', status: 'rejected', by: 'bob' });
     });
@@ -123,13 +124,13 @@ describe('mcp review approvals (consent flow)', () => {
     });
     it('a rejected explicit "approve" request still does nothing', async () => {
       const { svc, decide, rows } = proposals([]);
-      rows.set('x', { argv: ['k', 'd', 'f', 'approved'], status: 'rejected' });
+      rows.set('x', { argv: ['k', 'd', 'f', 'approved'], status: 'rejected', expires_at: FAR });
       expect(await svc.onDecision({ id: 'x', tool: MCP_REVIEW_TOOL, decision: 'rejected', by: 'b' })).toBe(false);
       expect(decide).not.toHaveBeenCalled();
     });
     it('does not apply when the stored approval status disagrees with the event', async () => {
       const { svc, decide, rows } = proposals([]);
-      rows.set('x', { argv: ['k', 'd', 'f'], status: 'pending' });
+      rows.set('x', { argv: ['k', 'd', 'f'], status: 'pending', expires_at: FAR });
       expect(await svc.onDecision({ id: 'x', tool: MCP_REVIEW_TOOL, decision: 'approved', by: 'b' })).toBe(false);
       expect(decide).not.toHaveBeenCalled();
     });
