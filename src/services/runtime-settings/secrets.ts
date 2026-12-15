@@ -7,6 +7,7 @@ import { isValidSecret } from '../../common/secret-limits.js';
 import { openSecret, sealSecret } from './secret-box.js';
 
 export const URLHAUS_SECRET_KEY = 'secret.dockwatch.urlhaus';
+export const SKILLS_JUDGE_SECRET_KEY = 'secret.skills.judge';
 
 export type SecretState = 'env' | 'ui' | 'unreadable' | 'missing';
 export interface SecretStatus {

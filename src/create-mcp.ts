@@ -32,6 +32,7 @@ import {
   type SkillReviewStore,
   type SemanticReview,
 } from './services/skills/base.js';
+import type { ScanPolicy } from './services/skills/scan-policy/index.js';
 import type { UpstreamSkillClient } from './contracts/outbound/upstreams/skills.js';
 import { registerSkillsBuiltinTools } from './services/mcp/adapters/express/tools/skills-builtin.js';
 
@@ -50,6 +51,8 @@ export interface SkillReviewWiring {
   semanticReview?: SemanticReview;
   /** Audit/metrics hook for scanner hold-backs. */
   onScanOutcome?: (event: SkillScanOutcome) => void;
+  /** Operator scan policy (custom rules, judge criteria, exemptions); absent = shipped rules only. */
+  scanPolicy?: { current(): Promise<ScanPolicy> };
 }
 
 export interface McpDeps {
@@ -164,6 +167,7 @@ export async function buildSkillRegistry(
       ? {}
       : { scan: review.scan, reviewStore: review.reviewStore, onReviewNeeded: review.onReviewNeeded,
           ...(review.onScanOutcome === undefined ? {} : { onScanOutcome: review.onScanOutcome }),
+          ...(review.scanPolicy === undefined ? {} : { scanPolicy: review.scanPolicy }),
           ...(review.semanticReview === undefined ? {} : { semanticReview: review.semanticReview }) }),
   });
   for (const rejection of registry.rejections) {

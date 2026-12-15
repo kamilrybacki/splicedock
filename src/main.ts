@@ -12,7 +12,8 @@ import { createRuntimeFlags, DOCKWATCH_BLOCKING, DOCKWATCH_ENFORCEMENT, DOCKWATC
 import { createRuntimeSettingsStore } from './services/database/adapters/runtime-settings-store.js';
 import { createSourceRequirements } from './dockwatch-sources.js';
 import { createFeatureSecretsPort } from './dockwatch-secrets-port.js';
-import { createSecretStore, URLHAUS_SECRET_KEY } from './services/runtime-settings/secrets.js';
+import { createSkillsJudgeResolver } from './skills-judge-resolver.js';
+import { createSecretStore, SKILLS_JUDGE_SECRET_KEY, URLHAUS_SECRET_KEY } from './services/runtime-settings/secrets.js';
 import { createScanPolicyProvider, rulesSourceFrom } from './services/skills/scan-policy/provider.js';
 import { createDockwatchStore } from './services/database/adapters/dockwatch-store.js';
 import { buildDockwatchEvents } from './dockwatch-events.js';
@@ -68,7 +69,7 @@ import { createSkillsWithdraw } from './create-skills-withdraw.js';
 import { createSkillsLearn } from './create-skills-learn.js';
 import { registerSkillLearnTool } from './services/mcp/adapters/express/tools/skill-learn-builtin.js';
 import { createAdmissionSlot, createArgsGuardSlot, createCodeModeGateSlot, createTraceReviewSlot, createJudgeGate, createJudgeTraceReviewer, createToolArgsGuard, createToolHooks } from './create-hooks.js';
-import { loadJudgeConfig, loadSkillsJudgeConfig } from './services/code-mode/judge.js';
+import { loadJudgeConfig } from './services/code-mode/judge.js';
 import { createSkillSemanticReview } from './create-skill-judge.js';
 import { buildSkillRegistry, createMcpServer, installSkillsBuiltinTools, type SkillUpstream } from './create-mcp.js';
 import { createBreaker, createShadow } from './create-observers.js';
@@ -198,6 +199,14 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     settingKey: URLHAUS_SECRET_KEY,
     now: Date.now,
   });
+  const skillsJudgeSecret = createSecretStore({
+    repo: runtimeSettings,
+    token: env[config.server.admin_token_env],
+    env,
+    envName: 'SPLICEDOCK_SKILLS_JUDGE_API_KEY',
+    settingKey: SKILLS_JUDGE_SECRET_KEY,
+    now: Date.now,
+  });
   const feeds = buildFeedProviders(config.mcp_guard.feeds, { urlhaus: () => urlhausSecret.getKey(), urlhausPresent: () => urlhausSecret.hasKey() }, (u, init) => fetch(u, init));
   const indicatorSources = [...new Set([...config.mcp_guard.indicator_sources, ...feeds.providers.map((p) => p.source)])];
   const dockwatchRepo = createDockwatchStore(store.consentDatabase());
@@ -293,10 +302,9 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     scanPolicy: scanPolicyProvider,
     onReviewNeeded: skillReviews.onReviewNeeded,
     onScanOutcome: skillObserver.onScanOutcome,
-    // Throws on a bad judge config: semantic scanning must never be silently off.
-    semanticReview: config.skills.scan.semantic
-      ? createSkillSemanticReview(loadSkillsJudgeConfig(env))
-      : undefined,
+    // Always present: the endpoint is resolved per call (env, else panel + stored key). An
+    // unconfigured judge reports "unavailable", so new skills wait in pending_review.
+    semanticReview: createSkillSemanticReview(createSkillsJudgeResolver({ env, policy: scanPolicyProvider, key: skillsJudgeSecret })),
   });
   if (skills !== undefined) skillReviews.bindRegistry(skills);
   installSkillsBuiltinTools(skills, profileService, config.skills.maxResponseBytes);
