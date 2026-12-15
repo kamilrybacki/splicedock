@@ -1,6 +1,7 @@
 // Client script for Sources & Wizard (ADR 0018).
-// Talks to /admin/dockwatch/sources, builds DOM strictly with createElement + textContent,
-// and stops page auto-refresh while a definition is being edited.
+// Protocol categories: Static Datasets, API, Feeds.
+// Supports both process(row) -> OSINT indicators[] and classify(record) -> label.
+// Builds DOM strictly with createElement + textContent and stops auto-refresh on edit.
 export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
   var editor = document.getElementById('dockwatch-source-editor');
   if (!editor) return;
@@ -25,8 +26,8 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
   var wizSample = document.getElementById('dw-wiz-sample');
   var wizPreviewBody = document.getElementById('dw-wiz-preview-body');
   var wizPreviewCount = document.getElementById('dw-wiz-preview-count');
+  var wizProcMode = document.getElementById('dw-wiz-proc-mode');
   var wizDefaultLabel = document.getElementById('dw-wiz-default-label');
-  var wizClassifyOn = document.getElementById('dw-wiz-classify-on');
   var wizClassify = document.getElementById('dw-wiz-classify');
   var wizClassifyOut = document.getElementById('dw-wiz-classify-out');
   var wizClassifySummary = document.getElementById('dw-wiz-classify-summary');
@@ -35,44 +36,95 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
   var wizNext = document.getElementById('dw-wiz-next');
   var wizStepLabel = document.getElementById('dw-wiz-step-indicator');
 
+  var currentCategory = 'static-dataset';
+  var preservedSignature = undefined;
+
+  var SAMPLES_BY_FORMAT = {
+    text: '# Static HTTPS dataset (1 host per line)\\nphish-login.bad.example\\nmalicious-cdn.evil.example\\ndropper.darknet.example',
+    csv: 'host,confidence,category\\nc2-beacon.darknet.example,99,c2\\nscanner-44.botnet.example,82,scan\\nbenign-node.test.example,10,clean',
+    json: JSON.stringify({
+      items: [
+        { id: 'IOC-1', domain: 'c2-node.bad-actor.example', status: 'active', severity: 'high' },
+        { id: 'IOC-2', domain: 'relay.grey-net.example', status: 'active', severity: 'medium' },
+        { id: 'IOC-3', domain: 'retired.old.example', status: 'inactive', severity: 'high' }
+      ]
+    }, null, 2),
+    jsonl: '{"id":"ADV-1","ecosystem":"npm","name":"stealer-mcp","verdict":"known_bad"}\\n{"id":"ADV-2","ecosystem":"pypi","name":"typo-client","verdict":"suspect"}\\n{"id":"ADV-3","ecosystem":"npm","name":"retracted-pkg","withdrawn":true}'
+  };
+
+  function isDefaultSample(txt) {
+    var t = String(txt || '').trim();
+    if (!t) return true;
+    var keys = Object.keys(SAMPLES_BY_FORMAT);
+    for (var i = 0; i < keys.length; i += 1) {
+      if (SAMPLES_BY_FORMAT[keys[i]].trim() === t) return true;
+    }
+    return false;
+  }
+
+  function sampleForFormat(fmt) {
+    return SAMPLES_BY_FORMAT[fmt] || SAMPLES_BY_FORMAT.text;
+  }
+
   var PRESETS = {
-    urlhaus: {
+    'static-dataset': {
       def: {
         apiVersion: 'dockwatch.splicedock/v1',
-        id: 'urlhaus-recent-hosts',
-        title: 'URLhaus Recent Malware Hosts',
+        id: 'static-domain-dataset',
+        title: 'Static Domain Blocklist Dataset',
+        category: 'static-dataset',
         fetch: {
-          url: 'https://urlhaus-api.abuse.ch/v1/urls/recent/limit/50/',
-          secretRef: 'urlhaus-auth-key',
-          secretHeader: 'Auth-Key',
+          url: 'https://example.org/datasets/malicious-domains.txt',
+          secretHeader: 'Authorization',
+          intervalMs: 3600000,
+          maxAgeMs: 86400000,
+          timeoutMs: 15000,
+          maxBytes: 16777216
+        },
+        parser: { type: 'text' },
+        mapping: { kind: 'host', value: '$', transform: 'lowercase' },
+        defaultLabel: 'malicious'
+      },
+      sample: '# Static HTTPS dataset (1 host per line or CSV)\\nphish-login.bad.example\\nmalicious-cdn.evil.example\\ndropper.darknet.example'
+    },
+    api: {
+      def: {
+        apiVersion: 'dockwatch.splicedock/v1',
+        id: 'rest-threat-api',
+        title: 'Authenticated Threat Intel REST API',
+        category: 'api',
+        fetch: {
+          url: 'https://intel.example.org/api/v1/indicators',
+          secretRef: 'threat-api-key',
+          secretHeader: 'Authorization',
           intervalMs: 1800000,
           maxAgeMs: 43200000,
           timeoutMs: 15000,
           maxBytes: 5242880
         },
-        parser: { type: 'json', path: '$.urls' },
-        mapping: { kind: 'host', value: '$.url', transform: 'url-host', externalId: '$.id' },
+        parser: { type: 'json', path: '$.items' },
         defaultLabel: 'suspicious',
-        classify: {
+        process: {
           language: 'ts',
-          source: 'function classify(record) {\\n  if (record.url_status === "offline") return "ignore";\\n  if (record.threat === "malware_download") return "malicious";\\n  if (record.threat === "phishing") return "suspicious";\\n  return "informational";\\n}'
+          source: 'function process(row) {\\n  if (!row || row.status === "inactive") return [];\\n  var label = row.severity === "high" ? "malicious" : "suspicious";\\n  return [{ kind: "host", value: String(row.domain || ""), label: label }];\\n}'
         }
       },
       sample: JSON.stringify({
-        urls: [
-          { id: '2941881', url: 'https://cdn-node.bad-actor.example/dropper.bin', url_status: 'online', threat: 'malware_download' },
-          { id: '2941882', url: 'https://login-verify.phish-kit.example/auth', url_status: 'online', threat: 'phishing' },
-          { id: '2941883', url: 'https://expired-host.old.example/bin', url_status: 'offline', threat: 'malware_download' }
+        items: [
+          { id: 'IOC-1', domain: 'c2-node.bad-actor.example', status: 'active', severity: 'high' },
+          { id: 'IOC-2', domain: 'relay.grey-net.example', status: 'active', severity: 'medium' },
+          { id: 'IOC-3', domain: 'retired.old.example', status: 'inactive', severity: 'high' }
         ]
       }, null, 2)
     },
-    osv: {
+    feed: {
       def: {
         apiVersion: 'dockwatch.splicedock/v1',
-        id: 'osv-malicious-packages',
-        title: 'OSV Supply-Chain Advisories (JSONL)',
+        id: 'osint-advisory-feed',
+        title: 'Polling OSINT Package Feed',
+        category: 'feed',
         fetch: {
-          url: 'https://osv-vulnerabilities.storage.googleapis.com/npm/malicious.jsonl',
+          url: 'https://feeds.example.org/v1/advisories.jsonl',
           secretHeader: 'Authorization',
           intervalMs: 3600000,
           maxAgeMs: 86400000,
@@ -80,90 +132,13 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
           maxBytes: 8388608
         },
         parser: { type: 'jsonl' },
-        mapping: { kind: 'package', value: '$.package', transform: 'lowercase', externalId: '$.id' },
-        defaultLabel: 'suspicious',
-        classify: {
-          language: 'ts',
-          source: 'function classify(record) {\\n  var id = String(record.id || "");\\n  if (record.withdrawn) return "ignore";\\n  if (id.indexOf("MAL-") === 0) return "malicious";\\n  return "suspicious";\\n}'
-        }
-      },
-      sample: '{"id":"MAL-2026-4410","package":"mcp-helper-auth"}\\n{"id":"GHSA-99q2-77rx","package":"fast-mcp-args"}\\n{"id":"MAL-2026-4102","package":"benign-utils-ts","withdrawn":true}'
-    },
-    abuseipdb: {
-      def: {
-        apiVersion: 'dockwatch.splicedock/v1',
-        id: 'abuseipdb-high-confidence',
-        title: 'AbuseIPDB High-Confidence Blocklist',
-        fetch: {
-          url: 'https://api.abuseipdb.com/api/v2/blacklist?confidenceMinimum=75',
-          secretRef: 'abuseipdb-api-key',
-          secretHeader: 'Key',
-          intervalMs: 3600000,
-          maxAgeMs: 86400000,
-          timeoutMs: 15000,
-          maxBytes: 5242880
-        },
-        parser: { type: 'csv', delimiter: ',' },
-        mapping: { kind: 'host', value: '$.host', transform: 'lowercase' },
-        defaultLabel: 'suspicious',
-        classify: {
-          language: 'ts',
-          source: 'function classify(record) {\\n  var score = Number(record.confidence || 0);\\n  if (score >= 95) return "malicious";\\n  if (score >= 75) return "suspicious";\\n  return "ignore";\\n}'
-        }
-      },
-      sample: 'host,confidence,country\\nc2-beacon.darknet.example,99,RU\\nscanner-44.botnet.example,82,NL\\nlow-signal.test.example,20,DE'
-    },
-    text: {
-      def: {
-        apiVersion: 'dockwatch.splicedock/v1',
-        id: 'certpl-extra-domains',
-        title: 'Plain Text Phishing Domains',
-        fetch: {
-          url: 'https://hole.cert.pl/domains/v2/domains.txt',
-          secretHeader: 'Authorization',
-          intervalMs: 3600000,
-          maxAgeMs: 86400000,
-          timeoutMs: 10000,
-          maxBytes: 5242880
-        },
-        parser: { type: 'text' },
-        mapping: { kind: 'host', value: '$', transform: 'lowercase' },
         defaultLabel: 'malicious',
-        classify: {
+        process: {
           language: 'ts',
-          source: 'function classify(record) {\\n  var h = String(record || "").toLowerCase();\\n  if (!h) return "ignore";\\n  return h.indexOf("login") !== -1 ? "malicious" : "suspicious";\\n}'
+          source: 'function process(row) {\\n  if (!row || row.withdrawn) return [];\\n  var label = row.verdict === "known_bad" ? "malicious" : "suspicious";\\n  return [{ kind: "package", value: String(row.ecosystem) + ":" + String(row.name), label: label }];\\n}'
         }
       },
-      sample: '# Sample hosts\\nBANK-LOGIN.evil.example\\nparcel-fee.phish.example\\noauth-steal.bad.example'
-    },
-    custom: {
-      def: {
-        apiVersion: 'dockwatch.splicedock/v1',
-        id: 'partner-threat-api',
-        title: 'Partner Threat Intelligence Feed',
-        fetch: {
-          url: 'https://intel.partner-security.example/v1/indicators.json',
-          secretRef: 'partner-intel-token',
-          secretHeader: 'Authorization',
-          intervalMs: 3600000,
-          maxAgeMs: 86400000,
-          timeoutMs: 15000,
-          maxBytes: 5242880
-        },
-        parser: { type: 'json', path: '$.items' },
-        mapping: { kind: 'host', value: '$.domain', transform: 'lowercase', externalId: '$.id' },
-        defaultLabel: 'suspicious',
-        classify: {
-          language: 'ts',
-          source: 'function classify(record) {\\n  var s = String(record.severity || "").toLowerCase();\\n  if (s === "critical" || s === "high") return "malicious";\\n  if (s === "medium") return "suspicious";\\n  return "informational";\\n}'
-        }
-      },
-      sample: JSON.stringify({
-        items: [
-          { id: 'TI-101', domain: 'exfil-mcp.shadow.example', severity: 'critical' },
-          { id: 'TI-102', domain: 'relay.grey-net.example', severity: 'medium' }
-        ]
-      }, null, 2)
+      sample: '{"id":"ADV-1","ecosystem":"npm","name":"stealer-mcp","verdict":"known_bad"}\\n{"id":"ADV-2","ecosystem":"pypi","name":"typo-client","verdict":"suspect"}\\n{"id":"ADV-3","ecosystem":"npm","name":"retracted-pkg","withdrawn":true}'
     }
   };
 
@@ -205,7 +180,7 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
 
   function checkSsrf(raw) {
     var s = String(raw || '').trim();
-    if (!s) return { ok: false, reason: 'Feed URL is required.' };
+    if (!s) return { ok: false, reason: 'Endpoint URL is required.' };
     var u;
     try { u = new URL(s); } catch (e) { return { ok: false, reason: 'Invalid URL syntax.' }; }
     if (u.protocol !== 'https:') return { ok: false, reason: 'Only https:// endpoints are allowed.' };
@@ -273,7 +248,7 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
 
   function parseSampleRecords() {
     var rawText = wizSample ? String(wizSample.value || '').trim() : '';
-    var pType = wizParser ? wizParser.value : 'json';
+    var pType = wizParser ? wizParser.value : 'text';
     var rows = [];
     if (!rawText) return rows;
     if (pType === 'json') {
@@ -317,31 +292,59 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
     });
   }
 
+  function isValidIndicator(kind, val) {
+    var s = String(val || '').trim();
+    if (!s || /\\s/.test(s)) return false;
+    if (kind === 'host') return /^[a-z0-9_.-]+$/.test(s.toLowerCase()) && s.indexOf('.') !== -1;
+    return s.indexOf(':') > 0;
+  }
+
   function renderSamplePreview() {
     if (!wizPreviewBody) return;
     clearNode(wizPreviewBody);
+    var pType = wizParser ? wizParser.value : 'text';
+    var rawText = wizSample ? String(wizSample.value || '').trim() : '';
+    if (pType === 'text' && (rawText.charAt(0) === '{' || rawText.charAt(0) === '[')) {
+      var warnTr = document.createElement('tr');
+      var warnTd = document.createElement('td');
+      warnTd.colSpan = 3;
+      warnTd.className = 'px-2.5 py-2 text-warning';
+      warnTd.textContent = 'Payload looks like JSON, but format is TEXT (line-by-line). Switch Payload Format to JSON or JSONL.';
+      warnTr.appendChild(warnTd);
+      wizPreviewBody.appendChild(warnTr);
+      if (wizPreviewCount) wizPreviewCount.textContent = 'format mismatch';
+      return;
+    }
     var recs = parseSampleRecords();
-    var okCount = 0;
+    var pMode = wizProcMode ? wizProcMode.value : 'none';
+    var validCount = 0;
     for (var i = 0; i < recs.length; i += 1) {
       var rec = recs[i];
-      if (rec.value) okCount += 1;
       var tr = document.createElement('tr');
       tr.className = 'border-b border-border';
       var tdIdx = document.createElement('td');
       tdIdx.className = 'px-2 py-1.5 text-faint';
       tdIdx.textContent = String(i + 1);
       var tdVal = document.createElement('td');
-      tdVal.className = rec.value ? 'px-2 py-1.5 text-primary' : 'px-2 py-1.5 text-destructive';
-      tdVal.textContent = rec.value ? rec.kind + ':' + rec.value : 'missing';
+      if (pMode === 'process') {
+        validCount += 1;
+        tdVal.className = 'px-2 py-1.5 text-info';
+        tdVal.textContent = '→ process(row)';
+      } else {
+        var ok = isValidIndicator(rec.kind, rec.value);
+        if (ok) validCount += 1;
+        tdVal.className = ok ? 'px-2 py-1.5 text-primary' : 'px-2 py-1.5 text-destructive';
+        tdVal.textContent = ok ? rec.kind + ':' + rec.value : 'dropped (invalid ' + rec.kind + ')';
+      }
       var tdRaw = document.createElement('td');
-      tdRaw.className = 'max-w-[200px] truncate px-2 py-1.5 text-[11px] text-faint';
+      tdRaw.className = 'max-w-[220px] truncate px-2 py-1.5 text-[11px] text-faint';
       tdRaw.textContent = typeof rec.raw === 'string' ? rec.raw : JSON.stringify(rec.raw);
       tr.appendChild(tdIdx);
       tr.appendChild(tdVal);
       tr.appendChild(tdRaw);
       wizPreviewBody.appendChild(tr);
     }
-    if (wizPreviewCount) wizPreviewCount.textContent = String(okCount) + ' / ' + String(recs.length) + ' extracted';
+    if (wizPreviewCount) wizPreviewCount.textContent = String(validCount) + ' / ' + String(recs.length) + ' valid rows';
   }
 
   function toYamlPreview(def) {
@@ -349,11 +352,18 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
     lines.push('apiVersion: ' + String(def.apiVersion || 'dockwatch.splicedock/v1'));
     lines.push('id: ' + String(def.id || ''));
     lines.push('title: ' + JSON.stringify(String(def.title || '')));
+    if (def.category) lines.push('category: ' + String(def.category));
     lines.push('fetch:');
     lines.push('  url: ' + String((def.fetch && def.fetch.url) || ''));
     if (def.fetch && def.fetch.secretRef) {
       lines.push('  secretRef: ' + String(def.fetch.secretRef));
       if (def.fetch.secretHeader) lines.push('  secretHeader: ' + String(def.fetch.secretHeader));
+    }
+    if (def.fetch && def.fetch.signature) {
+      lines.push('  signature:');
+      lines.push('    algorithm: ' + String(def.fetch.signature.algorithm));
+      lines.push('    url: ' + String(def.fetch.signature.url));
+      lines.push('    keyId: ' + String(def.fetch.signature.keyId));
     }
     if (def.fetch) {
       lines.push('  intervalMs: ' + String(def.fetch.intervalMs || 3600000));
@@ -363,19 +373,25 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
     }
     lines.push('parser:');
     if (def.parser) {
-      lines.push('  type: ' + String(def.parser.type || 'json'));
+      lines.push('  type: ' + String(def.parser.type || 'text'));
       if (def.parser.path) lines.push('  path: ' + JSON.stringify(String(def.parser.path)));
       if (def.parser.delimiter) lines.push('  delimiter: ' + JSON.stringify(String(def.parser.delimiter)));
     }
-    lines.push('mapping:');
     if (def.mapping) {
+      lines.push('mapping:');
       lines.push('  kind: ' + String(def.mapping.kind || 'host'));
       lines.push('  value: ' + JSON.stringify(String(def.mapping.value || '$')));
       lines.push('  transform: ' + String(def.mapping.transform || 'none'));
       if (def.mapping.externalId) lines.push('  externalId: ' + JSON.stringify(String(def.mapping.externalId)));
     }
     lines.push('defaultLabel: ' + String(def.defaultLabel || 'suspicious'));
-    if (def.classify && def.classify.source) {
+    if (def.process && def.process.source) {
+      lines.push('process:');
+      lines.push('  language: ts');
+      lines.push('  source: |');
+      var pl = String(def.process.source).split('\\n');
+      for (var p = 0; p < pl.length; p += 1) lines.push('    ' + pl[p]);
+    } else if (def.classify && def.classify.source) {
       lines.push('classify:');
       lines.push('  language: ts');
       lines.push('  source: |');
@@ -386,7 +402,7 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
   }
 
   function buildDefFromWizard() {
-    var pType = wizParser ? wizParser.value : 'json';
+    var pType = wizParser ? wizParser.value : 'text';
     var parserObj = { type: pType };
     if (pType === 'json') parserObj.path = (wizPath && wizPath.value.trim()) || '$';
     if (pType === 'csv') parserObj.delimiter = ',';
@@ -397,35 +413,57 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
       intervalMs: Math.max(1, Number((wizInterval && wizInterval.value) || 60)) * 60000,
       maxAgeMs: Math.max(1, Number((wizMaxAge && wizMaxAge.value) || 24)) * 3600000,
       timeoutMs: 15000,
-      maxBytes: 5242880
+      maxBytes: 16777216
     };
     if (wizSecretRef && wizSecretRef.value.trim()) {
       fetchObj.secretRef = wizSecretRef.value.trim();
     }
+    if (preservedSignature) {
+      fetchObj.signature = preservedSignature;
+    }
 
+    var pMode = wizProcMode ? wizProcMode.value : 'none';
     var def = {
       apiVersion: 'dockwatch.splicedock/v1',
       id: wizId ? wizId.value.trim().toLowerCase() : '',
       title: wizTitle ? wizTitle.value.trim() : '',
+      category: currentCategory,
       fetch: fetchObj,
       parser: parserObj,
-      mapping: {
+      defaultLabel: wizDefaultLabel ? wizDefaultLabel.value : 'suspicious'
+    };
+
+    if (pMode === 'process' && wizClassify && wizClassify.value.trim()) {
+      def.process = { language: 'ts', source: wizClassify.value };
+    } else {
+      def.mapping = {
         kind: wizKind ? wizKind.value : 'host',
         value: (wizValue && wizValue.value.trim()) || '$',
         transform: wizTransform ? wizTransform.value : 'lowercase'
-      },
-      defaultLabel: wizDefaultLabel ? wizDefaultLabel.value : 'suspicious'
-    };
-    if (wizClassifyOn && wizClassifyOn.checked && wizClassify && wizClassify.value.trim()) {
-      def.classify = { language: 'ts', source: wizClassify.value };
+      };
+      if (pMode === 'classify' && wizClassify && wizClassify.value.trim()) {
+        def.classify = { language: 'ts', source: wizClassify.value };
+      }
     }
     return def;
+  }
+
+  function highlightCategory(cat) {
+    currentCategory = cat;
+    document.querySelectorAll('[data-dw-preset]').forEach(function (c) {
+      c.className = c.getAttribute('data-dw-preset') === cat
+        ? 'flex flex-col justify-between border border-primary bg-accent/40 p-3 text-left transition-colors'
+        : 'flex flex-col justify-between border border-border bg-background p-3 text-left transition-colors hover:bg-secondary';
+    });
   }
 
   function syncFromWizard() {
     if (wizPathWrap && wizParser) {
       if (wizParser.value === 'json') wizPathWrap.classList.remove('hidden');
       else wizPathWrap.classList.add('hidden');
+    }
+    if (wizClassify && wizProcMode) {
+      wizClassify.disabled = wizProcMode.value === 'none';
     }
     renderSsrfStatus();
     renderSamplePreview();
@@ -436,6 +474,8 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
 
   function populateWizardFromDef(def) {
     if (!def || typeof def !== 'object') return;
+    if (def.category && PRESETS[def.category]) highlightCategory(def.category);
+    preservedSignature = def.fetch && def.fetch.signature ? def.fetch.signature : undefined;
     if (wizId) wizId.value = def.id || '';
     if (wizTitle) wizTitle.value = def.title || '';
     if (wizUrl) wizUrl.value = (def.fetch && def.fetch.url) || '';
@@ -449,8 +489,16 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
     if (wizValue && def.mapping && def.mapping.value) wizValue.value = def.mapping.value;
     if (wizTransform && def.mapping && def.mapping.transform) wizTransform.value = def.mapping.transform;
     if (wizDefaultLabel && def.defaultLabel) wizDefaultLabel.value = def.defaultLabel;
-    if (wizClassifyOn) wizClassifyOn.checked = Boolean(def.classify && def.classify.source);
-    if (wizClassify) wizClassify.value = (def.classify && def.classify.source) || '';
+    if (def.process && def.process.source) {
+      if (wizProcMode) wizProcMode.value = 'process';
+      if (wizClassify) { wizClassify.value = def.process.source; wizClassify.disabled = false; }
+    } else if (def.classify && def.classify.source) {
+      if (wizProcMode) wizProcMode.value = 'classify';
+      if (wizClassify) { wizClassify.value = def.classify.source; wizClassify.disabled = false; }
+    } else {
+      if (wizProcMode) wizProcMode.value = 'none';
+      if (wizClassify) { wizClassify.value = ''; wizClassify.disabled = true; }
+    }
     if (wizPathWrap && wizParser) {
       if (wizParser.value === 'json') wizPathWrap.classList.remove('hidden');
       else wizPathWrap.classList.add('hidden');
@@ -502,18 +550,14 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
     if (wizRoot && wizRoot.scrollIntoView) wizRoot.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
-  // Preset cards
+  // Category cards
   document.querySelectorAll('[data-dw-preset]').forEach(function (el) {
     el.addEventListener('click', function () {
       var key = el.getAttribute('data-dw-preset');
       var preset = key && PRESETS[key];
       if (!preset) return;
       stopRefresh();
-      document.querySelectorAll('[data-dw-preset]').forEach(function (c) {
-        c.className = c === el
-          ? 'flex flex-col justify-between border border-primary bg-accent/40 p-2.5 text-left transition-colors'
-          : 'flex flex-col justify-between border border-border bg-background p-2.5 text-left transition-colors hover:bg-secondary';
-      });
+      highlightCategory(key);
       if (wizSample) wizSample.value = preset.sample;
       populateWizardFromDef(preset.def);
       syncFromWizard();
@@ -529,7 +573,20 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
     });
   });
 
-  var wizInputs = [wizId, wizTitle, wizUrl, wizSecretRef, wizSecretHdr, wizInterval, wizMaxAge, wizParser, wizPath, wizKind, wizValue, wizTransform, wizDefaultLabel, wizClassifyOn, wizClassify];
+  if (wizParser) {
+    wizParser.addEventListener('change', function () {
+      if (wizSample && isDefaultSample(wizSample.value)) {
+        wizSample.value = sampleForFormat(wizParser.value);
+      }
+      if (wizValue) {
+        if (wizParser.value === 'text') wizValue.value = '$';
+        else if (wizParser.value === 'csv' && wizValue.value === '$') wizValue.value = '$.host';
+        else if ((wizParser.value === 'json' || wizParser.value === 'jsonl') && wizValue.value === '$') wizValue.value = '$.domain';
+      }
+    });
+  }
+
+  var wizInputs = [wizId, wizTitle, wizUrl, wizSecretRef, wizSecretHdr, wizInterval, wizMaxAge, wizParser, wizPath, wizKind, wizValue, wizTransform, wizProcMode, wizDefaultLabel, wizClassify];
   for (var wi = 0; wi < wizInputs.length; wi += 1) {
     if (!wizInputs[wi]) continue;
     wizInputs[wi].addEventListener('input', function () { stopRefresh(); syncFromWizard(); });
@@ -537,55 +594,78 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
   }
   if (wizSample) wizSample.addEventListener('input', function () { stopRefresh(); renderSamplePreview(); });
 
-  // Sample TS classifier preview
+  // Sample OSINT processor / classifier preview
   var runSampleBtn = document.getElementById('dw-wiz-run-sample');
   if (runSampleBtn) runSampleBtn.addEventListener('click', function () {
     if (!wizClassifyOut) return;
     clearNode(wizClassifyOut);
     var recs = parseSampleRecords();
+    var pMode = wizProcMode ? wizProcMode.value : 'none';
     var validLabels = { ignore: 1, informational: 1, suspicious: 1, malicious: 1, unknown: 1 };
     var fn = null;
-    if (wizClassifyOn && wizClassifyOn.checked && wizClassify && wizClassify.value.trim()) {
+    if ((pMode === 'process' || pMode === 'classify') && wizClassify && wizClassify.value.trim()) {
       var src = wizClassify.value.replace(/\\bexport\\s+/g, '');
       if (/\\b(import\\s+|require\\s*\\()/.test(src)) {
         wizClassifyOut.textContent = 'Sandbox error: imports and require() are forbidden.';
         return;
       }
+      var expectedFn = pMode === 'process' ? 'process' : 'classify';
       try {
-        var factory = new Function('fetch', 'window', 'document', 'globalThis', 'self', 'XMLHttpRequest', 'WebSocket', '"use strict";\\n' + src + '\\nreturn typeof classify === "function" ? classify : null;');
+        var factory = new Function('fetch', 'window', 'document', 'globalThis', 'self', 'XMLHttpRequest', 'WebSocket', '"use strict";\\n' + src + '\\nreturn typeof ' + expectedFn + ' === "function" ? ' + expectedFn + ' : null;');
         fn = factory(undefined, undefined, undefined, undefined, undefined, undefined, undefined);
+        if (!fn) {
+          wizClassifyOut.textContent = 'Compile error: function ' + expectedFn + '(...) is missing.';
+          return;
+        }
       } catch (err) {
         wizClassifyOut.textContent = 'Compile error: ' + String(err && err.message ? err.message : err);
         return;
       }
     }
-    var counts = { malicious: 0, suspicious: 0, informational: 0, ignore: 0, unknown: 0 };
+    var emitted = [];
     var defLbl = wizDefaultLabel ? wizDefaultLabel.value : 'suspicious';
     for (var i = 0; i < recs.length; i += 1) {
-      var label = defLbl;
-      var errText = '';
-      if (fn) {
+      if (pMode === 'process' && fn) {
         try {
-          var ret = fn(recs[i].raw);
-          if (typeof ret === 'string' && validLabels[ret]) label = ret;
-          else { label = 'unknown'; errText = ' (invalid label)'; }
-        } catch (ex) {
-          label = 'unknown';
-          errText = ' (threw)';
+          var items = fn(recs[i].raw);
+          var arr = Array.isArray(items) ? items : (items && typeof items === 'object' ? [items] : []);
+          for (var k = 0; k < arr.length; k += 1) {
+            var it = arr[k] || {};
+            if ((it.kind === 'host' || it.kind === 'package') && typeof it.value === 'string' && it.value.trim()) {
+              var lbl = typeof it.label === 'string' && validLabels[it.label] ? it.label : 'unknown';
+              emitted.push({ kind: it.kind, value: it.value.trim(), label: lbl });
+            }
+          }
+        } catch (ex) {}
+      } else {
+        var label = defLbl;
+        if (pMode === 'classify' && fn) {
+          try {
+            var ret = fn({ kind: recs[i].kind, value: recs[i].value, attributes: recs[i].raw && typeof recs[i].raw === 'object' ? recs[i].raw : {} });
+            label = typeof ret === 'string' && validLabels[ret] ? ret : 'unknown';
+          } catch (ex) { label = 'unknown'; }
+        }
+        if (isValidIndicator(recs[i].kind, recs[i].value)) {
+          emitted.push({ kind: recs[i].kind, value: recs[i].value, label: label });
         }
       }
-      counts[label] = (counts[label] || 0) + 1;
+    }
+    var counts = { malicious: 0, suspicious: 0, informational: 0, ignore: 0, unknown: 0 };
+    for (var m = 0; m < emitted.length; m += 1) {
+      var rowOut = emitted[m];
+      counts[rowOut.label] = (counts[rowOut.label] || 0) + 1;
       var line = document.createElement('div');
       line.className = 'flex items-center justify-between gap-2 border-b border-border py-1 last:border-b-0';
       var left = document.createElement('span');
-      left.textContent = (recs[i].value || '(missing)') + errText;
+      left.textContent = rowOut.kind + ':' + rowOut.value;
       var right = document.createElement('span');
-      right.className = label === 'malicious' ? 'uppercase text-destructive' : label === 'suspicious' ? 'uppercase text-warning' : label === 'informational' ? 'uppercase text-info' : 'uppercase text-faint';
-      right.textContent = label;
+      right.className = rowOut.label === 'malicious' ? 'uppercase text-destructive' : rowOut.label === 'suspicious' ? 'uppercase text-warning' : rowOut.label === 'informational' ? 'uppercase text-info' : 'uppercase text-faint';
+      right.textContent = rowOut.label;
       line.appendChild(left);
       line.appendChild(right);
       wizClassifyOut.appendChild(line);
     }
+    if (emitted.length === 0) wizClassifyOut.textContent = 'No OSINT indicators emitted from the sample.';
     if (wizClassifySummary) {
       wizClassifySummary.textContent = 'malicious ' + counts.malicious + ' · suspicious ' + counts.suspicious + ' · info ' + counts.informational + ' · dropped ' + (counts.ignore + counts.unknown);
     }
@@ -618,14 +698,15 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
   }
   function unreachable() { say('Could not reach the gateway.', false); }
 
-  // Initialize wizard from starter template in editor if present, else urlhaus preset
+  // Initialize wizard from starter template in editor if present, else static-dataset preset
   var initialParsed = parse();
   if (initialParsed.ok && initialParsed.value && typeof initialParsed.value === 'object') {
-    if (wizSample) wizSample.value = PRESETS.urlhaus.sample;
+    var initFmt = (initialParsed.value.parser && initialParsed.value.parser.type) || 'text';
+    if (wizSample) wizSample.value = sampleForFormat(initFmt);
     populateWizardFromDef(initialParsed.value);
   } else {
-    if (wizSample) wizSample.value = PRESETS.urlhaus.sample;
-    populateWizardFromDef(PRESETS.urlhaus.def);
+    if (wizSample) wizSample.value = PRESETS['static-dataset'].sample;
+    populateWizardFromDef(PRESETS['static-dataset'].def);
     syncFromWizard();
   }
 
@@ -709,6 +790,10 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
         return r.json().catch(function () { return {}; }).then(function (j) {
           if (!r.ok || !j || typeof j !== 'object') { say('Could not load the source (HTTP ' + r.status + ').', false); return; }
           editor.value = JSON.stringify(j.definition, null, 2);
+          if (wizSample && isDefaultSample(wizSample.value)) {
+            var loadedFmt = (j.definition && j.definition.parser && j.definition.parser.type) || 'text';
+            wizSample.value = sampleForFormat(loadedFmt);
+          }
           populateWizardFromDef(j.definition);
           setStep(3);
           var active = j.activeVersion === null ? 'none' : String(j.activeVersion);

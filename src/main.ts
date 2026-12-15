@@ -25,10 +25,10 @@ import { createScanPolicyProvider, createScanPolicyStore, rulesSourceFrom } from
 import { createScanPolicyPort } from './scan-policy-port.js';
 import { createDockwatchStore } from './services/database/adapters/dockwatch-store.js';
 import { createDockwatchSourcesStore } from './services/database/adapters/dockwatch-sources-store.js';
-import { createCustomSourceRegistry } from './dockwatch-custom-sources.js';
+import { createCustomSourceRegistry, seedConfiguredCustomSources } from './dockwatch-custom-sources.js';
 import { connectCustomSourceFeeds, createCustomSourcesPort } from './dockwatch-sources-admin.js';
 import { createGuardedFetchText } from './services/dockwatch-sources/adapters/fetcher.js';
-import { compileClassifier } from './services/dockwatch-sources/adapters/transpile.js';
+import { compileClassifier, compileProcessor } from './services/dockwatch-sources/adapters/transpile.js';
 import { buildDockwatchEvents } from './dockwatch-events.js';
 import { createMcpGuardStore } from './services/database/adapters/mcp-guard-store.js';
 import { hostname } from 'node:os';
@@ -240,8 +240,12 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const fetchText = createGuardedFetchText({
     resolveSecret: async (name) => env['SPLICEDOCK_SOURCE_SECRET_' + name.toUpperCase().replace(/-/g, '_')] || undefined,
   });
+  if (config.mcp_guard.custom_sources.length > 0) {
+    const seeded = await seedConfiguredCustomSources(sourcesRepo, config.mcp_guard.custom_sources);
+    if (seeded > 0) logger.info('Seeded configured custom Dockwatch sources', { count: seeded });
+  }
   const registry = createCustomSourceRegistry({
-    repo: sourcesRepo, fetchText, compile: compileClassifier,
+    repo: sourcesRepo, fetchText, compile: compileClassifier, compileProcessor,
     onIssue: (id, reason) => logger.warn('Custom Dockwatch source issue', { id, reason }),
   });
   await registry.reconcile();
@@ -419,7 +423,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     events: (limit: number) => buildDockwatchEvents(dockwatchRepo, guardRepo, limit),
   };
   const dockwatchSources = createCustomSourcesPort({
-    repo: sourcesRepo, dockwatch: dockwatchRepo, fetchText, compile: compileClassifier,
+    repo: sourcesRepo, dockwatch: dockwatchRepo, fetchText, compile: compileClassifier, compileProcessor,
     maxAgeMs: config.mcp_guard.indicator_max_age_ms, onChanged: customFeeds.onChanged,
   });
   // Admin Config → API keys; a changed key re-assesses admissions at once.

@@ -4,7 +4,7 @@
 import type { FeedProvider } from './contracts/outbound/dockwatch/provider.js';
 import type { DockwatchSourcesRepository, SourceMode } from './contracts/outbound/dockwatch-sources.js';
 import { parseSourceDefinition, type Label, type SourceDefinition } from './services/dockwatch-sources/definition.js';
-import { createCustomSourceProvider, type FetchSpec } from './services/dockwatch-sources/provider.js';
+import { createCustomSourceProvider, type FetchSpec, type OsintCandidate } from './services/dockwatch-sources/provider.js';
 
 export interface CustomSourceRegistryDeps {
   /** Persistence port for definitions and their activation state. */
@@ -14,6 +14,11 @@ export interface CustomSourceRegistryDeps {
   /** Type-strip and build a sandbox for a classifier; injected (real one wired in main.ts). */
   readonly compile: (tsSource: string) => Promise<
     | { readonly ok: true; readonly sandbox: { classify(record: unknown): Label; dispose(): void } }
+    | { readonly ok: false; readonly error: string }
+  >;
+  /** Type-strip and build a sandbox for an OSINT contract processor `process(row) => OsintCandidate[]`. */
+  readonly compileProcessor?: (tsSource: string) => Promise<
+    | { readonly ok: true; readonly sandbox: { process(row: unknown): readonly OsintCandidate[]; dispose(): void } }
     | { readonly ok: false; readonly error: string }
   >;
   /** Ids and fixed reasons only; never called with definition content or for repo errors. */
@@ -53,6 +58,23 @@ export function createCustomSourceRegistry(d: CustomSourceRegistryDeps): CustomS
   const intervals = new Map<string, number>();
 
   const build = (source: string, definition: SourceDefinition): FeedProvider => {
+    const processSource = definition.process?.source;
+    if (processSource !== undefined && d.compileProcessor !== undefined) {
+      const compileProc = d.compileProcessor;
+      return {
+        source,
+        async fetchFeed(req) {
+          const compiled = await compileProc(processSource);
+          if (!compiled.ok) throw new Error('processor failed to load');
+          try {
+            const inner = createCustomSourceProvider({ definition, fetchText: d.fetchText, process: compiled.sandbox.process });
+            return await inner.fetchFeed(req);
+          } finally {
+            compiled.sandbox.dispose();
+          }
+        },
+      };
+    }
     const classifySource = definition.classify?.source;
     if (classifySource === undefined) {
       const inner = createCustomSourceProvider({ definition, fetchText: d.fetchText });
@@ -121,4 +143,34 @@ export function createCustomSourceRegistry(d: CustomSourceRegistryDeps): CustomS
     modeOf: (source) => modes.get(source),
     intervalOf: (source) => intervals.get(source),
   };
+}
+
+export interface ConfiguredCustomSource {
+  readonly definition: SourceDefinition;
+  readonly mode: SourceMode;
+  readonly active: boolean;
+}
+
+/**
+ * Seed deployment-configured custom sources once when absent from the DB.
+ * Existing rows are left untouched so operator UI edits (newer versions, mode
+ * promotions, deactivation) survive pod restarts.
+ */
+export async function seedConfiguredCustomSources(
+  repo: DockwatchSourcesRepository,
+  configured: readonly ConfiguredCustomSource[],
+  now: () => number = Date.now,
+): Promise<number> {
+  let seeded = 0;
+  for (const entry of configured) {
+    const id = entry.definition.id;
+    const existing = await repo.getState(id);
+    if (existing !== null) continue;
+    const ts = now();
+    const version = await repo.saveVersion(id, JSON.stringify(entry.definition), 'config', ts);
+    if (entry.active) await repo.activate(id, version, ts);
+    if (entry.mode !== 'audit') await repo.setMode(id, entry.mode, ts);
+    seeded += 1;
+  }
+  return seeded;
 }

@@ -15,7 +15,7 @@ const HOST_RE = /^[a-z0-9_.-]+$/;
 const BLOCKED_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 
 /** Hostname or IPv4, lowercased and stripped of a trailing dot; null when unusable. */
-function normalizeHost(raw: string): string | null {
+export function normalizeHost(raw: string): string | null {
   const host = raw.trim().toLowerCase().replace(/\.+$/, '');
   if (host === '' || /[/:\s]/.test(host)) return null;
   let ascii: string;
@@ -28,7 +28,7 @@ function normalizeHost(raw: string): string | null {
 }
 
 /** `ecosystem:name` or `ecosystem:name@version`, ecosystem lowercased. */
-function normalizePackage(raw: string): string | null {
+export function normalizePackage(raw: string): string | null {
   const trimmed = raw.trim();
   const colon = trimmed.indexOf(':');
   if (colon <= 0) return null;

@@ -4,11 +4,19 @@
 // constructs. Every error string is fixed text — the source is untrusted and never echoed.
 
 import { transformSync } from 'esbuild';
-import { createClassifierSandbox, type ClassifierSandbox, type SandboxLimits } from './sandbox.js';
+import {
+  createClassifierSandbox,
+  createProcessorSandbox,
+  type ClassifierSandbox,
+  type ProcessorSandbox,
+  type SandboxLimits,
+} from './sandbox.js';
 
 export type TranspileResult = { readonly ok: true; readonly js: string } | { readonly ok: false; readonly error: string };
 
 export type CompileResult = { readonly ok: true; readonly sandbox: ClassifierSandbox } | { readonly ok: false; readonly error: string };
+
+export type CompileProcessorResult = { readonly ok: true; readonly sandbox: ProcessorSandbox } | { readonly ok: false; readonly error: string };
 
 const MAX_SOURCE_CHARS = 20_000;
 
@@ -16,6 +24,7 @@ const MAX_SOURCE_CHARS = 20_000;
 // re-export is written) are all refused before esbuild runs.
 const FORBIDDEN = [/\bimport\b/, /\brequire\s*\(/, /\bfrom\s*['"]/];
 const CLASSIFY_DECL = /\bfunction\s+classify\s*\(/;
+const PROCESS_DECL = /\bfunction\s+process\s*\(/;
 
 function hasForbiddenConstruct(source: string): boolean {
   return FORBIDDEN.some((pattern) => pattern.test(source));
@@ -52,5 +61,32 @@ export async function compileClassifier(tsSource: string, limits?: SandboxLimits
     return { ok: true, sandbox };
   } catch {
     return { ok: false, error: 'classifier failed to load' };
+  }
+}
+
+export function transpileProcessor(source: string): TranspileResult {
+  if (source.length > MAX_SOURCE_CHARS) return { ok: false, error: 'too large' };
+  if (hasForbiddenConstruct(source)) return { ok: false, error: 'imports are not allowed' };
+  if (!PROCESS_DECL.test(source)) return { ok: false, error: 'process function missing' };
+
+  let js: string;
+  try {
+    js = transformSync(source, { loader: 'ts', target: 'es2020', format: 'esm' }).code;
+  } catch {
+    return { ok: false, error: 'syntax error' };
+  }
+  const stripped = stripExports(js);
+  if (!PROCESS_DECL.test(stripped)) return { ok: false, error: 'process function missing' };
+  return { ok: true, js: stripped };
+}
+
+export async function compileProcessor(tsSource: string, limits?: SandboxLimits): Promise<CompileProcessorResult> {
+  const transpiled = transpileProcessor(tsSource);
+  if (!transpiled.ok) return { ok: false, error: transpiled.error };
+  try {
+    const sandbox = await createProcessorSandbox(transpiled.js, limits);
+    return { ok: true, sandbox };
+  } catch {
+    return { ok: false, error: 'processor failed to load' };
   }
 }

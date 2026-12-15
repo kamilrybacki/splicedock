@@ -12,6 +12,7 @@ interface CustomSourcesAdminDeps {
   readonly dockwatch?: Pick<DockwatchRepository, 'currentSnapshot' | 'listIndicators'>;
   readonly fetchText: GuardedFetchText;
   readonly compile: CustomSourceRegistryDeps['compile'];
+  readonly compileProcessor?: CustomSourceRegistryDeps['compileProcessor'];
   readonly maxAgeMs: number;
   readonly now?: () => number;
   readonly onChanged: () => Promise<void>;
@@ -27,11 +28,19 @@ function readDefinition(row: SourceVersionRow | undefined): unknown {
 }
 
 async function previewSource(d: CustomSourcesAdminDeps, definition: SourceDefinition) {
+  const compiledProc = definition.process && d.compileProcessor ? await d.compileProcessor(definition.process.source) : undefined;
+  if (compiledProc?.ok === false) throw new Error('Processor failed to load');
   const compiled = definition.classify ? await d.compile(definition.classify.source) : undefined;
   if (compiled?.ok === false) throw new Error('Classifier failed to load');
   const sandbox = compiled?.sandbox;
+  const procSandbox = compiledProc?.sandbox;
   try {
-    const provider = createCustomSourceProvider({ definition, fetchText: d.fetchText, classify: sandbox?.classify });
+    const provider = createCustomSourceProvider({
+      definition,
+      fetchText: d.fetchText,
+      ...(sandbox ? { classify: sandbox.classify } : {}),
+      ...(procSandbox ? { process: procSandbox.process } : {}),
+    });
     const { indicators } = await provider.fetchFeed({ cursor: null });
     const labels: Record<string, number> = {};
     for (const { severity } of indicators) labels[severity] = (labels[severity] ?? 0) + 1;
@@ -39,6 +48,7 @@ async function previewSource(d: CustomSourcesAdminDeps, definition: SourceDefini
     return { ok: true as const, indicators: indicators.length, labels, sample };
   } finally {
     sandbox?.dispose();
+    procSandbox?.dispose();
   }
 }
 

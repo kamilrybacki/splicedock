@@ -3,6 +3,7 @@
 // https only, no redirects, a byte cap, a timeout, a guarded DNS lookup and a
 // secret that never reaches an error message.
 
+import { createHash, createPublicKey, verify } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
@@ -12,10 +13,18 @@ import { redactSecrets } from '../../dockwatch/redact.js';
 import { isBlockedAddress } from './address-guard.js';
 import { createGuardedLookup, type GuardedLookup } from './guarded-lookup.js';
 
+export interface FetchSignatureSpec {
+  readonly algorithm: 'ed25519';
+  readonly url: string;
+  readonly keyId: string;
+  readonly publicKeyPem: string;
+}
+
 export interface FetchTextSpec {
   readonly url: string;
   readonly secretRef?: string;
   readonly secretHeader?: string;
+  readonly signature?: FetchSignatureSpec;
   readonly timeoutMs: number;
   readonly maxBytes: number;
 }
@@ -87,11 +96,13 @@ async function resolveUsableSecret(
   return secret;
 }
 
-function readBody(res: IncomingMessage, maxBytes: number, done: (err: Error | null, body?: string) => void): void {
+const MAX_SIG_BYTES = 64 * 1024;
+
+function readBody(res: IncomingMessage, maxBytes: number, done: (err: Error | null, body?: Buffer) => void): void {
   const chunks: Buffer[] = [];
   let size = 0;
   let finished = false;
-  const settle = (err: Error | null, body?: string): void => {
+  const settle = (err: Error | null, body?: Buffer): void => {
     if (finished) return;
     finished = true;
     done(err, body);
@@ -106,20 +117,20 @@ function readBody(res: IncomingMessage, maxBytes: number, done: (err: Error | nu
     }
     chunks.push(chunk);
   });
-  res.on('end', () => settle(null, Buffer.concat(chunks).toString('utf8')));
+  res.on('end', () => settle(null, Buffer.concat(chunks)));
   res.on('error', (err: Error) => settle(err));
 }
 
-function requestText(p: RequestParams): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
+function requestBuffer(p: RequestParams): Promise<Buffer> {
+  return new Promise<Buffer>((resolve, reject) => {
     let settled = false;
-    function finish(err: Error | null, value?: string): void {
+    function finish(err: Error | null, value?: Buffer): void {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       if (p.signal !== undefined) p.signal.removeEventListener('abort', onAbort);
       if (err !== null) reject(err);
-      else resolve(value ?? '');
+      else resolve(value ?? Buffer.alloc(0));
     }
     function onAbort(): void {
       finish(new Error('aborted'));
@@ -170,16 +181,34 @@ function redactError(error: unknown, secret: string | undefined): Error {
   return new Error(clean);
 }
 
+function verifyEd25519Signature(spec: FetchSignatureSpec, payload: Buffer, sigRaw: Buffer): void {
+  let sig: { algorithm?: unknown; key_id?: unknown; sha256?: unknown; signature_b64?: unknown };
+  try {
+    sig = JSON.parse(sigRaw.toString('utf8')) as typeof sig;
+  } catch {
+    throw new Error('signature: invalid JSON');
+  }
+  if (sig.algorithm !== 'Ed25519') throw new Error('signature: unsupported algorithm');
+  if (sig.key_id !== spec.keyId) throw new Error('signature: key id mismatch');
+  if (typeof sig.signature_b64 !== 'string') throw new Error('signature: missing signature');
+  if (typeof sig.sha256 === 'string' && sig.sha256 !== createHash('sha256').update(payload).digest('hex')) {
+    throw new Error('signature: digest mismatch');
+  }
+  const ok = verify(null, payload, createPublicKey(spec.publicKeyPem), Buffer.from(sig.signature_b64, 'base64'));
+  if (!ok) throw new Error('signature: verification failed');
+}
+
 export function createGuardedFetchText(deps: GuardedFetchTextDeps): GuardedFetchText {
   const lookup = deps.lookup ?? createGuardedLookup();
   const request = deps.request ?? httpsRequest;
   return async (spec, signal) => {
     const url = parseHttpsUrl(spec.url);
+    const sigUrl = spec.signature ? parseHttpsUrl(spec.signature.url) : undefined;
     const secret =
       spec.secretRef === undefined ? undefined : await resolveUsableSecret(deps.resolveSecret, spec.secretRef);
     const headers = buildHeaders(secret, spec.secretHeader);
     try {
-      return await requestText({
+      const body = await requestBuffer({
         request,
         url,
         headers,
@@ -188,6 +217,19 @@ export function createGuardedFetchText(deps: GuardedFetchTextDeps): GuardedFetch
         maxBytes: spec.maxBytes,
         signal,
       });
+      if (spec.signature && sigUrl) {
+        const sigRaw = await requestBuffer({
+          request,
+          url: sigUrl,
+          headers: { Accept: '*/*', 'User-Agent': 'splicedock-dockwatch' },
+          lookup,
+          timeoutMs: spec.timeoutMs,
+          maxBytes: MAX_SIG_BYTES,
+          signal,
+        });
+        verifyEd25519Signature(spec.signature, body, sigRaw);
+      }
+      return body.toString('utf8');
     } catch (error) {
       throw redactError(error, secret);
     }

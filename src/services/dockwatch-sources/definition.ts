@@ -6,6 +6,9 @@ import { z } from 'zod';
 
 export const API_VERSION = 'dockwatch.splicedock/v1';
 
+export const SOURCE_CATEGORIES = ['static-dataset', 'api', 'feed'] as const;
+export type SourceCategory = (typeof SOURCE_CATEGORIES)[number];
+
 export const LABELS = ['ignore', 'informational', 'suspicious', 'malicious', 'unknown'] as const;
 export type Label = (typeof LABELS)[number];
 
@@ -26,11 +29,19 @@ function isHttpsUrl(raw: string): boolean {
   }
 }
 
+const signatureSchema = z.strictObject({
+  algorithm: z.literal('ed25519'),
+  url: z.string().max(2_048).refine(isHttpsUrl, 'url must be https without credentials'),
+  keyId: z.string().min(1).max(120),
+  publicKeyPem: z.string().min(1).max(4_096),
+});
+
 const fetchSchema = z
   .strictObject({
     url: z.string().max(2_048).refine(isHttpsUrl, 'url must be https without credentials'),
     secretRef: z.string().regex(SECRET_REF_RE).optional(),
     secretHeader: z.string().max(100).regex(HEADER_NAME_RE).default('Authorization'),
+    signature: signatureSchema.optional(),
     intervalMs: z.number().int().min(60_000).max(SEVEN_DAYS_MS).default(3_600_000),
     maxAgeMs: z.number().int().default(86_400_000),
     timeoutMs: z.number().int().min(1_000).max(60_000).default(15_000),
@@ -65,11 +76,13 @@ export const sourceDefinitionSchema = z
     apiVersion: z.literal(API_VERSION),
     id: z.string().regex(ID_RE),
     title: z.string().min(1).max(80),
+    category: z.enum(SOURCE_CATEGORIES).optional(),
     fetch: fetchSchema,
     parser: parserSchema,
-    mapping: mappingSchema,
+    mapping: mappingSchema.optional(),
     defaultLabel: z.enum(['informational', 'suspicious', 'malicious']).default('suspicious'),
     classify: classifySchema.optional(),
+    process: classifySchema.optional(),
   })
   .superRefine((def, ctx) => {
     const maxAge = def.fetch?.maxAgeMs;
@@ -77,12 +90,19 @@ export const sourceDefinitionSchema = z
     if (typeof maxAge === 'number' && typeof interval === 'number' && maxAge < interval) {
       ctx.addIssue({ code: 'custom', path: ['fetch', 'maxAgeMs'], message: 'maxAgeMs must be at least intervalMs' });
     }
+    if (def.mapping === undefined && def.process === undefined) {
+      ctx.addIssue({ code: 'custom', path: ['mapping'], message: 'mapping is required unless process is provided' });
+    }
+    if (def.classify !== undefined && def.process !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['process'], message: 'cannot combine process with classify' });
+    }
   });
 
 export type SourceDefinition = z.infer<typeof sourceDefinitionSchema>;
 export type Parser = SourceDefinition['parser'];
-export type Mapping = SourceDefinition['mapping'];
+export type Mapping = NonNullable<SourceDefinition['mapping']>;
 export type Fetch = SourceDefinition['fetch'];
+export type FetchSignature = NonNullable<Fetch['signature']>;
 
 export type DefinitionParse = { readonly ok: true; readonly value: SourceDefinition } | { readonly ok: false; readonly errors: string[] };
 

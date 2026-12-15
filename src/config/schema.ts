@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { argsPolicySchema } from '../services/policy/args/schema.js';
+import { sourceDefinitionSchema } from '../services/dockwatch-sources/definition.js';
 
 // A key that no longer exists. Tool and top-level schemas are not strict, so
 // without this a stale key would be stripped silently and the policy it held
@@ -612,6 +613,12 @@ export const splicedockConfigSchema = z.object({
       });
     }),
     feed_refresh_ms: z.number().int().min(60_000).default(3_600_000),
+    /** Declarative deployment-specific custom Dockwatch sources (ADR 0018), seeded once on boot when absent from DB. */
+    custom_sources: z.array(z.strictObject({
+      definition: sourceDefinitionSchema,
+      mode: z.enum(['audit', 'review', 'block']).default('audit'),
+      active: z.boolean().default(true),
+    })).default([]),
   }).prefault({}),
   skills: skillsConfigSchema,
   server: z
