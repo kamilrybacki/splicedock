@@ -163,6 +163,14 @@ describe('renderSkillScanSection', () => {
     expect(noneHtml).toContain('href="/admin/config"');
     expect(noneHtml).toContain('Config → API keys');
     expect(noneHtml).toContain('only escalates');
+    expect(noneHtml).not.toContain('This connection is shared by skills, MCP manifests and Code Mode');
+
+    const sharedHtml = renderSkillScanSection(
+      makeView({ judge: { configured: true, source: 'panel', sharedBy: ['skills', 'mcp', 'code-mode'] } }),
+    );
+    expect(sharedHtml).toContain(
+      'This connection is shared by skills, MCP manifests and Code Mode; each plane keeps its own criteria.',
+    );
   });
 
   it('shows last changed metadata when updatedBy and updatedAt are set', () => {

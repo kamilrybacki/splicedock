@@ -144,12 +144,15 @@ function judgeSection(view: ScanPolicyView): string {
   const model = escapeHtml(j.model ?? '');
   const timeoutMs = j.timeoutMs !== undefined ? escapeHtml(String(j.timeoutMs)) : '';
   const maxChars = j.maxChars !== undefined ? escapeHtml(String(j.maxChars)) : '';
+  const sharedNote = view.judge.sharedBy && view.judge.sharedBy.length > 0
+    ? '\n<p class="mt-1 text-xs text-muted-foreground">This connection is shared by skills, MCP manifests and Code Mode; each plane keeps its own criteria.</p>'
+    : '';
 
   return `<div class="border-t border-border-strong pt-4 space-y-3">
 <div>
 <h3 class="${SUBHEAD}">LLM judge (escalate only)</h3>
 <p class="mt-1 flex flex-wrap items-center gap-2">${judgeStatusLine(view.judge)}</p>
-<p class="mt-1 text-xs text-muted-foreground">API key is managed in <a href="/admin/config" class="text-primary hover:underline">Config → API keys</a>.</p>
+<p class="mt-1 text-xs text-muted-foreground">API key is managed in <a href="/admin/config" class="text-primary hover:underline">Config → API keys</a>.</p>${sharedNote}
 <p class="mt-1 text-xs text-muted-foreground">The judge only escalates (never clears or blocks). A new or changed LLM rule applies only to new or changed skill content, not already-scanned skills.</p>
 </div>
 <label class="inline-flex items-center gap-2 text-sm"><input type="checkbox" id="scan-judge-enabled"${j.enabled ? ' checked' : ''}><span>Enable LLM judge</span></label>

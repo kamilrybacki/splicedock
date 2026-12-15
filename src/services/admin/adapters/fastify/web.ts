@@ -29,7 +29,7 @@ import { renderMonitorPage, parseDecisionFilter } from './web/pages/monitor.js';
 import { renderMetricsPage } from './web/pages/metrics.js';
 import { renderConfigPage } from './web/pages/config.js';
 import { renderSkillsPage } from './web/pages/skills.js';
-import { renderDockwatchPage, type DockwatchPageReview, type DockwatchPageState } from './web/pages/dockwatch.js';
+import { renderDockwatchPage, type DockwatchPageReview, type DockwatchPageState, type DockwatchPoliciesSection } from './web/pages/dockwatch.js';
 import { registerSkillsUploadRoute } from './web/skills-upload-route.js';
 import { registerSkillsContentsRoutes } from './web/skills-contents-route.js';
 import { registerFeatureToggleRoute } from './web/features-route.js';
@@ -42,7 +42,7 @@ import { escapeHtml } from './web/components.js';
 import { pageHead, panel } from './web/ui.js';
 import { renderApprovalsPage, renderApprovalDetail } from './web/pages/approvals.js';
 import { MANIFEST, SERVICE_WORKER, ICON_SIZES, renderIconPng } from './web/pwa.js';
-import type { FeatureSecretsPort, FeatureTogglesPort, ScanPolicyView, SkillUsageView, SkillsCatalog, WebUiOptions } from './web/types.js';
+import type { CodeModePolicyView, FeatureSecretsPort, FeatureTogglesPort, McpGuardPolicyView, ScanPolicyView, SkillUsageView, SkillsCatalog, WebUiOptions } from './web/types.js';
 
 const EVENT_LOG_LIMIT = 100;
 
@@ -275,7 +275,25 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
         scan = { unavailable: true };
       }
     }
-    reply.type('text/html').send(renderPage({ title: 'Dockwatch', navKey: 'dockwatch', body: renderDockwatchPage(state, scan), pendingCount: await pendingCount() }));
+    let policies: DockwatchPoliciesSection | undefined;
+    if (opts.dockwatchPolicies) {
+      let mcp: { view?: McpGuardPolicyView; unavailable?: boolean };
+      try {
+        mcp = { view: await opts.dockwatchPolicies.mcp.get() };
+      } catch (error) {
+        logger.warn('mcp guard policy unavailable', { error: error instanceof Error ? error.message : String(error) });
+        mcp = { unavailable: true };
+      }
+      let codeMode: { view?: CodeModePolicyView; unavailable?: boolean };
+      try {
+        codeMode = { view: await opts.dockwatchPolicies.codeMode.get() };
+      } catch (error) {
+        logger.warn('code mode policy unavailable', { error: error instanceof Error ? error.message : String(error) });
+        codeMode = { unavailable: true };
+      }
+      policies = { mcp, codeMode };
+    }
+    reply.type('text/html').send(renderPage({ title: 'Dockwatch', navKey: 'dockwatch', body: renderDockwatchPage(state, scan, policies), pendingCount: await pendingCount() }));
   });
 
   app.get('/admin/skills', async (req, reply) => {

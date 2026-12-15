@@ -312,6 +312,8 @@ new skills pending review.
 
 **Panel configuration.** Everything above can also be managed in `/admin/dockwatch` → *Skill scanning*: built-in rules can be disabled or re-rated, custom regex and LLM-judge rules added, judge settings and a write-only judge key saved, and operator skill paths exempted. A valid environment endpoint and model take precedence over the stored connection. The stored connection uses the effective API key from the existing key store. Changes take effect within about 5 s, no restart.
 
+Two additional sections on `/admin/dockwatch` manage the other runtime planes: *MCP guard rules* edits built-in check overrides and pattern toggles, custom manifest regex rules, scoring thresholds/weights/caps, and the escalate-only manifest LLM judge criteria; *Code Mode judge* edits the script gate mode, shared model override, appended script/trace prompts, criteria, and execution limits. Both sections support restoring shipped defaults and reuse the shared judge connection configured under *Skill scanning*.
+
 A refresh makes at most 20 semantic calls. If the endpoint is down, affected skills stay `pending_review`
 and are retried on the next refresh.
 
