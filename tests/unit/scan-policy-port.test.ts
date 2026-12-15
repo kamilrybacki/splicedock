@@ -3,6 +3,8 @@ import { createScanPolicyPort } from '../../src/scan-policy-port.js';
 import type { LoadedScanPolicy, ScanPolicyStore } from '../../src/services/skills/scan-policy/provider.js';
 import { EMPTY_POLICY } from '../../src/services/skills/scan-policy/index.js';
 
+const sharedBy = ['skills', 'mcp', 'code-mode'];
+
 const loaded = (over: Partial<LoadedScanPolicy> = {}): LoadedScanPolicy => ({ policy: EMPTY_POLICY, updatedAt: null, updatedBy: null, ...over });
 
 function make(over: { store?: Partial<ScanPolicyStore>; env?: Record<string, string>; judge?: unknown; exempt?: string[] } = {}) {
@@ -25,16 +27,16 @@ describe('scan policy port', () => {
     expect(v.exemptedPaths).toEqual(['a/b']);
     expect(v).toMatchObject({ updatedAt: 5, updatedBy: 'me', judge: { configured: false, source: 'none' } });
   });
-  it('reports the judge source without exposing any key', async () => {
+  it('reports the judge source and shared planes without exposing any key', async () => {
     const panel = await make({ judge: { baseUrl: 'https://x', model: 'm', apiKey: 'zz-secret' } }).port.get();
-    expect(panel.judge).toEqual({ configured: true, source: 'panel' });
+    expect(panel.judge).toEqual({ configured: true, source: 'panel', sharedBy });
     const env = await make({ judge: { baseUrl: 'https://x', model: 'm' }, env: { SPLICEDOCK_SKILLS_JUDGE_MODEL: 'm', SPLICEDOCK_SKILLS_JUDGE_BASE_URL: 'https://x' } }).port.get();
     expect(env.judge.source).toBe('env');
     expect(JSON.stringify(panel)).not.toContain('zz-secret');
   });
   it('a failing judge resolver does not break the view', async () => {
     const port = createScanPolicyPort({ store: { load: async () => loaded(), save: vi.fn(), reset: vi.fn() }, provider: { invalidate() {} }, publish: async () => undefined, env: {}, judge: async () => { throw new Error('x'); }, exemptedPaths: () => [] });
-    expect((await port.get()).judge).toEqual({ configured: false, source: 'none' });
+    expect((await port.get()).judge).toEqual({ configured: false, source: 'none', sharedBy });
   });
   it('save: invalidates and publishes only when accepted', async () => {
     const ok = make();
