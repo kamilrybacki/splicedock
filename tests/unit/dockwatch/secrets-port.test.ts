@@ -98,4 +98,48 @@ describe('feature secrets port', () => {
     const port = mk(fake({ set: async () => ({ ok: true }) }), { onKeyChanged: () => { throw new Error('x'); } });
     expect(await port.set('urlhaus', 'good-key-1', 'a')).toEqual({ ok: true });
   });
+
+  describe('skills judge field', () => {
+    const mkJ = (store: SecretStore, onChange: () => Promise<unknown> = async () => undefined, urlhaus?: SecretStore) =>
+      createFeatureSecretsPort({
+        urlhaus: urlhaus ? { store: urlhaus, envName: 'U', available: true } : undefined,
+        skillsJudge: { store, envName: 'SPLICEDOCK_SKILLS_JUDGE_API_KEY', available: true, onChange },
+        onChange: async () => { throw new Error('urlhaus probe must not run for the judge key'); },
+        warn: () => undefined,
+      });
+
+    it('lists alongside urlhaus and never exposes a value', async () => {
+      const port = mkJ(fake({ status: async () => status({ state: 'ui', uiStored: 'set' }), getKey: async () => SECRET }), undefined, fake());
+      const fields = await port.list();
+      expect(fields.map((f) => f.id)).toEqual(['urlhaus', 'skills-judge']);
+      expect(fields[1]).toMatchObject({ envName: 'SPLICEDOCK_SKILLS_JUDGE_API_KEY', state: 'ui', available: true });
+      expect(JSON.stringify(fields)).not.toContain(SECRET);
+    });
+
+    it('set and clear go to the judge store and run only the judge hook', async () => {
+      const set = vi.fn(async () => ({ ok: true as const }));
+      const clear = vi.fn(async () => undefined);
+      const onChange = vi.fn(async () => undefined);
+      const port = mkJ(fake({ set, clear }), onChange);
+      expect(await port.set('skills-judge', SECRET, 'alice')).toEqual({ ok: true });
+      expect(set).toHaveBeenCalledWith(SECRET, 'alice');
+      expect(await port.clear('skills-judge', 'alice')).toEqual({ ok: true });
+      expect(clear).toHaveBeenCalledWith('alice');
+      expect(onChange).toHaveBeenCalledTimes(2);
+    });
+
+    it('a refused set does not fire the hook, a throwing hook does not fail the write', async () => {
+      const onChange = vi.fn(async () => { throw new Error(`boom ${SECRET}`); });
+      const refused = mkJ(fake({ set: async () => ({ ok: false, reason: 'invalid' }) }), onChange);
+      expect(await refused.set('skills-judge', 'x', 'a')).toEqual({ ok: false, reason: 'invalid' });
+      expect(onChange).not.toHaveBeenCalled();
+      expect(await mkJ(fake(), onChange).set('skills-judge', SECRET, 'a')).toEqual({ ok: true });
+    });
+
+    it('is absent from the list when not wired', async () => {
+      const port = createFeatureSecretsPort({ urlhaus: undefined, onChange: async () => undefined, warn: () => undefined });
+      expect(await port.list()).toEqual([]);
+      expect(await port.set('skills-judge', SECRET, 'a')).toEqual({ ok: false, reason: 'unknown' });
+    });
+  });
 });

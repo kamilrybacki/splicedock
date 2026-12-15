@@ -352,6 +352,10 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     urlhaus: urlhausFeed?.type === 'urlhaus'
       ? { store: urlhausSecret, envName: urlhausFeed.auth_key_env, available: Boolean(env[config.server.admin_token_env]) }
       : undefined,
+    skillsJudge: {
+      store: skillsJudgeSecret, envName: 'SPLICEDOCK_SKILLS_JUDGE_API_KEY', available: Boolean(env[config.server.admin_token_env]),
+      onChange: async () => { scanPolicyProvider.invalidate(); await invalidationBus.publish('skills'); },
+    },
     onChange: () => refreshService.probeOnce(),
     onKeyChanged: () => stopFeeds.kick('urlhaus:hosts'),
     warn: (m) => logger.warn(m),
