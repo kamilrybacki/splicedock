@@ -30,7 +30,7 @@ import { SkillBundleReader, createBundleHost, verifyResourceBytes } from './bund
 import { agentReviewOutcome, isAgentOrigin, unreviewableAgentRejection } from './origin.js';
 import { toCatalogEntry, type SkillCatalogEntry } from './catalog.js';
 import { aggregateDigest, parseFindings, scanSkill, verdictOf, type Finding, type ScanRule } from './scan/index.js';
-import { effectiveRules, isExempt } from './scan-policy/effective.js';
+import { activeCriteria, effectiveRules, isExempt } from './scan-policy/effective.js';
 import { EMPTY_POLICY, type ScanPolicy } from './scan-policy/types.js';
 import {
   DEFAULT_SEMANTIC_BUDGET_PER_REFRESH,
@@ -224,6 +224,7 @@ export class SkillRegistry {
   private readonly maxReviewRequestsPerRefresh: number;
   private readonly _ttlMs: number;
   private readonly semanticReview?: SemanticReview;
+  private readonly semanticAlways: boolean;
   private readonly maxSemanticPerRefresh: number;
   /** Refresh counter and semantic failures, for back-off between refreshes. */
   private refreshEpoch = 0;
@@ -271,7 +272,10 @@ export class SkillRegistry {
     if (options.scan?.semantic === true && options.semanticReview === undefined) {
       throw new Error('scan.semantic requires a semanticReview port');
     }
-    this.semanticReview = options.scan?.semantic === true ? options.semanticReview : undefined;
+    // The port is kept even when `scan.semantic` is off: panel-defined judge
+    // criteria can switch the review on per refresh (see `reviewSkill`).
+    this.semanticReview = options.semanticReview;
+    this.semanticAlways = options.scan?.semantic === true;
     this.maxSemanticPerRefresh = positiveInteger(
       options.maxSemanticReviewsPerRefresh,
       DEFAULT_SEMANTIC_BUDGET_PER_REFRESH,
@@ -536,7 +540,11 @@ export class SkillRegistry {
       }
     }
 
-    if (row === null && !readFailed && verdict !== 'dangerous' && this.semanticReview !== undefined) {
+    const criteria = activeCriteria(budget.policy);
+    if (
+      row === null && !readFailed && verdict !== 'dangerous' && this.semanticReview !== undefined &&
+      (this.semanticAlways || criteria.length > 0)
+    ) {
       const failureKey = `${entry.path}\0${digest}`;
       const failure = this.semanticFailures.get(failureKey);
       if (budget.semanticCalls >= this.maxSemanticPerRefresh || (failure !== undefined && failure.retryAtEpoch > budget.epoch)) {
@@ -544,7 +552,7 @@ export class SkillRegistry {
       }
       // Reserve the slot before awaiting so the budget holds under any ordering.
       budget.semanticCalls += 1;
-      const outcome = await runSemanticReview(this.semanticReview, bytes);
+      const outcome = await runSemanticReview(this.semanticReview, bytes, criteria);
       if (outcome.kind === 'unavailable') {
         // Nothing is stored. Back off exponentially (2, 4, ... 32 refreshes) so
         // a persistently failing skill stops eating the budget of later ones.
@@ -555,6 +563,9 @@ export class SkillRegistry {
       this.semanticFailures.delete(failureKey);
       if (outcome.kind === 'finding') {
         findings = [...findings, outcome.finding];
+        verdict = verdictOf(findings);
+      } else if (outcome.kind === 'findings') {
+        findings = [...findings, ...outcome.findings];
         verdict = verdictOf(findings);
       }
     }

@@ -12,15 +12,18 @@ import {
   uploadBodyLimit,
   type UploadRegistryPort,
 } from './services/skills/upload.js';
+import type { ScanRulesSource } from './services/skills/scan-policy/provider.js';
 
 export interface SkillsUploadDeps {
   readonly skills: Pick<SkillsConfig, 'enabled' | 'dirs' | 'maxFiles' | 'maxTotalBytes' | 'upload' | 'scan'>;
   readonly registry: UploadRegistryPort | undefined;
+  /** Effective scan rules (shipped plus operator policy); defaults to the shipped rules. */
+  readonly rules?: ScanRulesSource;
 }
 
 /** The upload port, or undefined when skills/upload is disabled or there is no registry. */
 export function createSkillsUpload(deps: SkillsUploadDeps): SkillsUploadPort | undefined {
-  const { skills, registry } = deps;
+  const { skills, registry, rules } = deps;
   if (!skills.enabled || !skills.upload.enabled || registry === undefined) return undefined;
   const dir = skills.upload.dir ?? skills.dirs[0];
   if (dir === undefined) return undefined;
@@ -31,6 +34,7 @@ export function createSkillsUpload(deps: SkillsUploadDeps): SkillsUploadPort | u
     parseFrontmatter: parseSkillFrontmatter,
     limits,
     scanActive: skills.scan.enabled,
+    rules,
   });
   return { bodyLimit: uploadBodyLimit(limits), limits, upload };
 }

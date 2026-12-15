@@ -13,6 +13,7 @@ import { createRuntimeSettingsStore } from './services/database/adapters/runtime
 import { createSourceRequirements } from './dockwatch-sources.js';
 import { createFeatureSecretsPort } from './dockwatch-secrets-port.js';
 import { createSecretStore, URLHAUS_SECRET_KEY } from './services/runtime-settings/secrets.js';
+import { createScanPolicyProvider, rulesSourceFrom } from './services/skills/scan-policy/provider.js';
 import { createDockwatchStore } from './services/database/adapters/dockwatch-store.js';
 import { buildDockwatchEvents } from './dockwatch-events.js';
 import { createMcpGuardStore } from './services/database/adapters/mcp-guard-store.js';
@@ -186,10 +187,11 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const dbTarget = resolveDbTarget(env);
   const store = await SplicedockStore.open(dbTarget);
   const guardRepo = createMcpGuardStore(store.consentDatabase());
+  const runtimeSettings = createRuntimeSettingsStore(store.consentDatabase());
   // Operator-set secrets: env wins, else the encrypted runtime_settings value, resolved at every fetch.
   const urlhausFeed = config.mcp_guard.feeds.find((f) => f.type === 'urlhaus');
   const urlhausSecret = createSecretStore({
-    repo: createRuntimeSettingsStore(store.consentDatabase()),
+    repo: runtimeSettings,
     token: env[config.server.admin_token_env],
     env,
     envName: urlhausFeed?.type === 'urlhaus' ? urlhausFeed.auth_key_env : '',
@@ -201,7 +203,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const dockwatchRepo = createDockwatchStore(store.consentDatabase());
   // Runtime switches (admin UI → Config → Features); flipping re-assesses admissions at once.
   const flags = createRuntimeFlags({
-    repo: createRuntimeSettingsStore(store.consentDatabase()),
+    repo: runtimeSettings,
     extraFeatures: feedFeatures(feeds.providers.map((p) => p.source)),
     onChange: (key, enabled) => {
       logger.warn('runtime feature toggled', { key, enabled });
@@ -281,9 +283,14 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   // durable skill_reviews row and creates the short-lived approval requests.
   const skillObserver = createSkillObserver(reg.metrics);
   const skillReviews = new SkillReviewCoordinator({ reviews: store, onDecided: skillObserver.onReviewDecision });
+  const scanPolicyProvider = createScanPolicyProvider({
+    repo: runtimeSettings,
+    onError: (message) => logger.error(message),
+  });
   const skills = await buildSkillRegistry(config.skills, skillUpstreams.upstreams, {
     scan: config.skills.scan,
     reviewStore: repositorySkillReviewStore(store),
+    scanPolicy: scanPolicyProvider,
     onReviewNeeded: skillReviews.onReviewNeeded,
     onScanOutcome: skillObserver.onScanOutcome,
     // Throws on a bad judge config: semantic scanning must never be silently off.
@@ -300,6 +307,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
       skills: config.skills,
       registry: skills,
       reviews: repositorySkillReviewStore(store),
+      rules: rulesSourceFrom(scanPolicyProvider),
       // Skill content is never logged: only identifiers, digest and verdicts.
       audit: (event) => logger.info('Skills learn requested', { ...event }),
     }),
@@ -340,7 +348,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     onKeyChanged: () => stopFeeds.kick('urlhaus:hosts'),
     warn: (m) => logger.warn(m),
   });
-  return { store, mcpReviews, dockwatch, flags, featureSecrets, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
+  return { store, mcpReviews, dockwatch, flags, featureSecrets, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, scanPolicyProvider, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
 }
 
 type Persistence = Awaited<ReturnType<typeof openPersistence>>;
@@ -441,7 +449,7 @@ async function startAdminServer(config: Config, reg: Registries, db: Persistence
         await skillRegistry.refresh();
         return { count: skillRegistry.count, rejections: skillRegistry.rejections.length };
       },
-      skillsUpload: createSkillsUpload({ skills: config.skills, registry: skillRegistry }),
+      skillsUpload: createSkillsUpload({ skills: config.skills, registry: skillRegistry, rules: rulesSourceFrom(db.scanPolicyProvider) }),
       skillsContents: createSkillsContents({ skills: config.skills, registry: skillRegistry }),
       skillsWithdraw: createSkillsWithdraw({ skills: config.skills, registry: skillRegistry }),
       skillsStatus: async () => {

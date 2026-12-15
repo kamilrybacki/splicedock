@@ -304,3 +304,58 @@ describe('SkillRegistry: scanPolicy', () => {
     expect(await store.get('team/learned', digestOf(teamLearned))).not.toBeNull();
   });
 });
+
+describe('SkillRegistry: judge criteria from the scan policy', () => {
+  const criterion = { id: 'no-telemetry', name: 'Telemetry', prompt: 'Flag phoning home.', severity: 'high' as const, enabled: true };
+  const withCriteria = (judgeEnabled = true): ScanPolicy => ({
+    ...EMPTY_POLICY,
+    judge: { ...EMPTY_POLICY.judge, enabled: judgeEnabled, criteria: [criterion] },
+  });
+  const make = async (review: ReturnType<typeof vi.fn>, policy: ScanPolicy, semantic = false) => {
+    const source = new FakeSource();
+    const entry = seed(source, 'alpha', CLEAN);
+    const store = new FakeReviewStore();
+    const registry = await SkillRegistry.create({
+      source,
+      reviewStore: store,
+      scan: { enabled: true, onSuspicious: 'review', semantic },
+      semanticReview: review as never,
+      scanPolicy: { current: async () => policy },
+    });
+    return { registry, store, entry };
+  };
+
+  it('runs the judge with the active criteria even when scan.semantic is off', async () => {
+    const review = vi.fn(async () => ({ kind: 'allow' as const }));
+    const { registry } = await make(review, withCriteria());
+    expect(review).toHaveBeenCalledTimes(1);
+    expect((review.mock.calls[0] as unknown as [unknown, { id: string }[]])[1].map(c => c.id)).toEqual(['no-telemetry']);
+    expect(registry.list(['**']).skills).toHaveLength(1);
+  });
+
+  it('does not call the judge when scan.semantic is off and no criterion is active', async () => {
+    const review = vi.fn(async () => ({ kind: 'allow' as const }));
+    await make(review, withCriteria(false));
+    await make(review, EMPTY_POLICY);
+    expect(review).not.toHaveBeenCalled();
+  });
+
+  it('turns a flag into a semantic-<id> finding at the operator severity and holds the skill', async () => {
+    const review = vi.fn(async () => ({
+      kind: 'flagged' as const,
+      flags: [{ id: 'no-telemetry', severity: 'high' as const, reason: 'posts usage' }],
+    }));
+    const { registry, store, entry } = await make(review, withCriteria());
+    expect(registry.rejections).toEqual([expect.objectContaining({ path: 'alpha', reason: 'pending_review' })]);
+    const found = findingsOf(await store.get('alpha', digestOf(entry)));
+    expect(found).toEqual([expect.objectContaining({ ruleId: 'semantic-no-telemetry', severity: 'high' })]);
+    expect(found[0]?.excerpt).toContain('[no-telemetry]');
+  });
+
+  it('keeps a new skill pending (nothing stored) when the judge is unavailable', async () => {
+    const review = vi.fn(async () => ({ kind: 'unavailable' as const }));
+    const { registry, store } = await make(review, withCriteria());
+    expect(registry.rejections).toEqual([expect.objectContaining({ path: 'alpha', reason: 'pending_review' })]);
+    expect(store.rows.size).toBe(0);
+  });
+});

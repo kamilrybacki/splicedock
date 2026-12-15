@@ -13,12 +13,15 @@ import {
   type SkillLearner,
 } from './services/skills/learn.js';
 import type { SkillReviewStore } from './services/skills/review.js';
+import type { ScanRulesSource } from './services/skills/scan-policy/provider.js';
 
 export interface SkillsLearnDeps {
   readonly skills: Pick<SkillsConfig, 'enabled' | 'dirs' | 'scan' | 'learn'>;
   readonly registry: LearnRegistryPort | undefined;
   readonly reviews: SkillReviewStore | undefined;
   readonly audit: (event: LearnAuditEvent) => void;
+  /** Effective scan rules (shipped plus operator policy); defaults to the shipped rules. */
+  readonly rules?: ScanRulesSource;
 }
 
 /** Draft directories only: the writer's `.staging` and other dot-entries are not drafts. */
@@ -29,7 +32,7 @@ async function listDraftDirs(dir: string): Promise<readonly string[]> {
 
 /** The learner, or undefined when skill learning is not configured. */
 export function createSkillsLearn(deps: SkillsLearnDeps): SkillLearner | undefined {
-  const { skills, registry, reviews, audit } = deps;
+  const { skills, registry, reviews, audit, rules } = deps;
   const dir = skills.learn.dir;
   if (!skills.enabled || dir === undefined || !skills.scan.enabled) return undefined;
   if (registry === undefined || reviews === undefined) return undefined;
@@ -39,5 +42,6 @@ export function createSkillsLearn(deps: SkillsLearnDeps): SkillLearner | undefin
     reviews,
     listDrafts: () => listDraftDirs(dir),
     audit,
+    rules,
   });
 }
