@@ -495,7 +495,7 @@ function renderSubtabNav(tabs: readonly SubtabDef[], activeTab: DockwatchTab): s
           ? 'hidden sm:inline-flex shrink-0 rounded-full bg-warning/20 px-2.5 py-0.5 text-xs font-semibold text-warning'
           : 'hidden sm:inline-flex shrink-0 rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium text-muted-foreground';
       const badgeHtml = t.badge ? `<span class="${badgeCls}">${escapeHtml(t.badge)}</span>` : '';
-      const subCls = active ? 'hidden sm:block mt-0.5 truncate text-[13px] text-muted-foreground' : 'hidden sm:block mt-0.5 truncate text-[13px] text-faint';
+      const subCls = active ? 'hidden sm:block mt-0.5 truncate text-[13px] text-foreground/75' : 'hidden sm:block mt-0.5 truncate text-[13px] text-faint';
       return `<button type="button" data-dw-tab="${t.id}" class="${active ? TAB_ACTIVE : TAB_IDLE}"${active ? ' aria-current="page"' : ''}>
 <div class="min-w-0 w-full">
 <div class="flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-2 text-[11.5px] sm:text-[15px] font-semibold leading-tight">${icon(t.icon, 'size-4 shrink-0 text-primary')}<span class="max-w-full truncate">${escapeHtml(t.label)}</span></div>

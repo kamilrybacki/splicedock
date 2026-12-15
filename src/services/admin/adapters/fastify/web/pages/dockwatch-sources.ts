@@ -11,8 +11,8 @@ import type { DockwatchPageSource } from './dockwatch.js';
 import { renderDockwatchAuthoringBanner } from './dockwatch-authoring-banner.js';
 import { DOCKWATCH_SOURCES_SCRIPT } from './dockwatch-sources-script.js';
 
-const TH = 'px-4 py-2.5 text-left text-[13px] font-medium text-faint whitespace-nowrap';
-const TD = 'px-4 py-3 align-middle';
+const TH = 'px-3 py-2.5 text-left text-[13px] font-medium text-faint whitespace-nowrap';
+const TD = 'px-3 py-3 align-middle';
 const LABEL = 'mb-1.5 block text-[13px] font-medium text-muted-foreground';
 const MODES: readonly SourceModeView[] = ['audit', 'review', 'block'];
 const MODE_LABEL: Record<SourceModeView, string> = {
@@ -64,7 +64,7 @@ const CATEGORIES: ReadonlyArray<{
 
 function table(columns: readonly string[], rows: string): string {
   const lastIdx = columns.length - 1;
-  return `<div class="-mx-4 -mb-4 hidden md:block sm:-mx-5 sm:-mb-5 overflow-x-auto border-t border-border"><table class="w-full min-w-[46rem] border-collapse text-sm"><thead><tr class="border-b border-border">${columns
+  return `<div class="-mx-3.5 -mb-3.5 hidden md:block sm:-mx-5 sm:-mb-5 overflow-x-auto border-t border-border"><table class="w-full min-w-[42rem] border-collapse text-sm"><thead><tr class="border-b border-border">${columns
     .map((c, idx) => `<th scope="col" class="${TH}${idx === lastIdx ? ' text-right' : ''}">${escapeHtml(c)}</th>`)
     .join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
@@ -174,7 +174,7 @@ function row(s: CustomSourceSummary): string {
   <td class="${TD}"><div class="text-sm text-foreground">${escapeHtml(s.name)}</div>${description}</td>
   <td class="${TD}">${versionCell(s)}</td>
   <td class="${TD}">${snapshotCell(s)}</td>
-  <td class="${TD}"><select data-source-mode="${id}" data-mode="${s.mode}" aria-label="Mode for ${id}" class="h-8 w-[10.5rem] cursor-pointer rounded-lg border bg-background px-2.5 text-[13px] font-semibold focus-visible:outline-2 ${MODE_SELECT_CLS[s.mode]}">${modeOptions(s.mode)}</select></td>
+  <td class="${TD}"><select data-source-mode="${id}" data-mode="${s.mode}" aria-label="Mode for ${id}" class="h-8 w-[9.5rem] cursor-pointer rounded-lg border bg-background px-2 text-[13px] font-semibold focus-visible:outline-2 ${MODE_SELECT_CLS[s.mode]}">${modeOptions(s.mode)}</select></td>
   <td class="${TD} text-right"><div class="inline-flex flex-nowrap items-center justify-end gap-1.5">
     ${btn('Edit / YAML', { variant: 'outline', compact: true, attrs: `data-source-edit="${id}"` })}
     ${activateBtn}
@@ -215,7 +215,7 @@ function wizardPanel(template: unknown): string {
   <span class="font-medium text-faint">OSINT Pipeline:</span>
   <span class="rounded-md bg-secondary px-2 py-0.5 text-foreground">Source</span>
   <span class="text-faint">→</span>
-  <span class="rounded-md bg-accent px-2 py-0.5 font-medium text-primary">TS Processor</span>
+  <span class="rounded-md bg-accent px-2 py-0.5 font-medium text-accent-foreground">TS Processor</span>
   <span class="text-faint">→</span>
   <span class="rounded-md bg-secondary px-2 py-0.5 font-mono text-xs text-foreground">{ kind, value, label }</span>
   <span class="text-faint">→</span>

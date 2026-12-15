@@ -34,6 +34,21 @@ export const SHARED_SCRIPTS: string = `
     return origFetch(input, init);
   };
 
+  document.addEventListener('click', function (event) {
+    var target = event.target;
+    if (!(target instanceof Element)) return;
+    var btn = target.closest('[data-sd-theme-toggle]');
+    if (!btn) return;
+    var isDark = document.documentElement.classList.toggle('dark');
+    try { localStorage.setItem('sd-theme', isDark ? 'dark' : 'light'); } catch (_) {}
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', isDark ? '#0d0d0d' : '#f2f2f2');
+    var all = document.querySelectorAll('[data-sd-theme-toggle]');
+    for (var i = 0; i < all.length; i++) {
+      all[i].setAttribute('aria-pressed', isDark ? 'true' : 'false');
+    }
+  });
+
   document.addEventListener('submit', async function (event) {
     var form = event.target;
     if (form instanceof HTMLFormElement && form.getAttribute('action') === '/admin/logout') {

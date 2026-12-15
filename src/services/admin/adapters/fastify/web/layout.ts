@@ -14,9 +14,12 @@ import { icon, mark, type IconName } from './ui.js';
 /** Brand lockup (mark + wordmark), used by the shell sidebar and the login page. */
 export const BRAND = `<span class="flex items-center gap-2">${mark()}<span class="text-base sm:text-lg font-bold tracking-tight text-foreground">Splicedock</span></span>`;
 
+const THEME_BOOT_SCRIPT =
+  "(function(){try{var t=localStorage.getItem('sd-theme');var d=t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme:dark)').matches);if(d){document.documentElement.classList.add('dark');}var m=document.querySelector('meta[name=\"theme-color\"]');if(m){m.setAttribute('content',d?'#0d0d0d':'#f2f2f2');}}catch(_){}})();";
+
 export function HEAD(title: string): string {
   return `<!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
@@ -29,6 +32,7 @@ export function HEAD(title: string): string {
 <link rel="icon" type="image/svg+xml" href="/admin/brand/splicedock-mark.svg" />
 <link rel="apple-touch-icon" href="/admin/icon-180.png" />
 <title>${escapeHtml(title)} · Splicedock</title>
+<script>${THEME_BOOT_SCRIPT}</script>
 <script src="https://unpkg.com/alpinejs@3.14.9/dist/cdn.min.js" integrity="sha384-9Ax3MmS9AClxJyd5/zafcXXjxmwFhZCdsT6HJoJjarvCaAkJlk5QDzjLJm+Wdx5F" crossorigin="anonymous" defer></script>
 <style>${ADMIN_CSS}${LEGACY_STYLES}${DIALOG_STYLES}</style>
 <script>${DIALOG_SCRIPT}</script>
@@ -61,7 +65,7 @@ const NAV_LINKS: ReadonlyArray<NavLink> = [
 const NAV_ITEM =
   'flex shrink-0 items-center gap-2 min-h-[34px] md:min-h-[40px] rounded-lg px-2.5 md:px-3 py-1 md:py-1.5 text-[13px] md:text-[14.5px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground';
 const NAV_ITEM_ACTIVE =
-  'flex shrink-0 items-center gap-2 min-h-[34px] md:min-h-[40px] rounded-lg px-2.5 md:px-3 py-1 md:py-1.5 text-[13px] md:text-[14.5px] font-semibold bg-accent text-foreground';
+  'flex shrink-0 items-center gap-2 min-h-[34px] md:min-h-[40px] rounded-lg px-2.5 md:px-3 py-1 md:py-1.5 text-[13px] md:text-[14.5px] font-semibold bg-sidebar-accent text-sidebar-accent-foreground';
 
 function navItem(l: NavLink, active: boolean, pending: number, dockwatchHeld: number): string {
   const badge =
@@ -83,14 +87,16 @@ export function NAV(active?: string, pendingCount = 0, dockwatchHeldCount = 0): 
 <aside class="w-full max-w-full border-b border-sidebar-border bg-sidebar md:sticky md:top-0 md:flex md:h-screen md:w-[228px] md:shrink-0 md:flex-col md:border-r md:border-b-0">
 <div class="flex items-center justify-between gap-2 px-3.5 py-2.5 md:px-4 md:pt-5 md:pb-4">
 <a href="/admin/" class="flex items-center gap-2">${BRAND}</a>
-<div class="flex items-center gap-2 md:hidden">
+<div class="flex items-center gap-1.5 md:hidden">
 <span class="inline-flex items-center gap-1.5 rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-semibold text-success"><span class="size-1.5 rounded-full bg-success sd-pulse" aria-hidden="true"></span>Live</span>
+<button type="button" data-sd-theme-toggle aria-label="Switch color theme" class="inline-flex size-8 items-center justify-center rounded-lg border border-border text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"><span class="hidden dark:inline-flex">${icon('sun', 'size-4')}</span><span class="inline-flex dark:hidden">${icon('moon', 'size-4')}</span></button>
 <form action="/admin/logout" method="post" class="logout-form"><button type="submit" class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground">${icon('logOut', 'size-3.5')}Sign out</button></form>
 </div>
 </div>
 <nav aria-label="Main" class="flex gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:flex-1 md:flex-col md:gap-0.5 md:overflow-y-auto md:px-3 md:pb-4">${links}</nav>
-<div class="hidden md:flex md:flex-col md:gap-2 border-t border-sidebar-border px-4 py-3.5 text-[13px] text-faint">
-<div class="flex items-center gap-2"><span class="size-2 rounded-full bg-success sd-pulse" aria-hidden="true"></span><span>Gateway online</span></div>
+<div class="hidden md:flex md:flex-col md:gap-1.5 border-t border-sidebar-border px-4 py-3.5 text-[13px] text-faint">
+<div class="flex items-center gap-2 pb-1"><span class="size-2 rounded-full bg-success sd-pulse" aria-hidden="true"></span><span>Gateway online</span></div>
+<button type="button" data-sd-theme-toggle aria-label="Switch color theme" class="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"><span class="hidden dark:inline-flex items-center gap-2">${icon('sun', 'size-3.5')}Light theme</span><span class="inline-flex dark:hidden items-center gap-2">${icon('moon', 'size-3.5')}Dark theme</span></button>
 <form action="/admin/logout" method="post" class="logout-form"><button type="submit" class="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground">${icon('logOut', 'size-3.5')}Sign out</button></form>
 </div>
 </aside>`;

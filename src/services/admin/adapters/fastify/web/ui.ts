@@ -61,6 +61,8 @@ const ICON_PATHS = {
   flaskConical:
     '<path d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2"/><path d="M8.5 2h7"/><path d="M7 16.5h10"/>',
   chevronRight: '<path d="m9 18 6-6-6-6"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+  moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;
@@ -101,7 +103,7 @@ const TAG_STYLE: Readonly<Record<string, { readonly cls: string; readonly dot?: 
   healthy: { cls: 'bg-success/15 text-success border-success/30', dot: 'bg-success' },
   degraded: { cls: 'bg-warning/15 text-warning border-warning/30', dot: 'bg-warning' },
   down: { cls: 'bg-destructive/15 text-destructive border-destructive/30', dot: 'bg-destructive' },
-  bundled: { cls: 'bg-accent text-primary border-primary/35' },
+  bundled: { cls: 'bg-accent text-accent-foreground border-primary/25' },
   custom: { cls: 'bg-info/15 text-info border-info/30', dot: 'bg-info' },
   audit: { cls: 'bg-info/15 text-info border-info/30', dot: 'bg-info' },
   review: { cls: 'bg-warning/15 text-warning border-warning/30', dot: 'bg-warning' },
