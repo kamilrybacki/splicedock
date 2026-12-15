@@ -12,7 +12,6 @@ const DEFAULT_MAX_CHARS = 16_000;
 export interface SkillsJudgeResolverDeps {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly policy: { current(): Promise<ScanPolicy> };
-  readonly modelOverride?: () => Promise<string | undefined>;
   readonly key: { getKey(): Promise<string | undefined> };
 }
 
@@ -28,14 +27,13 @@ function fromEnv(env: Readonly<Record<string, string | undefined>>): SkillsJudge
 export function createSkillsJudgeResolver(d: SkillsJudgeResolverDeps): () => Promise<SkillsJudgeConfig | undefined> {
   return async () => {
     const envConfig = fromEnv(d.env);
-    const model = await d.modelOverride?.();
-    if (envConfig !== undefined) return { ...envConfig, model: model ?? envConfig.model };
+    if (envConfig !== undefined) return envConfig;
     const { judge } = await d.policy.current();
     if (judge.baseUrl === undefined || judge.model === undefined) return undefined;
     if (!judgeUrlAllowed(judge.baseUrl) || /[?#]/.test(judge.baseUrl)) return undefined;
     return {
       baseUrl: judge.baseUrl.replace(/\/+$/, ''),
-      model: model ?? judge.model,
+      model: judge.model,
       apiKey: await d.key.getKey(),
       timeoutMs: judge.timeoutMs ?? DEFAULT_TIMEOUT_MS,
       maxChars: judge.maxChars ?? DEFAULT_MAX_CHARS,

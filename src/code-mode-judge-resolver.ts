@@ -43,7 +43,10 @@ export function createCodeModeJudgeResolver(options: {
     };
     try {
       if (policy === undefined) throw new Error('Code Mode policy unavailable');
-      const config = loadJudgeConfig(merged, await options.shared());
+      // The Code Mode model applies to this plane only; the shared connection stays untouched.
+      const shared = await options.shared();
+      const connection = shared && policy.model ? { ...shared, model: policy.model } : shared;
+      const config = loadJudgeConfig(merged, connection);
       if (config) {
         warned = false;
         wasEnforcing = config.mode === 'enforce';

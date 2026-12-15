@@ -222,7 +222,6 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const codeModePolicy = createCodeModePolicyProvider(runtimeSettings, () => logger.warn('Code Mode policy unavailable; using environment settings'));
   const judgeResolver = createSkillsJudgeResolver({
     env, policy: scanPolicyProvider, key: skillsJudgeSecret,
-    modelOverride: async () => (await codeModePolicy.current())?.model,
   });
   const resolveCodeModeJudge = createCodeModeJudgeResolver({
     env, policy: codeModePolicy.current, shared: judgeResolver,

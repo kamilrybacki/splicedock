@@ -29,7 +29,6 @@ function setup() {
       ...EMPTY_POLICY.judge, baseUrl: 'https://shared.invalid/v1', model: 'shared-default',
     } }) },
     key: { getKey: async () => 'fixture-only-judge-key' },
-    modelOverride: async () => (await provider.current())?.model,
   });
   const store = createCodeModePolicyStore(repo);
   const resolve = createCodeModeJudgeResolver({ env, policy: provider.current, shared, warn });
@@ -37,7 +36,7 @@ function setup() {
 }
 
 describe('Code Mode runtime judge policy', () => {
-  it('overrides fields live, preserves env fields, and updates the model for the shared connection', async () => {
+  it('overrides fields live, preserves env fields, and keeps the shared connection model untouched', async () => {
     const { store, provider, resolve, shared } = setup();
     expect(await resolve()).toMatchObject({ kind: 'active', config: { mode: 'observe', model: 'shared-default', maxScriptChars: 1024 } });
     expect((await store.save({
@@ -49,7 +48,8 @@ describe('Code Mode runtime judge policy', () => {
     expect(current).toMatchObject({ kind: 'active', config: {
       mode: 'enforce', model: 'edited', profiles: ['test-profile'], maxScriptChars: 1024, baseUrl: 'https://shared.invalid/v1',
     } });
-    expect(await shared()).toMatchObject({ model: 'edited' });
+    // The Code Mode model must not leak into the shared connection used by skills and MCP.
+    expect(await shared()).toMatchObject({ model: 'shared-default' });
     if (current.kind !== 'active') throw new Error('Expected active configuration');
     let system = '';
     const judge = createScriptJudge(current.config, async (_url, init) => {
