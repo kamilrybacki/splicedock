@@ -85,7 +85,7 @@ ${skillsKpi(input.skills)}
 
 function trafficRow(e: OverviewAuditRow): string {
   const op = e.rule ? e.rule : `${e.argv_len} arg${e.argv_len === 1 ? '' : 's'}`;
-  return `<li class="flex flex-wrap items-center gap-x-2.5 gap-y-1 py-2 sm:grid sm:grid-cols-[4.5rem_6rem_minmax(0,1fr)_auto]">
+  return `<li class="-mx-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-[3px] px-2.5 py-2.5 transition-colors hover:bg-secondary/60 sm:grid sm:grid-cols-[4.5rem_6rem_minmax(0,1fr)_auto]">
 <span class="text-faint">${clock(e.ts)}</span>
 <span class="truncate font-semibold text-foreground">${escapeHtml(e.tool)}</span>
 <span class="min-w-0 flex-1 truncate text-muted-foreground">${escapeHtml(op)}</span>
@@ -110,7 +110,7 @@ function toolsPanel(input: OverviewInput): string {
     .map((name) => {
       const m = byTool.get(name);
       const dot = m && m.deny > 0 ? 'bg-warning' : 'bg-success';
-      return `<li><a href="/admin/tools/${encodeURIComponent(name)}" class="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 px-1 py-1 hover:bg-secondary">
+      return `<li><a href="/admin/tools/${encodeURIComponent(name)}" class="-mx-2.5 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5 rounded-[3px] px-2.5 py-2 transition-colors hover:bg-secondary">
 <span class="size-2 ${dot}" aria-hidden="true"></span>
 <span class="truncate font-mono text-sm">${escapeHtml(name)}</span>
 <span class="font-mono text-xs text-faint">${fmt(m?.total ?? 0)} calls</span>
@@ -158,7 +158,7 @@ function deniesPanel(input: OverviewInput): string {
   const body = denies.length
     ? `<ul class="divide-y divide-border text-sm">${denies
         .map(
-          (e) => `<li class="flex flex-wrap items-center justify-between gap-2 py-2 sm:grid sm:grid-cols-[4.5rem_minmax(0,1fr)_auto]">
+          (e) => `<li class="-mx-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[3px] px-2.5 py-2.5 transition-colors hover:bg-secondary/60 sm:grid sm:grid-cols-[4.5rem_minmax(0,1fr)_auto]">
 <span class="font-mono text-xs text-faint">${clock(e.ts)}</span>
 <span class="min-w-0 flex-1 truncate font-mono text-[13px] text-foreground">${escapeHtml(e.tool)}</span>
 ${tag('deny', e.rule ?? 'Blocked')}

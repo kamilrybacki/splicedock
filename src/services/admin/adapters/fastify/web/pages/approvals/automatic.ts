@@ -5,11 +5,11 @@
 
 import { FIELD, btnCls, icon, pageHead, panel } from '../../ui.js';
 
-const TH = 'py-2.5 pr-3 text-[12.5px] font-medium text-faint whitespace-nowrap';
+const TH = 'px-3 py-2.5 text-[12.5px] font-medium text-faint whitespace-nowrap';
 
 const SCRIPT = `(function(){
   async function post(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','x-splicedock-csrf':'1'},body:JSON.stringify(body)});if(!r.ok)throw new Error('Update failed');location.reload();}
-  function td(text,cls){const c=document.createElement('td');c.className='py-2.5 pr-3 '+(cls||'');c.textContent=text;return c;}
+  function td(text,cls){const c=document.createElement('td');c.className='px-3 py-2.5 '+(cls||'');c.textContent=text;return c;}
   function fmt(ts){return ts?new Date(ts).toISOString().slice(0,16).replace('T',' ')+' UTC':'never';}
   function rmBtn(label,onClick){const b=document.createElement('button');b.type='button';b.className='rounded-lg px-2 py-1 text-xs font-semibold text-destructive hover:bg-destructive/10';b.textContent=label;b.onclick=onClick;return b;}
   document.getElementById('revoke-all').onclick=()=>post('/api/v1/grants/all/revoke',{});
@@ -24,7 +24,7 @@ const SCRIPT = `(function(){
       const status=g.revoked_at?'revoked':g.suspended_at?'suspended':g.expires_at<=Date.now()?'expired':'active';
       const row=document.createElement('tr');row.className='border-t border-border hover:bg-secondary/40';
       row.append(td(g.tool,'font-mono font-semibold text-foreground'),td(g.verb_path,'font-mono text-muted-foreground'),td([g.resource_kind,g.namespace,g.profile].filter(Boolean).join(' / ')||'—','text-muted-foreground'),td(status,status==='active'?'font-semibold text-success':'text-faint'),td(g.use_count+'/'+g.use_count_max,'font-mono'),td(fmt(g.last_used_at),'font-mono text-xs text-faint'),td(fmt(g.expires_at),'font-mono text-xs text-faint'));
-      const act=document.createElement('td');act.className='py-2.5 text-right';act.append(rmBtn('Revoke',()=>post('/api/v1/grants/'+encodeURIComponent(g.id)+'/revoke',{})));row.append(act);grants.append(row);
+      const act=document.createElement('td');act.className='px-3 py-2.5 text-right';act.append(rmBtn('Revoke',()=>post('/api/v1/grants/'+encodeURIComponent(g.id)+'/revoke',{})));row.append(act);grants.append(row);
     }
     if(!view.data.length){const r=document.createElement('tr');const c=td('No standing grants yet.','py-6 text-center text-muted-foreground');c.colSpan=8;r.append(c);grants.append(r);}
     const ex=document.getElementById('exceptions');

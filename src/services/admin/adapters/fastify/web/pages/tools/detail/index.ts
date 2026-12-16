@@ -260,14 +260,14 @@ function renderDryRunSection(): string {
 
 function activityRow(e: ToolDetailViewInput['recent'][number]): string {
   const ts = Number.isFinite(e.ts) ? clock(e.ts) : '—';
-  return `<tr class="border-b border-border"><td class="py-1.5 pr-3 text-faint">${ts}</td><td class="pr-3">${escapeHtml(String(e.argv_len ?? ''))}</td><td class="pr-3">${tag(e.decision)}</td><td>${escapeHtml(e.rule ?? '')}</td></tr>`;
+  return `<tr class="border-b border-border"><td class="px-3 py-2 text-faint">${ts}</td><td class="px-3 py-2">${escapeHtml(String(e.argv_len ?? ''))}</td><td class="px-3 py-2">${tag(e.decision)}</td><td class="px-3 py-2">${escapeHtml(e.rule ?? '')}</td></tr>`;
 }
 
 function renderRecentActivity(view: ToolDetailViewInput): string {
   const body = view.recent.length === 0
     ? '<p class="text-sm text-muted-foreground">No activity.</p>'
     : `<div class="overflow-x-auto"><table class="w-full font-mono text-xs">
-<thead class="text-left uppercase text-faint"><tr class="border-b border-border-strong"><th class="py-1.5 pr-3 font-normal">ts</th><th class="pr-3 font-normal">argc</th><th class="pr-3 font-normal">decision</th><th class="font-normal">rule</th></tr></thead>
+<thead class="text-left uppercase text-faint"><tr class="border-b border-border-strong"><th class="px-3 py-2 font-normal">ts</th><th class="px-3 py-2 font-normal">argc</th><th class="px-3 py-2 font-normal">decision</th><th class="px-3 py-2 font-normal">rule</th></tr></thead>
 <tbody>${view.recent.slice(0, 50).map(activityRow).join('')}</tbody></table></div>`;
   return `<div class="mt-4">${panel({ title: `Recent activity (${view.recent.length})`, body })}</div>`;
 }

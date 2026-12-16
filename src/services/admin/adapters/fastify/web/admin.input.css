@@ -234,6 +234,17 @@
 body { letter-spacing: -0.005em; font-variant-numeric: tabular-nums; }
 tbody tr:nth-child(even) { background: color-mix(in oklch, var(--secondary) 45%, transparent); }
 tbody tr:hover { background: color-mix(in oklch, var(--foreground) 4%, transparent); }
+/* Comfortable breathing room at table edges so text never sits flush against zebra/hover fills */
+.sd-card table th:first-child,
+.sd-card table td:first-child { padding-left: 14px; }
+.sd-card table th:last-child,
+.sd-card table td:last-child { padding-right: 14px; }
+@media (min-width: 640px) {
+  .sd-card .-mx-3\.5 table th:first-child,
+  .sd-card .-mx-3\.5 table td:first-child { padding-left: 20px; }
+  .sd-card .-mx-3\.5 table th:last-child,
+  .sd-card .-mx-3\.5 table td:last-child { padding-right: 20px; }
+}
 h1 { letter-spacing: -0.02em; }
 .sd-card:has([role="tooltip"]) { overflow: visible; }
 .group:hover > [role="tooltip"],

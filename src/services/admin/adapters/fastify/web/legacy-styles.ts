@@ -22,8 +22,8 @@ export const LEGACY_STYLES = `
 }
 /* Metrics page */
 .legacy-ui .metrics-table { width: 100%; border-collapse: collapse; }
-.legacy-ui .metrics-table th { text-align: left; padding: 0.25rem 0.5rem; border-bottom: 1px solid var(--border-strong); color: var(--fg-muted); font-weight: normal; font-size: var(--fz-sm); }
-.legacy-ui .metrics-table td { padding: 0.25rem 0.5rem; border-bottom: 1px solid var(--border); font-size: var(--fz-sm); }
+.legacy-ui .metrics-table th { text-align: left; padding: 0.625rem 0.75rem; border-bottom: 1px solid var(--border-strong); color: var(--fg-muted); font-weight: normal; font-size: var(--fz-sm); }
+.legacy-ui .metrics-table td { padding: 0.625rem 0.75rem; border-bottom: 1px solid var(--border); font-size: var(--fz-sm); }
 .legacy-ui .metrics-table a { color: var(--accent); text-decoration: none; }
 .legacy-ui .metrics-table a:hover { text-decoration: underline; }
 .legacy-ui .metrics-table { min-width: 40rem; }

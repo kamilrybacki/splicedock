@@ -90,17 +90,17 @@ function renderToolRow(p: ToolRow, m: Metric | undefined): string {
   const driverLabel = escapeHtml(p.driver ?? DEFAULT_DRIVER);
   const sourceLabel = p.override ? 'override' : escapeHtml(p.source ?? 'file');
   return `<tr data-tool="${toolEsc}" x-show="${FILTER_EXPR}" class="border-b border-border hover:bg-secondary">
-<td class="py-2 pr-3"><a href="${escapeHtml(href)}" class="font-mono text-sm text-foreground hover:text-primary">${toolEsc}</a></td>
-<td class="pr-3 font-mono">${driverLabel}</td>
-<td class="pr-3">${policyTag(policyMode(p.effective))}</td>
-<td class="pr-3 text-right font-mono tabular-nums">${calls24h(m)}</td>
-<td class="pr-3 text-right font-mono tabular-nums">${denyRate(m)}</td>
-<td class="font-mono text-faint">${sourceLabel}</td>
+<td class="px-3 py-2.5"><a href="${escapeHtml(href)}" class="font-mono text-sm text-foreground hover:text-primary">${toolEsc}</a></td>
+<td class="px-3 py-2.5 font-mono">${driverLabel}</td>
+<td class="px-3 py-2.5">${policyTag(policyMode(p.effective))}</td>
+<td class="px-3 py-2.5 text-right font-mono tabular-nums">${calls24h(m)}</td>
+<td class="px-3 py-2.5 text-right font-mono tabular-nums">${denyRate(m)}</td>
+<td class="px-3 py-2.5 font-mono text-faint">${sourceLabel}</td>
 </tr>`;
 }
 
-const TH = 'py-2 pr-3 font-normal';
-const TH_NUM = 'py-2 pr-3 text-right font-normal';
+const TH = 'px-3 py-2.5 font-normal';
+const TH_NUM = 'px-3 py-2.5 text-right font-normal';
 
 function searchBox(): string {
   return `<label class="relative w-48">
@@ -120,7 +120,7 @@ function emptyTools(): string {
 function toolsTable(rows: string): string {
   return `<div class="overflow-x-auto"><table class="w-full text-xs">
 <thead class="text-left font-mono uppercase text-faint"><tr class="border-b border-border-strong">
-<th class="${TH}">Tool</th><th class="${TH}">Driver</th><th class="${TH}">Policy</th><th class="${TH_NUM}">24h</th><th class="${TH_NUM}">Deny rate</th><th class="py-2 font-normal">Source</th>
+<th class="${TH}">Tool</th><th class="${TH}">Driver</th><th class="${TH}">Policy</th><th class="${TH_NUM}">24h</th><th class="${TH_NUM}">Deny rate</th><th class="${TH}">Source</th>
 </tr></thead>
 <tbody>${rows}</tbody>
 </table></div>`;
