@@ -231,8 +231,9 @@ export function renderPage(opts: {
   const subTabs = hasNav ? renderSectionTabs(section, resolvedSub, pending, held) : '';
   const shellCls = hasNav ? 'min-h-screen w-full overflow-x-clip md:flex' : 'min-h-screen w-full overflow-x-clip';
   return `${HEAD(opts.title)}<div class="${shellCls}">${nav}
-<main id="admin-main" tabindex="-1" class="min-w-0 w-full flex-1 px-3.5 py-4 sm:px-8 sm:py-8 focus:outline-none">
-<div class="mx-auto w-full max-w-[1080px]">${subTabs}${opts.body}</div>
+<main id="admin-main" tabindex="-1" class="relative isolate min-w-0 w-full flex-1 px-3.5 py-4 sm:px-8 sm:py-8 focus:outline-none">
+<div aria-hidden="true" class="sd-ascii-layer"><canvas id="sd-ascii-bg" class="sd-ascii-canvas"></canvas></div>
+<div class="relative z-10 mx-auto w-full max-w-[1080px]">${subTabs}${opts.body}</div>
 </main></div>
 ${FOOT}`;
 }

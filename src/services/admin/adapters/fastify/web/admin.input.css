@@ -513,3 +513,20 @@ body.sheet-open .q-sheet-p { transform: none; }
   .q { padding-bottom: 40px; max-width: 760px; }
   .q-sheet-p { max-width: 440px; margin: 0 auto; border-left: 1px solid var(--border); border-right: 1px solid var(--border); }
 }
+
+/* Ambient waving ASCII symbol field behind main content panels */
+.sd-ascii-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: clip;
+}
+.sd-ascii-canvas {
+  position: sticky;
+  top: 0;
+  display: block;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+}

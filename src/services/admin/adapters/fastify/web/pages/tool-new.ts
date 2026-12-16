@@ -11,7 +11,7 @@ import { renderToolAuthoringBanner } from './tool-authoring-banner.js';
 
 const LBL = 'mb-1 block font-mono text-xs uppercase text-muted-foreground';
 const HINT = 'text-xs text-faint';
-const CODE = 'font-mono text-primary';
+const CODE = 'font-mono text-primary [overflow-wrap:anywhere]';
 const CHIP = 'inline-flex items-center gap-1 border border-border-strong px-1.5 py-0.5 font-mono text-xs';
 const GRID2 = 'grid gap-4 sm:grid-cols-2';
 const FULL = 'sm:col-span-2';
@@ -45,11 +45,11 @@ function stepper(): string {
 }
 
 function driverCard(value: string, iconHtml: string, title: string, blurb: string): string {
-  return `<label class="flex cursor-pointer flex-col items-start gap-2 border border-border p-3 text-left transition-colors hover:border-border-strong has-[:checked]:border-primary has-[:checked]:bg-accent has-[:focus-visible]:outline-2">
+  return `<label class="flex min-w-0 cursor-pointer flex-col items-start gap-2 border border-border p-3 text-left transition-colors hover:border-border-strong has-[:checked]:border-primary has-[:checked]:bg-accent has-[:focus-visible]:outline-2">
 <input type="radio" name="tool-driver" value="${value}" x-model="type" class="sr-only" />
 <span class="text-muted-foreground">${iconHtml}</span>
-<span class="font-bold">${title} <code class="ml-1 text-xs font-normal text-faint">${value}</code></span>
-<span class="text-xs text-muted-foreground">${blurb}</span>
+<span class="max-w-full font-bold">${title} <code class="ml-1 text-xs font-normal text-faint">${value}</code></span>
+<span class="max-w-full text-xs text-muted-foreground [overflow-wrap:anywhere]">${blurb}</span>
 </label>`;
 }
 
@@ -59,7 +59,7 @@ function driverStep(): string {
 <div class="grid gap-3 sm:grid-cols-3" role="radiogroup" aria-labelledby="tool-driver-heading">
 ${driverCard('http', icon('globe', 'size-6'), 'HTTP endpoint', 'Expose one operation from a web API.')}
 ${driverCard('cli', icon('terminal', 'size-6'), 'Fixed CLI command', 'Run a configured executable with an argument template.')}
-${driverCard('mcp_proxy', icon('network', 'size-6'), 'MCP server', `Proxy every tool of an upstream MCP server (host must be in <code class="${CODE}">server.mcp_upstream_allowlist</code>).`)}
+${driverCard('mcp_proxy', icon('network', 'size-6'), 'MCP server', 'Proxy every tool of an upstream MCP server on an allowlisted host.')}
 </div>
 <p class="mt-3 ${HINT}">CLI passthrough is configured in the <a class="text-primary hover:underline" href="https://kamilrybacki.github.io/splicedock/tools.html#drivers">gateway YAML</a>.</p>
 </section>`;
@@ -100,7 +100,7 @@ ${field('new-tool-port', 'Port', `<input id="new-tool-port" type="number" min="1
 ${field('new-tool-transport', 'Transport', select('new-tool-transport', 'transport', '<option value="streamable_http">Streamable HTTP (/mcp)</option><option value="sse">SSE (/sse)</option>'))}
 ${field('new-tool-mcp-auth', 'Authentication', select('new-tool-mcp-auth', 'authType', AUTH_OPTIONS))}
 ${auth}
-<p class="${HINT} ${FULL}">Tools are discovered automatically and refreshed every 10 minutes. Add the resulting <code class="${CODE}">name__tool</code> ids to a profile to use them.</p>
+<p class="${HINT} ${FULL}">Host must match <code class="${CODE}">server.mcp_upstream_allowlist</code>. Tools are discovered automatically and refreshed every 10 minutes; add the resulting <code class="${CODE}">name__tool</code> ids to a profile to use them.</p>
 </div>`;
 }
 
@@ -282,7 +282,7 @@ ${renderToolAuthoringBanner()}
 ${proposalBanner()}
 ${stepper()}
 <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
-<div class="space-y-4">
+<div class="min-w-0 space-y-4">
 ${wizardPanel()}
 ${runtimeToolsPanel()}
 </div>

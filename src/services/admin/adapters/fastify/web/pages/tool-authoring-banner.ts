@@ -21,7 +21,7 @@ export function renderToolAuthoringBanner(): string {
     (t) => `<code class="rounded-md border border-border-strong bg-background px-1.5 py-px font-mono text-[11px] text-foreground">${escapeHtml(t)}</code>`,
   ).join('');
 
-  return `<details data-tool-authoring-banner class="group mb-4 rounded-xl border border-primary/35 bg-accent/25">
+  return `<details data-tool-authoring-banner class="group mb-4 rounded-xl border border-primary/35 bg-card">
   <summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 select-none transition-colors hover:bg-accent/50 [&::-webkit-details-marker]:hidden">
     <div class="flex min-w-0 flex-wrap items-center gap-2">
       ${tag('bundled', 'Agent skill + MCP')}
