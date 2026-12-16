@@ -4,7 +4,7 @@
 
 import { escapeHtml } from '../components.js';
 import type { ScanPolicyShape, ScanPolicyView } from '../types.js';
-import { FIELD, btn, icon, panel, tag } from '../ui.js';
+import { FIELD, btn, icon, infoHint, panel, tag } from '../ui.js';
 import { SKILL_SCAN_SCRIPT } from './dockwatch-skill-scan-script.js';
 import { renderDockwatchAuthoringBanner } from './dockwatch-authoring-banner.js';
 
@@ -53,7 +53,7 @@ function builtinsSection(view: ScanPolicyView): string {
     : `<div class="mt-3"><p class="${LABEL}">Always on (not editable)</p><ul class="border border-border-strong px-3">${fixedItems}</ul></div>`;
 
   return `<div>
-<h3 class="${SUBHEAD} mb-2">Built-in rules</h3>
+<div class="mb-2 flex items-center gap-2"><h3 class="${SUBHEAD}">Built-in rules</h3>${infoHint('Disabling rules note', '<span class="block font-medium text-warning">Held skills stay held</span><span class="mt-1 block text-foreground">Disabling a rule does NOT release skills already held for review.</span>')}</div>
 ${table}
 ${fixedBlock}
 </div>`;
@@ -235,7 +235,6 @@ ${builtinsSection(view)}
 ${customRulesSection(view.policy.custom)}
 ${judgeSection(view)}
 ${exemptionsSection(view)}
-<p class="border border-warning/60 p-3 text-sm text-warning">Disabling a rule does NOT release skills already held for review.</p>
 <div class="space-y-2 border-t border-border-strong pt-3">
 ${footerMeta(view)}
 <p id="scan-policy-msg" class="text-sm text-destructive empty:hidden" role="status" aria-live="polite"></p>

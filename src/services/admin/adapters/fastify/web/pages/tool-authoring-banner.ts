@@ -22,7 +22,7 @@ export function renderToolAuthoringBanner(): string {
   ).join('');
 
   return `<details data-tool-authoring-banner class="group mb-4 rounded-xl border border-primary/35 bg-accent/25">
-  <summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 select-none [&::-webkit-details-marker]:hidden">
+  <summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 select-none transition-colors hover:bg-accent/50 [&::-webkit-details-marker]:hidden">
     <div class="flex min-w-0 flex-wrap items-center gap-2">
       ${tag('bundled', 'Agent skill + MCP')}
       <span class="truncate text-sm font-semibold text-foreground">Draft new tools with an agent</span>

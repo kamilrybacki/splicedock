@@ -150,14 +150,14 @@ ${value}${hint}
 
 export type BtnVariant = 'primary' | 'outline' | 'ghost' | 'danger';
 const BTN_BASE =
-  'inline-flex min-h-[36px] sm:min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-3.5 sm:px-4 py-1.5 text-[13.5px] sm:text-sm font-semibold transition-colors disabled:pointer-events-none disabled:opacity-40';
+  'inline-flex min-h-[36px] sm:min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3.5 sm:px-4 py-1.5 text-[13.5px] sm:text-sm font-semibold transition-colors disabled:pointer-events-none disabled:opacity-40';
 const BTN_COMPACT =
-  'inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 sm:px-3 text-[12.5px] sm:text-[13px] font-semibold transition-colors disabled:pointer-events-none disabled:opacity-40';
+  'inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 sm:px-3 text-[12.5px] sm:text-[13px] font-semibold transition-colors disabled:pointer-events-none disabled:opacity-40';
 const BTN_VARIANT: Readonly<Record<BtnVariant, string>> = {
   primary: 'bg-primary text-primary-foreground hover:bg-primary/85',
-  outline: 'border border-border-strong text-foreground hover:bg-secondary',
+  outline: 'border border-border-strong text-foreground hover:border-foreground/50 hover:bg-secondary',
   ghost: 'hover:bg-secondary text-muted-foreground hover:text-foreground',
-  danger: 'border border-destructive/70 text-destructive hover:bg-destructive/10',
+  danger: 'border border-destructive/70 text-destructive hover:border-destructive hover:bg-destructive/15',
 };
 
 /** Class list for a button or button-styled link. */
