@@ -20,17 +20,18 @@ import { displayArgv } from '../../policy/args/preview.js';
 
 import Database from 'better-sqlite3';
 import { addSkillUsage, listSkillUsage, pruneSkillUsage } from './skill-usage-store.js';
+import { appendAuditEvents, listAuditEvents, pruneAuditEvents } from './audit-store.js';
 import { applyMetricsDelta, listMetricsRows, readMetricsRow, upsertMetricsRow } from './metrics-store.js';
 import { PgDb } from './postgres/db.js';
 import type {
-  ApprovalRepository, ApprovalRow, ApprovalRowInsert, MetricsDelta, MetricsRepository, MetricsSnapshotRow,
+  ApprovalRepository, ApprovalRow, ApprovalRowInsert, AuditEventRow, AuditRepository, MetricsDelta, MetricsRepository, MetricsSnapshotRow,
   PolicyOverrideRepository, PolicyOverrideRow, ProfileTokenRepository, ProfileTokenRow, RuntimeFingerprint,
   RuntimeFingerprintSource, RuntimeProfileRepository, RuntimeProfileRow, RuntimeProfileWriteResult, RuntimeToolDriver,
   RuntimeToolRepository, RuntimeToolRow, SkillReviewDecision, SkillReviewRepository, SkillReviewRow, SkillReviewStatus,
   SkillUsageRepository, SkillUsageRow, ToolProposalInsert, ToolProposalRepository, ToolProposalRow, ToolProposalStatus,
 } from '../../../contracts/outbound/repositories.js';
 export type {
-  ApprovalRow, ApprovalRowInsert, MetricsDelta, MetricsSnapshotRow, PolicyOverrideRow, ProfileTokenRow,
+  ApprovalRow, ApprovalRowInsert, AuditEventRow, MetricsDelta, MetricsSnapshotRow, PolicyOverrideRow, ProfileTokenRow,
   RuntimeFingerprint, RuntimeProfileRow, RuntimeProfileWriteResult, RuntimeToolRow, SkillReviewRow, SkillReviewStatus,
   ToolProposalInsert, ToolProposalRow, ToolProposalStatus,
 } from '../../../contracts/outbound/repositories.js';
@@ -84,6 +85,7 @@ export class SplicedockStore
     SkillReviewRepository,
     SkillUsageRepository,
     ToolProposalRepository,
+    AuditRepository,
     RuntimeFingerprintSource
 {
   private touchIntervalMs = 60000;
@@ -949,6 +951,25 @@ export class SplicedockStore
       )
       .run(status, by, now, note, id);
     return info.changes > 0;
+  }
+
+  // ---------------------------------------------------------------------
+  // audit_events
+  // ---------------------------------------------------------------------
+
+  async appendAuditEvents(entries: readonly AuditEventRow[]): Promise<void> {
+    await appendAuditEvents(this.db, entries);
+  }
+
+  async listAuditEvents(
+    limit: number,
+    opts?: { tool?: string; decision?: 'allow' | 'deny' | 'approval' },
+  ): Promise<AuditEventRow[]> {
+    return listAuditEvents(this.db, limit, opts);
+  }
+
+  async pruneAuditEvents(keepLatest: number): Promise<void> {
+    await pruneAuditEvents(this.db, keepLatest);
   }
 }
 

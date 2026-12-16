@@ -8,7 +8,7 @@ export function registerAuditRoutes(app: FastifyInstance, buffer: AuditBuffer): 
     Querystring: { limit?: string; tool?: string; decision?: 'allow' | 'deny' | 'approval' };
   }>('/api/v1/audit', async (req, reply) => {
     const limit = Math.min(2000, Math.max(1, parseInt(req.query.limit ?? '200', 10) || 200));
-    const entries = buffer.recent(limit, {
+    const entries = await buffer.recentCluster(limit, {
       tool: req.query.tool,
       decision: req.query.decision,
     });

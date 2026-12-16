@@ -15,6 +15,7 @@ import type { ToolResult } from '../../../../contracts/outbound/tool-result.js';
 import type { ProfileAccess } from '../../../profiles/base.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
 import type { ToolRegistry } from '../../../tools/registry.js';
+import type { ToolCallObserver } from '../../../tools/hooks.js';
 import { spillResultFiles, removeSpilledFiles } from '../../../upstreams/adapters/mcp/result-files.js';
 import { McpProxyDriver, proxyDriverKey, usesMintedCredential } from '../../../upstreams/adapters/mcp/driver.js';
 import { executeWithPreflight } from '../../../code-mode/preflight.js';
@@ -93,6 +94,8 @@ export function buildMcpServer(
   callGuard?: CallGuard,
   sensitiveNamespaces: readonly string[] = [],
   replayProjections?: ReplayProjectionRepository,
+  /** Records non-passthrough tool calls (mcp_proxy, http, cli) for WebUI metrics & audit. */
+  onToolCall?: ToolCallObserver,
 ): Server {
   if (!credentials) throw new Error('buildMcpServer requires a credential broker');
   const broker: CredentialBroker = credentials;
@@ -218,6 +221,7 @@ export function buildMcpServer(
     // Bounded labels only: the registered tool name and its config namespace, never arguments.
     const upstream = toolName.split('__')[0] ?? toolName;
     let errorKind: 'tool_error' | 'exception' | undefined;
+    let guardDeniedRule: string | undefined;
     // Generation the call was admitted under; release must still be on it.
     let callGeneration: number | undefined;
     const span = trace.getTracer('splicedock').startSpan('tool.call', {
@@ -241,6 +245,33 @@ export function buildMcpServer(
         metrics?.toolCallErrors.inc({ upstream, tool: safeName, kind: errorKind });
         span.setStatus({ code: SpanStatusCode.ERROR });
       }
+      if (onToolCall && entry.driver !== 'cli_passthrough' && exchange === undefined) {
+        const configName = entry.config.name;
+        const argc = Object.keys(rawArgs).length;
+        if (guardDeniedRule !== undefined) {
+          onToolCall({
+            tool: configName,
+            decision: 'deny',
+            rule: guardDeniedRule,
+            argv_len: argc,
+            duration_ms: durationMs,
+            request_id: requestId,
+          });
+        } else {
+          const subtool =
+            entry.driver === 'mcp_proxy' && toolName.startsWith(`${configName}__`)
+              ? toolName.slice(configName.length + 2)
+              : undefined;
+          onToolCall({
+            tool: configName,
+            decision: 'allow',
+            ...(subtool ? { rule: subtool } : {}),
+            argv_len: argc,
+            duration_ms: durationMs,
+            request_id: requestId,
+          });
+        }
+      }
       span.end();
       logger.info('tool call', {
         request_id: requestId,
@@ -257,17 +288,20 @@ export function buildMcpServer(
     async function spillFor(cfg: McpProxyToolConfig | undefined, r: ToolResult): Promise<ToolResult> {
       // Revocation can land while the call is in flight: discard the late result.
       if (callGuard && !(await callGuard.isAdmitted(`mcp_proxy:${toolName.split('__')[0] ?? ''}`, callGeneration))) {
+        guardDeniedRule = 'mcp_guard.not_admitted';
         logger.warn('mcp guard discarded late result', { tool: safeName, reason: 'not-admitted' });
         return { content: [{ type: 'text', text: 'Result blocked by MCP Guard: not-admitted' }], isError: true } as ToolResult;
       }
       // Inspect BEFORE spilling: a blocked result must never reach disk or the caller.
       const blocked = (await callGuard?.checkResult(r)) ?? null;
       if (blocked) {
+        guardDeniedRule = `mcp_guard.${blocked}`;
         logger.warn('mcp guard blocked result', { tool: safeName, reason: blocked });
         return { content: [{ type: 'text', text: `Result blocked by MCP Guard: ${blocked}` }], isError: true } as ToolResult;
       }
       // The check above awaits: a revoke that landed meanwhile must still stop the release.
       if (callGuard && !(await callGuard.isAdmitted(`mcp_proxy:${toolName.split('__')[0] ?? ''}`, callGeneration))) {
+        guardDeniedRule = 'mcp_guard.not_admitted';
         logger.warn('mcp guard discarded late result', { tool: safeName, reason: 'not-admitted' });
         return { content: [{ type: 'text', text: 'Result blocked by MCP Guard: not-admitted' }], isError: true } as ToolResult;
       }
@@ -276,6 +310,7 @@ export function buildMcpServer(
       // The spill awaits too: a revoke that landed during it must not leave artifacts or references behind.
       if (callGuard && !(await callGuard.isAdmitted(`mcp_proxy:${toolName.split('__')[0] ?? ''}`, callGeneration))) {
         await removeSpilledFiles(spilled);
+        guardDeniedRule = 'mcp_guard.not_admitted';
         logger.warn('mcp guard discarded late result', { tool: safeName, reason: 'not-admitted' });
         return { content: [{ type: 'text', text: 'Result blocked by MCP Guard: not-admitted' }], isError: true } as ToolResult;
       }
@@ -292,6 +327,7 @@ export function buildMcpServer(
         if (entry.driver === 'mcp_proxy') {
           const verdict = await callGuard.checkCall({ caller: guardCaller, subjectKey: `mcp_proxy:${ns}`, args: rawArgs });
           if (!verdict.allowed) {
+            guardDeniedRule = verdict.ruleIds?.length ? `mcp_guard.${verdict.ruleIds[0]}` : `mcp_guard.${verdict.reason}`;
             logger.warn('mcp guard denied call', { tool: safeName, reason: verdict.reason, rule_ids: verdict.ruleIds });
             const rules = verdict.ruleIds?.length ? ` (${verdict.ruleIds.join(', ')})` : '';
             return { content: [{ type: 'text', text: `Call blocked by MCP Guard: ${verdict.reason}${rules}` }], isError: true } as ToolResult;
@@ -495,6 +531,8 @@ export interface McpExpressAppOptions {
   replayProjections?: ReplayProjectionRepository;
   /** Counts SKILL.md reads; absent when usage stats are off. */
   skillUsage?: { record(event: SkillReadEvent): void };
+  /** Records non-passthrough tool calls (mcp_proxy, http, cli) for WebUI metrics & audit. */
+  onToolCall?: ToolCallObserver;
 }
 
 /**
@@ -588,6 +626,7 @@ export function createMcpExpressApp(
       options.callGuard,
       options.sensitiveNamespaces,
       options.replayProjections,
+      options.onToolCall,
     );
     // Closing the HTTP response must abort SDK request handlers, including waits.
     const onDisconnect = () => { void server.close().catch(logCloseFailure); };

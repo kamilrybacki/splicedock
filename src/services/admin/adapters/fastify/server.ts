@@ -257,7 +257,7 @@ export async function createAdminServer(
             source: e.source,
           })),
         );
-        const recent_denies = extras.auditBuffer.recent(50, { decision: 'deny' });
+        const recent_denies = await extras.auditBuffer.recentCluster(50, { decision: 'deny' });
         const metricsList = extras.toolMetrics.list().map(m => ({
           tool: m.tool, total: m.total, allow: m.allow, deny: m.deny,
           // 24 hourly buckets covering the last 24h — feeds the dashboard
@@ -274,7 +274,7 @@ export async function createAdminServer(
         const view = await extras.policyStore.view(cfg.name, profile ?? undefined);
         const profile_override = profile ? await extras.policyStore.getProfileOverride(tool, profile) : null;
         const m = extras.toolMetrics.get(tool);
-        const recent = extras.auditBuffer.recent(20, { tool });
+        const recent = await extras.auditBuffer.recentCluster(20, { tool });
         return {
           view, profiles, profile, profile_override,
           metric: m ? {
@@ -284,7 +284,7 @@ export async function createAdminServer(
           recent,
         };
       },
-      auditList: async (limit) => extras.auditBuffer.recent(limit),
+      auditList: async (limit) => extras.auditBuffer.recentCluster(limit),
       metricsList: async () => extras.toolMetrics.list().map(m => ({
         tool: m.tool, total: m.total, allow: m.allow, deny: m.deny,
         rule_denies: m.rule_denies, last_ts: m.last_ts, buckets_24h: m.buckets_1h,

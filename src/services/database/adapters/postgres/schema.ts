@@ -168,6 +168,12 @@ CREATE TABLE IF NOT EXISTS mcp_replay_projections (
   body_digest TEXT NOT NULL, bytes INTEGER NOT NULL, created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL,
   PRIMARY KEY (profile, run_id, phase, seq)
   );
+CREATE TABLE IF NOT EXISTS audit_events (
+  id BIGSERIAL PRIMARY KEY, ts BIGINT NOT NULL, tool TEXT NOT NULL, decision TEXT NOT NULL,
+  rule TEXT, argv_len INTEGER NOT NULL, request_id TEXT);
+CREATE INDEX IF NOT EXISTS audit_events_ts ON audit_events (ts DESC, id DESC);
+CREATE INDEX IF NOT EXISTS audit_events_tool_ts ON audit_events (tool, ts DESC, id DESC);
+CREATE INDEX IF NOT EXISTS audit_events_decision_ts ON audit_events (decision, ts DESC, id DESC);
 `;
 
 /**

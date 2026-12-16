@@ -84,7 +84,7 @@ import { createSkillsLearn } from './create-skills-learn.js';
 import { registerSkillLearnTool } from './services/mcp/adapters/express/tools/skill-learn-builtin.js';
 import { registerDockwatchBuiltinTools } from './services/mcp/adapters/express/tools/dockwatch-builtin.js';
 import { registerToolAuthoringBuiltinTools } from './services/mcp/adapters/express/tools/tool-authoring-builtin.js';
-import { createAdmissionSlot, createArgsGuardSlot, createCodeModeGateSlot, createTraceReviewSlot, createRuntimeCodeModeHooks, createToolArgsGuard, createToolHooks } from './create-hooks.js';
+import { createAdmissionSlot, createArgsGuardSlot, createCodeModeGateSlot, createTraceReviewSlot, createRuntimeCodeModeHooks, createToolArgsGuard, createToolCallObserver, createToolCallObserverSlot, createToolHooks } from './create-hooks.js';
 import { createSkillSemanticReview } from './create-skill-judge.js';
 import { buildSkillRegistry, createMcpServer, installSkillsBuiltinTools, type SkillUpstream } from './create-mcp.js';
 import { createBreaker, createShadow } from './create-observers.js';
@@ -356,6 +356,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const argsGuardSlot = createArgsGuardSlot();
   const codeModeGateSlot = createCodeModeGateSlot(true);
   const traceReviewSlot = createTraceReviewSlot(true);
+  const toolCallObserverSlot = createToolCallObserverSlot();
   // Skills (ADR 0012): build the catalog from the filesystem plus any opted-in
   // upstreams and install the builtin fallback tools. Disabled config yields no
   // registry and no tools, leaving the server exactly as it was before skills.
@@ -400,6 +401,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     argsGuard: argsGuardSlot.guard,
     codeModeGate: codeModeGateSlot.gate,
     traceReview: traceReviewSlot.review,
+    onToolCall: toolCallObserverSlot.observe,
     config, profileService, toolRegistry, proxyConfigs, podResolver, metrics, store, credentials: reg.credentials, skills,
   });
 
@@ -465,7 +467,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     judge: judgeResolver,
     exemptedPaths: () => skills?.exemptedPaths() ?? [],
   });
-  return { store, mcpReviews, dockwatch, dockwatchSources, dockwatchPresent, flags, featureSecrets, scanPolicyPort, dockwatchPolicies, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, scanPolicyProvider, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, resolveCodeModeJudge, invalidationBus, cacheSync };
+  return { store, mcpReviews, dockwatch, dockwatchSources, dockwatchPresent, flags, featureSecrets, scanPolicyPort, dockwatchPolicies, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, scanPolicyProvider, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, toolCallObserverSlot, resolveCodeModeJudge, invalidationBus, cacheSync };
 }
 
 type Persistence = Awaited<ReturnType<typeof openPersistence>>;
@@ -474,8 +476,9 @@ type Persistence = Awaited<ReturnType<typeof openPersistence>>;
 async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: Registries, db: Persistence) {
   const { store, invalidationBus, cacheSync } = db;
   const { metrics } = reg;
-  const auditBuffer = new AuditBuffer(2000); // in-memory only; Loki has the long-term log
-  const toolMetrics = new ToolMetrics(store);
+  const auditBuffer = new AuditBuffer(2000, store);
+  await auditBuffer.start();
+  const toolMetrics = new ToolMetrics(store, 10_000);
   await toolMetrics.start();
   const policyDefaults: PolicyDefaultsRef = { current: config.policy_defaults };
   const toolConfigFor = (name: string) => reg.toolRegistry.getAllTools().find(e => e.config.name === name)?.config;
@@ -519,6 +522,7 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
   };
   configurePassthrough(createToolHooks(hookDeps));
   db.argsGuardSlot.bind(createToolArgsGuard(hookDeps));
+  db.toolCallObserverSlot.bind(createToolCallObserver(hookDeps));
   const codeModeHooks = createRuntimeCodeModeHooks(db.resolveCodeModeJudge, hookDeps);
   db.codeModeGateSlot.bind(codeModeHooks.gate);
   db.traceReviewSlot.bind(codeModeHooks.review);
@@ -610,7 +614,7 @@ function installShutdown(env: NodeJS.ProcessEnv, reg: Registries, db: Persistenc
   registerShutdown({
     mcpServer: db.mcpServer,
     drainTimeoutMs: drainTimeoutMs(env),
-    stops: [() => adminServer.close(), () => db.cacheSync.stop(), () => db.invalidationBus.stop(), () => svc.toolMetrics.stop(), () => svc.approvalService.stop(), () => Promise.all(db.skillDrivers.map((driver) => driver.disconnect().catch(() => undefined))), () => reg.credentials.close(), db.stopTokenSweep, db.stopFeeds, () => db.mcpApprovalsSlot.stopSweep?.(), () => db.skillUsage?.stop(), () => db.store.close(), stopTracing],
+    stops: [() => adminServer.close(), () => db.cacheSync.stop(), () => db.invalidationBus.stop(), () => svc.auditBuffer.stop(), () => svc.toolMetrics.stop(), () => svc.approvalService.stop(), () => Promise.all(db.skillDrivers.map((driver) => driver.disconnect().catch(() => undefined))), () => reg.credentials.close(), db.stopTokenSweep, db.stopFeeds, () => db.mcpApprovalsSlot.stopSweep?.(), () => db.skillUsage?.stop(), () => db.store.close(), stopTracing],
   });
 }
 

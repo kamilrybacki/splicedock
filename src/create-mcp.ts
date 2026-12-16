@@ -12,6 +12,7 @@ import type { CredentialBroker } from './services/secrets/base.js';
 import type { TraceReview } from './services/code-mode/trace-review.js';
 import type { ArgsGuard, ArgsGuardOutcome } from './services/policy/args/guard.js';
 import type { ToolRegistry } from './services/tools/registry.js';
+import type { ToolCallObserver } from './services/tools/hooks.js';
 import type { PodResolver } from './services/upstreams/adapters/dns/pods.js';
 import { logger } from './common/logger.js';
 import type { ProfileAccess } from './services/profiles/base.js';
@@ -76,6 +77,7 @@ export interface McpDeps {
   readonly callGuard?: CallGuard;
   readonly sensitiveNamespaces?: readonly string[];
   readonly replayProjections?: ReplayProjectionRepository;
+  readonly onToolCall?: ToolCallObserver;
 }
 
 /** Wrap a source so each scan first clears that upstream's stale refusals. */
@@ -242,6 +244,7 @@ export function createMcpServer(deps: McpDeps): Server {
       callGuard: deps.callGuard,
       sensitiveNamespaces: deps.sensitiveNamespaces,
       replayProjections: deps.replayProjections,
+      onToolCall: deps.onToolCall,
     },
   );
   return createServer(app);

@@ -1,6 +1,6 @@
 import type { CodeModeJudgeState } from './code-mode-judge-resolver.js';
 import type { AdmissionService } from './services/mcp-guard/admission.js';
-import type { ToolHooks } from './services/tools/hooks.js';
+import type { ToolCallObserver, ToolHooks } from './services/tools/hooks.js';
 import type { CircuitBreaker } from './services/policy/breaker/index.js';
 import type { ShadowObserver } from './services/shadow/base.js';
 import type { ApprovalService } from './services/approvals/base.js';
@@ -122,6 +122,35 @@ export interface ToolHooksDeps {
   readonly shadow: ShadowObserver;
   readonly breaker: CircuitBreaker;
   readonly approvalService: ApprovalService;
+}
+
+/** Slot for recording non-passthrough tool dispatches (mcp_proxy, http, cli)
+ *  into AuditBuffer and ToolMetrics once those services are constructed. */
+export function createToolCallObserverSlot(): { readonly observe: ToolCallObserver; bind(next: ToolCallObserver): void } {
+  let current: ToolCallObserver | undefined;
+  return {
+    observe: record => { current?.(record); },
+    bind: next => { current = next; },
+  };
+}
+
+export function createToolCallObserver(deps: Pick<ToolHooksDeps, 'auditBuffer' | 'toolMetrics'>): ToolCallObserver {
+  return record => {
+    deps.auditBuffer.push({
+      ts: Date.now(),
+      tool: record.tool,
+      decision: record.decision,
+      ...(record.rule === undefined ? {} : { rule: record.rule }),
+      argv_len: record.argv_len,
+      ...(record.request_id === undefined ? {} : { request_id: record.request_id }),
+    });
+    deps.toolMetrics.record({
+      tool: record.tool,
+      decision: record.decision,
+      ...(record.rule === undefined ? {} : { rule: record.rule }),
+      ...(record.duration_ms === undefined ? {} : { duration_ms: record.duration_ms }),
+    });
+  };
 }
 
 /** Everything the CLI passthrough consults per call: the policy override

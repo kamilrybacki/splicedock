@@ -20,6 +20,7 @@ import { migrateDockwatch } from './dockwatch.js';
 import { migrateDockwatchSources } from './dockwatch-sources.js';
 import { migrateToolProposals } from './tool-proposals.js';
 import { migrateRuntimeSettings } from './runtime-settings.js';
+import { migrateAuditEvents } from './audit-events.js';
 
 export async function migrateSqlite(db: SqlDb): Promise<void> {
   await db.exec(SCHEMA);
@@ -42,5 +43,6 @@ export async function migrateSqlite(db: SqlDb): Promise<void> {
   await migrateDockwatchSources(db);
   await migrateToolProposals(db);
   await migrateRuntimeSettings(db);
+  await migrateAuditEvents(db);
   await db.exec(MCP_JUDGE_CACHE_SCHEMA);
 }

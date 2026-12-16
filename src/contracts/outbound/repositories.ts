@@ -352,6 +352,21 @@ export interface ToolProposalRepository {
   ): Promise<boolean>;
 }
 
+export interface AuditEventRow {
+  ts: number;
+  tool: string;
+  decision: 'allow' | 'deny' | 'approval';
+  rule?: string;
+  argv_len: number;
+  request_id?: string;
+}
+
+export interface AuditRepository {
+  appendAuditEvents(entries: readonly AuditEventRow[]): Promise<void>;
+  listAuditEvents(limit: number, opts?: { tool?: string; decision?: 'allow' | 'deny' | 'approval' }): Promise<AuditEventRow[]>;
+  pruneAuditEvents(keepLatest: number): Promise<void>;
+}
+
 export interface RuntimeFingerprintSource {
   runtimeFingerprint(): Promise<RuntimeFingerprint>;
 }
