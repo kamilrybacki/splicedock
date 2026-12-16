@@ -54,7 +54,7 @@ export const SHARED_SCRIPTS: string = `
     var isDark = document.documentElement.classList.toggle('dark');
     try { localStorage.setItem('sd-theme', isDark ? 'dark' : 'light'); } catch (_) {}
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', isDark ? '#0d0d0d' : '#f2f2f2');
+    if (meta) meta.setAttribute('content', isDark ? '#0a0a0a' : '#f3f3f3');
     var all = document.querySelectorAll('[data-sd-theme-toggle]');
     for (var i = 0; i < all.length; i++) {
       all[i].setAttribute('aria-pressed', isDark ? 'true' : 'false');

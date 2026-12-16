@@ -424,9 +424,25 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
       reply.type('text/html').send(renderPage({ title: 'Automatic approvals · Guard', navKey: 'guard', subKey: 'automatic', body: renderAutomaticApprovals(), pendingCount: await pendingCount(), dockwatchHeldCount: heldCount }));
       return;
     }
-    const [rows, count] = await Promise.all([opts.approvalsList(activeTab === 'all' ? undefined : activeTab), pendingCount()]);
+    const [rows, allRows] = await Promise.all([
+      opts.approvalsList(activeTab === 'all' ? undefined : activeTab),
+      activeTab === 'all' ? Promise.resolve(null) : opts.approvalsList(undefined).catch(() => null),
+    ]);
+    const pool = allRows ?? rows;
+    const counts: Record<string, number> = { all: pool.length };
+    let lastDecision: (typeof pool)[number] | null = null;
+    for (const r of pool) {
+      counts[r.status] = (counts[r.status] ?? 0) + 1;
+      if (
+        (r.status === 'approved' || r.status === 'rejected') &&
+        (!lastDecision || r.requested_at > lastDecision.requested_at)
+      ) {
+        lastDecision = r;
+      }
+    }
+    const count = counts.pending ?? (activeTab === 'pending' ? rows.length : await pendingCount());
     const selectedId = typeof req.query.id === 'string' ? req.query.id : undefined;
-    reply.type('text/html').send(renderPage({ title: 'Approvals · Guard', navKey: 'guard', subKey: 'approvals', body: renderApprovalsPage({ rows, activeTab, selectedId }), pendingCount: count, dockwatchHeldCount: heldCount }));
+    reply.type('text/html').send(renderPage({ title: 'Approvals · Guard', navKey: 'guard', subKey: 'approvals', body: renderApprovalsPage({ rows, activeTab, selectedId, counts, lastDecision }), pendingCount: count, dockwatchHeldCount: heldCount }));
   });
 
   app.get<{ Params: { id: string } }>('/admin/approvals/:id', async (req, reply) => {

@@ -194,7 +194,7 @@ export function pageHead(title: string, sub?: string, action?: string): string {
 export function sparkline(values: ReadonlyArray<number>, label?: string): string {
   const max = Math.max(1, ...values);
   const bars = values
-    .map((v) => `<div class="flex-1 bg-primary/70" style="height:${Math.max(4, (v / max) * 100).toFixed(1)}%"></div>`)
+    .map((v) => `<div class="flex-1 bg-primary" style="height:${Math.max(4, (v / max) * 100).toFixed(1)}%"></div>`)
     .join('');
   const aria = label ? `role="img" aria-label="${escapeHtml(label)}"` : 'aria-hidden="true"';
   return `<div class="flex h-16 items-end gap-px" ${aria}>${bars}</div>`;
@@ -204,7 +204,7 @@ export function sparkline(values: ReadonlyArray<number>, label?: string): string
 export function infoHint(label: string, content: string): string {
   return `<span class="group relative inline-flex">
 <button type="button" aria-label="${escapeHtml(label)}" class="inline-flex size-4 shrink-0 cursor-help items-center justify-center border border-border-strong text-faint transition-colors hover:border-primary hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">${icon('helpCircle', 'size-3')}</button>
-<span role="tooltip" class="pointer-events-none invisible absolute bottom-full left-1/2 z-50 mb-2 w-max max-w-[22rem] -translate-x-1/2 border border-border-strong bg-popover p-2.5 text-left font-sans text-xs normal-case leading-relaxed tracking-normal text-muted-foreground opacity-0 shadow-hard transition-opacity group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">${content}</span>
+<span role="tooltip" class="pointer-events-none invisible absolute bottom-full left-1/2 z-50 mb-2 w-max max-w-[22rem] -translate-x-1/2 border border-border-strong bg-popover p-2.5 text-left font-sans text-xs normal-case leading-relaxed tracking-normal text-muted-foreground opacity-0 transition-opacity group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">${content}</span>
 </span>`;
 }
 

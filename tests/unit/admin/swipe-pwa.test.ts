@@ -44,12 +44,12 @@ describe('swipe page', () => {
     expect(r.headers.location).toBe('/admin/approvals');
   });
 
-  it('embeds the deck and the manifest link in the approvals page', async () => {
+  it('embeds the decision queue and the manifest link in the approvals page', async () => {
     const a = await build();
     const r = await a.inject({ method: 'GET', url: '/admin/approvals', headers: { cookie } });
     expect(r.statusCode).toBe(200);
     expect(r.headers['content-type']).toMatch(/text\/html/);
-    expect(r.body).toContain('id="swipe-deck"');
+    expect(r.body).toContain('class="q"');
     expect(r.body).toContain('<link rel="manifest" href="/admin/manifest.webmanifest" crossorigin="use-credentials"');
   });
 

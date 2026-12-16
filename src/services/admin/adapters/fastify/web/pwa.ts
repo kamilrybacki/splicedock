@@ -11,7 +11,7 @@ import { deflateSync } from 'node:zlib';
 
 export const ICON_SIZES: ReadonlyArray<number> = [180, 192, 512];
 
-export const THEME_COLOR = '#0d0d0d';
+export const THEME_COLOR = '#0a0a0a';
 
 export const MANIFEST = {
   name: 'Splicedock approvals',
@@ -90,8 +90,8 @@ function segDist(px: number, py: number, ax: number, ay: number, bx: number, by:
 }
 
 type Rgb = readonly [number, number, number];
-const BG: Rgb = [0x0d, 0x0d, 0x0d];
-const GREEN: Rgb = [0xc9, 0xd9, 0x9a];
+const BG: Rgb = [0x0a, 0x0a, 0x0a];
+const GREEN: Rgb = [0xf2, 0xed, 0xc4];
 
 /** Pixel colour in unit coordinates: dark tile, green check inside the maskable safe zone. */
 function pixel(x: number, y: number): Rgb {
