@@ -41,7 +41,7 @@ export function renderToolAuthoringBanner(): string {
     </div>
     <div class="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
       <p class="text-xs text-faint">Agents cannot activate tools, edit profiles, or supply secrets.</p>
-      <div class="shrink-0">
+      <div class="shrink-0 self-end sm:self-auto">
         ${btn(`${icon('copy')} Copy prompt`, {
           variant: 'outline',
           compact: true,
@@ -120,7 +120,7 @@ function renderProposalCard(p: ToolProposalView): string {
       <div class="mt-1 break-all font-mono text-xs text-muted-foreground">${escapeHtml(target)}</div>
       <div class="mt-0.5 text-xs text-faint">Proposed by <code class="font-mono">${escapeHtml(p.proposedBy)}</code></div>
     </div>
-    <div class="flex flex-wrap items-center gap-1.5">
+    <div class="ml-auto flex flex-wrap items-center justify-end gap-1.5">
       ${approveBtn}
       ${wizardBtn}
       ${rejectBtn}

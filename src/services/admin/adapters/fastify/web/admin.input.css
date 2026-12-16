@@ -263,6 +263,11 @@ nav[aria-label="Section navigation"] { background: var(--secondary); }
   aside { position: sticky; top: 0; z-index: 30; }
   /* 3. Section sub-tabs fill the width and hint that they scroll */
   nav[aria-label="Section navigation"] > a { flex: 1 0 auto; justify-content: center; }
+  /* 4. Wrapped buttons and trailing actions align right on mobile */
+  .sd-page-head > :nth-child(2) { align-self: flex-end; margin-left: auto; justify-content: flex-end; }
+  .sd-card > header > :last-child:not(:first-child) { margin-left: auto; justify-content: flex-end; }
+  main#admin-main .flex-wrap.justify-between > :last-child:not(:first-child) { margin-left: auto; justify-content: flex-end; }
+  .q-empty-actions { justify-content: flex-end; }
 }
 
 /* ==== SpliceDock · Mono Flat layer ==== */

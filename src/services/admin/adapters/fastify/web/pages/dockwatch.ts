@@ -183,7 +183,7 @@ function mobileReviewCard(r: DockwatchPageReview, now: number): string {
     <span class="shrink-0 text-xs text-faint">${timeCell(r.since, now)}</span>
   </div>
   ${reasons ? `<div class="mt-1.5 flex flex-wrap gap-1">${reasons}</div>` : ''}
-  <div class="mt-2.5 flex items-center gap-2">
+  <div class="mt-2.5 flex flex-wrap items-center justify-end gap-2">
     ${btn(`${icon('check')} Approve`, { variant: 'primary', compact: true, attrs: attrs('approved') })}
     ${btn(`${icon('x')} Reject`, { variant: 'danger', compact: true, attrs: attrs('rejected') })}
   </div>
@@ -234,7 +234,7 @@ function eventLog(state: Extract<DockwatchPageState, { kind: 'ok' }>): string {
 <div class="relative flex-1 sm:ml-auto sm:max-w-sm">
 <input id="dw-event-search" type="search" aria-label="Search event log" placeholder="Search subject, message, category…" class="${FIELD} font-mono text-xs">
 </div>
-${btn('Clear', { variant: 'ghost', attrs: 'id="dw-event-clear"' })}
+<div class="self-end sm:self-auto">${btn('Clear', { variant: 'ghost', attrs: 'id="dw-event-clear"' })}</div>
 </div>`;
   const rows = state.events.map((e) => eventRow(e, state.now)).join('');
   const emptyFiltered =
@@ -409,7 +409,7 @@ function reviewsPanel(state: Extract<DockwatchPageState, { kind: 'ok' }>): strin
 }
 
 function head(action?: string): string {
-  return `<div class="mb-4 sm:mb-6 flex flex-col gap-2.5 sm:flex-row sm:items-end sm:justify-between"><div class="min-w-0"><h1 class="text-2xl sm:text-[30px] font-bold leading-tight tracking-tight">Protections</h1><p class="mt-1 text-sm sm:text-[15px] text-muted-foreground">What Splicedock checks before a tool call goes through. Powered by Dockwatch and MCP Guard.</p></div><div class="flex shrink-0 flex-wrap items-center gap-2">${action ?? ''}</div></div>`;
+  return `<div class="sd-page-head mb-4 sm:mb-6 flex flex-col gap-2.5 sm:flex-row sm:items-end sm:justify-between"><div class="min-w-0"><h1 class="text-2xl sm:text-[30px] font-bold leading-tight tracking-tight">Protections</h1><p class="mt-1 text-sm sm:text-[15px] text-muted-foreground">What Splicedock checks before a tool call goes through. Powered by Dockwatch and MCP Guard.</p></div><div class="flex shrink-0 flex-wrap items-center justify-end gap-2">${action ?? ''}</div></div>`;
 }
 
 function refreshLink(activeTab: DockwatchTab): string {

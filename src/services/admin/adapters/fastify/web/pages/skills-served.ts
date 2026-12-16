@@ -79,7 +79,7 @@ function expandedPanel(skill: SkillsCatalogServed, features: SkillsContentsFeatu
 <div><div class="font-mono text-[11px] uppercase tracking-wider text-faint">Available to profiles</div><div class="mt-1 flex flex-wrap items-center gap-1">${profileTags(skill.profiles)}</div></div>
 <div><div class="font-mono text-[11px] uppercase tracking-wider text-faint">Location</div><div class="mt-1 break-all font-mono text-xs text-muted-foreground">${escapeHtml(skill.path)}</div></div>
 ${features.contents ? contentsShell(skill) : ''}
-<div class="flex flex-wrap gap-2">${copy}${features.withdraw ? withdrawButton(skill) : ''}</div>
+<div class="flex flex-wrap justify-end gap-2 sm:justify-start">${copy}${features.withdraw ? withdrawButton(skill) : ''}</div>
 </div>`;
 }
 

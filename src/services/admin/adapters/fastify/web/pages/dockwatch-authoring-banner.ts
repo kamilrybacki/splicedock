@@ -94,7 +94,7 @@ export function renderDockwatchAuthoringBanner(section: DockwatchAuthoringSectio
     ${toolChips}
     <div class="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
       <p class="text-xs text-faint">${escapeHtml(spec.safety)}</p>
-      <div class="shrink-0">
+      <div class="shrink-0 self-end sm:self-auto">
         ${btn(`${icon('copy')} Copy agent prompt`, {
           variant: 'outline',
           compact: true,

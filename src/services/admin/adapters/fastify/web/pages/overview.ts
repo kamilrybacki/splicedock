@@ -131,7 +131,7 @@ function pendingItem(a: OverviewPending): string {
 <p class="mt-1.5 text-[15px] font-semibold text-foreground"><code class="font-mono text-sm">${escapeHtml(a.tool)}</code> is waiting for your approval</p>
 <code class="mt-1 block break-all rounded-md bg-secondary/70 px-2.5 py-1 font-mono text-xs text-muted-foreground">${escapeHtml(a.argv.join(' '))}</code>
 </div>
-<div class="shrink-0">${linkBtn(`/admin/approvals?status=pending&id=${encodeURIComponent(a.id)}`, 'Review', 'primary')}</div>
+<div class="shrink-0 self-end sm:self-auto">${linkBtn(`/admin/approvals?status=pending&id=${encodeURIComponent(a.id)}`, 'Review', 'primary')}</div>
 </li>`;
 }
 

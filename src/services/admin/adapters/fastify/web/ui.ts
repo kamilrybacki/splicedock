@@ -185,7 +185,7 @@ export const FIELD =
 /** Page title block. `action` is raw HTML. */
 export function pageHead(title: string, sub?: string, action?: string): string {
   const subHtml = sub ? `<p class="mt-1 text-sm sm:text-[15px] text-muted-foreground">${escapeHtml(sub)}</p>` : '';
-  return `<div class="mb-4 sm:mb-6 flex flex-col items-start gap-2.5 sm:flex-row sm:items-end sm:justify-between">
+  return `<div class="sd-page-head mb-4 sm:mb-6 flex flex-col items-start gap-2.5 sm:flex-row sm:items-end sm:justify-between">
 <div class="min-w-0"><h1 class="text-2xl sm:text-[30px] font-bold leading-tight tracking-tight">${escapeHtml(title)}</h1>${subHtml}</div>${action ?? ''}
 </div>`;
 }
