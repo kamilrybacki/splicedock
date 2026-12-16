@@ -153,12 +153,12 @@ function judgeSection(view: ScanPolicyView): string {
 <div>
 <h3 class="${SUBHEAD}">LLM judge (escalate only)</h3>
 <p class="mt-1 flex flex-wrap items-center gap-2">${judgeStatusLine(view.judge)}</p>
-<p class="mt-1 text-xs text-muted-foreground">API key is managed in <a href="/admin/guard/settings" class="text-primary hover:underline">Guard → Guard settings</a>.</p>${sharedNote}
+<p class="mt-1 text-xs text-muted-foreground">OpenAI-compatible endpoint and API key are also managed in <a href="/admin/guard/settings" class="text-primary hover:underline">Guard → Guard settings</a>.</p>${sharedNote}
 <p class="mt-1 text-xs text-muted-foreground">The judge only escalates (never clears or blocks). A new or changed LLM rule applies only to new or changed skill content, not already-scanned skills.</p>
 </div>
 <label class="inline-flex items-center gap-2 text-sm"><input type="checkbox" id="scan-judge-enabled"${j.enabled ? ' checked' : ''}><span>Enable LLM judge</span></label>
 <div class="grid gap-2 sm:grid-cols-2">
-<div><label for="scan-judge-base-url" class="${LABEL}">Base URL</label><input id="scan-judge-base-url" type="text" value="${baseUrl}" placeholder="https://api.example.com/v1" autocomplete="off" spellcheck="false" class="${FIELD} font-mono text-xs"></div>
+<div><label for="scan-judge-base-url" class="${LABEL}">OpenAI-compatible Base URL</label><input id="scan-judge-base-url" type="text" value="${baseUrl}" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false" class="${FIELD} font-mono text-xs"></div>
 <div><label for="scan-judge-model" class="${LABEL}">Model</label><input id="scan-judge-model" type="text" value="${model}" placeholder="Model identifier" autocomplete="off" spellcheck="false" class="${FIELD} font-mono text-xs"></div>
 <div><label for="scan-judge-timeout-ms" class="${LABEL}">Timeout (ms, optional)</label><input id="scan-judge-timeout-ms" type="number" value="${timeoutMs}" placeholder="15000" class="${FIELD} font-mono text-xs"></div>
 <div><label for="scan-judge-max-chars" class="${LABEL}">Max chars (optional)</label><input id="scan-judge-max-chars" type="number" value="${maxChars}" placeholder="32000" class="${FIELD} font-mono text-xs"></div>

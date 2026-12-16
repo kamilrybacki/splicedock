@@ -225,7 +225,8 @@ describe('renderMcpPolicySection', () => {
     expect(html).toContain('id="mcp-review-threshold"');
     expect(html).toContain('value="7"');
     expect(html).toContain('hidden-text');
-    expect(html).toContain('Escalate-only — the judge can only ask for human review. The connection (endpoint, model, key) is shared and edited under Skill scanning.');
+    expect(html).toContain('Escalate-only — the judge can only ask for human review.');
+    expect(html).toContain('/admin/guard/settings#llm-judge-connection');
     expect(html).toContain('hold admission when the judge is unavailable');
     expect(html).toContain(`Last changed by alice at ${new Date(NOW).toISOString()}`);
     expect(html).not.toContain('base-url');

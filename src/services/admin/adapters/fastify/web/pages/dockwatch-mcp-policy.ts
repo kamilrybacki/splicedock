@@ -249,7 +249,7 @@ function judgeSection(view: McpGuardPolicyView): string {
   return `<div class="border-t border-border-strong pt-4 space-y-3">
 <div>
 <h3 class="${SUBHEAD}">LLM judge for manifests</h3>
-<p class="mt-1 text-xs text-muted-foreground">Escalate-only — the judge can only ask for human review. The connection (endpoint, model, key) is shared and edited under Skill scanning.</p>
+<p class="mt-1 text-xs text-muted-foreground">Escalate-only — the judge can only ask for human review. The shared OpenAI-compatible connection (endpoint, model, API key) is configured in <a href="/admin/guard/settings#llm-judge-connection" class="text-primary hover:underline">Guard → Guard settings</a>.</p>
 </div>
 <div class="flex flex-wrap gap-4">
 <label class="inline-flex items-center gap-2 text-sm"><input type="checkbox" id="mcp-judge-enabled"${enabled ? ' checked' : ''}><span>Enable manifest LLM judge</span></label>

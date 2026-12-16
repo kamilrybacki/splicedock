@@ -246,12 +246,18 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     } catch (error) {
       logger.warn('feature secrets unavailable', { error: error instanceof Error ? error.message : String(error) });
     }
+    let judge: ScanPolicyView | undefined;
+    try {
+      judge = await opts.scanPolicy?.get();
+    } catch (error) {
+      logger.warn('scan policy unavailable for guard settings', { error: error instanceof Error ? error.message : String(error) });
+    }
     const [pending, heldCount] = await Promise.all([pendingCount(), heldReviewCount()]);
     reply.type('text/html').send(renderPage({
       title: 'Guard settings · Guard',
       navKey: 'guard',
       subKey: 'guard-settings',
-      body: renderGuardSettingsPage({ ...(features ? { features } : {}), ...(secrets ? { secrets } : {}) }),
+      body: renderGuardSettingsPage({ ...(features ? { features } : {}), ...(secrets ? { secrets } : {}), ...(judge ? { judge } : {}) }),
       pendingCount: pending,
       dockwatchHeldCount: heldCount,
     }));

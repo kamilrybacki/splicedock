@@ -5,8 +5,8 @@
 // endpoints so API contracts and audit logging remain unchanged.
 
 import { escapeHtml } from '../components.js';
-import type { FeatureToggleView, SecretFieldView } from '../types.js';
-import { icon, pageHead, panel, tag } from '../ui.js';
+import type { FeatureToggleView, ScanPolicyView, SecretFieldView } from '../types.js';
+import { FIELD, btn, icon, pageHead, panel, tag } from '../ui.js';
 import { secretsPanel } from './config-secrets.js';
 
 const TOGGLE_SCRIPT = `(function(){
@@ -52,14 +52,123 @@ export function renderFeaturesPanel(features: readonly FeatureToggleView[]): str
   });
 }
 
+const JUDGE_CONN_SCRIPT = `(function(){
+  var saveBtn=document.getElementById('gs-judge-save');
+  var clearBtn=document.getElementById('gs-judge-clear');
+  var urlInput=document.getElementById('gs-judge-base-url');
+  var modelInput=document.getElementById('gs-judge-model');
+  var msg=document.getElementById('gs-judge-msg');
+  if(!saveBtn||!urlInput||!modelInput)return;
+  function say(text,ok){
+    if(!msg)return;
+    msg.className='mt-2 text-xs font-medium empty:hidden '+(ok?'text-success':'text-destructive');
+    msg.textContent=text;
+  }
+  function submit(baseUrl,model){
+    saveBtn.disabled=true;
+    if(clearBtn)clearBtn.disabled=true;
+    say('',true);
+    fetch('/admin/dockwatch/scan-policy',{credentials:'same-origin',redirect:'manual'})
+      .then(function(r){
+        if(r.type==='opaqueredirect'){throw new Error('Session expired. Reload the page and sign in again.');}
+        if(!r.ok){throw new Error('Could not load current judge settings (HTTP '+r.status+').');}
+        return r.json();
+      })
+      .then(function(view){
+        var pol=view&&view.policy?view.policy:null;
+        if(!pol||!pol.judge){throw new Error('Judge policy is unavailable on this gateway.');}
+        var nextJudge=Object.assign({},pol.judge);
+        if(baseUrl!==''){nextJudge.baseUrl=baseUrl;}else{delete nextJudge.baseUrl;}
+        if(model!==''){nextJudge.model=model;}else{delete nextJudge.model;}
+        var payload=Object.assign({},pol,{judge:nextJudge});
+        return fetch('/admin/dockwatch/scan-policy',{
+          method:'PUT',credentials:'same-origin',redirect:'manual',
+          headers:{'x-splicedock-csrf':'1','content-type':'application/json'},
+          body:JSON.stringify(payload)
+        });
+      })
+      .then(function(r){
+        if(r.type==='opaqueredirect'){throw new Error('Session expired. Reload the page and sign in again.');}
+        return r.json().catch(function(){return {};}).then(function(j){
+          if(!r.ok){
+            var details=j&&j.error&&Array.isArray(j.error.details)&&j.error.details.length?': '+j.error.details.join('; '):'';
+            var m=(j&&j.error&&j.error.message?j.error.message:'Could not save (HTTP '+r.status+')')+details;
+            throw new Error(m);
+          }
+          window.location.reload();
+        });
+      })
+      .catch(function(err){
+        saveBtn.disabled=false;
+        if(clearBtn)clearBtn.disabled=false;
+        say(err&&err.message?err.message:'Could not save judge endpoint.',false);
+      });
+  }
+  saveBtn.addEventListener('click',function(){
+    submit(urlInput.value.trim(),modelInput.value.trim());
+  });
+  if(clearBtn){
+    clearBtn.addEventListener('click',function(){
+      if(!window.confirm('Clear the saved OpenAI-compatible Base URL and default model?'))return;
+      urlInput.value='';
+      modelInput.value='';
+      submit('','');
+    });
+  }
+})();`;
+
+function judgeStatusTag(judge: ScanPolicyView['judge']): string {
+  if (judge.source === 'env') return tag('healthy', 'env');
+  if (judge.source === 'panel' && judge.configured) return tag('healthy', 'configured');
+  return tag('degraded', 'not configured');
+}
+
+export function renderJudgeConnectionPanel(scan: ScanPolicyView): string {
+  const j = scan.policy.judge;
+  const baseUrl = escapeHtml(j.baseUrl ?? '');
+  const model = escapeHtml(j.model ?? '');
+  const envNote =
+    scan.judge.source === 'env'
+      ? '<p class="mb-3 text-xs text-warning">An environment variable endpoint is active and takes precedence over values saved here.</p>'
+      : '';
+  const body = `<p class="mb-3 text-sm text-muted-foreground">Shared OpenAI-compatible endpoint (<code>/chat/completions</code>) used by Skill Scan, MCP Guard, and Code Mode Judge. Uses the Shared LLM judge API key below.</p>
+${envNote}
+<div id="llm-judge-connection" class="grid gap-3 sm:grid-cols-2">
+  <div>
+    <label for="gs-judge-base-url" class="mb-1 block font-mono text-[11px] uppercase text-faint">OpenAI-compatible Base URL</label>
+    <input id="gs-judge-base-url" type="text" value="${baseUrl}" maxlength="300" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false" class="${FIELD} font-mono text-xs">
+    <p class="mt-1 text-[11px] text-faint">HTTPS endpoint (or http://localhost for local Ollama/vLLM), e.g. OpenRouter, LiteLLM, OpenAI.</p>
+  </div>
+  <div>
+    <label for="gs-judge-model" class="mb-1 block font-mono text-[11px] uppercase text-faint">Default model</label>
+    <input id="gs-judge-model" type="text" value="${model}" maxlength="120" placeholder="e.g. gpt-4.1-mini" autocomplete="off" spellcheck="false" class="${FIELD} font-mono text-xs">
+    <p class="mt-1 text-[11px] text-faint">Shared default model across all LLM judge planes.</p>
+  </div>
+</div>
+<div class="mt-3 flex flex-wrap items-center justify-end gap-2">
+  ${btn('Clear', { variant: 'ghost', attrs: 'id="gs-judge-clear"' })}
+  ${btn('Save connection', { variant: 'primary', attrs: 'id="gs-judge-save"' })}
+</div>
+<p id="gs-judge-msg" role="status" aria-live="polite" class="mt-2 text-xs empty:hidden"></p>
+<script>${JUDGE_CONN_SCRIPT}</script>`;
+  return panel({
+    title: 'Shared LLM judge endpoint',
+    action: judgeStatusTag(scan.judge),
+    cls: 'mb-4',
+    body,
+  });
+}
+
 export interface GuardSettingsPageInput {
   features?: readonly FeatureToggleView[];
   secrets?: readonly SecretFieldView[];
+  judge?: ScanPolicyView;
 }
 
 export function renderGuardSettingsPage(input: GuardSettingsPageInput = {}): string {
   const parts: string[] = [];
   if (input.features) parts.push(renderFeaturesPanel(input.features));
+  if (input.judge) parts.push(renderJudgeConnectionPanel(input.judge));
   if (input.secrets) parts.push(secretsPanel(input.secrets));
   const content =
     parts.length > 0
@@ -69,6 +178,6 @@ export function renderGuardSettingsPage(input: GuardSettingsPageInput = {}): str
           body: '<p class="text-sm text-muted-foreground">No runtime Guard toggles or API keys are configured on this gateway.</p>',
         });
 
-  return `${pageHead('Guard settings', 'Runtime security enforcement switches and API keys for threat feeds and LLM judges.')}
+  return `${pageHead('Guard settings', 'Runtime security enforcement switches, OpenAI-compatible LLM judge endpoint, and API keys.')}
 ${content}`;
 }

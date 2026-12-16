@@ -123,7 +123,7 @@ ${selectOptions(MODES, mode)}
 <div>
 <div class="flex items-center justify-between gap-2"><label for="cm-model" class="${LABEL}">Model override (shared across all planes)</label>${clearBtn('cm-model', 'model override')}</div>
 <input id="cm-model" type="text" value="${model}" maxlength="120" placeholder="Inherit default model" autocomplete="off" spellcheck="false" class="${FIELD} font-mono text-xs">
-<p class="mt-1 text-xs text-muted-foreground">Overrides the shared judge model used by skills, MCP manifests and Code Mode. Endpoint and API key are managed under Skill scanning and Config → API keys.</p>
+<p class="mt-1 text-xs text-muted-foreground">Overrides the shared judge model used by skills, MCP manifests and Code Mode. OpenAI-compatible Base URL and API key are managed in <a href="/admin/guard/settings#llm-judge-connection" class="text-primary hover:underline">Guard → Guard settings</a>.</p>
 </div>
 </div>
 
