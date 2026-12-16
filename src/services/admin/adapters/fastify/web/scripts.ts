@@ -112,6 +112,7 @@ export const SHARED_SCRIPTS: string = `
   };
 
   function initAsciiWaveBg() {
+    if (typeof document.getElementById !== 'function' || typeof HTMLCanvasElement === 'undefined') return;
     var canvas = document.getElementById('sd-ascii-bg');
     if (!(canvas instanceof HTMLCanvasElement)) return;
     var ctx = canvas.getContext('2d');
