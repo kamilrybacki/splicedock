@@ -258,7 +258,7 @@ ${pipelineStrip}
       </div>
     </div>
     <input id="dw-wiz-url" type="url" autocomplete="off" spellcheck="false" placeholder="https://example.org/dataset.txt" class="${FIELD} font-mono text-xs">
-    <p id="dw-wiz-ssrf-status" class="mt-1.5 border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-muted-foreground" role="status">Enter an https:// URL to run real-time SSRF validation.</p>
+    <p id="dw-wiz-ssrf-status" class="mt-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-muted-foreground" role="status">Enter an https:// URL to run real-time SSRF validation.</p>
   </div>
   <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
     <div>
@@ -321,12 +321,12 @@ ${pipelineStrip}
       <label class="${LABEL}" for="dw-wiz-sample">Sample Raw Response (paste payload to test parser)</label>
       <textarea id="dw-wiz-sample" rows="10" spellcheck="false" class="${FIELD} font-mono text-xs"></textarea>
     </div>
-    <div>
+    <div class="min-w-0">
       <div class="mb-1 flex items-center justify-between font-mono text-[11px] uppercase text-muted-foreground">
         <span>Parsed Raw Records</span>
         <span id="dw-wiz-preview-count" class="text-primary">0 rows</span>
       </div>
-      <div class="max-h-[248px] overflow-auto border border-border bg-background">
+      <div class="max-h-[248px] overflow-auto rounded-lg border border-border bg-background">
         <table class="w-full text-xs">
           <thead class="sticky top-0 bg-secondary text-left font-mono uppercase text-faint">
             <tr class="border-b border-border-strong">
@@ -344,39 +344,44 @@ ${pipelineStrip}
 
 <!-- STEP 3: User TS Processor -> OSINT Contract -->
 <div data-dw-wiz-pane="2" class="hidden space-y-4">
-  <div class="flex flex-wrap items-center justify-between gap-2 border border-border bg-background px-3 py-2 text-xs">
-    <span class="inline-flex items-center gap-1.5 font-mono text-muted-foreground">${icon('code2', 'size-3.5 text-primary')} QuickJS sandbox · OSINT output contract: <code class="text-primary">{ kind: "host"|"package", value, label }</code></span>
-    <div class="flex flex-wrap items-center gap-3">
-      <label class="inline-flex items-center gap-1.5 font-mono text-xs text-muted-foreground">Processor mode:
-        <select id="dw-wiz-proc-mode" class="border border-input bg-card px-2 py-0.5 font-mono text-xs text-foreground">
+  <div class="space-y-3 rounded-xl border border-border bg-background p-3 text-xs">
+    <div class="flex items-start gap-2 font-mono text-muted-foreground">
+      ${icon('code2', 'mt-0.5 size-3.5 shrink-0 text-primary')}
+      <span class="min-w-0 leading-relaxed">QuickJS sandbox · OSINT output contract: <code class="break-words text-primary">{ kind: "host"|"package", value, label }</code></span>
+    </div>
+    <div class="grid gap-2.5 sm:grid-cols-2">
+      <div class="min-w-0">
+        <label class="${LABEL}" for="dw-wiz-proc-mode">Processor mode</label>
+        <select id="dw-wiz-proc-mode" class="${FIELD} font-mono text-xs">
           <option value="process">process(row) → OSINT indicators[]</option>
           <option value="classify">classify(record) → label</option>
           <option value="none">Direct mapping (defaultLabel)</option>
         </select>
-      </label>
-      <label class="inline-flex items-center gap-1.5 font-mono text-xs text-muted-foreground">defaultLabel:
-        <select id="dw-wiz-default-label" class="border border-input bg-card px-2 py-0.5 font-mono text-xs text-foreground">
+      </div>
+      <div class="min-w-0">
+        <label class="${LABEL}" for="dw-wiz-default-label">Default label</label>
+        <select id="dw-wiz-default-label" class="${FIELD} font-mono text-xs">
           <option value="informational">informational</option>
           <option value="suspicious" selected>suspicious</option>
           <option value="malicious">malicious</option>
         </select>
-      </label>
+      </div>
     </div>
   </div>
   <div class="grid gap-4 lg:grid-cols-2">
-    <div>
-      <div class="mb-1 flex items-center justify-between">
-        <label class="font-mono text-[11px] uppercase text-muted-foreground" for="dw-wiz-classify">User TypeScript Function</label>
-        ${btn(`${icon('play')} Test against sample`, { variant: 'primary', attrs: 'id="dw-wiz-run-sample"' })}
+    <div class="min-w-0">
+      <div class="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+        <label class="text-[13px] font-medium text-muted-foreground" for="dw-wiz-classify">User TypeScript function</label>
+        ${btn(`${icon('play')} Test against sample`, { variant: 'primary', compact: true, attrs: 'id="dw-wiz-run-sample"' })}
       </div>
       <textarea id="dw-wiz-classify" rows="10" spellcheck="false" class="${FIELD} font-mono text-xs"></textarea>
     </div>
-    <div>
-      <div class="mb-1 flex items-center justify-between font-mono text-[11px] uppercase text-muted-foreground">
-        <span>Structured OSINT Contract Output</span>
-        <span id="dw-wiz-classify-summary" class="text-primary"></span>
+    <div class="min-w-0">
+      <div class="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[13px] font-medium text-muted-foreground">
+        <span>Structured OSINT contract output</span>
+        <span id="dw-wiz-classify-summary" class="font-mono text-xs text-primary"></span>
       </div>
-      <div id="dw-wiz-classify-out" class="max-h-[248px] overflow-auto border border-border bg-background p-2.5 font-mono text-xs text-muted-foreground">
+      <div id="dw-wiz-classify-out" class="max-h-[248px] overflow-auto rounded-lg border border-border bg-background p-3 font-mono text-xs text-muted-foreground">
         Click "Test against sample" to run your TS function and inspect the normalized OSINT indicators before saving.
       </div>
     </div>
@@ -385,22 +390,22 @@ ${pipelineStrip}
 
 <!-- STEP 4: Decision & Safe Deploy -->
 <div data-dw-wiz-pane="3" class="hidden space-y-4">
-  <div class="flex flex-wrap items-center justify-between gap-2 border border-primary/60 bg-accent/35 p-3">
-    <div>
+  <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/50 bg-accent/35 p-3">
+    <div class="min-w-0">
       <div class="font-mono text-xs font-bold uppercase text-primary">Safe Start Enforced · AUDIT Mode (ADR 0018)</div>
       <p class="mt-0.5 text-xs text-muted-foreground">Structured OSINT labels flow into the per-source decision gate: <strong>AUDIT</strong> logs only, <strong>REVIEW</strong> queues human approval, <strong>BLOCK</strong> denies malicious matches. New sources always start in <strong>AUDIT</strong>.</p>
     </div>
     ${tag('audit', 'initial mode: audit')}
   </div>
   <div class="grid gap-4 lg:grid-cols-2">
-    <div>
-      <div class="mb-1 flex items-center justify-between">
-        <span class="font-mono text-[11px] uppercase text-muted-foreground">Generated Manifest YAML (dockwatch.splicedock/v1)</span>
-        ${btn(`${icon('copy')} Copy YAML`, { variant: 'ghost', attrs: 'id="dw-wiz-copy-yaml"' })}
+    <div class="min-w-0">
+      <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
+        <span class="text-[13px] font-medium text-muted-foreground">Generated Manifest YAML (dockwatch.splicedock/v1)</span>
+        ${btn(`${icon('copy')} Copy YAML`, { variant: 'ghost', compact: true, attrs: 'id="dw-wiz-copy-yaml"' })}
       </div>
-      <pre id="dw-wiz-yaml" class="max-h-[300px] overflow-auto border border-border bg-background p-3 font-mono text-xs leading-relaxed text-foreground"></pre>
+      <pre id="dw-wiz-yaml" class="max-h-[300px] overflow-auto rounded-lg border border-border bg-background p-3 font-mono text-xs leading-relaxed text-foreground"></pre>
     </div>
-    <div>
+    <div class="min-w-0">
       <label class="${LABEL}" for="dockwatch-source-editor">Definition JSON (sent to /admin/dockwatch/sources)</label>
       <textarea id="dockwatch-source-editor" rows="14" spellcheck="false" autocomplete="off" class="${FIELD} font-mono text-xs" aria-label="Custom source definition JSON">${starter}</textarea>
     </div>
