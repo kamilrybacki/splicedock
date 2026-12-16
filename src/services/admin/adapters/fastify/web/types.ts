@@ -404,6 +404,8 @@ export interface WebUiOptions {
   snapshot: () => Promise<{
     policies: Array<{
       tool: string;
+      driver?: 'mcp_proxy' | 'http' | 'cli' | 'cli_passthrough';
+      source?: 'file' | 'runtime';
       file_policy: unknown;
       override: unknown;
       effective: unknown;

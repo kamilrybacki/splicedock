@@ -249,7 +249,14 @@ export async function createAdminServer(
       tokens: adminTokens,
       autheliaBypassSecret: process.env['SPLICEDOCK_AUTHELIA_SECRET'] || undefined,
       snapshot: async () => {
-        const policies = await Promise.all(policyTools.list().map(t => extras.policyStore.view(t.name)));
+        const byName = new Map(toolRegistry.getAllTools().map(e => [e.config.name, e] as const));
+        const policies = await Promise.all(
+          [...byName.values()].map(async (e) => ({
+            ...(await extras.policyStore.view(e.config.name)),
+            driver: e.driver,
+            source: e.source,
+          })),
+        );
         const recent_denies = extras.auditBuffer.recent(50, { decision: 'deny' });
         const metricsList = extras.toolMetrics.list().map(m => ({
           tool: m.tool, total: m.total, allow: m.allow, deny: m.deny,

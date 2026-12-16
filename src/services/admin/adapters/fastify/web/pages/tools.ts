@@ -17,6 +17,8 @@ import { renderProposedToolsPanel, renderToolAuthoringBanner } from './tool-auth
 
 interface ToolRow {
   tool: string;
+  driver?: string;
+  source?: string;
   file_policy: unknown;
   override: unknown;
   effective: unknown;
@@ -49,8 +51,8 @@ export interface ToolsViewInput {
 
 const FILTER_EXPR = '!q || $el.dataset.tool.toLowerCase().includes(q.toLowerCase())';
 
-/** Every policy in the snapshot belongs to a cli_passthrough tool. */
-const DRIVER = 'cli_passthrough';
+/** Fallback driver label when an older test fixture omits `driver`. */
+const DEFAULT_DRIVER = 'cli_passthrough';
 
 function hasEntries(v: unknown): boolean {
   return Array.isArray(v) && v.length > 0;
@@ -85,13 +87,15 @@ function calls24h(m: Metric | undefined): string {
 function renderToolRow(p: ToolRow, m: Metric | undefined): string {
   const toolEsc = escapeHtml(p.tool);
   const href = `/admin/tools/${encodeURIComponent(p.tool)}`;
+  const driverLabel = escapeHtml(p.driver ?? DEFAULT_DRIVER);
+  const sourceLabel = p.override ? 'override' : escapeHtml(p.source ?? 'file');
   return `<tr data-tool="${toolEsc}" x-show="${FILTER_EXPR}" class="border-b border-border hover:bg-secondary">
 <td class="py-2 pr-3"><a href="${escapeHtml(href)}" class="font-mono text-sm text-foreground hover:text-primary">${toolEsc}</a></td>
-<td class="pr-3 font-mono">${DRIVER}</td>
+<td class="pr-3 font-mono">${driverLabel}</td>
 <td class="pr-3">${policyTag(policyMode(p.effective))}</td>
 <td class="pr-3 text-right font-mono tabular-nums">${calls24h(m)}</td>
 <td class="pr-3 text-right font-mono tabular-nums">${denyRate(m)}</td>
-<td class="font-mono text-faint">${p.override ? 'override' : 'file'}</td>
+<td class="font-mono text-faint">${sourceLabel}</td>
 </tr>`;
 }
 
