@@ -206,10 +206,10 @@ function renderSectionTabs(
         t.badge && t.badge > 0
           ? `<span class="rounded-full ${active ? 'bg-background/70 text-foreground' : 'bg-warning/20 text-warning'} px-1.5 py-px font-mono text-[11px] font-semibold"${badgeAria}>${t.badge}</span>`
           : '';
-      return `<a href="${t.href}"${active ? ' aria-current="page"' : ''} class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[13.5px] font-medium transition-colors ${cls}">${icon(t.icon, 'size-3.5 shrink-0')}<span>${escapeHtml(t.label)}</span>${badge}</a>`;
+      return `<a href="${t.href}"${active ? ' aria-current="page"' : ''} class="inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[13.5px] font-medium transition-colors ${cls}">${icon(t.icon, 'size-3.5 shrink-0')}<span>${escapeHtml(t.label)}</span>${badge}</a>`;
     })
     .join('');
-  return `<nav aria-label="Section navigation" class="mb-4 sm:mb-5 flex items-center gap-1 overflow-x-auto rounded-xl border border-border bg-card p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">${items}</nav>`;
+  return `<nav aria-label="Section navigation" class="mb-4 sm:mb-5 flex items-center gap-1 overflow-x-auto rounded-full border border-border bg-secondary p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">${items}</nav>`;
 }
 
 /** Render a full page: HEAD + optional sidebar NAV + optional section subtabs + <main>body</main> + FOOT. */

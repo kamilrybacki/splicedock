@@ -222,16 +222,46 @@ h1 { letter-spacing: -0.02em; }
     position: relative;
     box-shadow: inset 3px 0 0 var(--sidebar-primary);
   }
+  nav[aria-label="Section navigation"] {
+    width: fit-content;
+    max-width: 100%;
+  }
 }
 
-nav[aria-label="Section navigation"] a[aria-current="page"] {
+/* Section sub-tabs: flat pill segmented control (shape only — no gloss, blur, or shadows) */
+nav[aria-label="Section navigation"] {
+  background: var(--secondary);
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  padding: 4px;
+  gap: 4px;
+  box-shadow: none;
+}
+.dark nav[aria-label="Section navigation"] {
+  background: var(--card);
+}
+nav[aria-label="Section navigation"] > a {
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  padding: 6px 14px;
+  background: transparent;
+  box-shadow: none;
+}
+nav[aria-label="Section navigation"] > a:hover {
+  color: var(--foreground);
+  background: color-mix(in oklch, var(--foreground) 5%, transparent);
+}
+nav[aria-label="Section navigation"] > a[aria-current="page"] {
   background: var(--card);
   border-color: var(--border-strong);
   color: var(--foreground);
-  box-shadow: inset 0 -2px 0 var(--primary);
+  box-shadow: none;
 }
-nav[aria-label="Section navigation"] { background: var(--secondary); }
-.dark nav[aria-label="Section navigation"] a[aria-current="page"] { background: var(--popover); }
+.dark nav[aria-label="Section navigation"] > a[aria-current="page"] {
+  background: var(--accent);
+  border-color: var(--border-strong);
+  color: var(--accent-foreground);
+}
 .dark .sd-card { border-color: var(--border); }
 
 /* ---- Mobile layout (<768px) ---- */
@@ -307,22 +337,6 @@ nav[aria-label="Main"] a[aria-current="page"] { background: var(--sidebar-accent
   background-image: linear-gradient(90deg, var(--dot) 1px, transparent 1px);
   background-size: 4px 1px;
   background-repeat: repeat-x;
-}
-/* Section tabs on the approvals queue page: plain underline text, not a box */
-main#admin-main:has(.q) nav[aria-label="Section navigation"] {
-  --dot: color-mix(in oklch, var(--foreground) 22%, transparent);
-  background: none !important; border: 0 !important; padding: 0 !important; gap: 18px !important; margin-bottom: 18px !important;
-  background-image: linear-gradient(90deg, var(--dot) 1px, transparent 1px) !important;
-  background-size: 4px 1px !important; background-position: bottom !important; background-repeat: repeat-x !important;
-  border-radius: 0 !important;
-}
-main#admin-main:has(.q) nav[aria-label="Section navigation"] a {
-  border: 0 !important; border-radius: 0 !important; background: none !important;
-  padding: 8px 0 10px !important; box-shadow: none !important;
-}
-main#admin-main:has(.q) nav[aria-label="Section navigation"] a[aria-current="page"] {
-  color: var(--foreground) !important;
-  box-shadow: inset 0 -2px 0 var(--primary) !important;
 }
 
 .q-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
