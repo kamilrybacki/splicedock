@@ -107,7 +107,7 @@ describe('dockwatch page wiring', () => {
     expect(withSources).toContain('Defense Policies');
     expect(withSources).toContain('data-dw-panel="sources"');
     expect(withSources).toContain('Custom sources');
-    expect(withSources).toContain('Custom Threat Source Wizard · ADR 0018');
+    expect(withSources).toContain('Add Threat Source');
     expect(withSources).toContain('my-blocklist');
   });
 

@@ -466,7 +466,7 @@ export function renderMonitorPage(input: MonitorPageInput): string {
   const decisionArg = escapeHtml(JSON.stringify(input.initialDecision ?? ''));
   return `<script>${LIVE_SCRIPT}</script>
 <div x-data="auditPage(${oldestTs}, ${toolArg}, ${decisionArg})" x-init="init()">
-${pageHead('Monitor', 'Live audit stream and the metrics behind it.', pauseButton())}
+${pageHead('Activity', 'Live tool call log and usage.', pauseButton())}
 ${kpis(input)}
 <div class="mt-6 grid gap-4 lg:grid-cols-2">
 ${denyRulesPanel(input.metrics)}

@@ -21,10 +21,10 @@ const SKILL_URI = 'skill://splicedock/dockwatch-authoring/SKILL.md';
 
 const SPECS: Record<DockwatchAuthoringSection, BannerSpec> = {
   sources: {
-    badge: 'Bundled Skill + MCP Tools',
-    headline: 'Automate threat source authoring with an agent',
+    badge: 'Agent skill + MCP',
+    headline: 'Add threat sources with an agent',
     summary:
-      'Load the bundled skill (includes OSINT process(row) contract & Ed25519 signing guide) and let an agent validate, dry-run, and propose new Static Datasets, APIs, or Feeds via built-in MCP tools.',
+      'Use the bundled skill and MCP tools to validate, test, and propose new Static Datasets, APIs, or Feeds.',
     tools: [
       'dockwatch__list_sources',
       'dockwatch__validate_source',
@@ -32,37 +32,37 @@ const SPECS: Record<DockwatchAuthoringSection, BannerSpec> = {
       'dockwatch__propose_source',
     ],
     safety:
-      'Safety: new/AUDIT sources auto-activate strictly in AUDIT (log-only); existing REVIEW/BLOCK sources are saved only as inactive drafts. Hardcoded secrets and mode promotion are refused.',
+      'New sources start in Audit mode only; changes to Review/Block sources are saved as inactive drafts.',
     prompt:
       'Load skill://splicedock/dockwatch-authoring/SKILL.md (and sources.md). Design, validate with dockwatch__validate_source, dry-run with dockwatch__test_source, and safely propose a new Dockwatch custom threat source using dockwatch__propose_source.',
   },
   'mcp-guard': {
-    badge: 'Bundled Skill',
-    headline: 'Draft custom MCP Guard rules with the bundled authoring skill',
+    badge: 'Agent skill',
+    headline: 'Draft MCP Guard rules with an agent',
     summary:
-      'Ask an agent to load the bundled skill (policies.md) to generate bounded regex rules plus positive/negative test payloads you can verify right here in the Payload Simulator.',
+      'Generate regex rules and test payloads you can verify in the Payload Simulator before saving.',
     safety:
-      'Safety: agents prepare rule proposals and test cases only — you review, test in the simulator, and click Save policy.',
+      'Agents only propose rules — changes apply when you click Save policy.',
     prompt:
       'Load skill://splicedock/dockwatch-authoring/SKILL.md (and policies.md). Draft a bounded custom MCP Guard rule with severity, regex pattern, and 2 positive + 2 negative test payloads for the Payload Simulator.',
   },
   'skill-scan': {
-    badge: 'Bundled Skill',
-    headline: 'Author Skill Scan detection rules with the bundled authoring skill',
+    badge: 'Agent skill',
+    headline: 'Draft Skill Scan rules with an agent',
     summary:
-      'Use the bundled skill (policies.md) to craft high-signal SKILL.md prompt-injection or secret-leak rules with low false-positive risk on technical markdown.',
+      'Generate SKILL.md prompt-injection or secret-leak rules with sample test fixtures.',
     safety:
-      'Safety: changes are applied only when an operator saves here; disabling a rule never releases skills already held for review.',
+      'Changes apply only when you save here.',
     prompt:
       'Load skill://splicedock/dockwatch-authoring/SKILL.md (and policies.md). Draft a Skill Scan custom detection rule with bounded regex, severity, and positive/negative SKILL.md fixtures.',
   },
   'codemode-judge': {
-    badge: 'Bundled Skill',
-    headline: 'Craft Code Mode Judge criteria with the bundled authoring skill',
+    badge: 'Agent skill',
+    headline: 'Draft Code Mode Judge criteria with an agent',
     summary:
-      'Load the bundled skill (policies.md) to generate structured review criteria, script/trace prompts, and safe execution limits tailored to your profiles.',
+      'Generate review criteria and limits for Code Mode execution.',
     safety:
-      'Safety: always test new criteria in OBSERVE mode first and switch to ENFORCE manually after checking verdicts.',
+      'Test new criteria in Observe mode before switching to Enforce.',
     prompt:
       'Load skill://splicedock/dockwatch-authoring/SKILL.md (and policies.md). Propose Code Mode Judge criteria and safe timeout/call limits for OBSERVE-first rollout.',
   },

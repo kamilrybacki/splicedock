@@ -43,22 +43,22 @@ const CATEGORIES: ReadonlyArray<{
     key: 'static-dataset',
     name: 'Static Datasets',
     badge: 'TEXT · CSV · JSON',
-    protocol: 'HTTPS FILE SNAPSHOT',
-    blurb: 'Periodic download of static domain blocklists, CSV tables, or published JSON registries.',
+    protocol: 'HTTPS FILE',
+    blurb: 'Periodic download of domain lists, CSV tables, or JSON registries.',
   },
   {
     key: 'api',
     name: 'API',
     badge: 'REST · JSON',
-    protocol: 'HTTPS + AUTH HEADER',
-    blurb: 'Authenticated REST endpoint (secretRef / secretHeader) queried on a schedule and normalized via TS processor.',
+    protocol: 'HTTPS + AUTH',
+    blurb: 'Scheduled REST endpoint with optional auth header.',
   },
   {
     key: 'feed',
     name: 'Feeds',
-    badge: 'JSONL · SIGNED JSON',
-    protocol: 'POLLING OSINT FEED',
-    blurb: 'Structured advisory or IOC streams (JSONL / OSV-like feeds) with optional Ed25519 signature verification.',
+    badge: 'JSONL · SIGNED',
+    protocol: 'POLLING FEED',
+    blurb: 'IOC or advisory streams with optional Ed25519 signature verification.',
   },
 ];
 
@@ -241,32 +241,32 @@ ${pipelineStrip}
   </div>
   <div class="grid gap-3 sm:grid-cols-2">
     <div>
-      <label class="${LABEL}" for="dw-wiz-id">Source ID (stored as custom:&lt;id&gt;)</label>
+      <label class="${LABEL}" for="dw-wiz-id">Source ID</label>
       <input id="dw-wiz-id" type="text" autocomplete="off" spellcheck="false" placeholder="my-osint-source" class="${FIELD} font-mono text-xs">
     </div>
     <div>
-      <label class="${LABEL}" for="dw-wiz-title">Display Title</label>
+      <label class="${LABEL}" for="dw-wiz-title">Display title</label>
       <input id="dw-wiz-title" type="text" placeholder="Human-readable source title" class="${FIELD} text-xs">
     </div>
   </div>
   <div>
     <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
-      <label class="font-mono text-[11px] uppercase text-muted-foreground" for="dw-wiz-url">Endpoint URL (HTTPS only · SSRF guarded)</label>
+      <label class="${LABEL} mb-0" for="dw-wiz-url">Endpoint URL (HTTPS)</label>
       <div class="flex flex-wrap gap-1.5 font-mono text-[10px]">
-        <button type="button" data-dw-ssrf-demo="http://169.254.169.254/latest/meta-data/" class="border border-border px-1.5 py-0.5 text-faint hover:border-destructive hover:text-destructive">Test SSRF: 169.254.169.254</button>
-        <button type="button" data-dw-ssrf-demo="https://127.0.0.1/feed.json" class="border border-border px-1.5 py-0.5 text-faint hover:border-destructive hover:text-destructive">Test SSRF: 127.0.0.1</button>
+        <button type="button" data-dw-ssrf-demo="http://169.254.169.254/latest/meta-data/" class="rounded border border-border px-1.5 py-0.5 text-faint hover:border-destructive hover:text-destructive">Test SSRF: 169.254.169.254</button>
+        <button type="button" data-dw-ssrf-demo="https://127.0.0.1/feed.json" class="rounded border border-border px-1.5 py-0.5 text-faint hover:border-destructive hover:text-destructive">Test SSRF: 127.0.0.1</button>
       </div>
     </div>
     <input id="dw-wiz-url" type="url" autocomplete="off" spellcheck="false" placeholder="https://example.org/dataset.txt" class="${FIELD} font-mono text-xs">
-    <p id="dw-wiz-ssrf-status" class="mt-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-muted-foreground" role="status">Enter an https:// URL to run real-time SSRF validation.</p>
+    <p id="dw-wiz-ssrf-status" class="mt-1.5 empty:hidden rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-muted-foreground" role="status"></p>
   </div>
   <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
     <div>
-      <label class="${LABEL}" for="dw-wiz-secret-ref">secretRef (optional, env SPLICEDOCK_SOURCE_SECRET_*)</label>
+      <label class="${LABEL}" for="dw-wiz-secret-ref">Secret name (optional)</label>
       <input id="dw-wiz-secret-ref" type="text" autocomplete="off" spellcheck="false" placeholder="api-token" class="${FIELD} font-mono text-xs">
     </div>
     <div>
-      <label class="${LABEL}" for="dw-wiz-secret-header">secretHeader</label>
+      <label class="${LABEL}" for="dw-wiz-secret-header">Auth header</label>
       <input id="dw-wiz-secret-header" type="text" autocomplete="off" spellcheck="false" value="Authorization" class="${FIELD} font-mono text-xs">
     </div>
     <div>
@@ -347,7 +347,7 @@ ${pipelineStrip}
   <div class="space-y-3 rounded-xl border border-border bg-background p-3 text-xs">
     <div class="flex items-start gap-2 font-mono text-muted-foreground">
       ${icon('code2', 'mt-0.5 size-3.5 shrink-0 text-primary')}
-      <span class="min-w-0 leading-relaxed">QuickJS sandbox · OSINT output contract: <code class="break-words text-primary">{ kind: "host"|"package", value, label }</code></span>
+      <span class="min-w-0 leading-relaxed">Output format: <code class="break-words text-primary">{ kind: "host" | "package", value, label }</code></span>
     </div>
     <div class="grid gap-2.5 sm:grid-cols-2">
       <div class="min-w-0">
@@ -392,28 +392,28 @@ ${pipelineStrip}
 <div data-dw-wiz-pane="3" class="hidden space-y-4">
   <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/50 bg-accent/35 p-3">
     <div class="min-w-0">
-      <div class="font-mono text-xs font-bold uppercase text-primary">Safe Start Enforced · AUDIT Mode (ADR 0018)</div>
-      <p class="mt-0.5 text-xs text-muted-foreground">Structured OSINT labels flow into the per-source decision gate: <strong>AUDIT</strong> logs only, <strong>REVIEW</strong> queues human approval, <strong>BLOCK</strong> denies malicious matches. New sources always start in <strong>AUDIT</strong>.</p>
+      <div class="text-xs font-semibold text-foreground">Starts in Audit mode</div>
+      <p class="mt-0.5 text-xs text-muted-foreground">New sources log matches without blocking. Switch to Review or Block anytime after saving.</p>
     </div>
-    ${tag('audit', 'initial mode: audit')}
+    ${tag('audit', 'audit')}
   </div>
   <div class="grid gap-4 lg:grid-cols-2">
     <div class="min-w-0">
       <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
-        <span class="text-[13px] font-medium text-muted-foreground">Generated Manifest YAML (dockwatch.splicedock/v1)</span>
+        <span class="text-[13px] font-medium text-muted-foreground">Manifest YAML</span>
         ${btn(`${icon('copy')} Copy YAML`, { variant: 'ghost', compact: true, attrs: 'id="dw-wiz-copy-yaml"' })}
       </div>
       <pre id="dw-wiz-yaml" class="max-h-[300px] overflow-auto rounded-lg border border-border bg-background p-3 font-mono text-xs leading-relaxed text-foreground"></pre>
     </div>
     <div class="min-w-0">
-      <label class="${LABEL}" for="dockwatch-source-editor">Definition JSON (sent to /admin/dockwatch/sources)</label>
+      <label class="${LABEL}" for="dockwatch-source-editor">Definition JSON</label>
       <textarea id="dockwatch-source-editor" rows="14" spellcheck="false" autocomplete="off" class="${FIELD} font-mono text-xs" aria-label="Custom source definition JSON">${starter}</textarea>
     </div>
   </div>
   <div class="flex flex-wrap items-center gap-2">
     ${btn('Validate', { variant: 'outline', attrs: 'id="dockwatch-source-validate"' })}
     ${btn(`${icon('play')} Test live`, { variant: 'outline', attrs: 'id="dockwatch-source-test"' })}
-    ${btn(`${icon('shieldCheck')} Save as new version (AUDIT)`, { variant: 'primary', attrs: 'id="dockwatch-source-save"' })}
+    ${btn(`${icon('shieldCheck')} Save (Audit)`, { variant: 'primary', attrs: 'id="dockwatch-source-save"' })}
   </div>
 </div>
 
@@ -429,14 +429,14 @@ ${pipelineStrip}
 </div>`;
 
   return panel({
-    title: 'Custom Threat Source Wizard · ADR 0018',
+    title: 'Add Threat Source',
     cls: 'mt-4 border-primary/70',
     body,
   });
 }
 
 const NOTE =
-  '<p class="mb-3 text-xs text-muted-foreground">New sources start in <strong>AUDIT</strong> mode: findings are logged and shown, never block. Promoting to <strong>review</strong> or <strong>block</strong> requires confirmation. Secrets are referenced by name (<code class="font-mono">secretRef</code>) and resolved from <code class="font-mono">SPLICEDOCK_SOURCE_SECRET_*</code> environment variables — never typed here.</p>';
+  '<p class="mb-3 text-xs text-muted-foreground">New sources start in <strong>Audit</strong> mode (log-only). Secrets are referenced by name, never entered here.</p>';
 
 export function renderCustomSourcesSection(
   view: CustomSourcesView | undefined,

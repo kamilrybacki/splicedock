@@ -24,14 +24,14 @@ export function renderToolAuthoringBanner(): string {
   return `<details data-tool-authoring-banner class="group mb-4 rounded-xl border border-primary/35 bg-accent/25">
   <summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 select-none [&::-webkit-details-marker]:hidden">
     <div class="flex min-w-0 flex-wrap items-center gap-2">
-      ${tag('bundled', 'Bundled Skill + MCP Tools')}
-      <span class="truncate text-sm font-semibold text-foreground">Draft new tools safely with an agent</span>
+      ${tag('bundled', 'Agent skill + MCP')}
+      <span class="truncate text-sm font-semibold text-foreground">Draft new tools with an agent</span>
     </div>
     <span class="shrink-0 text-xs font-medium text-primary group-open:hidden">Details ▾</span>
     <span class="hidden shrink-0 text-xs font-medium text-muted-foreground group-open:inline">Hide ▴</span>
   </summary>
   <div class="border-t border-primary/20 px-3.5 py-3">
-    <p class="text-[13.5px] leading-relaxed text-muted-foreground">Ask an agent to load the bundled tool-authoring skill to design, validate (SSRF, secret hygiene, prompt-injection scan, profile blast-radius), and submit an <strong>inactive pending draft</strong> for your review here.</p>
+    <p class="text-[13.5px] leading-relaxed text-muted-foreground">Agents validate and submit inactive tool drafts here for your review.</p>
     <div class="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
       <span class="text-faint">Skill:</span>
       <code class="break-all rounded-md border border-primary/35 bg-background px-2 py-0.5 font-mono text-xs text-primary">${escapeHtml(SKILL_URI)}</code>
@@ -40,9 +40,9 @@ export function renderToolAuthoringBanner(): string {
       <span class="font-mono text-[10px] uppercase text-faint">MCP tools:</span>${chips}
     </div>
     <div class="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-      <p class="text-xs text-faint">Safety: agents can never activate tools, modify profiles, overwrite existing tools, or pass secrets / env: / vault: refs. You review and fill any credentials in the Add Tool wizard.</p>
+      <p class="text-xs text-faint">Agents cannot activate tools, edit profiles, or supply secrets.</p>
       <div class="shrink-0">
-        ${btn(`${icon('copy')} Copy agent prompt`, {
+        ${btn(`${icon('copy')} Copy prompt`, {
           variant: 'outline',
           compact: true,
           attrs: `data-copy-text="${escapeHtml(AGENT_PROMPT)}"`,

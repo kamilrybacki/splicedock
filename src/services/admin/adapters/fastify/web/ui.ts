@@ -210,11 +210,9 @@ export function infoHint(label: string, content: string): string {
 
 export function strongConsentHint(): string {
   return infoHint(
-    'What is strong consent?',
-    `<span class="block font-mono text-[11px] uppercase tracking-wider text-foreground">Strong consent</span>
-<span class="mt-1 block">The approval must be confirmed with a WebAuthn hardware security key — clicking Approve is not enough.</span>
-<span class="mt-1.5 block">Turn it on per tool with <code class="font-mono text-primary">require_strong: true</code> on that tool's policy entry, and route the call to approval (e.g. <code class="font-mono text-primary">approval_subcommand_paths</code>).</span>
-<span class="mt-1.5 block">Enrol a key once at <code class="font-mono text-primary">/api/v1/webauthn/enroll</code>; a pending request is then confirmed on its consent link.</span>`,
+    'Hardware key confirmation',
+    `<span class="block font-medium text-foreground">Hardware key confirmation</span>
+<span class="mt-1 block">Requires a WebAuthn security key tap before approving.</span>`,
   );
 }
 

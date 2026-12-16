@@ -76,8 +76,7 @@ function editorBody(): string {
 <p id="profile-editor-status" class="font-mono text-xs text-muted-foreground">Select a profile or create a new one.</p>
 <p class="mb-2 font-mono text-xs text-faint"><time id="profile-updated"></time></p>
 <div id="profile-editor" class="min-w-0"></div>
-<p class="mt-2 text-xs text-faint"><kbd class="font-mono text-foreground">Ctrl</kbd>/<kbd class="font-mono text-foreground">⌘</kbd> + <kbd class="font-mono text-foreground">S</kbd> saves. Unsaved changes are confirmed before leaving the editor.</p>
-<p class="mt-2 text-xs text-faint">Skills: list glob patterns under <code class="font-mono text-foreground">skills:</code> in the manifest (for example <code class="font-mono text-foreground">refunds/**</code>); an empty list serves none.</p>
+<p class="mt-2 text-xs text-faint"><kbd class="font-mono text-foreground">Ctrl</kbd>/<kbd class="font-mono text-foreground">⌘</kbd> + <kbd class="font-mono text-foreground">S</kbd> to save.</p>
 <p id="profile-message" class="mt-3 whitespace-pre-wrap break-words text-sm empty:hidden" role="status" aria-live="polite"></p>
 <ol id="profile-validation-details" class="mt-2 list-decimal pl-6 text-xs text-destructive empty:hidden"></ol>
 ${editorFooter()}`;
@@ -135,7 +134,7 @@ export interface ConfigPageInput {
 
 function guardSettingsCallout(): string {
   return `<div class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3 text-sm">
-  <div class="flex items-center gap-2 text-muted-foreground">${icon('shieldAlert', 'size-4 shrink-0 text-primary')}<span>Security switches, threat feed keys, and LLM Judge API keys live under <strong class="text-foreground">Guard → Guard settings</strong>.</span></div>
+  <div class="flex items-center gap-2 text-muted-foreground">${icon('shieldAlert', 'size-4 shrink-0 text-primary')}<span>Security switches and API keys live under <strong class="text-foreground">Guard → Guard settings</strong>.</span></div>
   <a href="/admin/guard/settings" class="text-[13px] font-semibold text-primary hover:underline">Open Guard settings →</a>
 </div>`;
 }
@@ -147,7 +146,7 @@ export function renderConfigPage(input: ConfigPageInput = {}): string {
     (input.skillsStatus ? skillsPanel(input.skillsStatus) : '');
   return `<style>${EDITOR_STYLES}</style>
 <section id="profiles-page">
-${pageHead('Settings', 'General Splicedock configuration: manage agent profiles, tool access globs, and YAML manifests.')}
+${pageHead('Settings', 'Agent profiles and general gateway settings.')}
 ${guardSettingsCallout()}
 ${extras}
 <div class="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">

@@ -453,9 +453,9 @@ function summary(state: Extract<DockwatchPageState, { kind: 'ok' }>, healthy: bo
       hint: `stale after ${formatDuration(state.maxAgeMs)}`,
     }),
     kpi({
-      label: 'Fail-closed gate',
+      label: 'Admission gate',
       value: blockingCount > 0 ? `${blockingCount} blocking` : 'Enforced',
-      hint: blockingCount > 0 ? 'stale required feed holds admission' : 'required snapshots fresh',
+      hint: blockingCount > 0 ? 'stale feed holds admission' : 'required feeds fresh',
       ...(blockingCount > 0 ? { tone: 'deny' as const } : {}),
     }),
   ];
@@ -537,7 +537,7 @@ export function renderDockwatchPage(
     );
   } else if (state.kind === 'disabled') {
     feedsBody = statusPanel(
-      `<p class="font-semibold text-warning">Dockwatch enforcement is off</p><p class="mt-1 text-sm text-muted-foreground">Remote MCP proxies are admitted without indicator checks (fail-open). Feed health is not enforced.</p><div class="mt-3">${linkBtn('/admin/guard/settings', 'Open Guard → Guard settings', 'outline')}</div>`,
+      `<p class="font-semibold text-warning">Dockwatch enforcement is off</p><p class="mt-1 text-sm text-muted-foreground">Remote MCP proxies are admitted without indicator checks.</p><div class="mt-3">${linkBtn('/admin/guard/settings', 'Open Guard settings', 'outline')}</div>`,
     );
   } else if (state.kind === 'error') {
     feedsBody = statusPanel(
@@ -575,14 +575,14 @@ export function renderDockwatchPage(
     {
       id: 'feeds',
       label: 'Feeds & Health',
-      sub: 'Operational state & admission gate',
+      sub: 'Feed status & reviews',
       icon: 'activity',
       ...(heldCount > 0 ? { badge: `${heldCount} held`, warnBadge: true } : {}),
     },
     {
       id: 'sources',
       label: 'Sources & Wizard',
-      sub: 'ADR 0018 unified registry',
+      sub: 'Threat sources & wizard',
       icon: 'layers',
       ...(customCount !== undefined ? { badge: `${customCount} active` } : {}),
     },

@@ -83,7 +83,7 @@ ${kpi({ label: 'Last scan', value: formatTimestamp(catalog.lastRefreshedAt), hin
 }
 
 function podNotice(): string {
-  return '<p class="mb-4 border-l-2 border-warning pl-3 text-xs text-muted-foreground">This catalog describes this pod only. Other replicas pick up a Rescan or a review decision through the invalidation bus and may lag briefly.</p>';
+  return '<p class="mb-4 border-l-2 border-warning pl-3 text-xs text-muted-foreground">This catalog describes this pod only; other replicas sync shortly after a Rescan.</p>';
 }
 
 function unavailableNotice(): string {
