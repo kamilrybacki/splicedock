@@ -24,7 +24,7 @@ const gh = (p: Partial<CliToolPolicy>) => compilePolicy({ ...BASE, ...p } as Cli
 const kubectl = (p: Partial<CliToolPolicy>) =>
   compilePolicy({ ...BASE, ...p } as CliToolPolicy, { profile: cliProfile('/usr/local/bin/kubectl') });
 // value_flags / boolean_flags describe the tool's CLI, not policy: they go in as `flags`.
-const unknownTool = (p: Partial<CliToolPolicy> & { value_flags?: string[]; boolean_flags?: string[] }) => {
+const unknownTool = (p: Omit<Partial<CliToolPolicy>, 'value_flags' | 'boolean_flags'> & { value_flags?: string[]; boolean_flags?: string[] }) => {
   const { value_flags, boolean_flags, ...policy } = p;
   return compilePolicy({ ...BASE, ...policy } as CliToolPolicy, {
     profile: cliProfile('sometool'),

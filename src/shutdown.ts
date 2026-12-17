@@ -7,7 +7,10 @@ import { logger } from './common/logger.js';
 const DEFAULT_DRAIN_TIMEOUT_MS = 25_000;
 
 export function drainTimeoutMs(env: Readonly<Record<string, string | undefined>>): number {
-  const raw = Number(env['SPLICEDOCK_DRAIN_TIMEOUT_MS']);
+  // An empty value means unset: Number('') is 0, which would skip the drain.
+  const value = env['SPLICEDOCK_DRAIN_TIMEOUT_MS']?.trim();
+  if (!value) return DEFAULT_DRAIN_TIMEOUT_MS;
+  const raw = Number(value);
   return Number.isFinite(raw) && raw >= 0 ? raw : DEFAULT_DRAIN_TIMEOUT_MS;
 }
 
@@ -31,7 +34,14 @@ export function registerShutdown(deps: ShutdownDeps): void {
         logger.info('shutting down', { signal });
         const drain = await drainHttpServer(deps.mcpServer, deps.drainTimeoutMs);
         logger.info('mcp server drained', { result: drain });
-        for (const stop of deps.stops) await stop();
+        // Each stop runs even when an earlier one fails, so the store still closes.
+        for (const stop of deps.stops) {
+          try {
+            await stop();
+          } catch (err) {
+            logger.error('shutdown stop failed', { error: err instanceof Error ? err.message : String(err) });
+          }
+        }
       })().catch((err) => {
         logger.error('shutdown error', { error: err instanceof Error ? err.message : String(err) });
       }).finally(() => process.exit(0));

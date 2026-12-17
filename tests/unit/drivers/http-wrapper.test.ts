@@ -73,7 +73,7 @@ describe('callHttpTool', () => {
   it('uses one guarded send and disables automatic redirects and retries', async () => {
     const fetch = vi.fn(async () => { throw new Error('network failed'); });
     vi.stubGlobal('fetch', fetch);
-    const config = makeConfig({ retry: { max_attempts: 3, backoff_ms: 5 } });
+    const config = makeConfig({ retry: { max_attempts: 3, backoff_ms: 100 } });
     await expect(callHttpTool(config, {}, unusedBroker(), (_request, send) => send(new AbortController().signal)))
       .rejects.toThrow('network failed');
     expect(fetch).toHaveBeenCalledExactlyOnceWith(config.url, expect.objectContaining({ redirect: 'error' }));
@@ -188,7 +188,7 @@ describe('callHttpTool', () => {
     vi.stubGlobal('fetch', mockFetch);
 
     const config = makeConfig({
-      retry: { max_attempts: 2, backoff_ms: 10 },
+      retry: { max_attempts: 2, backoff_ms: 100 },
     });
     const result = await callHttpTool(config, {}, unusedBroker());
     expect(mockFetch).toHaveBeenCalledTimes(2);
@@ -200,7 +200,7 @@ describe('callHttpTool', () => {
     vi.stubGlobal('fetch', mockFetch);
 
     const config = makeConfig({
-      retry: { max_attempts: 2, backoff_ms: 10 },
+      retry: { max_attempts: 2, backoff_ms: 100 },
     });
     await expect(callHttpTool(config, {}, unusedBroker())).rejects.toThrow('Network error');
     expect(mockFetch).toHaveBeenCalledTimes(2);

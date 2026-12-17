@@ -2,6 +2,9 @@
 // Core code takes a profile by injection; tests that exercise gh/kubectl
 // rules resolve one here, by command name or path, like the runtime does.
 import { beforeEach } from 'vitest';
+import type { z } from 'zod';
+import type { cliToolPolicySchema } from '../../src/config/schema.js';
+import { cliPolicy } from './config.js';
 import { builtinCliProfiles } from '../../src/builtin-backends.js';
 import type { CliProfile } from '../../src/services/policy/cli/profiles/index.js';
 import { configurePassthrough } from '../../src/services/tools/adapters/cli/passthrough.js';
@@ -22,8 +25,9 @@ export function useBuiltinCliProfiles(): void {
  *  profile-side policy resolver does in production. Spread into
  *  configurePassthrough alongside the test's own hooks. */
 export function cliPolicyHooks(
-  policy: import('../../src/config/types.js').CliToolPolicy | undefined,
+  policy: z.input<typeof cliToolPolicySchema> | undefined,
   extra: { require_strong?: boolean } = {},
-): Pick<import('../../src/services/tools/hooks.js').ToolHooks, 'effectivePolicyResolver'> {
-  return { effectivePolicyResolver: () => ({ ...(policy ? { cli: policy } : {}), ...extra }) };
+): { effectivePolicyResolver: NonNullable<import('../../src/services/tools/hooks.js').ToolHooks['effectivePolicyResolver']> } {
+  const cli = policy ? cliPolicy(policy) : undefined;
+  return { effectivePolicyResolver: () => ({ ...(cli ? { cli } : {}), ...extra }) };
 }

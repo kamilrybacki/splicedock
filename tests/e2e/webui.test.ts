@@ -23,25 +23,23 @@ import { AuditBuffer } from '../../src/services/audit/base.js';
 import { ToolMetrics } from '../../src/services/metrics/base.js';
 import { PolicyStore } from '../../src/services/policy/base.js';
 import { configurePassthrough, invalidatePolicyForTool, callCliPassthrough } from '../../src/services/tools/adapters/cli/passthrough.js';
-import type { CliPassthroughToolConfig, SplicedockConfig } from '../../src/config/types.js';
+import type { SplicedockConfig } from '../../src/config/types.js';
 import { builtinCliProfiles } from '../helpers/cli-profiles.js';
+import { unusedBroker } from '../helpers/broker.js';
+import { cliPassthroughTool, cliPolicy } from '../helpers/config.js';
 
 const ADMIN_TOKEN = 'webui-e2e-token';
 
-const echoTool: CliPassthroughToolConfig = {
-  type: 'cli_passthrough',
+const echoTool = cliPassthroughTool({
   name: 'echo_pass',
   description: 'echo for webui e2e',
   command: 'echo',
-  deny_subcommands: [],
   env: [],
   timeout_ms: 5000,
-  policy: {
-    max_args: 256,
-    audit: false,
-    allow_subcommands: ['hello', 'world'],
-  },
-};
+});
+// Policy is profile-side (the tool schema rejects a `policy` key); this is the default the
+// PolicyStore falls back to for echo_pass.
+const echoPolicy = cliPolicy({ max_args: 256, audit: false, allow_subcommands: ['hello', 'world'] });
 
 const config: SplicedockConfig = {
   server: {
@@ -63,7 +61,7 @@ beforeAll(async () => {
   process.env['SPLICEDOCK_WEBUI_TOKEN'] = ADMIN_TOKEN;
 
   const toolRegistry = new ToolRegistry();
-  const toolService = new ToolService();
+  const toolService = new ToolService(toolRegistry);
   const profileRegistry = new ProfileRegistry();
   profileRegistry.addFileProfile('default', { tools: ['*'] });
   const profileService = new ProfileService(profileRegistry, toolRegistry);
@@ -82,7 +80,7 @@ beforeAll(async () => {
   auditBuffer = new AuditBuffer(100);
   const toolMetrics = new ToolMetrics(store, 0);
   await toolMetrics.start();
-  policyStore = new PolicyStore(store, tool => (tool === echoTool.name ? { cli: echoTool.policy } : undefined));
+  policyStore = new PolicyStore(store, tool => (tool === echoTool.name ? { cli: echoPolicy } : undefined));
 
   configurePassthrough({
     cliProfiles: builtinCliProfiles,
@@ -181,6 +179,7 @@ describe('WebUI E2E — API + policy round-trip', () => {
     // without restarting the daemon.
     const result = await callCliPassthrough(
       echoTool, 'run', { args: ['hello'] }, ['echo'],
+      unusedBroker(),
     );
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain('Denied by policy.allow_subcommands');
@@ -195,6 +194,7 @@ describe('WebUI E2E — API + policy round-trip', () => {
     expect(delRes.status).toBe(200);
     const result = await callCliPassthrough(
       echoTool, 'run', { args: ['hello'] }, ['echo'],
+      unusedBroker(),
     );
     expect(result.isError).toBeFalsy();
   });
@@ -221,6 +221,7 @@ describe('WebUI E2E — audit + metrics', () => {
     // Make a deny that we know is observable from the wrapper sink.
     await callCliPassthrough(
       echoTool, 'run', { args: ['definitely-not-allowed'] }, ['echo'],
+      unusedBroker(),
     );
     const cookie = await loginAndGetCookie();
     const res = await fetch(`${baseUrl}/api/v1/audit?limit=50&decision=deny`, {

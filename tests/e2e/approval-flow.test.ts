@@ -26,25 +26,20 @@ import { createMcpExpressApp } from '../../src/services/mcp/adapters/express/ser
 import { SplicedockStore } from '../../src/services/database/adapters/store.js';
 import { ApprovalService } from '../../src/services/approvals/base.js';
 import { configurePassthrough } from '../../src/services/tools/adapters/cli/passthrough.js';
-import type { CliPassthroughToolConfig } from '../../src/config/types.js';
+import { cliPassthroughTool, cliPolicy } from '../helpers/config.js';
 
 const TOOL_NAME = 'echo_approval';
 const RUN_TOOL = `${TOOL_NAME}__run`;
 
-const approvalCfg: CliPassthroughToolConfig = {
-  type: 'cli_passthrough',
+const approvalCfg = cliPassthroughTool({
   name: TOOL_NAME,
   description: 'echo with approval-required subcommand',
   command: 'echo',
-  deny_subcommands: [],
   env: [],
   timeout_ms: 5_000,
-  policy: {
-    approval_subcommand_paths: [['undo']],
-    max_args: 32,
-    audit: false,
-  },
-};
+});
+// Policy is profile-side (the tool schema rejects a `policy` key).
+const approvalPolicy = cliPolicy({ approval_subcommand_paths: [['undo']], max_args: 32, audit: false });
 
 let mcpServer: Server | null = null;
 let splicedockUrl = '';
@@ -75,7 +70,7 @@ describe('E2E approval flow — live MCP HTTP path', () => {
   beforeAll(async () => {
     const toolRegistry = new ToolRegistry();
     const profileRegistry = new ProfileRegistry();
-    const toolService = new ToolService();
+    const toolService = new ToolService(toolRegistry);
 
     const defs = toolService.buildMcpDefsForCliPassthroughTool(approvalCfg);
     for (const def of defs) {
@@ -97,7 +92,7 @@ describe('E2E approval flow — live MCP HTTP path', () => {
       ttlMs: 60_000,
       sweepIntervalMs: 0,
     });
-    configurePassthrough({effectivePolicyResolver: () => ({ cli: approvalCfg.policy }), approvalHookFactory: (tool, { cwd }) => approvalService.makeHook(tool, cwd), approvalSettler: approvalService});
+    configurePassthrough({effectivePolicyResolver: () => ({ cli: approvalPolicy }), approvalHookFactory: (tool, { cwd }) => approvalService.makeHook(tool, cwd), approvalSettler: approvalService});
 
     const app = createMcpExpressApp(profileService, toolRegistry, new Map(), ['echo'], {
       credentials: unusedBroker(),

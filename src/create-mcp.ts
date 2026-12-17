@@ -21,6 +21,7 @@ import { createFsSkillSource } from './services/skills/adapters/fs/index.js';
 import { createBundledSkillSource } from './services/skills/adapters/bundled/dockwatch-authoring.js';
 import type { SkillScanOutcome } from './services/skills/base.js';
 import type { SkillUsageRecorder } from './services/skills/usage.js';
+import type { SkillHintsPort } from './services/skills/hints/service.js';
 import { createUpstreamSkillSource } from './services/skills/adapters/upstream/index.js';
 import {
   SkillRegistry,
@@ -72,6 +73,8 @@ export interface McpDeps {
   readonly skills?: SkillRegistry;
   /** Counts SKILL.md reads; absent when skills are off. */
   readonly skillUsage?: SkillUsageRecorder;
+  /** ADR 0019 discovery hints; absent when skills are off. */
+  readonly skillHints?: SkillHintsPort;
   /** MCP Guard admission for lazily connected remote upstreams. */
   readonly guard?: AdmissionService;
   readonly callGuard?: CallGuard;
@@ -113,13 +116,23 @@ export async function buildSkillRegistry(
 
   const setting = config.upstreams ?? false;
   const selected = new Set(selectSkillUpstreams(setting, upstreams.map((upstream) => upstream.name)));
-  const fsSource = createFsSkillSource({
+  // A local skill over its file or byte cap is refused by the adapter before
+  // the registry sees it; keep it as a rejection so the operator is told.
+  let fsRejections: SkillRejection[] = [];
+  const fsSource = trackedSource(createFsSkillSource({
     roots: config.dirs,
     maxFiles: config.maxFiles,
     maxTotalBytes: config.maxTotalBytes,
     ...(config.import.dir === undefined ? {} : { importDir: config.import.dir }),
     ...(config.learn.dir === undefined ? {} : { learnDir: config.learn.dir }),
-  });
+    onSkip: (skillPath, reason) => {
+      fsRejections = [...fsRejections, {
+        path: skillPath,
+        reason,
+        message: `filesystem source skipped a skill: ${reason}`,
+      }];
+    },
+  }), () => { fsRejections = []; });
 
   const children: CompositeSkillSourceChild[] = [
     { namespace: null, source: fsSource, label: 'filesystem' },
@@ -171,9 +184,7 @@ export async function buildSkillRegistry(
     maxFiles: config.maxFiles,
     maxTotalBytes: config.maxTotalBytes,
     ttlMs: config.ttlMs,
-    ...(composed
-      ? { extraRejections: () => [...rejectionsByUpstream.values()].flat() }
-      : {}),
+    extraRejections: () => [...fsRejections, ...[...rejectionsByUpstream.values()].flat()],
     ...(review === undefined
       ? {}
       : { scan: review.scan, reviewStore: review.reviewStore, onReviewNeeded: review.onReviewNeeded,
@@ -186,7 +197,8 @@ export async function buildSkillRegistry(
       skill_path: rejection.path,
       ...(rejection.uri === undefined ? {} : { skill_uri: rejection.uri }),
       reason: rejection.reason,
-      message: rejection.message,
+      // Not `message`: that key would overwrite the log line's own message.
+      detail: rejection.message,
       ...(rejection.fileCount === undefined ? {} : { file_count: rejection.fileCount }),
       ...(rejection.byteCount === undefined ? {} : { byte_count: rejection.byteCount }),
     });
@@ -240,6 +252,7 @@ export function createMcpServer(deps: McpDeps): Server {
       traceReview: deps.traceReview,
       skills: deps.skills,
       skillUsage: deps.skillUsage,
+      skillHints: deps.skillHints,
       guard: deps.guard,
       callGuard: deps.callGuard,
       sensitiveNamespaces: deps.sensitiveNamespaces,

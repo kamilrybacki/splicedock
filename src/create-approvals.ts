@@ -48,7 +48,6 @@ export function createApprovals(
     ttlMs: approvalTtlMsFromEnv(env) ?? consent.approval_ttl_seconds * 1000,
     consentEnabled: consent.enabled,
     linkTtlMs: consent.link_ttl_seconds * 1000,
-    consentOrigin: consent.enabled ? consent.origin : undefined,
     onConsentEvent: (level, event, latency) => {
       metrics.consent.inc({ level, event });
       if (latency !== undefined) metrics.consentLatency.observe({ level }, latency);

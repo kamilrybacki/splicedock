@@ -4,6 +4,7 @@ import { shadowKillSwitchFromEnv } from './env-config.js';
 import { CircuitBreaker } from './services/policy/breaker/index.js';
 import { builtinReadonlyProbes } from './builtin-backends.js';
 import { ShadowObserver } from './services/shadow/base.js';
+import { httpProvider } from './services/shadow/model.js';
 import type { SplicedockStore } from './services/database/adapters/store.js';
 import type { PrometheusMetrics } from './services/metrics/adapters/prometheus/index.js';
 
@@ -15,10 +16,12 @@ export async function createShadow(
   metrics: PrometheusMetrics,
   env: Env,
 ): Promise<ShadowObserver> {
+  // reconfigure() updates this object in place, so the provider sees a reloaded endpoint.
+  const shadowConfig = config.server.shadow;
   const shadow = await ShadowObserver.create(
     store.consentDatabase(),
-    config.server.shadow,
-    undefined,
+    shadowConfig,
+    httpProvider(() => shadowConfig.endpoint),
     (outcome, latency, depth, agreement) => {
       metrics.shadowTotal.inc({ outcome });
       metrics.shadowLatency.observe(latency / 1000);

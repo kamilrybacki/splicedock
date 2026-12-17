@@ -19,10 +19,13 @@ class FakeBus implements InvalidationBus {
   async resync(): Promise<void> { for (const h of this.resyncs) await h(); }
 }
 
-function makeSync(overrides: Partial<ConstructorParameters<typeof CacheSync>[0]> = {}) {
+type CacheSyncDeps = ConstructorParameters<typeof CacheSync>[0];
+
+/** reloadProfiles is fixed to a typed mock so tests can re-program it; every other dep can be overridden. */
+function makeSync(overrides: Partial<Omit<CacheSyncDeps, 'reloadProfiles'>> = {}) {
   const deps = {
     reloadTools: vi.fn(async () => {}),
-    reloadProfiles: vi.fn(async () => {}),
+    reloadProfiles: vi.fn<() => Promise<unknown>>(async () => {}),
     invalidatePolicy: vi.fn(),
     fingerprint: vi.fn(async () => fp()),
     log: quiet,

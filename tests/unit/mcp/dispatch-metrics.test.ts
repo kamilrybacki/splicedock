@@ -3,8 +3,8 @@ import { ProfileService } from '../../../src/services/profiles/base.js';
 import { ToolRegistry } from '../../../src/services/tools/registry.js';
 import { ProfileRegistry } from '../../../src/services/profiles/registry.js';
 import { createPrometheusMetrics } from '../../../src/services/metrics/adapters/prometheus/index.js';
-import type { McpProxyToolConfig } from '../../../src/config/types.js';
 import { unusedBroker } from '../../helpers/broker.js';
+import { mcpProxyTool } from '../../helpers/config.js';
 
 const handlers = new Map<string, (req: unknown) => unknown>();
 
@@ -26,7 +26,7 @@ vi.mock('@modelcontextprotocol/sdk/server/sse.js', () => ({ SSEServerTransport: 
 const { buildMcpServer } = await import('../../../src/services/mcp/adapters/express/server.js');
 
 function entry(name: string, driver: string) {
-  const config: McpProxyToolConfig = { type: 'mcp_proxy', name: driver, service_dns: `${driver}.default.svc.cluster.local`, port: 8000, refresh_interval_ms: 600_000 };
+  const config = mcpProxyTool({ name: driver, service_dns: `${driver}.default.svc.cluster.local`, port: 8000, refresh_interval_ms: 600_000 });
   return { id: name, driver: 'mcp_proxy' as const, source: 'file' as const, config, mcpDef: { name, description: name, inputSchema: { type: 'object' as const } } };
 }
 

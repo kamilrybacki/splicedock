@@ -10,7 +10,8 @@ import {
 } from '../../../src/services/policy/operation.js';
 import { argvHash } from '../../../src/services/approvals/base.js';
 import { compilePolicy, evaluatePolicy } from '../../../src/services/policy/cli/rules.js';
-import type { CliToolPolicy } from '../../../src/config/types.js';
+import { cliPolicy } from '../../helpers/config.js';
+import { cliProfile } from '../../helpers/cli-profiles.js';
 
 const LONE_SURROGATE = 'a\uD800b';
 
@@ -123,12 +124,12 @@ describe('opDigest', () => {
 
 describe('contract: one canonical argv for policy, hook, argvHash and opDigest', () => {
   const policy = compilePolicy(
-    {
+    cliPolicy({
       max_args: 256,
       audit: false,
       approval_subcommand_paths: [['repo', 'delete']],
-    } as CliToolPolicy,
-    { command: 'gh' },
+    }),
+    { profile: cliProfile('gh') },
   );
 
   it('hands the hook the canonical argv and every consumer agrees on it', async () => {

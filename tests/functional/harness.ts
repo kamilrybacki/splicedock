@@ -6,8 +6,10 @@ import { ProfileService } from '../../src/services/profiles/base.js';
 import { createMcpExpressApp } from '../../src/services/mcp/adapters/express/server.js';
 import { createAdminServer } from '../../src/services/admin/adapters/fastify/server.js';
 import type { McpProxyDriver } from '../../src/services/upstreams/adapters/mcp/driver.js';
-import type { SplicedockConfig } from '../../src/config/schema.js';
+import type { z } from 'zod';
+import type { SplicedockConfig, splicedockConfigSchema } from '../../src/config/schema.js';
 import { unusedBroker } from '../helpers/broker.js';
+import { splicedockConfig } from '../helpers/config.js';
 
 export interface Harness {
   toolRegistry: ToolRegistry;
@@ -21,7 +23,7 @@ export interface Harness {
 }
 
 export interface HarnessOptions {
-  config?: Partial<SplicedockConfig>;
+  config?: z.input<typeof splicedockConfigSchema>;
   proxyDrivers?: Map<string, McpProxyDriver>;
 }
 
@@ -30,11 +32,14 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
   const adminToken = 'test-admin-token';
   process.env['SPLICEDOCK_ADMIN_TOKEN'] = adminToken;
 
-  const config: SplicedockConfig = {
-    server: { port: 0, admin_port: 0, admin_token_env: 'SPLICEDOCK_ADMIN_TOKEN', cli_whitelist: ['echo'], ...partial.server },
+  // Parsed through the real schema so every defaulted key is present. Port 0 (ephemeral) is not a
+  // value the schema accepts, so the two ports are pinned after parsing.
+  const parsed = splicedockConfig({
+    server: { admin_token_env: 'SPLICEDOCK_ADMIN_TOKEN', cli_whitelist: ['echo'], ...partial.server },
     profiles: partial.profiles ?? {},
     tools: partial.tools ?? [],
-  };
+  });
+  const config: SplicedockConfig = { ...parsed, server: { ...parsed.server, port: 0, admin_port: 0 } };
 
   const toolRegistry = new ToolRegistry();
   const profileRegistry = new ProfileRegistry();

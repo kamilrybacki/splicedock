@@ -3,6 +3,7 @@ import { SplicedockStore } from '../../../src/services/database/adapters/store.j
 import { ApprovalService } from '../../../src/services/approvals/base.js';
 import { runWithCaller } from '../../../src/common/request/context.js';
 import { canonicalJson } from '../../../src/services/policy/args/canonical.js';
+import { idOf } from '../../helpers/approval.js';
 
 const A1 = { profile: 'profA', tokenId: 'tok-1', authenticated: true };
 const A2 = { profile: 'profA', tokenId: 'tok-2', authenticated: true };
@@ -31,15 +32,15 @@ describe('ApprovalService.makeArgsHook', () => {
 
   it('a changed argument needs a new approval', async () => {
     const first = await call({ amount: 500 });
-    await svc.approve(first.id as string, 'admin');
+    await svc.approve(idOf(first) as string, 'admin');
     const other = await call({ amount: 501 });
     expect(other.approved).toBe(false);
-    expect(other.id).not.toBe(first.id);
+    expect(idOf(other)).not.toBe(idOf(first));
   });
 
   it('a different tool or token does not reuse the approval', async () => {
     const first = await call({ amount: 500 });
-    await svc.approve(first.id as string, 'admin');
+    await svc.approve(idOf(first) as string, 'admin');
     expect((await call({ amount: 500 }, A1, 'bank__other')).approved).toBe(false);
     expect((await call({ amount: 500 }, A2)).approved).toBe(false);
   });

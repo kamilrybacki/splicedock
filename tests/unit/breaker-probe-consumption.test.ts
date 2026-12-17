@@ -14,6 +14,8 @@ import {CircuitBreaker} from '../../src/services/policy/breaker/index.js';
 import { callCliPassthrough, configurePassthrough } from '../../src/services/tools/adapters/cli/passthrough.js';
 import {runWithCaller} from '../../src/common/request/context.js';
 import type {CliPassthroughToolConfig} from '../../src/config/types.js';
+import { unusedBroker } from '../helpers/broker.js';
+import { cliPassthroughTool } from '../helpers/config.js';
 
 const PROBES=3;
 const WINDOW_MS=60_000;
@@ -27,8 +29,8 @@ let db:SqlDb;
 let breaker:CircuitBreaker;
 let tmp:string;
 
-const tool=(over:Partial<CliPassthroughToolConfig>={}):CliPassthroughToolConfig=>({type:'cli_passthrough',name:'echo',description:'test',command:'echo',deny_subcommands:[],env:[],timeout_ms:5000,...over} as CliPassthroughToolConfig);
-const run=(config:CliPassthroughToolConfig,args:string[])=>runWithCaller(caller,()=>callCliPassthrough(config,'run',{args},[config.command]));
+const tool=(over:Partial<CliPassthroughToolConfig>={}):CliPassthroughToolConfig=>(cliPassthroughTool({name:'echo',description:'test',command:'echo',env:[],timeout_ms:5000,...over}));
+const run=(config:CliPassthroughToolConfig,args:string[])=>runWithCaller(caller,()=>callCliPassthrough(config,'run',{args},[config.command], unusedBroker()));
 const state=async ()=>(await breaker.list()).find(r=>r.family==='token')!;
 const statusOf=async (id:string)=>(await db.prepare('SELECT status FROM pending_approvals WHERE id=?').get(id) as {status:string}).status;
 const text=(out:{content:{text:string}[]})=>out.content[0]!.text;
@@ -52,7 +54,7 @@ async function windowElapsed():Promise<void>{await db.prepare('UPDATE breaker_st
 beforeEach(async ()=>{
   store=await SplicedockStore.open(':memory:');db=store.consentDatabase();
   breaker=await CircuitBreaker.create(db,cfg);
-  const svc=new ApprovalService({store,sweepIntervalMs:0,strongTools:[]});
+  const svc=new ApprovalService({store,sweepIntervalMs:0});
   configurePassthrough({circuitBreaker: breaker, approvalHookFactory: (t,c)=>svc.makeHook(t,c.cwd,undefined,c.requireStrong), approvalSettler: svc});
   tmp=mkdtempSync(join(tmpdir(),'breaker-probe-'));
   delete process.env[UNSET_REF];

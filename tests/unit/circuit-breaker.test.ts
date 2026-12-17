@@ -1,6 +1,7 @@
 import {describe,it,expect} from 'vitest';
 import Database from 'better-sqlite3';
 import {CircuitBreaker} from '../../src/services/policy/breaker/index.js';
+import {pendingOf} from '../helpers/approval.js';
 describe('durable breaker',()=>{
  it('trips once, persists, isolates tokens and never enforces observe',async ()=>{
  const db=new Database(':memory:');
@@ -49,12 +50,12 @@ it('actual CLI path refuses weak consent, creates strong, preserves hard deny',a
  await b.record(caller,true);
  configurePassthrough({ cliProfiles: builtinCliProfiles, circuitBreaker: b, approvalHookFactory: (t,c)=>svc.makeHook(t,c.cwd,undefined,c.requireStrong), approvalSettler: svc});
  try{
- const config={type:'cli_passthrough' as const,name:'echo',description:'test',command:'echo',deny_subcommands:[],env:[],timeout_ms:5000};
- const out=await runWithCaller(caller,()=>callCliPassthrough(config,'run',{args:['hello']},['echo']));
+ const config=cliPassthroughTool({name:'echo',description:'test',command:'echo',env:[],timeout_ms:5000});
+ const out=await runWithCaller(caller,()=>callCliPassthrough(config,'run',{args:['hello']},['echo'], unusedBroker()));
  expect(out.isError).toBe(true);expect(out.content[0].text).toContain('strong');
  expect((await svc.get(weak.id))?.status).toBe('approved');
  configurePassthrough({ cliProfiles: builtinCliProfiles, circuitBreaker: b, approvalHookFactory: (t,c)=>svc.makeHook(t,c.cwd,undefined,c.requireStrong), approvalSettler: svc, ...cliPolicyHooks({max_args:64,audit:false,deny_subcommands:['delete']})});
- const denied=await runWithCaller(caller,()=>callCliPassthrough(config,'run',{args:['delete']},['echo']));
+ const denied=await runWithCaller(caller,()=>callCliPassthrough(config,'run',{args:['delete']},['echo'], unusedBroker()));
  expect(denied.content[0].text).toContain('deny_subcommands');
  }finally{configurePassthrough({ cliProfiles: builtinCliProfiles });await store.close();}
 });
@@ -73,7 +74,7 @@ it('strengthened tool policy refuses an admin-approved weak row',async ()=>{
  // require_strong in the resolved policy reaches the hook as requireStrong.
  const retry=await weak.makeHook('gh',process.cwd(),caller,true)(input);
  expect(retry.approved).toBe(false);
- if('id' in retry)expect(retry.payload?.level).toBe('strong');
+ expect(pendingOf(retry).payload?.level).toBe('strong');
  await store.close();
 });
 
@@ -86,7 +87,7 @@ it.each(['observe','enforce'] as const)('storage failure semantics %s',async mod
 // repo delete is covered with a fake gh in tests/unit/drivers/cli-strong-approval-paths.test.ts.
 it.each([['api','/repos']])('counts early gh security refusal %j',async(...argv)=>{
  const db=new Database(':memory:');const b=await CircuitBreaker.create(sqliteDb(db),{...cfg,deny_threshold:1});configurePassthrough({ cliProfiles: builtinCliProfiles, circuitBreaker: b});
- try{await runWithCaller(caller,()=>callCliPassthrough({type:'cli_passthrough',name:'gh',command:'gh',description:'test',env:[],timeout_ms:5000},'run',{args:argv},['gh']));expect((await b.list())[0]?.state).toBe('open');}
+ try{await runWithCaller(caller,()=>callCliPassthrough(cliPassthroughTool({name:'gh',command:'gh',description:'test',env:[],timeout_ms:5000}),'run',{args:argv},['gh'], unusedBroker()));expect((await b.list())[0]?.state).toBe('open');}
  finally{configurePassthrough({ cliProfiles: builtinCliProfiles });db.close();}
 });
 it.each(['observe','enforce'] as const)('full scope storage preserves %s semantics',async mode=>{
@@ -102,7 +103,7 @@ it('strengthened policy replaces pending weak consent without changing binding',
  const first=await svc.makeHook('gh',process.cwd(),caller)(input);
  const second=await svc.makeHook('gh',process.cwd(),caller,true)(input);
  if(!('id' in first)||!('id' in second))throw new Error('missing id');
- expect(second.id).not.toBe(first.id);expect((await svc.get(first.id))?.status).toBe('rejected');expect(second.payload?.level).toBe('strong');
+ expect(second.id).not.toBe(first.id);expect((await svc.get(first.id))?.status).toBe('rejected');expect(pendingOf(second).payload?.level).toBe('strong');
  const row=await store.consentDatabase().prepare('SELECT token_id,cwd FROM pending_approvals WHERE id=?').get(second.id) as {token_id:string;cwd:string};expect(row.token_id).toBe(caller.tokenId);expect(row.cwd).toBe(process.cwd());await store.close();
 });
 
@@ -110,6 +111,8 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import { builtinCliProfiles, cliPolicyHooks, useBuiltinCliProfiles } from '../helpers/cli-profiles.js';
+import { unusedBroker } from '../helpers/broker.js';
+import { cliPassthroughTool } from '../helpers/config.js';
 
 useBuiltinCliProfiles();
 it('disk restart and idempotent migration cannot bless an old weak approval',async ()=>{
@@ -119,7 +122,7 @@ it('disk restart and idempotent migration cannot bless an old weak approval',asy
  const input={tool:'gh',argv:['pr','create'],rule:'approval_subcommands' as const,matched:'pr'};
  const first=await svc.makeHook('gh',process.cwd(),caller)(input);if(!('id' in first))throw new Error('missing id');await svc.approve(first.id,'admin');await store.close();
  store=await SplicedockStore.open(path);svc=new ApprovalService({store,sweepIntervalMs:0});
- const retry=await svc.makeHook('gh',process.cwd(),caller,true)(input);expect(retry.approved).toBe(false);if('id' in retry)expect(retry.payload?.level).toBe('strong');
+ const retry=await svc.makeHook('gh',process.cwd(),caller,true)(input);expect(retry.approved).toBe(false);expect(pendingOf(retry).payload?.level).toBe('strong');
  expect((await svc.get(first.id))?.status).toBe('approved');await store.close();
  }finally{rmSync(dir,{recursive:true,force:true});}
 });

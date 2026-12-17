@@ -14,6 +14,8 @@ import { SplicedockStore } from '../../../src/services/database/adapters/store.j
 import { ApprovalService } from '../../../src/services/approvals/base.js';
 import { runWithCaller } from '../../../src/common/request/context.js';
 import { cliPolicyHooks } from '../../helpers/cli-profiles.js';
+import { unusedBroker } from '../../helpers/broker.js';
+import { cliPassthroughTool } from '../../helpers/config.js';
 
 const CALLER = { profile: 'p', tokenId: 'tok-a', authenticated: true };
 const POLICY = {
@@ -22,15 +24,13 @@ const POLICY = {
   audit: false,
 } as CliToolPolicy;
 
-const cfgFor = (command: string, timeout_ms = 5000): CliPassthroughToolConfig => ({
-  type: 'cli_passthrough',
+const cfgFor = (command: string, timeout_ms = 5000): CliPassthroughToolConfig => (cliPassthroughTool({
   name: 'reservation_tool',
   description: 'approval reservation tests',
   command,
-  deny_subcommands: [],
   env: [],
   timeout_ms,
-});
+}));
 
 describe('approval reservation through the wrapper', () => {
   let svc: ApprovalService;
@@ -53,11 +53,11 @@ describe('approval reservation through the wrapper', () => {
   });
 
   const run = (command: string, args: string[], timeout_ms?: number) =>
-    runWithCaller(CALLER, () => callCliPassthrough(cfgFor(command, timeout_ms), 'run', { args, cwd: work }, [command]));
+    runWithCaller(CALLER, () => callCliPassthrough(cfgFor(command, timeout_ms), 'run', { args, cwd: work }, [command], unusedBroker()));
 
   /** Create and approve a row for exactly this argv and cwd, bypassing the wrapper. */
   const preApprove = async (argv: string[]): Promise<string> => {
-    const v = await svc.makeHook('reservation_tool', work, CALLER)({ argv, rule: 'approval_subcommands', matched: argv[0]! });
+    const v = await svc.makeHook('reservation_tool', work, CALLER)({ tool: 'reservation_tool', argv, rule: 'approval_subcommands', matched: argv[0]! });
     if (v.approved || !('id' in v)) throw new Error('expected a pending row');
     expect(await svc.approve(v.id, 'op')).toBe(true);
     return v.id;
@@ -111,8 +111,9 @@ describe('approval reservation through the wrapper', () => {
   });
 
   it('a timeout after the spawn consumes the approval, no refund', async () => {
+    // 1000 ms is the schema's floor for timeout_ms; the child sleeps well past it.
     const id = await preApprove(['sleep', '5']);
-    const res = await run('env', ['sleep', '5'], 200);
+    const res = await run('env', ['sleep', '5'], 1000);
     expect(res.isError).toBe(true);
     expect(res.content[0]!.text).toMatch(/timed out/);
     expect((await svc.get(id))?.status).toBe('consumed');

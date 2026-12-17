@@ -77,7 +77,7 @@ function catalog(): SkillsCatalog {
     totalBytes: 10,
     profiles: ['workspace'],
   });
-  return { enabled: true, pod: 'p-0', lastRefreshedAt: LAST, served: [served('refunds'), served('quiet')], rejections: [], count: 2 };
+  return { enabled: true, pod: 'p-0', lastRefreshedAt: LAST, served: [served('refunds'), served('quiet')], rejections: [] };
 }
 
 describe('skills page usage columns', () => {

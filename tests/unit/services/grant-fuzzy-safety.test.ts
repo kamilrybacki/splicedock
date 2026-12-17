@@ -4,6 +4,7 @@ import { kubectlBaseShape, kubectlShape } from '../../../src/services/policy/sha
 import { escalates } from '../../../src/services/policy/context/escalation.js';
 import { SplicedockStore } from '../../../src/services/database/adapters/store.js';
 import { ApprovalService } from '../../../src/services/approvals/base.js';
+import { idOf } from '../../helpers/approval.js';
 const caller = {profile:'test',tokenId:'fixture',authenticated:true};
 const context = 'Clean up completed batch jobs after investigating failed scheduled runs';
 async function setup() {
@@ -11,7 +12,7 @@ async function setup() {
   const store=await SplicedockStore.open(':memory:');
   const svc=new ApprovalService({store,grantsEnabled:true,grantNamespaces:['batch','other'],sweepIntervalMs:0,shapes:builtinShapes,now:()=>now});
   const request=(...argv:string[])=>svc.makeHook('kubectl','/workspace',caller,false,context)({tool:'kubectl',argv,rule:'approval_subcommands',matched:'delete'});
-  const execute=async (...argv:string[])=>{const out=await request(...argv);await svc.approve(out.id!,'operator');const approved=await request(...argv);expect(approved.approved).toBe(true);await svc.finalize(approved.id!);await svc.executionResult(approved.id!,true);};
+  const execute=async (...argv:string[])=>{const out=await request(...argv);await svc.approve(idOf(out),'operator');const approved=await request(...argv);expect(approved.approved).toBe(true);await svc.finalize(idOf(approved));await svc.executionResult(idOf(approved),true);};
   const live=async ()=>(await svc.listGrants()).filter(g=>g.revoked_at===null);
   return {store,svc,request,execute,live,advance:()=>{now+=7*86400000+1;}};
 }
@@ -35,7 +36,7 @@ describe('mixed-kind kubectl rejection', () => {
     await execute('delete','pod','job-one','-n','batch');await execute('delete','pod','job-two','-n','batch');await execute('delete','pod','job-three','-n','batch');
     expect(await live()).toHaveLength(1);
     const rejected=await request('delete','job/a','pod/b','-n','batch');
-    expect(rejected.approved).toBe(false);await svc.reject(rejected.id!,'operator');
+    expect(rejected.approved).toBe(false);await svc.reject(idOf(rejected),'operator');
     expect(await live()).toHaveLength(0);
     expect((await request('delete','pod','job-b','-n','batch')).approved).toBe(false);
     await store.close();
@@ -49,7 +50,7 @@ describe('ambiguous rejection without an existing grant', () => {
   ])('resets learning evidence for the caller scope (%j)',async (...argv)=>{
     const {store,svc,request,execute,live,advance}=await setup();
     await execute('delete','job','job-one','-n','batch');
-    const rejected=await request(...argv);await svc.reject(rejected.id!,'operator');
+    const rejected=await request(...argv);await svc.reject(idOf(rejected),'operator');
     await execute('delete','job','job-two','-n','batch');await execute('delete','job','job-three','-n','batch');await execute('delete','job','job-four','-n','batch');
     expect(await live()).toHaveLength(0);
     // Other bases in the same caller/tool/verb scope are blocked as well.
@@ -64,7 +65,7 @@ describe('ambiguous rejection without an existing grant', () => {
     const {store,svc,request,execute}=await setup();
     await execute('delete','job','job-one','-n','batch');await execute('delete','job','job-two','-n','batch');await execute('delete','job','job-three','-n','batch');
     const original=(await svc.listGrants())[0];
-    const rejected=await request('delete','job','--all','-A');await svc.reject(rejected.id!,'operator');
+    const rejected=await request('delete','job','--all','-A');await svc.reject(idOf(rejected),'operator');
     await store.consentDatabase().prepare(`INSERT INTO standing_grants(id,profile,token_id,tool,verb_path,resource_kind,namespace,object_count_max,flags_allowed,name_prefix,created_at,created_by,source_approval,context_refs,expires_at)
       SELECT 'late',profile,token_id,tool,verb_path,'pod','other',object_count_max,flags_allowed,'job-',created_at,created_by,source_approval,context_refs,expires_at FROM standing_grants WHERE id=?`).run(original.id);
     expect((await request('delete','pod','job-x','-n','other')).approved).toBe(false);
@@ -72,7 +73,7 @@ describe('ambiguous rejection without an existing grant', () => {
   });
   it('a precise rejection does not block other bases of the scope',async ()=>{
     const {store,svc,request,execute,live}=await setup();
-    const rejected=await request('delete','job','flagged','-n','batch');await svc.reject(rejected.id!,'operator');
+    const rejected=await request('delete','job','flagged','-n','batch');await svc.reject(idOf(rejected),'operator');
     await execute('delete','pod','job-one','-n','other');await execute('delete','pod','job-two','-n','other');await execute('delete','pod','job-three','-n','other');
     expect(await live()).toHaveLength(1);
     await store.close();

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import Fastify from 'fastify';
-import { registerDockwatchRoutes, type DockwatchStatusPort } from '../../../src/services/admin/adapters/fastify/routes/dockwatch.js';
+import { registerDockwatchRoutes, type DockwatchSourceView, type DockwatchStatusPort } from '../../../src/services/admin/adapters/fastify/routes/dockwatch.js';
 
 function build(port: DockwatchStatusPort) {
   const app = Fastify();
@@ -10,7 +10,7 @@ function build(port: DockwatchStatusPort) {
 
 describe('dockwatch admin route', () => {
   it('reports per-source revision, age, freshness and counts', async () => {
-    const res = await build({ maxAgeMs: 5000, sources: async () => [
+    const res = await build({ maxAgeMs: 5000, sources: async (): Promise<DockwatchSourceView[]> => [
       { source: 'certpl', revision: 3, publishedAt: 9000, fresh: true, indicatorCounts: { host: 12 } },
       { source: 'threatcafe', revision: 1, publishedAt: 1000, fresh: false, indicatorCounts: { host: 1, package: 2 } },
     ] }).inject({ method: 'GET', url: '/api/v1/dockwatch' });

@@ -222,7 +222,8 @@ export class UpstreamSkillSource implements SkillSource {
 
     this.manifests.set(skillPath, manifest);
     if (this.cacheContent) this.content.set(skillPath, bytesByPath);
-    return { path: skillPath, frontmatter: parseSkillFrontmatter(skillMd), files };
+    // Third-party content (ADR 0019): served, never described or linked by discovery hints.
+    return { path: skillPath, frontmatter: parseSkillFrontmatter(skillMd), files, thirdParty: true };
   }
 
   /** Skill directory path from a `skill://<path>/SKILL.md` URI, or undefined. */

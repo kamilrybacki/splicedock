@@ -4,6 +4,7 @@ import { grantNamePrefix } from '../../../src/services/approvals/grants/name-pre
 import { kubectlObjectNames } from '../../../src/services/policy/shape/kubectl.js';
 import { SplicedockStore } from '../../../src/services/database/adapters/store.js';
 import { ApprovalService } from '../../../src/services/approvals/base.js';
+import { idOf } from '../../helpers/approval.js';
 
 const caller = { profile: 'test', tokenId: 'fixture', authenticated: true };
 const context = 'Clean up completed batch jobs after investigating failed scheduled runs';
@@ -42,9 +43,9 @@ async function setup(namespaces?: readonly string[], store?: SplicedockStore) {
   const req = (s: ApprovalService, names: string[], ns = 'batch') =>
     s.makeHook('kubectl', '/workspace', caller, false, context)({ tool: 'kubectl', argv: ['delete', 'job', ...names, '-n', ns], rule: 'approval_subcommands', matched: 'delete' });
   const execute = async (names: string[], ns = 'batch', s = svc) => {
-    const out = await req(s, names, ns); await s.approve(out.id!, 'operator');
+    const out = await req(s, names, ns); await s.approve(idOf(out), 'operator');
     const ok = await req(s, names, ns); expect(ok.approved).toBe(true);
-    await s.finalize(ok.id!); await s.executionResult(ok.id!, true);
+    await s.finalize(idOf(ok)); await s.executionResult(idOf(ok), true);
   };
   const learn = async (names: string[][], ns = 'batch') => { for (const n of names) await execute(n, ns); };
   return { store: st, svc, mk, req, execute, learn };
@@ -90,7 +91,7 @@ describe('name prefix at promotion and match', () => {
     for (const bad of ['job-other', 'prod-db-migrate', 'job-nightly', 'JOB-nightly-1', 'x-job-nightly-1']) {
       const out = await req(svc, [bad]);
       expect(out.approved).toBe(false);
-      expect((await svc.get(out.id!))?.status).toBe('pending');
+      expect((await svc.get(idOf(out)))?.status).toBe('pending');
     }
     await store.close();
   });

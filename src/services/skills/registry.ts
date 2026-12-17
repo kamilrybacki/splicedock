@@ -25,6 +25,8 @@ import {
   type SkillSource,
   type SkillSourceDirEntry,
 } from './types.js';
+import { logger } from '../../common/logger.js';
+import type { ServedSkill } from './hints/types.js';
 import { buildSkill, type RegisteredSkill } from './build.js';
 import { SkillBundleReader, createBundleHost, verifyResourceBytes } from './bundle.js';
 import { agentReviewOutcome, isAgentOrigin, unreviewableAgentRejection } from './origin.js';
@@ -245,6 +247,7 @@ export class SkillRegistry {
   private followUp: Promise<readonly SkillRejection[]> | undefined;
   private latest: Promise<readonly SkillRejection[]> | undefined;
   private refreshedAt: number | undefined;
+  private readonly catalogListeners = new Set<() => void>();
   private readonly bundleReader = new SkillBundleReader(createBundleHost({
     catalog: () => ({ byUri: this.byUri, byPath: this.byPath }),
     allows: (globs, skill) => this.allows(globs, skill),
@@ -323,6 +326,66 @@ export class SkillRegistry {
   catalog(): readonly SkillCatalogEntry[] {
     this.ensureReady();
     return this.entries.map(toCatalogEntry).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+
+  /**
+   * Plain copies of every served skill, ungated, for the discovery-hint index.
+   * Never hands out registry objects, so a caller cannot mutate the catalog.
+   */
+  servedSkills(): readonly ServedSkill[] {
+    this.ensureReady();
+    return this.entries.map((entry) => ({
+      path: entry.path,
+      uri: entry.skill.uri,
+      name: entry.skill.frontmatter.name,
+      description: entry.skill.frontmatter.description,
+      origin: entry.origin,
+      thirdParty: entry.thirdParty === true,
+      skillMdDigest: entry.files.get('SKILL.md')?.digest ?? '',
+      // Deep copy: nested frontmatter values (tool lists, metadata) stay the registry's own.
+      frontmatter: structuredClone(entry.skill.frontmatter) as Record<string, unknown>,
+    }));
+  }
+
+  /**
+   * URI and frontmatter name of every skill the profile globs admit, in one
+   * pass (no pagination), for the discovery-hint ranking.
+   */
+  visibleSkillRefs(profileGlobs: readonly string[]): readonly { readonly uri: string; readonly name: string }[] {
+    this.ensureReady();
+    return this.entries
+      .filter((entry) => this.allows(profileGlobs, entry.skill))
+      .map((entry) => ({ uri: entry.skill.uri, name: entry.skill.frontmatter.name }));
+  }
+
+  /** Whether the profile globs admit the served skill at `uri`; false when unknown. */
+  admitsUri(uri: string, profileGlobs: readonly string[]): boolean {
+    this.ensureReady();
+    const registered = this.byUri.get(uri);
+    return registered !== undefined && this.allows(profileGlobs, registered.skill);
+  }
+
+  /** SKILL.md text of one served skill (digest-verified), ungated. */
+  async readSkillMarkdown(uri: string): Promise<string> {
+    const file = await this.readFile(uri, 'SKILL.md');
+    return new TextDecoder().decode(file.bytes);
+  }
+
+  /** Listener fires after every refresh that swapped the catalog. Returns an unsubscribe. */
+  onCatalogChanged(listener: () => void): () => void {
+    this.catalogListeners.add(listener);
+    return () => { this.catalogListeners.delete(listener); };
+  }
+
+  private notifyCatalogChanged(): void {
+    for (const listener of [...this.catalogListeners]) {
+      // A hint failure must never fail a refresh.
+      try {
+        listener();
+      } catch (error) {
+        logger.warn('skills: catalog-change listener failed', { error: error instanceof Error ? error.message : String(error) });
+      }
+    }
   }
 
   /**
@@ -459,6 +522,7 @@ export class SkillRegistry {
     this.loaded = true;
     this.refreshedAt = Date.now();
 
+    this.notifyCatalogChanged();
     for (const refused of rejections) this.onReject?.(refused);
     return [...rejections];
   }

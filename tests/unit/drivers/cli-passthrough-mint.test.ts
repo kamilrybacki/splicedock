@@ -7,26 +7,25 @@ import type { CredentialBroker } from '../../../src/services/secrets/base.js';
 import { memoryBroker } from '../../helpers/broker.js';
 import { runWithCaller } from '../../../src/common/request/context.js';
 import type { CliPassthroughToolConfig } from '../../../src/config/types.js';
+import { cliPassthroughTool } from '../../helpers/config.js';
 
 let dir: string;
 let counter: string;
 let broker: CredentialBroker;
 
 function makeConfig(env: CliPassthroughToolConfig['env'] = [{ name: 'GH_TOKEN', mint: 'gh' }]): CliPassthroughToolConfig {
-  return {
-    type: 'cli_passthrough',
+  return cliPassthroughTool({
     name: 'gh',
     description: 'prints the forwarded credential',
     command: 'sh',
-    deny_subcommands: [],
     env,
     timeout_ms: 5000,
     known_subcommands: 'off',
     isolate_config: false,
-  };
+  });
 }
 
-function configure(providers = {
+function configure(providers: Parameters<typeof memoryBroker>[0] = {
   gh: {
     type: 'command' as const,
     command: 'sh',

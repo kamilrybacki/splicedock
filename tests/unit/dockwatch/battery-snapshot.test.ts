@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { sqliteDb } from '../../helpers/sqlite.js';
+import { builtFeeds } from '../../helpers/feeds.js';
 import { migrateSqlite } from '../../../src/services/database/adapters/sqlite/schema/index.js';
 import { createDockwatchStore } from '../../../src/services/database/adapters/dockwatch-store.js';
 import type { DockwatchRepository, SnapshotRow } from '../../../src/contracts/outbound/dockwatch.js';
@@ -231,7 +232,7 @@ describe('feed loop: provider failure keeps the last snapshot', () => {
       async () => { throw 'not an error'; },
     ]);
     const onPublished = vi.fn(async () => undefined);
-    const stop = startFeedLoop({ repo, built: { providers: [provider], secrets: [] }, intervalMs: 5_000, holder: 'h', onPublished });
+    const stop = startFeedLoop({ repo, built: builtFeeds([provider]), intervalMs: 5_000, holder: 'h', onPublished });
 
     await vi.advanceTimersByTimeAsync(0);
     expect(provider.calls()).toBe(1);
@@ -257,7 +258,7 @@ describe('feed loop: provider failure keeps the last snapshot', () => {
       async () => full(hosts(10)),
     ]);
     const onPublished = vi.fn(async () => undefined);
-    const stop = startFeedLoop({ repo, built: { providers: [provider], secrets: [] }, intervalMs: 5_000, holder: 'h', onPublished });
+    const stop = startFeedLoop({ repo, built: builtFeeds([provider]), intervalMs: 5_000, holder: 'h', onPublished });
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(5_000);
     expect((await repo.currentSnapshot('s'))?.revision).toBe(1);
@@ -270,7 +271,7 @@ describe('feed loop: provider failure keeps the last snapshot', () => {
   it('a throwing onPublished does not stop the loop or lose the snapshot', async () => {
     const provider = scripted([async () => full(hosts(10))]);
     const onPublished = vi.fn(async () => { throw new Error('guard re-eval failed'); });
-    const stop = startFeedLoop({ repo, built: { providers: [provider], secrets: [] }, intervalMs: 5_000, holder: 'h', onPublished });
+    const stop = startFeedLoop({ repo, built: builtFeeds([provider]), intervalMs: 5_000, holder: 'h', onPublished });
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(5_000);
     expect(onPublished).toHaveBeenCalledTimes(2);
@@ -284,7 +285,7 @@ describe('feed loop: provider failure keeps the last snapshot', () => {
       async () => full(hosts(10)), // 50% vanished
     ]);
     const onPublished = vi.fn(async () => undefined);
-    const stop = startFeedLoop({ repo, built: { providers: [provider], secrets: [] }, intervalMs: 5_000, holder: 'h', onPublished });
+    const stop = startFeedLoop({ repo, built: builtFeeds([provider]), intervalMs: 5_000, holder: 'h', onPublished });
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(5_000);
     expect(provider.calls()).toBeGreaterThanOrEqual(2);
@@ -297,7 +298,7 @@ describe('feed loop: provider failure keeps the last snapshot', () => {
   it('two providers are independent: one failing does not block the other', async () => {
     const bad: FeedProvider = { source: 'bad', fetchFeed: async () => { throw new Error('down'); } };
     const good: FeedProvider = { source: 'good', fetchFeed: async () => full(hosts(3)) };
-    const stop = startFeedLoop({ repo, built: { providers: [bad, good], secrets: [] }, intervalMs: 5_000, holder: 'h', onPublished: async () => undefined });
+    const stop = startFeedLoop({ repo, built: builtFeeds([bad, good]), intervalMs: 5_000, holder: 'h', onPublished: async () => undefined });
     await vi.advanceTimersByTimeAsync(0);
     expect(await repo.currentSnapshot('bad')).toBeNull();
     expect((await repo.currentSnapshot('good'))?.revision).toBe(1);

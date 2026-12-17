@@ -5,6 +5,13 @@ import type { Provider, ShadowFeatures } from '../../contracts/outbound/shadow/m
 import { modelAdapter, unavailable } from './model.js';
 type Config=SplicedockConfig['server']['shadow'];
 type Job={f:ShadowFeatures;decision:string};
+/** What GET /api/v1/shadow/summary returns. */
+export interface ShadowSummary {
+ outcomes:{outcome:string;count:number}[];
+ agreement:{deterministic_decision:string;s1_label:string|null;count:number}[];
+ escalations_per_day:{day:number;escalations:number}[];
+ p95_ms:number|null;
+}
 /** An observer only. Submission returns void; neither policy nor consent receives its results. */
 export class ShadowObserver {
  private queue:Job[]=[];
@@ -17,7 +24,7 @@ export class ShadowObserver {
  return new ShadowObserver(db,config,provider,event,off);
  }
  /** Applies reloaded settings in place; the operator kill switch (off) stays injected. */
- reconfigure(next:Config):void{Object.assign(this.config,next);}
+ reconfigure(next:Config):void{Object.assign(this.config,{endpoint:undefined},next);}
  submit(o:Observation,decision:string):void {
  try{
  if(!this.config.enabled||this.off()||Math.random()>=this.config.sample_rate)return;
@@ -64,12 +71,21 @@ export class ShadowObserver {
  }
  return result;
  }
- async summary(){
- await this.db.prepare('DELETE FROM s1_shadow_log WHERE ts<?').run(Date.now()-this.config.retention_days*86400000);
- const rows=await this.db.prepare('SELECT outcome,count(*) AS count FROM s1_shadow_log WHERE ts>=? GROUP BY outcome').all(Date.now()-this.config.retention_days*86400000);
- const latency=await this.db.prepare('SELECT s1_latency_ms AS ms FROM s1_shadow_log ORDER BY s1_latency_ms').all() as {ms:number}[];
- const daily=await this.db.prepare("SELECT ts/86400000 AS day,count(*) AS escalations FROM s1_shadow_log WHERE s1_label='escalate' GROUP BY day").all();
- const agreement=await this.db.prepare("SELECT deterministic_decision,s1_label,count(*) AS count FROM s1_shadow_log GROUP BY deterministic_decision,s1_label").all();
- return {outcomes:rows,agreement,escalations_per_day:daily,p95_ms:latency.length?latency[Math.ceil(latency.length*.95)-1].ms:null};
+ async summary():Promise<ShadowSummary>{
+ const since=Date.now()-this.config.retention_days*86400000;
+ await this.db.prepare('DELETE FROM s1_shadow_log WHERE ts<?').run(since);
+ // Postgres returns count(*) and bigint arithmetic as strings: normalise to numbers.
+ type Row=Record<string,unknown>;
+ const num=(v:unknown)=>Number(v);
+ const rows=await this.db.prepare('SELECT outcome,count(*) AS count FROM s1_shadow_log WHERE ts>=? GROUP BY outcome').all(since) as Row[];
+ const latency=await this.db.prepare('SELECT s1_latency_ms AS ms FROM s1_shadow_log WHERE s1_latency_ms IS NOT NULL ORDER BY s1_latency_ms').all() as Row[];
+ const daily=await this.db.prepare("SELECT ts/86400000 AS day,count(*) AS escalations FROM s1_shadow_log WHERE s1_label='escalate' GROUP BY day").all() as Row[];
+ const agreement=await this.db.prepare("SELECT deterministic_decision,s1_label,count(*) AS count FROM s1_shadow_log GROUP BY deterministic_decision,s1_label").all() as Row[];
+ return {
+ outcomes:rows.map(r=>({outcome:String(r.outcome),count:num(r.count)})),
+ agreement:agreement.map(r=>({deterministic_decision:String(r.deterministic_decision),s1_label:r.s1_label==null?null:String(r.s1_label),count:num(r.count)})),
+ escalations_per_day:daily.map(r=>({day:num(r.day),escalations:num(r.escalations)})),
+ p95_ms:latency.length?num(latency[Math.ceil(latency.length*.95)-1]!.ms):null,
+ };
  }
 }

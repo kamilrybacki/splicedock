@@ -1,7 +1,7 @@
 // ADR 0015 slice 2: the skill__learn builtin tool. It is the Zod boundary and
 // the caller-identity gate; the use case itself is covered in
 // tests/unit/skills/learn.test.ts.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { runWithCaller } from '../../../src/common/request/context.js';
 import {
   builtinTool,
@@ -12,7 +12,8 @@ import {
   SKILL_LEARN_TOOL,
   registerSkillLearnTool,
 } from '../../../src/services/mcp/adapters/express/tools/skill-learn-builtin.js';
-import type { LearnResult, SkillLearner } from '../../../src/services/skills/learn.js';
+import type { LearnFailure, LearnResult, SkillLearner } from '../../../src/services/skills/learn.js';
+import { textOf } from '../../helpers/content.js';
 
 const access = (skillLearn: boolean): BuiltinProfileAccess => ({
   isToolAllowed: () => true,
@@ -31,9 +32,12 @@ const OK: LearnResult = {
   flags: [],
 };
 
-type StubLearner = SkillLearner & { learn: ReturnType<typeof vi.fn>; refuse: ReturnType<typeof vi.fn> };
+type StubLearner = SkillLearner & {
+  learn: Mock<SkillLearner['learn']>;
+  refuse: Mock<SkillLearner['refuse']>;
+};
 
-const REFUSED: LearnResult = { ok: false, code: 'invalid_input', message: 'refused' };
+const REFUSED: LearnFailure = { ok: false, code: 'invalid_input', message: 'refused' };
 
 function stubLearner(result: LearnResult = OK): StubLearner {
   return { learn: vi.fn(async () => result), refuse: vi.fn(() => REFUSED) };
@@ -47,7 +51,6 @@ function call(args: Record<string, unknown>, authenticated = true) {
   return runWithCaller({ profile: 'agent-a', tokenId: 'tok-a', authenticated }, () => tool.call(args, {}));
 }
 
-const textOf = (result: { content: Array<{ type: string; text?: string }> }): string => result.content[0]?.text ?? '';
 
 afterEach(() => registerSkillLearnTool(undefined));
 

@@ -18,8 +18,8 @@ import { currentCaller } from '../../../../common/request/context.js';
 import { collectManifest } from './manifest.js';
 import type { AdmissionService } from '../../../mcp-guard/admission.js';
 import { PACKAGE_VERSION } from '../../../../version.js';
-import type { McpCallResult } from '../../../../contracts/internal/mcp/result.js';
-export type { McpCallResult } from '../../../../contracts/internal/mcp/result.js';
+import type { McpCallResult, UpstreamCallResult } from '../../../../contracts/internal/mcp/result.js';
+export type { McpCallResult, UpstreamCallResult } from '../../../../contracts/internal/mcp/result.js';
 
 /** Who is connecting to the upstream; a minted credential is minted per identity. */
 export interface DriverIdentity {
@@ -309,7 +309,7 @@ export class McpProxyDriver {
     });
   }
 
-  async callTool(namespacedName: string, args: Record<string, unknown>): Promise<McpCallResult> {
+  async callTool(namespacedName: string, args: Record<string, unknown>): Promise<UpstreamCallResult> {
     this.assertCallerMayUseMintedAuth();
     const originalName = namespacedName.replace(`${this.config.name}__`, '');
     if (!this.knownTools.has(originalName) && this.assessmentUnadmitted) {
@@ -349,7 +349,7 @@ export class McpProxyDriver {
     try {
       return await retry(max, backoff, async () => {
         const result = await this.client!.callTool({ name: originalName, arguments: args });
-        return result as McpCallResult;
+        return result as UpstreamCallResult;
       });
     } catch {
       // The upstream session can drop out from under the cached client. An idle SSE
@@ -372,7 +372,7 @@ export class McpProxyDriver {
       if (!reconnected || !this.knownTools.has(originalName)) return this.notAdmitted(originalName);
       // Arguments were written for the definition the caller saw: never replay them against a changed one.
       if (this.toolDefinition(originalName) !== definition) return this.notAdmitted(originalName);
-      return await reconnected.callTool({ name: originalName, arguments: args }) as McpCallResult;
+      return await reconnected.callTool({ name: originalName, arguments: args }) as UpstreamCallResult;
     }
   }
 

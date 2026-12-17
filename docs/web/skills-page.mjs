@@ -27,6 +27,11 @@ export function skillsSections({ terminal, table, paragraph, demo }) {
       ['<code>skills.scan.enabled</code>', '<code>true</code>', 'Scan every served file. Turning it off serves skills unscanned.'],
       ['<code>skills.scan.onSuspicious</code>', '<code>review</code>', '<code>review</code> asks a person; <code>reject</code> blocks without asking.'],
       ['<code>skills.scan.semantic</code>', '<code>false</code>', 'Also ask a model. It can only escalate to review, never clear or block. Needs <code>SPLICEDOCK_SKILLS_JUDGE_*</code> or the settings in <strong>Dockwatch → Skill scanning</strong>, where custom regex and judge rules and exemptions are also managed.'],
+      ['<code>skills.discoveryHints.maxToolsPerSkill</code>', '<code>12</code>', 'A skill that references more tools than this links to none, and is logged by path.'],
+      ['<code>skills.discoveryHints.maxSkillsPerTool</code>', '<code>3</code>', 'Most skill names appended to one tool description.'],
+      ['<code>skills.discoveryHints.instructionsBudget</code>', '<code>1500</code>', 'Character budget for the whole skills block in the <code>initialize</code> instructions (minimum 200).'],
+      ['<code>skills.discoveryHints.pin</code>', 'empty', 'Skill path globs that are always ranked first, with their description, when the skill is an operator skill. Pins use the budget; pins that do not fit drop to name only and a warning is logged once.'],
+      ['<code>skills.discoveryHints.overrides</code>', 'empty', 'List of <code>{skill, attach, detach}</code>. <code>skill</code> is a path glob; <code>attach</code> and <code>detach</code> take tool names or <code>ns__*</code> globs. <code>detach</code> wins.'],
     ])],
     ['scan', 'How scanning decides', table(['Verdict', 'Result'], [
       ['<code>clean</code>', 'Served.'],
@@ -40,12 +45,27 @@ export function skillsSections({ terminal, table, paragraph, demo }) {
       '<li>The bundle is staged and installed with an atomic rename. An existing skill gives <code>409</code> unless <em>Replace existing</em> is ticked; a replace moves the old skill to <code>.trash/</code>, so it is briefly absent from disk, and removes that copy once the new one is installed. Commits are serialized per name within one process; there is no cross-replica serialization and the final rename is the guard.</li>' +
       '<li>A name already served from a <code>skills.dirs</code> root other than <code>skills.upload.dir</code> is refused with <code>409 exists-elsewhere</code>, whether or not <em>Replace existing</em> is ticked. Paths that collide after case and Unicode folding are refused with <code>422</code>.</li>' +
       '<li>Uploads need the admin session and CSRF header, are rate limited and audit-logged (never with the token).</li></ul>'],
+    ['hints', 'Discovery hints', paragraph('Clients that never read the skill list miss skills that would help. With the runtime toggle <code>skills.discoveryHints</code> on (<strong>Config → Features</strong>, off by default) Splicedock points at them in two places. Off, both outputs are exactly what they were before.') +
+      '<ul>' +
+      '<li><strong>Tool descriptions.</strong> A tool linked to a skill gets one extra line in <code>tools/list</code>: <code>Related skills: &lt;name&gt;, &lt;name&gt;. Read one with skills__get before using this tool for that work.</code> Only names, never skill text, and only for profiles that have the <code>skills__*</code> tools and can see the skill.</li>' +
+      '<li><strong>Initialize instructions.</strong> A ranked block replaces the plain name list: pinned skills first, then skills covering the most tools the profile can see, then recent reads, then name. The top skills show <code>name: description</code>; the rest are names until the budget runs out, then <code>+N more</code>.</li></ul>' +
+      paragraph('Links come only from the operator and from the skill itself: frontmatter <code>tools</code> or <code>allowed-tools</code> (names or <code>ns__*</code> globs) and <code>ns__tool</code> tokens in the SKILL.md body that match a registered tool exactly, plus <code>overrides</code>. Only operator-origin skills are linked or described; imported, learned and third-party upstream skills are listed by name only.') +
+      terminal('Gateway configuration', [
+        'skills:',
+        '  discoveryHints:',
+        '    pin: ["style/*"]',
+        '    overrides:',
+        '      - skill: "ops/vault-help"',
+        '        attach: ["vault__*"]',
+        '        detach: ["vault__delete"]',
+      ].join('\n'))],
     ['review', 'Reviewing a held skill', paragraph('A suspicious skill creates an approval of kind <code>skill_review</code>. Approve it to serve the skill, reject it to keep it blocked. The decision is stored against a digest of all of the skill’s files, so unchanged content keeps its decision and any changed byte needs a fresh review.')],
     ['client', 'Client usage', '<ul>' +
       '<li>Read skills with <code>resources/list</code> and <code>resources/read</code> at <code>skill://&lt;path&gt;/SKILL.md</code>.</li>' +
       '<li><code>skills/list</code> returns the catalog; <code>skills/get</code> returns frontmatter and a manifest of uri, digest and size.</li>' +
       '<li>Tool-only clients call <code>skills__list</code> and <code>skills__get</code>; <code>skills__read</code> and <code>skills__bundle</code> return file contents as base64, with a <code>bundleDigest</code> of the whole manifest.</li></ul>'],
-    ['observe', 'Metrics and audit', paragraph('Every hold-back and every review decision increments <code>splicedock_skill_events_total{event}</code> with <code>event</code> one of <code>scan_blocked</code>, <code>scan_pending_review</code>, <code>review_approved</code>, <code>review_rejected</code>. Each also writes a log line, <code>skill scan outcome</code> or <code>skill review decision</code>, with the skill path, digest and rule ids. Findings content never appears in either.')],
+    ['observe', 'Metrics and audit', paragraph('Every hold-back and every review decision increments <code>splicedock_skill_events_total{event}</code> with <code>event</code> one of <code>scan_blocked</code>, <code>scan_pending_review</code>, <code>review_approved</code>, <code>review_rejected</code>. Each also writes a log line, <code>skill scan outcome</code> or <code>skill review decision</code>, with the skill path, digest and rule ids. Findings content never appears in either.') +
+      paragraph('With discovery hints on, <code>splicedock_skill_hints_total{surface,skill}</code> counts the skills named in the initialize instructions (<code>surface="instructions"</code>) and in tool descriptions (<code>surface="tool"</code>, once per skill per <code>tools/list</code>).')],
     ['faq', 'Why is my skill missing?', '<ul>' +
       '<li><code>skills.enabled</code> is off, or the profile has no matching glob.</li>' +
       '<li>The frontmatter <code>name</code> does not match the directory.</li>' +

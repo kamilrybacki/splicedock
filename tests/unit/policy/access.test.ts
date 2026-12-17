@@ -7,9 +7,11 @@ import type { ToolConfig } from '../../../src/config/schema.js';
 import { callCliPassthrough, configurePassthrough, type ApprovalHookFactory } from '../../../src/services/tools/adapters/cli/passthrough.js';
 import { runWithCaller } from '../../../src/common/request/context.js';
 import { builtinCliProfiles, cliPolicyHooks } from '../../helpers/cli-profiles.js';
+import { unusedBroker } from '../../helpers/broker.js';
+import { cliPassthroughTool, cliPolicy, mcpProxyTool } from '../../helpers/config.js';
 
 describe('createFilePolicySource', () => {
-  const dflt: ToolAccessPolicy = { cli: { deny_subcommands: ['a'] } };
+  const dflt: ToolAccessPolicy = { cli: cliPolicy({ deny_subcommands: ['a'] }) };
   const own: ToolAccessPolicy = { require_strong: true };
   const profiles: Record<string, { policy: Record<string, ToolAccessPolicy> }> = { p: { policy: { t: own } }, q: { policy: {} } };
   const source = createFilePolicySource(name => profiles[name], { current: { t: dflt, only_default: dflt } });
@@ -59,8 +61,8 @@ describe('normalizeStoredPolicy', () => {
 
 describe('createAccessPolicyValidator', () => {
   const tools: Record<string, ToolConfig> = {
-    gh: { type: 'cli_passthrough', name: 'gh', command: 'gh', description: 'd', env: [], timeout_ms: 5000 } as ToolConfig,
-    mail: { type: 'mcp_proxy', name: 'mail', service_dns: 'mail.svc' } as ToolConfig,
+    gh: cliPassthroughTool({ name: 'gh', command: 'gh', description: 'd', env: [], timeout_ms: 5000 }),
+    mail: mcpProxyTool({ name: 'mail', service_dns: 'mail.svc' }),
     pay: { type: 'http', name: 'pay', namespace: 'b', description: 'd', method: 'POST', url: 'http://x' } as ToolConfig,
   };
   const check = createAccessPolicyValidator(n => tools[n], builtinCliProfiles);
@@ -68,7 +70,7 @@ describe('createAccessPolicyValidator', () => {
     ({ args: { rules: [{ when: { path: 'a', regex }, action: 'deny', ...extra }] } }) as unknown as ToolAccessPolicy;
 
   it('accepts valid policies for each tool type', () => {
-    expect(() => check('gh', { cli: { deny_subcommands: ['auth'] }, require_strong: true })).not.toThrow();
+    expect(() => check('gh', { cli: cliPolicy({ deny_subcommands: ['auth'] }), require_strong: true })).not.toThrow();
     expect(() => check('mail', rules({ tool: 'mail__send*' }))).not.toThrow();
     expect(() => check('pay', rules())).not.toThrow();
   });
@@ -77,13 +79,13 @@ describe('createAccessPolicyValidator', () => {
     expect(() => check('x', { require_strong: true })).toThrow(/no tool named 'x'/);
   });
   it('rejects cli rules on a non-cli_passthrough tool', () => {
-    expect(() => check('mail', { cli: { deny_subcommands: ['a'] } })).toThrow(/'cli' rules apply to cli_passthrough tools only/);
+    expect(() => check('mail', { cli: cliPolicy({ deny_subcommands: ['a'] }) })).toThrow(/'cli' rules apply to cli_passthrough tools only/);
   });
   it('rejects an args tool glob outside mcp_proxy', () => {
     expect(() => check('pay', rules({ tool: 'x*' }))).toThrow(/args\.rules\[0\]\.tool: a tool glob applies to mcp_proxy tools only/);
   });
   it('prefixes uncompilable cli rules with cli:', () => {
-    expect(() => check('gh', { cli: { deny_args_regex: ['('] } })).toThrow(/^cli: /);
+    expect(() => check('gh', { cli: cliPolicy({ deny_args_regex: ['('] }) })).toThrow(/^cli: /);
   });
   it('prefixes uncompilable args rules with args:', () => {
     expect(() => check('pay', rules({}, '('))).toThrow(/^args: /);
@@ -91,7 +93,7 @@ describe('createAccessPolicyValidator', () => {
 });
 
 describe('require_strong in the resolved policy makes CLI approvals strong', () => {
-  const tool = { type: 'cli_passthrough' as const, name: 'echo_tool', command: 'echo', description: 't', env: [], timeout_ms: 5000 };
+  const tool = cliPassthroughTool({ name: 'echo_tool', command: 'echo', description: 't', env: [], timeout_ms: 5000 });
   const caller = { profile: 'test', tokenId: 'one', authenticated: true };
   const policy = { approval_subcommand_paths: [['hello']], allow_subcommand_paths: [['hello']] } as never;
 
@@ -103,7 +105,7 @@ describe('require_strong in the resolved policy makes CLI approvals strong', () 
     };
     configurePassthrough({ cliProfiles: builtinCliProfiles, ...cliPolicyHooks(policy, extra), approvalHookFactory: factory });
     try {
-      const out = await runWithCaller(caller, () => callCliPassthrough(tool, 'run', { args: ['hello'] }, ['echo']));
+      const out = await runWithCaller(caller, () => callCliPassthrough(tool, 'run', { args: ['hello'] }, ['echo'], unusedBroker()));
       expect(out.content[0]!.text).toContain('p1');
       expect(seen).toEqual([strong]);
     } finally {

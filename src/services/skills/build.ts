@@ -25,6 +25,8 @@ export interface RegisteredSkill {
    * does not change. Always set from the source adapter, never from content.
    */
   origin: SkillOrigin;
+  /** Internal only: proxied from a third-party upstream (adapter-set, never from content). */
+  thirdParty?: boolean;
 }
 
 export type BuildResult =
@@ -128,5 +130,5 @@ export function buildSkill(entry: SkillSourceEntry, limits: BuildLimits): BuildR
     frontmatter,
     resources,
   };
-  return { ok: true, value: { path, skill, files, origin: entry.origin ?? 'operator' } };
+  return { ok: true, value: { path, skill, files, origin: entry.origin ?? 'operator', ...(entry.thirdParty === true ? { thirdParty: true } : {}) } };
 }

@@ -7,14 +7,16 @@ import { runWithCaller } from '../../../src/common/request/context.js';
 import { credentialDenyMessage, findCredentialDeny } from '../../../src/services/policy/cli/credential-deny.js';
 import { callCliPassthrough } from '../../../src/services/tools/adapters/cli/passthrough.js';
 import { builtinCliProfiles, cliProfile, useBuiltinCliProfiles } from '../../helpers/cli-profiles.js';
+import { unusedBroker } from '../../helpers/broker.js';
+import { cliPassthroughTool } from '../../helpers/config.js';
 
 useBuiltinCliProfiles();
 
 const caller = { profile: 'test', tokenId: 'one', authenticated: true };
-const tool = {
-  type: 'cli_passthrough' as const, name: 'gh', command: 'gh',
+const tool = cliPassthroughTool({
+  name: 'gh', command: 'gh',
   description: 'test', env: [], timeout_ms: 5000,
-};
+});
 
 // A fake `gh` first on PATH. It leaves a marker file when it is spawned, so a
 // test can tell "refused before spawn" from "ran and printed nothing".
@@ -36,7 +38,7 @@ afterAll(() => {
 });
 
 const callGh = (args: string[]) =>
-  runWithCaller(caller, () => callCliPassthrough(tool, 'run', { args }, ['gh']));
+  runWithCaller(caller, () => callCliPassthrough(tool, 'run', { args }, ['gh'], unusedBroker()));
 
 const DENIED: ReadonlyArray<readonly [string, string[], string]> = [
   ['auth token', ['auth', 'token'], 'gh_auth_token'],

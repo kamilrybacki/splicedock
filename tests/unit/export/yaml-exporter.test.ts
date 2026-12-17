@@ -4,6 +4,7 @@ import { exportToolsYaml, exportProfilesYaml, exportFullManifest } from '../../.
 import { ToolRegistry, type RegistryEntry } from '../../../src/services/tools/registry.js';
 import { ProfileRegistry } from '../../../src/services/profiles/registry.js';
 import * as yaml from 'js-yaml';
+import { splicedockConfig } from '../../helpers/config.js';
 
 function makeHttpEntry(id: string, source: 'file' | 'runtime' = 'file'): RegistryEntry {
   const [ns, name] = id.split('__');
@@ -91,12 +92,12 @@ describe('exportFullManifest', () => {
     const profileReg = new ProfileRegistry();
     profileReg.addFileProfile('coding', { tools: ['github__*'] });
 
-    const raw = exportFullManifest(toolReg, profileReg, {
+    const raw = exportFullManifest(toolReg, profileReg, splicedockConfig({ server: {
       port: 8788,
       admin_port: 8789,
       admin_token_env: 'SPLICEDOCK_ADMIN_TOKEN',
       cli_whitelist: [],
-    });
+    } }).server);
     const parsed = yaml.load(raw) as Record<string, unknown>;
     expect(parsed).toHaveProperty('server');
     expect(parsed).toHaveProperty('profiles');
@@ -106,7 +107,7 @@ describe('exportFullManifest', () => {
   it('round-trips server config correctly', () => {
     const toolReg = new ToolRegistry();
     const profileReg = new ProfileRegistry();
-    const serverCfg = { port: 9000, admin_port: 9001, admin_token_env: 'MY_TOKEN', cli_whitelist: ['kubectl'] };
+    const serverCfg = splicedockConfig({ server: { port: 9000, admin_port: 9001, admin_token_env: 'MY_TOKEN', cli_whitelist: ['kubectl'] } }).server;
 
     const raw = exportFullManifest(toolReg, profileReg, serverCfg);
     const parsed = yaml.load(raw) as { server: typeof serverCfg };
@@ -118,7 +119,7 @@ describe('exportFullManifest', () => {
   it('omits admin token and metrics token config keys from the server block', () => {
     const toolReg = new ToolRegistry();
     const profileReg = new ProfileRegistry();
-    const raw = exportFullManifest(toolReg, profileReg, {
+    const raw = exportFullManifest(toolReg, profileReg, splicedockConfig({ server: {
       port: 8788,
       admin_port: 8789,
       admin_token_env: 'PLACEHOLDER_ADMIN_ENV',
@@ -126,7 +127,7 @@ describe('exportFullManifest', () => {
       metrics_token_env: 'PLACEHOLDER_METRICS_ENV',
       require_profile_token: true,
       cli_whitelist: [],
-    } as unknown as Parameters<typeof exportFullManifest>[2]);
+    } }).server);
     const parsed = yaml.load(raw) as { server: Record<string, unknown> };
     expect(parsed.server).not.toHaveProperty('admin_token_env');
     expect(parsed.server).not.toHaveProperty('admin_tokens');
@@ -142,12 +143,12 @@ describe('exportFullManifest', () => {
     toolReg.addRuntimeTool(makeHttpEntry('jira__issue', 'runtime'));
     const profileReg = new ProfileRegistry();
 
-    const raw = exportFullManifest(toolReg, profileReg, {
+    const raw = exportFullManifest(toolReg, profileReg, splicedockConfig({ server: {
       port: 8788,
       admin_port: 8789,
       admin_token_env: 'TOKEN',
       cli_whitelist: [],
-    });
+    } }).server);
     const parsed = yaml.load(raw) as { tools: unknown[] };
     expect(parsed.tools).toHaveLength(2);
   });

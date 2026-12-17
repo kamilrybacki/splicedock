@@ -120,7 +120,7 @@ defineSuite('dockwatch sources store (sqlite)', async () => {
   return {
     repo: createDockwatchSourcesStore(db),
     rerunMigration: () => migrateDockwatchSources(db),
-    close: async () => raw.close(),
+    close: async () => { raw.close(); },
   };
 });
 

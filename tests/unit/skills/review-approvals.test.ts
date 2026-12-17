@@ -38,7 +38,7 @@ describe('SkillReviewCoordinator', () => {
       sweepIntervalMs: 0,
       now: () => nowValue,
       onRequested: (info) => requested.push(info),
-      onDecision: (info) => coord.onDecision(info),
+      onDecision: async (info) => { await coord.onDecision(info); },
     });
     coord.bindApprovals(service);
     await store.upsertPendingSkillReview('alpha', DIGEST, 'suspicious', JSON.stringify(FINDINGS), nowValue);
@@ -138,7 +138,7 @@ describe('SkillReviewCoordinator', () => {
         ttlMs: 600_000,
         sweepIntervalMs: 0,
         now: () => nowValue,
-        onDecision: (info) => obsCoord.onDecision(info),
+        onDecision: async (info) => { await obsCoord.onDecision(info); },
       });
       obsCoord.bindApprovals(obsService);
       await obsStore.upsertPendingSkillReview('alpha', DIGEST, 'suspicious', '[]', nowValue);

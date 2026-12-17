@@ -13,6 +13,8 @@ import { callCliPassthrough, configurePassthrough, type ApprovalHookFactory } fr
 import { runWithCaller } from '../../../src/common/request/context.js';
 import { sqliteDb } from '../../helpers/sqlite.js';
 import { builtinCliProfiles, cliPolicyHooks, cliProfile, useBuiltinCliProfiles } from '../../helpers/cli-profiles.js';
+import { unusedBroker } from '../../helpers/broker.js';
+import { cliPassthroughTool } from '../../helpers/config.js';
 
 useBuiltinCliProfiles();
 
@@ -29,10 +31,10 @@ const repoDeletePolicy = {
 };
 
 // Access policy is profile-side: tests serve it through the policy resolver hook.
-const tool = (name = 'gh') => ({
-  type: 'cli_passthrough' as const, name, command: 'gh',
+const tool = (name = 'gh') => (cliPassthroughTool({
+  name, command: 'gh',
   description: 'test', env: [], timeout_ms: 5000,
-});
+}));
 const withPolicy = (policy: Record<string, unknown>) =>
   cliPolicyHooks(policy as unknown as CliToolPolicy);
 
@@ -61,7 +63,7 @@ describe('gh repo delete as a YAML tool', () => {
     configurePassthrough({ cliProfiles: builtinCliProfiles, circuitBreaker: breaker});
     try {
       const out = await runWithCaller(caller, () =>
-        callCliPassthrough(tool(), 'run', { args: ['repo', 'delete', 'owner/repo', '--yes'] }, ['gh']));
+        callCliPassthrough(tool(), 'run', { args: ['repo', 'delete', 'owner/repo', '--yes'] }, ['gh'], unusedBroker()));
       expect(out.isError).toBe(true);
       expect(out.content[0]!.text).toContain('hard_deny');
       expect(out.content[0]!.text).not.toContain('fake gh');
@@ -74,7 +76,7 @@ describe('gh repo delete as a YAML tool', () => {
   it('ambiguous argv around repo delete is refused before policy', async () => {
     configurePassthrough({ cliProfiles: builtinCliProfiles, ...withPolicy(repoDeletePolicy) });
     const out = await runWithCaller(caller, () =>
-      callCliPassthrough(tool('gh_repo_delete'), 'run', { args: ['--unknown-flag', 'repo', 'delete', 'x'] }, ['gh']));
+      callCliPassthrough(tool('gh_repo_delete'), 'run', { args: ['--unknown-flag', 'repo', 'delete', 'x'] }, ['gh'], unusedBroker()));
     expect(out.isError).toBe(true);
     expect(out.content[0]!.text).toMatch(/broker_required|ambiguous_argv/);
     expect(out.content[0]!.text).not.toContain('fake gh');
@@ -89,7 +91,7 @@ describe('gh repo delete as a YAML tool', () => {
     configurePassthrough({ cliProfiles: builtinCliProfiles, ...withPolicy(repoDeletePolicy), approvalHookFactory: factory});
     try {
       const out = await runWithCaller(caller, () =>
-        callCliPassthrough(tool('gh_repo_delete'), 'run', { args: ['repo', 'delete', 'owner/repo', '--yes'] }, ['gh']));
+        callCliPassthrough(tool('gh_repo_delete'), 'run', { args: ['repo', 'delete', 'owner/repo', '--yes'] }, ['gh'], unusedBroker()));
       expect(seen).toEqual([{ tool: 'gh_repo_delete', requireStrong: true }]);
       expect(out.isError).toBe(true);
       expect(out.content[0]!.text).toContain('pending-1');
@@ -107,7 +109,7 @@ describe('gh repo delete as a YAML tool', () => {
     }});
     try {
       await runWithCaller(caller, () =>
-        callCliPassthrough(tool('gh_pr_merge'), 'run', { args: ['pr', 'merge', '1'] }, ['gh']));
+        callCliPassthrough(tool('gh_pr_merge'), 'run', { args: ['pr', 'merge', '1'] }, ['gh'], unusedBroker()));
       expect(seen).toEqual([false]);
     } finally {
       configurePassthrough({ cliProfiles: builtinCliProfiles });

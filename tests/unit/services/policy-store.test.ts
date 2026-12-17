@@ -5,10 +5,10 @@ import { AccessPolicyError, createAccessPolicyValidator } from '../../../src/ser
 import type { ToolAccessPolicy } from '../../../src/config/types.js';
 import type { ToolConfig } from '../../../src/config/schema.js';
 import { builtinCliProfiles } from '../../helpers/cli-profiles.js';
+import { cliPassthroughTool } from '../../helpers/config.js';
 
-const cliTool = (name: string, command = 'echo'): ToolConfig => ({
-  type: 'cli_passthrough', name, description: 'tool for tests', command, env: [], timeout_ms: 5000,
-} as ToolConfig);
+const cliTool = (name: string, command = 'echo'): ToolConfig =>
+  cliPassthroughTool({ name, description: 'tool for tests', command, env: [], timeout_ms: 5000 });
 const tools: Record<string, ToolConfig> = {
   a: cliTool('a'), b: cliTool('b'), k: cliTool('k', 'kubectl'),
 };

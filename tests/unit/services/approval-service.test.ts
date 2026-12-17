@@ -2,6 +2,7 @@ import { ConsentStore } from '../../../src/services/approvals/consent/store.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { SplicedockStore } from '../../../src/services/database/adapters/store.js';
 import { ApprovalService, argvHash } from '../../../src/services/approvals/base.js';
+import { idOf, pendingOf } from '../../helpers/approval.js';
 
 const CWD = '/srv/placeholder/workspace';
 
@@ -37,7 +38,7 @@ describe('ApprovalService', () => {
     const hook = svc.makeHook('kubectl', CWD, CALLER);
     const a = await hook({ tool: 'kubectl', argv: ['rollout', 'undo'], rule: 'approval_subcommand_paths', matched: 'rollout undo' });
     const b = await hook({ tool: 'kubectl', argv: ['rollout', 'undo'], rule: 'approval_subcommand_paths', matched: 'rollout undo' });
-    expect(a.id).toBe(b.id);
+    expect(idOf(a)).toBe(idOf(b));
     expect(await svc.list({ status: 'pending' })).toHaveLength(1);
   });
 
@@ -45,30 +46,30 @@ describe('ApprovalService', () => {
     const hook = svc.makeHook('kubectl', CWD, CALLER);
     const first = await hook({ tool: 'kubectl', argv: ['rollout', 'undo'], rule: 'approval_subcommand_paths', matched: 'rollout undo' });
     expect(first.approved).toBe(false);
-    expect(await svc.approve(first.id, 'admin')).toBe(true);
+    expect(await svc.approve(idOf(first), 'admin')).toBe(true);
 
     const second = await hook({ tool: 'kubectl', argv: ['rollout', 'undo'], rule: 'approval_subcommand_paths', matched: 'rollout undo' });
     expect(second.approved).toBe(true);
 
     const third = await hook({ tool: 'kubectl', argv: ['rollout', 'undo'], rule: 'approval_subcommand_paths', matched: 'rollout undo' });
     expect(third.approved).toBe(false);
-    expect(third.id).not.toEqual(first.id);
+    expect(idOf(third)).not.toEqual(idOf(first));
   });
 
   it('approve does not affect a DIFFERENT argv shape', async () => {
     const hook = svc.makeHook('kubectl', CWD, CALLER);
     const first = await hook({ tool: 'kubectl', argv: ['rollout', 'undo', 'deploy/x'], rule: 'approval_subcommand_paths', matched: 'rollout undo' });
-    await svc.approve(first.id, null);
+    await svc.approve(idOf(first), null);
     const other = await hook({ tool: 'kubectl', argv: ['rollout', 'undo', 'deploy/y'], rule: 'approval_subcommand_paths', matched: 'rollout undo' });
     expect(other.approved).toBe(false);
-    expect(other.id).not.toEqual(first.id);
+    expect(idOf(other)).not.toEqual(idOf(first));
   });
 
   it('approve does not affect a DIFFERENT tool', async () => {
     const hookK = svc.makeHook('kubectl', CWD, CALLER);
     const hookG = svc.makeHook('gh', CWD, CALLER);
     const first = await hookK({ tool: 'kubectl', argv: ['rollout', 'undo'], rule: 'approval_subcommand_paths', matched: 'rollout undo' });
-    await svc.approve(first.id, null);
+    await svc.approve(idOf(first), null);
     const other = await hookG({ tool: 'gh', argv: ['rollout', 'undo'], rule: 'approval_subcommand_paths', matched: 'rollout undo' });
     expect(other.approved).toBe(false);
   });
@@ -76,10 +77,10 @@ describe('ApprovalService', () => {
   it('reject leaves no approved row for later bypass', async () => {
     const hook = svc.makeHook('kubectl', CWD, CALLER);
     const first = await hook({ tool: 'kubectl', argv: ['x'], rule: 'approval_subcommands', matched: 'x' });
-    expect(await svc.reject(first.id, 'admin')).toBe(true);
+    expect(await svc.reject(idOf(first), 'admin')).toBe(true);
     const second = await hook({ tool: 'kubectl', argv: ['x'], rule: 'approval_subcommands', matched: 'x' });
     expect(second.approved).toBe(false);
-    expect(second.id).not.toEqual(first.id);
+    expect(idOf(second)).not.toEqual(idOf(first));
   });
 
   it('expired pending row becomes a new request', async () => {
@@ -87,15 +88,15 @@ describe('ApprovalService', () => {
     const first = await hook({ tool: 'kubectl', argv: ['x'], rule: 'approval_subcommands', matched: 'x' });
     now += 700_000; // > 10 min TTL
     const second = await hook({ tool: 'kubectl', argv: ['x'], rule: 'approval_subcommands', matched: 'x' });
-    expect(second.id).not.toEqual(first.id);
-    expect((await svc.get(first.id))!.status).toBe('expired');
+    expect(idOf(second)).not.toEqual(idOf(first));
+    expect((await svc.get(idOf(first)))!.status).toBe('expired');
   });
 
   it('approving an expired row is rejected', async () => {
     const hook = svc.makeHook('kubectl', CWD, CALLER);
     const first = await hook({ tool: 'kubectl', argv: ['x'], rule: 'approval_subcommands', matched: 'x' });
     now += 700_000;
-    expect(await svc.approve(first.id, null)).toBe(false);
+    expect(await svc.approve(idOf(first), null)).toBe(false);
   });
 });
 
@@ -103,7 +104,7 @@ it('consent metrics include admin refusal and exactly one expiry per transition'
  const store=await SplicedockStore.open(':memory:');let now=Date.now();const events:string[]=[];
  const svc=new ApprovalService({store,sweepIntervalMs:0,now:()=>now,onConsentEvent:(level,event)=>events.push(`${level}:${event}`)});
  const out=await svc.makeHook('repo_delete',CWD,CALLER,true)({tool:'repo_delete',argv:['delete','fixture'],rule:'approval_subcommands',matched:'delete'});
- expect(await svc.approve(out.id,'admin')).toBe(false);expect(events).toEqual(['strong:webauthn_required_refused']);
+ expect(await svc.approve(idOf(out),'admin')).toBe(false);expect(events).toEqual(['strong:webauthn_required_refused']);
  now+=600001;await svc.sweep();await svc.sweep();expect(events).toEqual(['strong:webauthn_required_refused','strong:expired']);svc.stop();await store.close();
 });
 
@@ -112,14 +113,14 @@ it('issueConsentLink returns a working one-time link only for pending strong app
   const svc = new ApprovalService({ store, sweepIntervalMs: 0 });
   const consent = new ConsentStore(store.consentDatabase());
   const strong = await svc.makeHook('repo_delete', CWD, CALLER, true)({ tool: 'repo_delete', argv: ['delete', 'fixture'], rule: 'approval_subcommands', matched: 'delete' });
-  const first = await svc.issueConsentLink(strong.id);
+  const first = await svc.issueConsentLink(idOf(strong));
   expect(first).not.toBeNull();
-  expect((await consent.lookup(first!.link, Date.now()))?.id).toBe(strong.id);
-  const second = await svc.issueConsentLink(strong.id);
+  expect((await consent.lookup(first!.link, Date.now()))?.id).toBe(idOf(strong));
+  const second = await svc.issueConsentLink(idOf(strong));
   expect(await consent.lookup(first!.link, Date.now())).toBeUndefined();
-  expect((await consent.lookup(second!.link, Date.now()))?.id).toBe(strong.id);
+  expect((await consent.lookup(second!.link, Date.now()))?.id).toBe(idOf(strong));
   const weak = await svc.makeHook('kubectl', CWD, CALLER, false)({ tool: 'kubectl', argv: ['x'], rule: 'approval_subcommands', matched: 'x' });
-  expect(await svc.issueConsentLink(weak.id)).toBeNull();
+  expect(await svc.issueConsentLink(idOf(weak))).toBeNull();
   expect(await svc.issueConsentLink('00000000-0000-0000-0000-000000000000')).toBeNull();
   svc.stop();
   await store.close();
@@ -134,7 +135,7 @@ describe('ApprovalService onRequested', () => {
     const hook = svc.makeHook('kubectl', CWD, CALLER);
     const a = await hook({ tool: 'kubectl', argv: ['rollout', 'undo'], rule: 'approval_subcommand_paths', matched: 'rollout undo' });
     await hook({ tool: 'kubectl', argv: ['rollout', 'undo'], rule: 'approval_subcommand_paths', matched: 'rollout undo' });
-    expect(seen).toEqual([{ id: a.id, tool: 'kubectl', expires_at: a.expires_at }]);
+    expect(seen).toEqual([{ id: idOf(a), tool: 'kubectl', expires_at: pendingOf(a).expires_at }]);
     await store.close();
   });
 

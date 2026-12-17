@@ -15,13 +15,24 @@ export class ToolRegistry {
   private fileTools = new Map<string, RegistryEntry>();
   private runtimeTools = new Map<string, RegistryEntry>();
   private mutationCount = 0;
+  private revisionCount = 0;
 
   /** Bumped on every runtime-set change; lets a resync detect a concurrent local write. */
   get mutations(): number { return this.mutationCount; }
 
-  addFileTool(entry: RegistryEntry): void { this.fileTools.set(entry.id, entry); }
+  /**
+   * Bumped on every change to the merged tool set (file, runtime or upstream),
+   * so a cache keyed on tool names can check freshness in O(1).
+   */
+  get revision(): number { return this.revisionCount; }
+
+  addFileTool(entry: RegistryEntry): void {
+    this.revisionCount += 1;
+    this.fileTools.set(entry.id, entry);
+  }
   addRuntimeTool(entry: RegistryEntry): void {
     this.mutationCount += 1;
+    this.revisionCount += 1;
     this.runtimeTools.set(entry.id, entry);
   }
 
@@ -29,6 +40,7 @@ export class ToolRegistry {
    *  deleted on another replica disappear, readers never see a half-built map. */
   replaceRuntimeTools(entries: readonly RegistryEntry[]): void {
     this.mutationCount += 1;
+    this.revisionCount += 1;
     this.runtimeTools = new Map(entries.map((e) => [e.id, e] as const));
   }
 
@@ -41,6 +53,7 @@ export class ToolRegistry {
       throw new Error(`Tool '${id}' not found`);
     }
     this.mutationCount += 1;
+    this.revisionCount += 1;
     this.runtimeTools.set(id, entry);
     return entry;
   }
@@ -59,6 +72,7 @@ export class ToolRegistry {
   removeTool(id: string): boolean {
     if (this.fileTools.has(id)) return false;
     this.mutationCount += 1;
+    this.revisionCount += 1;
     this.runtimeTools.delete(id);
     return true;
   }
@@ -72,6 +86,7 @@ export class ToolRegistry {
    */
   replaceToolsForUpstream(config: ToolConfig, tools: McpToolDef[]): void {
     this.removeUpstreamTools((config as { name: string }).name);
+    this.revisionCount += 1;
     for (const def of tools) {
       this.fileTools.set(def.name, {
         id: def.name,
@@ -86,6 +101,7 @@ export class ToolRegistry {
   /** Drop every proxied tool discovered from the named upstream. */
   removeUpstreamTools(upstreamName: string): void {
     const prefix = `${upstreamName}__`;
+    this.revisionCount += 1;
     for (const [id, entry] of [...this.fileTools]) {
       if (entry.driver === 'mcp_proxy' && id.startsWith(prefix)) this.fileTools.delete(id);
     }

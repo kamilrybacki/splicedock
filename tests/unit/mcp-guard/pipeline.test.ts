@@ -157,7 +157,7 @@ describe('gates and decision', () => {
   const plan = compilePlan(policy, reg([reqCheck]));
   const okCov = { req: 'complete' as const };
   const none = { state: 'none' as const, matches: false, candidateNew: false };
-  const decide = (signals: Signal[], over: { cov?: Record<string, 'complete' | 'missing' | 'failed'>; judge?: Parameters<typeof evaluateGates>[1]['judge']; review?: typeof none } = {}) => {
+  const decide = (signals: Signal[], over: { cov?: Record<string, 'complete' | 'missing' | 'failed'>; judge?: Parameters<typeof evaluateGates>[1]['judge']; review?: Parameters<typeof reduceDecision>[1] } = {}) => {
     const summary = summarize(signals, policy);
     const cs = evaluateGates(plan, { summary, coverage: over.cov ?? okCov, judge: over.judge ?? { status: 'disabled' } });
     return reduceDecision(cs, over.review ?? none, summary);

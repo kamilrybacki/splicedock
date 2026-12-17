@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { McpProxyToolConfig } from '../../../src/config/types.js';
 import { unusedBroker } from '../../helpers/broker.js';
+import { mcpProxyTool } from '../../helpers/config.js';
 
 // Mock the MCP SDK before importing the driver
 const mockConnect = vi.fn().mockResolvedValue(undefined);
@@ -36,15 +37,14 @@ vi.mock('@modelcontextprotocol/sdk/client/streamableHttp.js', () => ({
 // Import after mocking
 const { McpProxyDriver } = await import('../../../src/services/upstreams/adapters/mcp/driver.js');
 
-function makeConfig(overrides: Partial<McpProxyToolConfig> = {}): McpProxyToolConfig {
-  return {
-      type: 'mcp_proxy',
+function makeConfig(overrides: Partial<Parameters<typeof mcpProxyTool>[0]> = {}): McpProxyToolConfig {
+  return mcpProxyTool({
       name: 'upstream-server',
       service_dns: 'upstream-server-headless.default.svc.cluster.local',
       port: 8000,
       refresh_interval_ms: 600_000,
       ...overrides,
-  };
+  });
 }
 
 describe('McpProxyDriver', () => {
@@ -138,7 +138,7 @@ describe('McpProxyDriver', () => {
       .mockResolvedValue({ content: [{ type: 'text', text: 'success' }] });
 
     const driver = new McpProxyDriver(makeConfig({
-      retry: { max_attempts: 2, backoff_ms: 10 },
+      retry: { max_attempts: 2, backoff_ms: 100 },
     }), unusedBroker(), '10.0.0.5');
     await driver.connect();
 

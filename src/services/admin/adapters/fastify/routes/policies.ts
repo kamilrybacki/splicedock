@@ -63,7 +63,7 @@ export function registerPolicyRoutes(
 
   app.put<{
     Params: { name: string };
-    Body: { policy: unknown; updated_by?: string };
+    Body: { policy: unknown };
   }>('/api/v1/policies/:name', async (req, reply) => {
     const name = req.params.name;
     if (!tools.get(name)) { notFound(reply, `tool '${name}'`); return; }
@@ -71,7 +71,9 @@ export function registerPolicyRoutes(
     if (scope === null) return;
     const parsed = toolAccessPolicySchema.safeParse(req.body?.policy);
     if (!parsed.success) { invalidPolicy(reply, parsed.error.message); return; }
-    const updatedBy = req.body?.updated_by ?? null;
+    // The audit author is the authenticated admin, never a body field: a
+    // client-supplied `updated_by` would let any token holder forge it.
+    const updatedBy = req.adminIdentity ?? null;
     try {
       if (scope) await policyStore.setProfileOverride(name, scope, parsed.data, updatedBy);
       else await policyStore.setOverride(name, parsed.data, updatedBy);

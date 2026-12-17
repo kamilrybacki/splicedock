@@ -1,14 +1,15 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createCredentialBroker } from '../../../src/services/secrets/broker.js';
 import { MemoryCredentialStore } from '../../../src/services/secrets/memory/store.js';
+import { commandProvider } from '../../helpers/config.js';
 import type { CredentialAdapters, CredentialBroker, MintContext, MintedCredential } from '../../../src/services/secrets/base.js';
 
 const target = { profile: 'worker', agent: null, backend: 'vault', authenticated: true, tokenId: 'tid-1' };
 
-const provider = {
-  type: 'command' as const, command: 'unused', args: [], timeout_ms: 1000, ttl_seconds: 3600,
-  output: { format: 'text' as const, secret_field: 'token' },
-};
+const provider = commandProvider({
+  type: 'command', command: 'unused', args: [], timeout_ms: 1000, ttl_seconds: 3600,
+  output: { format: 'text', secret_field: 'token' },
+});
 
 /** A broker over its own private store, minting through the shared `mint` spy. */
 function brokerWith(mint: (ctx: MintContext) => Promise<MintedCredential>, revoke = vi.fn(async () => undefined)): CredentialBroker {

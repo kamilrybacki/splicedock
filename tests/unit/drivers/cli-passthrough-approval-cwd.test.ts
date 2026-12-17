@@ -6,23 +6,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { callCliPassthrough, configurePassthrough } from '../../../src/services/tools/adapters/cli/passthrough.js';
-import type { CliPassthroughToolConfig, CliToolPolicy } from '../../../src/config/types.js';
+import type { CliToolPolicy } from '../../../src/config/types.js';
 import { SplicedockStore } from '../../../src/services/database/adapters/store.js';
 import { ApprovalService } from '../../../src/services/approvals/base.js';
 import { runWithCaller } from '../../../src/common/request/context.js';
 import { cliPolicyHooks } from '../../helpers/cli-profiles.js';
+import { unusedBroker } from '../../helpers/broker.js';
+import { cliPassthroughTool } from '../../helpers/config.js';
 
 const CALLER = { profile: 'p', tokenId: 'tok-a', authenticated: true };
 
-const cfg: CliPassthroughToolConfig = {
-  type: 'cli_passthrough',
+const cfg = cliPassthroughTool({
   name: 'pwd_approval',
   description: 'env pwd for tests: prints the physical cwd of the child',
   command: 'env',
-  deny_subcommands: [],
   env: [],
   timeout_ms: 5000,
-};
+});
 
 describe('approval cwd binding through the wrapper', () => {
   let svc: ApprovalService;
@@ -48,7 +48,7 @@ describe('approval cwd binding through the wrapper', () => {
   });
 
   const run = (cwd?: string) =>
-    runWithCaller(CALLER, () => callCliPassthrough(cfg, 'run', cwd === undefined ? { args: ['pwd'] } : { args: ['pwd'], cwd }, ['env']));
+    runWithCaller(CALLER, () => callCliPassthrough(cfg, 'run', cwd === undefined ? { args: ['pwd'] } : { args: ['pwd'], cwd }, ['env'], unusedBroker()));
 
   const approveOnlyPending = async (): Promise<string> => {
     const pending = await svc.list({ status: 'pending' });

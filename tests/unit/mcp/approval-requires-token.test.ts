@@ -24,7 +24,8 @@ import { configurePassthrough } from '../../../src/services/tools/adapters/cli/p
 import { createPrometheusMetrics } from '../../../src/services/metrics/adapters/prometheus/index.js';
 import { hashProfileToken } from '../../../src/services/authentication/base.js';
 import { LEGACY_QUERY_TOKEN_ID } from '../../../src/common/request/context.js';
-import type { CliPassthroughToolConfig } from '../../../src/config/types.js';
+import { idOf } from '../../helpers/approval.js';
+import { cliPassthroughTool } from '../../helpers/config.js';
 
 const TOOL = 'echo_approval';
 const RUN = `${TOOL}__run`;
@@ -33,15 +34,13 @@ const OPS_TOKEN = 'placeholder-ops-token';
 // A second, distinct token for the same profile.
 const OPS_TOKEN_2 = 'placeholder-ops-token-2';
 
-const cfg: CliPassthroughToolConfig = {
-  type: 'cli_passthrough',
+const cfg = cliPassthroughTool({
   name: TOOL,
   description: 'echo with an approval-gated subcommand',
   command: 'echo',
-  deny_subcommands: [],
   env: [],
   timeout_ms: 5_000,
-};
+});
 
 let http: Server | null = null;
 let base = '';
@@ -51,7 +50,7 @@ let metrics: ReturnType<typeof createPrometheusMetrics>;
 
 beforeEach(async () => {
   const toolReg = new ToolRegistry();
-  for (const def of new ToolService().buildMcpDefsForCliPassthroughTool(cfg)) {
+  for (const def of new ToolService(toolReg).buildMcpDefsForCliPassthroughTool(cfg)) {
     toolReg.addFileTool({ id: def.name, driver: 'cli_passthrough', source: 'file', config: cfg, mcpDef: def });
   }
   const profileReg = new ProfileRegistry();
@@ -211,8 +210,8 @@ describe('approval wait HTTP errors', () => {
   it('reports the wait limit while hiding missing and foreign approvals', async () => {
     setApprovalWaitHandler(async (id, timeout, caller, signal) => await approvals.wait(id, timeout, caller, signal));
     const owner = { profile: 'ops', tokenId: `tok-${hashProfileToken(OPS_TOKEN).slice(0,16)}`, authenticated: true };
-    const input = { argv: ARGV, rule: 'approval_subcommands' as const, matched: 'undo' };
-    const id = (await approvals.makeHook(TOOL, '/workspace', owner)(input)).id!;
+    const input = { tool: TOOL, argv: ARGV, rule: 'approval_subcommands' as const, matched: 'undo' };
+    const id = idOf(await approvals.makeHook(TOOL, '/workspace', owner)(input));
     const wait = async (id: string, timeout_s: number) => {
       const response = await fetch(`${base}/mcp`, {
         method: 'POST',
@@ -232,7 +231,7 @@ describe('approval wait HTTP errors', () => {
       expect(limited).toContain('"isError":true');
       controller.abort();
       await waits;
-      const foreignId = (await approvals.makeHook(TOOL, '/workspace', { ...owner, tokenId: 'foreign' })(input)).id!;
+      const foreignId = idOf(await approvals.makeHook(TOOL, '/workspace', { ...owner, tokenId: 'foreign' })(input));
       for (const hiddenId of ['missing', foreignId]) {
         const hidden = await wait(hiddenId, 0);
         expect(hidden).toContain('approval not found');

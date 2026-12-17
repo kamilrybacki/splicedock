@@ -9,7 +9,8 @@
 //     → server.ts dispatch → cli-passthrough-wrapper.ts → cli-policy.ts
 //   - confirms that policy denials surface as proper isError responses to the
 //     MCP client, not internal exceptions
-//   - confirms that the legacy top-level `deny_subcommands` field still bites
+//   - confirms that `policy.deny_subcommands` bites on its own, without allow_subcommands
+//     (the old top-level `deny_subcommands` key is rejected by the schema, see loader.test.ts)
 //     when consumed through the normal HTTP path
 //
 // Uses the system `echo` binary so the test has no docker/bridge dependency.
@@ -26,36 +27,39 @@ import { ProfileService } from '../../src/services/profiles/base.js';
 import { configurePassthrough } from '../../src/services/tools/adapters/cli/passthrough.js';
 import { ToolService } from '../../src/services/tools/base.js';
 import { createMcpExpressApp } from '../../src/services/mcp/adapters/express/server.js';
-import type { CliPassthroughToolConfig } from '../../src/config/types.js';
+import type { CliToolPolicy } from '../../src/config/types.js';
+import { cliPassthroughTool } from '../helpers/config.js';
 
 const TOOL_NAME = 'echo_pass';
 const RUN_TOOL = `${TOOL_NAME}__run`;
 
-const echoPolicyConfig: CliPassthroughToolConfig = {
-  type: 'cli_passthrough',
+const echoPolicyConfig = cliPassthroughTool({
   name: TOOL_NAME,
   description: 'Echo passthrough — used by cli-policy E2E to exercise the policy engine',
   command: 'echo',
-  deny_subcommands: [],
   env: [],
   timeout_ms: 5_000,
-  policy: {
+});
+
+const echoLegacyConfig = cliPassthroughTool({
+  name: 'echo_legacy',
+  description: 'Echo passthrough whose policy only lists deny_subcommands',
+  command: 'echo',
+  env: [],
+  timeout_ms: 5_000,
+});
+
+// Policy is profile-side (the tool schema rejects a `policy` key), so it is keyed by tool name here
+// and handed to the dispatcher through the effective-policy resolver, as the profile layer does.
+const CLI_POLICIES: Readonly<Record<string, CliToolPolicy>> = {
+  [TOOL_NAME]: {
     allow_subcommands: ['hello', 'world'],
     deny_args: ['--token'],
     deny_args_regex: ['^--secret='],
     max_args: 32,
     audit: true,
   },
-};
-
-const echoLegacyConfig: CliPassthroughToolConfig = {
-  type: 'cli_passthrough',
-  name: 'echo_legacy',
-  description: 'Echo passthrough using only the legacy top-level deny_subcommands',
-  command: 'echo',
-  deny_subcommands: ['secret'],
-  env: [],
-  timeout_ms: 5_000,
+  echo_legacy: { deny_subcommands: ['secret'], max_args: 32, audit: true },
 };
 
 let mcpServer: Server | null = null;
@@ -86,7 +90,7 @@ describe('E2E cli-policy — live MCP HTTP path', () => {
   beforeAll(async () => {
     const toolRegistry = new ToolRegistry();
     const profileRegistry = new ProfileRegistry();
-    const toolService = new ToolService();
+    const toolService = new ToolService(toolRegistry);
 
     for (const cfg of [echoPolicyConfig, echoLegacyConfig]) {
       const defs = toolService.buildMcpDefsForCliPassthroughTool(cfg);
@@ -104,8 +108,7 @@ describe('E2E cli-policy — live MCP HTTP path', () => {
     profileRegistry.addFileProfile('default', { tools: ['*'] });
     const profileService = new ProfileService(profileRegistry, toolRegistry);
 
-    // Policy is profile-side now; hand the tool's declared policy to the dispatcher.
-    configurePassthrough({ effectivePolicyResolver: cfg => ({ cli: cfg.policy ?? (cfg.deny_subcommands.length ? { deny_subcommands: cfg.deny_subcommands } : undefined) }) });
+    configurePassthrough({ effectivePolicyResolver: cfg => ({ cli: CLI_POLICIES[cfg.name] }) });
     const app = createMcpExpressApp(
       profileService,
       toolRegistry,
@@ -218,9 +221,9 @@ describe('E2E cli-policy — live MCP HTTP path', () => {
   }, 30_000);
 
   // -------------------------------------------------------------------------
-  // Legacy top-level deny_subcommands (backward compatibility)
+  // policy.deny_subcommands alone
   // -------------------------------------------------------------------------
-  it('honors legacy top-level deny_subcommands via the live MCP path', async () => {
+  it('honors policy.deny_subcommands without allow_subcommands via the live MCP path', async () => {
     const client = await connectClient();
     try {
       const result = await client.callTool({

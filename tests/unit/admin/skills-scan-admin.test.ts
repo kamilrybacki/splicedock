@@ -2,7 +2,7 @@
 // surface that shows them must escape and truncate them.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import Fastify from 'fastify';
+import Fastify, { type FastifyInstance } from 'fastify';
 import { renderConfigPage } from '../../../src/services/admin/adapters/fastify/web/pages/config.js';
 import { renderApprovalsPage } from '../../../src/services/admin/adapters/fastify/web/pages/approvals.js';
 import { registerApprovalRoutes } from '../../../src/services/admin/adapters/fastify/routes/approvals.js';
@@ -19,7 +19,7 @@ const EVIL_FINDING = {
 };
 const ID = '11111111-2222-3333-4444-555555555555';
 
-let app: ReturnType<typeof Fastify> | undefined;
+let app: FastifyInstance | undefined;
 afterEach(async () => { await app?.close(); app = undefined; });
 
 describe('skills status findings escaping', () => {

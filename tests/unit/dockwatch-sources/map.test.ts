@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { mapRow } from '../../../src/services/dockwatch-sources/map.js';
-import type { SourceDefinition } from '../../../src/services/dockwatch-sources/definition.js';
+import type { Mapping } from '../../../src/services/dockwatch-sources/definition.js';
 
-type Mapping = SourceDefinition['mapping'];
 const m = (mapping: Partial<Mapping> & Pick<Mapping, 'kind' | 'value'>): Mapping =>
-  ({ transform: 'none', ...mapping }) as Mapping;
+  ({ transform: 'none', ...mapping });
 
 describe('mapRow: hosts', () => {
   it('lowercases and normalizes a host', () => {

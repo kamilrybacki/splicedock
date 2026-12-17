@@ -88,6 +88,12 @@ export interface SkillSourceEntry {
    * from the configured root; absent means `operator`. Never read from content.
    */
   origin?: SkillOrigin;
+  /**
+   * Set only by a source adapter that proxies a third-party MCP server's
+   * skills (ADR 0019): such content is served, but never described or linked
+   * by discovery hints. Never read from content.
+   */
+  thirdParty?: true;
   /** Parsed SKILL.md frontmatter, unvalidated; the registry checks it. */
   frontmatter: unknown;
   /** Every file in the skill, SKILL.md included. */

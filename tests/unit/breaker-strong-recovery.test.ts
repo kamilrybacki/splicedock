@@ -13,12 +13,14 @@ import { callCliPassthrough, configurePassthrough } from '../../src/services/too
 import {runWithCaller} from '../../src/common/request/context.js';
 import { sqliteDb } from "../helpers/sqlite.js";
 import { builtinCliProfiles, cliPolicyHooks, useBuiltinCliProfiles } from '../helpers/cli-profiles.js';
+import { unusedBroker } from '../helpers/broker.js';
+import { cliPassthroughTool } from '../helpers/config.js';
 
 useBuiltinCliProfiles();
 
 const caller={profile:'test',tokenId:'one',authenticated:true};
 const cfg={enabled:true,mode:'enforce' as const,window_seconds:60,deny_threshold:1,cooldown_seconds:1800,half_open_probes:3,scopes:['global','profile:test','token'],read_allowlist:[{tool:'kubectl',argv:['get','pods']}]};
-const config={type:'cli_passthrough' as const,name:'kubectl',command:'echo',description:'local harmless substitute',env:[],deny_subcommands:[],timeout_ms:5000};
+const config=cliPassthroughTool({name:'kubectl',command:'echo',description:'local harmless substitute',env:[],timeout_ms:5000});
 afterEach(()=>{configurePassthrough({ cliProfiles: builtinCliProfiles });});
 
 it.each(['open','half_open'])('real weak consent in %s never advances any recovery scope',async phase=>{
@@ -29,7 +31,7 @@ it.each(['open','half_open'])('real weak consent in %s never advances any recove
  configurePassthrough({ cliProfiles: builtinCliProfiles, circuitBreaker: b, approvalHookFactory: (t,c)=>svc.makeHook(t,c.cwd,undefined,c.requireStrong), approvalSettler: svc, ...cliPolicyHooks({approval_subcommands:['get'],audit:false} as never)});
  await b.record(caller,true);
  if(phase==='half_open')await db.prepare('UPDATE breaker_state SET cooldown_until=0').run();
- const run=(args=['get','pods'])=>runWithCaller(caller,()=>callCliPassthrough(config,'run',{args},['echo']));
+ const run=(args=['get','pods'])=>runWithCaller(caller,()=>callCliPassthrough(config,'run',{args},['echo'], unusedBroker()));
  const ids=new Set<string>();const credentials=new Set<string>();
  for(let i=0;i<3;i++){
  const pending=await run();const id=/approval id: ([0-9a-f-]+)/.exec(pending.content[0]!.text)?.[1];
@@ -42,14 +44,14 @@ it.each(['open','half_open'])('real weak consent in %s never advances any recove
  expect(ids.size).toBe(3);expect(credentials.size).toBe(3);
  // A read-allowlisted operation needing no approval also never calls the counter.
  configurePassthrough({ cliProfiles: builtinCliProfiles, circuitBreaker: b, approvalHookFactory: (t,c)=>svc.makeHook(t,c.cwd,undefined,c.requireStrong), approvalSettler: svc});
- expect((await runWithCaller(caller,()=>callCliPassthrough(config,'run',{args:['get','pods']},['echo']))).isError).toBe(false);
+ expect((await runWithCaller(caller,()=>callCliPassthrough(config,'run',{args:['get','pods']},['echo'], unusedBroker()))).isError).toBe(false);
  expect(probes).not.toHaveBeenCalled();
  expect(await b.list()).toHaveLength(3);
  expect((await b.list()).map(r=>r.probes)).toEqual([0,0,0]);
  await db.prepare('UPDATE breaker_state SET window_at=window_at-60001').run();
  expect(await b.force(caller,'other',['op'])).toBe(true);
  // A fresh weak approval cannot authorize a non-allowlisted op in either state.
- const input={argv:['get','services'],rule:'approval_subcommands' as const,matched:'get'};
+ const input={tool:'kubectl',argv:['get','services'],rule:'approval_subcommands' as const,matched:'get'};
  const pending=await svc.makeHook('kubectl',process.cwd(),caller)(input);
  if(!('id' in pending))throw new Error('missing pending approval');
  expect(await weak.approve(pending.id,(await weak.issue(caller.tokenId))!)).toBe(true);

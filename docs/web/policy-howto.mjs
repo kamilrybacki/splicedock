@@ -162,7 +162,7 @@ export const HOWTO = {
   },
   overrides: {
     when: 'Use it to change the access policy of a tool without a restart, for one profile or for all. Good for a quick tighten during an incident.',
-    yaml: ['admin API', 'PUT /api/v1/policies/kubectl?profile=reader\n{\n  "policy": {\n    "cli": {\n      "allow_subcommands": ["get"],\n      "require_args": ["--namespace=dev"]\n    }\n  },\n  "updated_by": "ops"\n}'],
+    yaml: ['admin API', 'PUT /api/v1/policies/kubectl?profile=reader\n{\n  "policy": {\n    "cli": {\n      "allow_subcommands": ["get"],\n      "require_args": ["--namespace=dev"]\n    }\n  }\n}'],
     sees: '<p>Agents see the new policy with the same denial texts as before. The API answers 400 ' + c('invalid_policy') + ' for a bad body, 404 ' + c('not_found') + ' for an unknown tool and 404 ' + c('unknown_profile') + ' for an unknown profile.</p>',
     verify: '<p>Send the draft to ' + c('POST /api/v1/policies/kubectl/dry-run') + ' with ' + c('{"argv": ["get","pods","-n","dev"], "policy": {"cli": {...}}}') + ' before you save. Add ' + c('?profile=reader') + ' to test a profile.</p>',
     mistakes: [
@@ -192,12 +192,13 @@ export const HOWTO = {
   },
   shadow: {
     when: 'Use it to watch decisions without risk before you tighten rules. It never changes a decision.',
-    yaml: ['server YAML', 'server:\n  shadow:\n    enabled: true\n    sample_rate: 0.5\n    queue_max: 1000\n    timeout_ms: 300\n    retention_days: 30'],
+    yaml: ['server YAML', 'server:\n  shadow:\n    enabled: true\n    sample_rate: 0.5\n    queue_max: 1000\n    timeout_ms: 300\n    retention_days: 30\n    endpoint: http://shadow-model.internal:9000/predict'],
     sees: '<p>Nothing. It is silent for the agent.</p>',
     verify: '<p>Make a few calls and read the gateway log. Set ' + c('SPLICEDOCK_SHADOW=off') + ' to switch it off at once.</p>',
     mistakes: [
       'Expecting it to block anything. It only observes.',
       'A ' + c('sample_rate') + ' must be between 0 and 1.',
+      'No ' + c('endpoint') + ': every observation is then ' + c('unavailable') + ' and there is no agreement to read.',
     ],
   },
 };

@@ -8,7 +8,7 @@ import { btn, FIELD, icon, panel, tag } from '../ui.js';
 import { escapeHtml } from '../components.js';
 import { formatBytes, formatTimestamp } from './skills-format.js';
 import { contentsShell, withdrawButton, type SkillsContentsFeatures } from './skills-contents.js';
-import type { SkillsCatalogServed, SkillUsageView } from '../types.js';
+import type { SkillLinkView, SkillsCatalogServed, SkillUsageView } from '../types.js';
 
 const SHORT_DIGEST_LENGTH = 19; // "sha256:" + 12 hex chars
 
@@ -54,6 +54,18 @@ function profileTags(profiles: ReadonlyArray<string>): string {
 /** Shared usage map keyed by skill path; undefined hides the figures entirely. */
 export type SkillUsageMap = ReadonlyMap<string, SkillUsageView>;
 
+/** Discovery-hint links keyed by skill path; undefined hides the section (hints off). */
+export type SkillLinksMap = ReadonlyMap<string, readonly SkillLinkView[]>;
+
+function linksSection(skill: SkillsCatalogServed, links: SkillLinksMap | undefined): string {
+  if (links === undefined) return '';
+  const list = links.get(skill.path) ?? [];
+  const body = list.length === 0
+    ? '<span class="text-xs text-muted-foreground">none</span>'
+    : list.map(link => `<span class="inline-flex items-center gap-1 border border-border px-1.5 py-0.5 font-mono text-[11px] text-foreground" data-link-source="${escapeHtml(link.source)}">${escapeHtml(link.tool)}<span class="text-faint">${link.source === 'override' ? 'override' : 'reference'}</span></span>`).join('');
+  return `<div><div class="font-mono text-[11px] uppercase tracking-wider text-faint">Linked tools (discovery hints)</div><div class="mt-1 flex flex-wrap items-center gap-1" data-skill-links>${body}</div></div>`;
+}
+
 function usageSpans(skill: SkillsCatalogServed, usage: SkillUsageMap | undefined): string {
   if (usage === undefined) return '';
   const stat = usage.get(skill.path);
@@ -69,7 +81,7 @@ function metaLine(skill: SkillsCatalogServed, usage: SkillUsageMap | undefined):
   return `<div class="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[11px] text-faint"><span class="break-all">${escapeHtml(skill.uri)}</span><span>${escapeHtml(files)}</span><span class="break-all">${escapeHtml(profiles)}</span>${usageSpans(skill, usage)}</div>`;
 }
 
-function expandedPanel(skill: SkillsCatalogServed, features: SkillsContentsFeatures): string {
+function expandedPanel(skill: SkillsCatalogServed, features: SkillsContentsFeatures, links: SkillLinksMap | undefined): string {
   const copy = btn(`${icon('copy')}<span data-copy-label>Copy URI</span>`, {
     variant: 'outline',
     attrs: `data-copy-uri="${escapeHtml(skill.uri)}"`,
@@ -77,13 +89,14 @@ function expandedPanel(skill: SkillsCatalogServed, features: SkillsContentsFeatu
   return `<div class="mb-3 space-y-3 border border-border bg-secondary/40 p-3">
 <p class="break-words text-sm text-foreground">${escapeHtml(skill.description)}</p>
 <div><div class="font-mono text-[11px] uppercase tracking-wider text-faint">Available to profiles</div><div class="mt-1 flex flex-wrap items-center gap-1">${profileTags(skill.profiles)}</div></div>
+${linksSection(skill, links)}
 <div><div class="font-mono text-[11px] uppercase tracking-wider text-faint">Location</div><div class="mt-1 break-all font-mono text-xs text-muted-foreground">${escapeHtml(skill.path)}</div></div>
 ${features.contents ? contentsShell(skill) : ''}
 <div class="flex flex-wrap justify-end gap-2 sm:justify-start">${copy}${features.withdraw ? withdrawButton(skill) : ''}</div>
 </div>`;
 }
 
-function servedRow(skill: SkillsCatalogServed, features: SkillsContentsFeatures, usage: SkillUsageMap | undefined): string {
+function servedRow(skill: SkillsCatalogServed, features: SkillsContentsFeatures, usage: SkillUsageMap | undefined, links: SkillLinksMap | undefined): string {
   const searchText = `${skill.name} ${skill.description}`.toLowerCase();
   return `<li data-skill-name="${escapeHtml(skill.name)}" data-skill-text="${escapeHtml(searchText)}" data-skill-profiles="${escapeHtml(JSON.stringify(skill.profiles))}">
 <details class="group">
@@ -95,7 +108,7 @@ function servedRow(skill: SkillsCatalogServed, features: SkillsContentsFeatures,
 ${metaLine(skill, usage)}
 </span>
 </summary>
-${expandedPanel(skill, features)}
+${expandedPanel(skill, features, links)}
 </details>
 </li>`;
 }
@@ -118,10 +131,11 @@ export function servedPanel(
   served: ReadonlyArray<SkillsCatalogServed>,
   features: SkillsContentsFeatures = NO_FEATURES,
   usage?: SkillUsageMap,
+  links?: SkillLinksMap,
 ): string {
   const body = served.length === 0
     ? '<p class="text-sm text-muted-foreground">No skills are being served by this pod.</p>'
-    : `${filterBar(served)}<ul class="divide-y divide-border-strong">${served.map(skill => servedRow(skill, features, usage)).join('')}</ul>
+    : `${filterBar(served)}<ul class="divide-y divide-border-strong">${served.map(skill => servedRow(skill, features, usage, links)).join('')}</ul>
 <p id="skills-no-match" hidden class="py-3 text-sm text-muted-foreground">No skills match.</p>`;
   return panel({ title: `Served skills · ${escapeHtml(String(served.length))}`, body });
 }

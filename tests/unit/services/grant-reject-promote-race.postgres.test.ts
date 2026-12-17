@@ -4,6 +4,7 @@ import { SplicedockStore } from '../../../src/services/database/adapters/store.j
 import { ApprovalService } from '../../../src/services/approvals/base.js';
 import { builtinShapes } from '../../../src/builtin-backends.js';
 import { TEST_PG_DSN, PG_SKIP_REASON, createIsolatedSchema, holdRowLocks, untilLockWaiters, type IsolatedSchema } from '../../helpers/pg-test.js';
+import { idOf } from '../../helpers/approval.js';
 
 const caller = { profile: 'test', tokenId: 'fixture', authenticated: true };
 const context = 'Clean up completed batch jobs after investigating failed scheduled runs';
@@ -25,8 +26,8 @@ describe.skipIf(!TEST_PG_DSN)(TEST_PG_DSN ? 'rejection vs promotion race (Postgr
     const request = (svc: ApprovalService, name: string) =>
       svc.makeHook('kubectl', '/workspace', caller, false, context)({ tool: 'kubectl', argv: ['delete', 'job', 'job-' + name, '-n', 'batch'], rule: 'approval_subcommands', matched: 'delete' });
     const consumed = async (name: string) => {
-      const out = await request(svcA, name); await svcA.approve(out.id!, 'operator');
-      const approved = await request(svcA, name); await svcA.finalize(approved.id!); return approved.id!;
+      const out = await request(svcA, name); await svcA.approve(idOf(out), 'operator');
+      const approved = await request(svcA, name); await svcA.finalize(idOf(approved)); return idOf(approved);
     };
     // Two executed approvals, one consumed-but-unreported approval whose result
     // report will trigger promotion, and one pending approval to reject.
@@ -42,7 +43,7 @@ describe.skipIf(!TEST_PG_DSN)(TEST_PG_DSN ? 'rejection vs promotion race (Postgr
     await holder.held;
     const promotion = svcA.executionResult(second, true);
     await untilLockWaiters(raw, 1);
-    const rejection = svcB.reject(pending.id!, 'operator');
+    const rejection = svcB.reject(idOf(pending), 'operator');
     // Unfixed code lets the rejection finish while the promotion is parked;
     // fixed code parks it behind the promotion's per-identity lock.
     await Promise.race([rejection.catch(() => undefined), new Promise((r) => setTimeout(r, 300))]);

@@ -8,6 +8,7 @@ import { ToolRegistry } from '../../../src/services/tools/registry.js';
 import { SplicedockStore } from '../../../src/services/database/adapters/store.js';
 import { dumpProfileManifest } from '../../../src/services/profiles/adapters/yaml.js';
 import { exportProfilesYaml } from '../../../src/services/admin/adapters/fastify/export/yaml.js';
+import { profileConfig } from '../../helpers/config.js';
 import { renderConfigPage } from '../../../src/services/admin/adapters/fastify/web/pages/config.js';
 
 describe('profile skills: legacy JSON API', () => {
@@ -105,7 +106,7 @@ describe('profile skills: YAML manifest path', () => {
   afterEach(async () => { await app.close(); await store.close(); });
 
   it('dumpProfileManifest keeps the skills globs', () => {
-    const text = dumpProfileManifest({ tools: ['*'], skills: ['billing/**'], enable_code_mode: false, policy: {} });
+    const text = dumpProfileManifest(profileConfig({ tools: ['*'], skills: ['billing/**'], enable_code_mode: false }));
     expect((yaml.load(text) as { skills?: string[] }).skills).toEqual(['billing/**']);
   });
 

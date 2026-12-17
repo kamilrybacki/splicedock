@@ -87,7 +87,8 @@ describe('SplicedockStore on Postgres (PGlite, functional parity)', () => {
       .run(Date.now(), 'kubectl', 'p', '{}', 'allow', 'escalate', 0.9, 12, 'ok');
     const s = await q.summary();
     expect(s.p95_ms).toBe(12);
-    expect(Number(s.outcomes[0].count)).toBe(1);
+    const outcomes = s.outcomes as { count: number | string }[]; // summary() leaves the rows untyped
+    expect(Number(outcomes[0]?.count)).toBe(1);
     expect(s.escalations_per_day).toHaveLength(1);
   });
 });

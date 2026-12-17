@@ -7,6 +7,7 @@ import {
   REVOKE_RETRY_MAX_MS,
 } from '../../../src/services/secrets/revoke-retry.js';
 import { MemoryCredentialStore } from '../../../src/services/secrets/memory/store.js';
+import { commandProvider } from '../../helpers/config.js';
 import type {
   CredentialAdapters,
   CredentialBroker,
@@ -16,14 +17,14 @@ import type {
   StoredCredential,
 } from '../../../src/services/secrets/base.js';
 
-const PROVIDER_CONFIG = {
+const PROVIDER_CONFIG = commandProvider({
   type: 'command',
   command: 'unused',
   args: [],
   timeout_ms: 1000,
   ttl_seconds: 3600,
   output: { format: 'text', secret_field: 'token' },
-} as const;
+});
 
 const targetFor = (profile: string, backend = 'vault') => ({
   profile, agent: null, backend, authenticated: true, tokenId: 'tid-1',
@@ -54,7 +55,7 @@ function replica(store: CredentialStore, name: string, failingBackend = 'flaky')
     n += 1;
     return { secret: `${name}-tok-${n}` };
   });
-  const revoke = vi.fn(async () => undefined);
+  const revoke = vi.fn<(ctx: MintContext, minted: StoredCredential) => Promise<void>>(async () => undefined);
   const adapters: CredentialAdapters = {
     provider: () => ({ mint, revoke }),
     store: () => store,
@@ -294,7 +295,7 @@ describe.each([
 ])('a mint in flight while %s runs', (_name, cleanup) => {
   function slowMintReplica(store: CredentialStore) {
     const gate = deferred<MintedCredential>();
-    const revoke = vi.fn(async () => undefined);
+    const revoke = vi.fn<(ctx: MintContext, minted: StoredCredential) => Promise<void>>(async () => undefined);
     const mint = vi.fn(async (): Promise<MintedCredential> => gate.promise);
     const broker = createCredentialBroker(
       { providers: { test: PROVIDER_CONFIG }, storage: { type: 'memory', prefix: '' } },

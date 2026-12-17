@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { SplicedockStore } from '../../../src/services/database/adapters/store.js';
 import { ApprovalService } from '../../../src/services/approvals/base.js';
 import type { SqliteDb } from "../../../src/services/database/adapters/sqlite/db.js";
+import { idOf } from '../../helpers/approval.js';
 const caller = { profile: 'test', tokenId: 'test-token', authenticated: true };
 describe('approval wait', () => {
   it('returns only caller-bound decisions and preserves late approved retries', async () => {
@@ -11,14 +12,14 @@ describe('approval wait', () => {
     const hook = svc.makeHook('kubectl', '/workspace', caller);
     const input = { tool: 'kubectl', argv: ['delete', 'job', 'fixture'], rule: 'approval_subcommands' as const, matched: 'delete' };
     const out = await hook(input);
-    expect(await svc.wait(out.id!, 0, caller)).toBe('pending');
+    expect(await svc.wait(idOf(out), 0, caller)).toBe('pending');
     for (const foreign of [undefined, { ...caller, authenticated: false }, { ...caller, profile: 'other' }, { ...caller, tokenId: 'other' }]) {
-      await expect(svc.wait(out.id!, 0, foreign)).rejects.toThrow('approval not found');
+      await expect(svc.wait(idOf(out), 0, foreign)).rejects.toThrow('approval not found');
     }
-    await svc.approve(out.id!, 'operator'); now += 9000;
-    expect(await svc.wait(out.id!, 0, caller)).toBe('approved');
-    expect((await hook(input)).approved).toBe(true); await svc.finalize(out.id!);
-    expect(await svc.wait(out.id!, 0, caller)).toBe('consumed');
+    await svc.approve(idOf(out), 'operator'); now += 9000;
+    expect(await svc.wait(idOf(out), 0, caller)).toBe('approved');
+    expect((await hook(input)).approved).toBe(true); await svc.finalize(idOf(out));
+    expect(await svc.wait(idOf(out), 0, caller)).toBe('consumed');
     await store.close();
   });
   it('waits for a decision, caps timeout and expires overdue rows', async () => {
@@ -26,9 +27,9 @@ describe('approval wait', () => {
     const store = await SplicedockStore.open(':memory:');
     const svc = new ApprovalService({ store, sweepIntervalMs: 0, ttlMs: 200000 });
     const out = await svc.makeHook('kubectl', '/workspace', caller)({tool:'kubectl',argv:['delete'],rule:'approval_subcommands',matched:'delete'});
-    const pending = svc.wait(out.id!, 999, caller);
+    const pending = svc.wait(idOf(out), 999, caller);
     await vi.advanceTimersByTimeAsync(120000); expect(await pending).toBe('pending');
-    const rejected = svc.wait(out.id!, 10, caller); await svc.reject(out.id!, 'operator');
+    const rejected = svc.wait(idOf(out), 10, caller); await svc.reject(idOf(out), 'operator');
     await vi.advanceTimersByTimeAsync(250); expect(await rejected).toBe('rejected');
     await store.close(); vi.useRealTimers();
   });
@@ -37,12 +38,12 @@ describe('approval wait', () => {
     const svc = new ApprovalService({store, sweepIntervalMs:0});
     const out = await svc.makeHook('kubectl','/workspace',caller)({tool:'kubectl',argv:['delete'],rule:'approval_subcommands',matched:'delete'});
     const abort = new AbortController();
-    const waits = [svc.wait(out.id!,120,caller,abort.signal),svc.wait(out.id!,120,caller,abort.signal)];
+    const waits = [svc.wait(idOf(out),120,caller,abort.signal),svc.wait(idOf(out),120,caller,abort.signal)];
     const settled = Promise.allSettled(waits);
-    await expect(svc.wait(out.id!,120,caller)).rejects.toThrow('too many');
+    await expect(svc.wait(idOf(out),120,caller)).rejects.toThrow('too many');
     abort.abort();
     expect((await settled).every(r => r.status === 'rejected')).toBe(true);
-    expect(await svc.wait(out.id!,0,caller)).toBe('pending');
+    expect(await svc.wait(idOf(out),0,caller)).toBe('pending');
     await store.close();
   });
   it('computes expiry without writes and reports reservations in use', async () => {
@@ -51,21 +52,21 @@ describe('approval wait', () => {
     const svc = new ApprovalService({store,now:()=>now,ttlMs:1000,reservationTtlMs:100,sweepIntervalMs:0});
     const hook = svc.makeHook('kubectl','/workspace',caller);
     const input = {tool:'kubectl',argv:['delete'],rule:'approval_subcommands' as const,matched:'delete'};
-    const out = await hook(input); await svc.approve(out.id!,'operator'); await hook(input);
+    const out = await hook(input); await svc.approve(idOf(out),'operator'); await hook(input);
     const db = (store.consentDatabase() as SqliteDb).raw;
     db.pragma('query_only = ON');
-    expect(await svc.wait(out.id!,0,caller)).toBe('in_use');
+    expect(await svc.wait(idOf(out),0,caller)).toBe('in_use');
     now += 101;
-    expect(await svc.wait(out.id!,0,caller)).toBe('expired');
-    expect((await store.getApproval(out.id!))!.status).toBe('reserved');
+    expect(await svc.wait(idOf(out),0,caller)).toBe('expired');
+    expect((await store.getApproval(idOf(out)))!.status).toBe('reserved');
     db.pragma('query_only = OFF');
     const next = await hook({...input,argv:['delete','job']});
     db.pragma('query_only = ON');
-    expect(await svc.wait(next.id!,0.02,caller)).toBe('pending');
+    expect(await svc.wait(idOf(next),0.02,caller)).toBe('pending');
     now += 1001;
     db.pragma('query_only = ON');
-    expect(await svc.wait(next.id!,0,caller)).toBe('expired');
-    expect((await store.getApproval(next.id!))!.status).toBe('pending');
+    expect(await svc.wait(idOf(next),0,caller)).toBe('expired');
+    expect((await store.getApproval(idOf(next)))!.status).toBe('pending');
     await store.close();
   });
 

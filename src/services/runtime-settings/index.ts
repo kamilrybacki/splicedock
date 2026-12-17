@@ -22,6 +22,9 @@ export const MCP_GUARD = 'mcp_guard.enabled';
 /** On = enforce. Off = audit-only for admission: a new or changed manifest is flagged for review but stays available. */
 export const MCP_GUARD_BLOCKING = 'mcp_guard.blocking';
 
+/** ADR 0019: ranked skill descriptions in `instructions` and related-skill pointers in tool descriptions. */
+export const SKILLS_DISCOVERY_HINTS = 'skills.discoveryHints';
+
 const FEED_PREFIX = 'dockwatch.feed.';
 /** Path-safe toggle key for one OSINT feed source (e.g. `certpl:domains` → `dockwatch.feed.certpl_domains`). */
 export const feedFeatureKey = (source: string): string => FEED_PREFIX + source.replace(/[^a-zA-Z0-9]+/g, '_');
@@ -73,6 +76,13 @@ export const FEATURES: readonly FeatureDef[] = [
     description: 'Master switch for admission and call-time checks on every MCP upstream.',
     warning: 'Off = ALL MCP guard protection is disabled: no admission checks, no call checks, no result inspection.',
     defaultEnabled: true,
+  },
+  {
+    key: SKILLS_DISCOVERY_HINTS,
+    label: 'Skill discovery hints',
+    description: 'Show ranked skill descriptions in the connection instructions and a "Related skills" line on linked tools. Only reviewed operator skills feed it.',
+    warning: 'Off = clients get the plain list of skill names and unchanged tool descriptions.',
+    defaultEnabled: false,
   },
 ];
 

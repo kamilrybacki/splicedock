@@ -6,11 +6,12 @@
 import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { LearnDraft } from '../../../src/services/skills/learn-bundle.js';
 import { createFsBundleWriter } from '../../../src/services/skills/adapters/fs/upload.js';
 import { createFsSkillSource } from '../../../src/services/skills/adapters/fs/index.js';
 import { SkillRegistry } from '../../../src/services/skills/base.js';
+import type { SkillReviewNeeded } from '../../../src/services/skills/registry.js';
 import {
   createSkillLearner,
   type LearnAuditEvent,
@@ -30,7 +31,7 @@ let learnDir: string;
 let reviews: MemoryReviewStore;
 let registry: SkillRegistry;
 let audit: LearnAuditEvent[];
-let reviewNeeded: ReturnType<typeof vi.fn>;
+let reviewNeeded: Mock<SkillReviewNeeded>;
 let clock: number;
 let learner: SkillLearner;
 
@@ -47,7 +48,7 @@ async function putOperatorSkill(name: string): Promise<void> {
 
 async function build(options: Options = {}): Promise<void> {
   const source = createFsSkillSource({ roots: [operatorDir, learnDir], learnDir });
-  reviewNeeded = vi.fn();
+  reviewNeeded = vi.fn<SkillReviewNeeded>();
   registry = await SkillRegistry.create({
     source,
     reviewStore: reviews,

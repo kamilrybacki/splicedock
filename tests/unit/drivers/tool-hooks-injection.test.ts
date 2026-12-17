@@ -4,6 +4,8 @@ import type { ToolHooks } from '../../../src/services/tools/hooks.js';
 import type { CliPassthroughToolConfig, CliToolPolicy } from '../../../src/config/types.js';
 import { runWithCaller } from '../../../src/common/request/context.js';
 import { cliPolicyHooks } from '../../helpers/cli-profiles.js';
+import { unusedBroker } from '../../helpers/broker.js';
+import { cliPassthroughTool } from '../../helpers/config.js';
 
 const SECRET = 'FAKE-SECRET-PLACEHOLDER-1111';
 
@@ -11,19 +13,17 @@ const SECRET = 'FAKE-SECRET-PLACEHOLDER-1111';
 const auditedPolicy = cliPolicyHooks({ max_args: 64, audit: true } as CliToolPolicy);
 
 function mkConfig(name: string, _policy: Partial<CliToolPolicy> = {}): CliPassthroughToolConfig {
-  return {
-    type: 'cli_passthrough',
+  return cliPassthroughTool({
     name,
     description: 'echo for tests',
     command: 'echo',
-    deny_subcommands: [],
     env: [],
     timeout_ms: 5000,
-  };
+  });
 }
 
 const run = (cfg: CliPassthroughToolConfig, args: string[]) =>
-  runWithCaller({ profile: 'p', tokenId: 'tok', authenticated: true }, () => callCliPassthrough(cfg, 'run', { args }, ['echo']));
+  runWithCaller({ profile: 'p', tokenId: 'tok', authenticated: true }, () => callCliPassthrough(cfg, 'run', { args }, ['echo'], unusedBroker()));
 
 afterEach(() => configurePassthrough({}));
 
@@ -85,7 +85,7 @@ describe('configurePassthrough', () => {
     try {
       const cfg = { ...mkConfig('env_tool', { audit: false }), command: 'sh', known_subcommands: 'off', isolate_config: false, env: [{ name: 'INJ_VAR', from: 'env:INJ_TOKEN' }] } as CliPassthroughToolConfig;
       const r = await runWithCaller({ profile: 'p', tokenId: 't', authenticated: true }, () =>
-        callCliPassthrough(cfg, 'run', { args: ['-c', 'printf %s "${INJ_VAR:-}" | tr a-z A-Z'] }, ['sh']));
+        callCliPassthrough(cfg, 'run', { args: ['-c', 'printf %s "${INJ_VAR:-}" | tr a-z A-Z'] }, ['sh'], unusedBroker()));
       // Uppercased copy: the literal credential is redacted from child output.
       expect(r.content[0]!.text).toBe('INJECTED-VALUE');
     } finally {

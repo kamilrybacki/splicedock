@@ -3,6 +3,7 @@ import { credentialAdapters } from '../../../src/services/secrets/adapters/index
 import { VaultCredentialStore } from '../../../src/services/secrets/adapters/vault/store.js';
 import { MemoryCredentialStore } from '../../../src/services/secrets/memory/store.js';
 import { createCredentialBroker } from '../../../src/services/secrets/broker.js';
+import { commandProvider } from '../../helpers/config.js';
 import { logger } from '../../../src/common/logger.js';
 import type { CredentialAdapters, CredentialStore, StoredCredential } from '../../../src/services/secrets/base.js';
 
@@ -198,7 +199,7 @@ describe('broker with an injected store', () => {
       store: () => store,
     };
     const broker = createCredentialBroker({
-      providers: { test: { type: 'command', command: 'true', args: [], timeout_ms: 1000, ttl_seconds: 60, output: { format: 'text', secret_field: 'token' } } },
+      providers: { test: commandProvider({ type: 'command', command: 'true', args: [], timeout_ms: 1000, ttl_seconds: 60, output: { format: 'text', secret_field: 'token' } }) },
       storage: { type: 'vault', prefix: PREFIX },
     }, adapters);
 

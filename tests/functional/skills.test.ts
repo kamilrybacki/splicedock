@@ -30,6 +30,7 @@ import { ProfileService } from '../../src/services/profiles/base.js';
 import { ToolRegistry } from '../../src/services/tools/registry.js';
 import type { SkillRegistry } from '../../src/services/skills/base.js';
 import type { SkillsConfig } from '../../src/config/types.js';
+import { skillsConfigSchema } from '../../src/config/schema.js';
 import { unusedBroker } from '../helpers/broker.js';
 import { runWithCaller } from '../../src/common/request/context.js';
 
@@ -47,8 +48,8 @@ async function writeSkill(rel: string, name: string, files: Record<string, strin
   }
 }
 
-function config(overrides: Partial<SkillsConfig> = {}): SkillsConfig {
-  return {
+function config(overrides: z.input<typeof skillsConfigSchema> = {}): SkillsConfig {
+  return skillsConfigSchema.parse({
     enabled: true,
     dirs: [root],
     maxFiles: 512,
@@ -57,7 +58,7 @@ function config(overrides: Partial<SkillsConfig> = {}): SkillsConfig {
     import: {},
     learn: {},
     ...overrides,
-  };
+  });
 }
 
 function profileService(): ProfileService {
