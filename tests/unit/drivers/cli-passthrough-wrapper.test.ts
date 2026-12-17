@@ -8,19 +8,18 @@ import { toolSchema } from '../../../src/config/schema.js';
 import type { CliToolPolicy } from '../../../src/config/types.js';
 import { builtinCliProfiles, cliPolicyHooks, useBuiltinCliProfiles } from '../../helpers/cli-profiles.js';
 import { unusedBroker } from '../../helpers/broker.js';
+import { cliPassthroughTool } from '../../helpers/config.js';
 
 useBuiltinCliProfiles();
 
 function mkConfig(overrides: Partial<CliPassthroughToolConfig> = {}): CliPassthroughToolConfig {
-  const base: CliPassthroughToolConfig = {
-    type: 'cli_passthrough',
+  const base = cliPassthroughTool({
     name: 'echo_pass',
     description: 'echo for tests',
     command: 'echo',
-    deny_subcommands: [],
     env: [],
     timeout_ms: 5000,
-  };
+  });
   return { ...base, ...overrides };
 }
 

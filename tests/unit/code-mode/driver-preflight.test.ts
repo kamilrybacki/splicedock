@@ -8,7 +8,8 @@ import { McpProxyDriver } from '../../../src/services/upstreams/adapters/mcp/dri
 import { configurePassthrough } from '../../../src/services/tools/adapters/cli/passthrough.js';
 import { cliPolicyHooks } from '../../helpers/cli-profiles.js';
 import { unusedBroker } from '../../helpers/broker.js';
-import type { CliToolConfig, CliPassthroughToolConfig } from '../../../src/config/types.js';
+import type { CliToolConfig } from '../../../src/config/types.js';
+import { cliPassthroughTool } from '../../helpers/config.js';
 
 describe('Code Mode driver preflight', () => {
   it.each([false, true])('reviews actual CLI argv and only starts the process in enforce=%s', async allowLive => {
@@ -42,8 +43,8 @@ describe('Code Mode driver preflight', () => {
   });
 
   it('keeps the live passthrough DENY policy after a reviewer allows a simulated command', async () => {
-    const config = { type: 'cli_passthrough', name: 'demo', command: 'node', description: 'demo',
-      timeout_ms: 3000, env: [] } as CliPassthroughToolConfig;
+    const config = cliPassthroughTool({ name: 'demo', command: 'node', description: 'demo',
+      timeout_ms: 3000, env: [] });
     let captured: unknown;
     configurePassthrough(cliPolicyHooks({ max_args: 64, audit: false, deny_subcommands: ['fixture'] } as never));
     const result = await executeWithPreflight({

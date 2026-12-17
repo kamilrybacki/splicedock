@@ -5,15 +5,15 @@ import {ApprovalService} from '../../../src/services/approvals/base.js';
 import { callCliPassthrough, configurePassthrough } from '../../../src/services/tools/adapters/cli/passthrough.js';
 import {runWithCaller} from '../../../src/common/request/context.js';
 import {createPrometheusMetrics} from '../../../src/services/metrics/adapters/prometheus/index.js';
-import type {CliPassthroughToolConfig} from '../../../src/config/types.js';
 import { builtinCliProfiles, cliPolicyHooks, useBuiltinCliProfiles } from '../../helpers/cli-profiles.js';
 import { unusedBroker } from '../../helpers/broker.js';
+import { cliPassthroughTool } from '../../helpers/config.js';
 
 useBuiltinCliProfiles();
 it('carries context through policy, learns after real spawns and emits grant metrics',async()=>{
   const store=await SplicedockStore.open(':memory:'),metrics=createPrometheusMetrics();
   const svc=new ApprovalService({store,grantsEnabled:true,grantNamespaces:['batch'],sweepIntervalMs:0,shapes:builtinShapes,onGrantUsed:(tool,verb)=>metrics.approvalGrantUsed.inc({tool,verb})});
-  const cfg:CliPassthroughToolConfig={type:'cli_passthrough',name:'kubectl',description:'fixture',command:'echo',deny_subcommands:[],env:[],timeout_ms:5000,isolate_config:false};
+  const cfg = cliPassthroughTool({name:'kubectl',description:'fixture',command:'echo',env:[],timeout_ms:5000,isolate_config:false});
   configurePassthrough({ cliProfiles: builtinCliProfiles, ...cliPolicyHooks({approval_subcommands:['delete'],audit:false}), approvalHookFactory: (tool,ctx)=>svc.makeHook(tool,ctx.cwd,undefined,ctx.requireStrong,ctx.approvalContext), approvalSettler: svc});
   const run=(name:string)=>runWithCaller({profile:'test',tokenId:'fixture',authenticated:true},()=>callCliPassthrough(cfg,'run',{args:['delete','job','job-'+name,'-n','batch'],approval_context:'clean up completed batch jobs',cwd:process.cwd()},['echo'], unusedBroker()));
   try {

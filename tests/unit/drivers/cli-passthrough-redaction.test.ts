@@ -14,21 +14,20 @@ import {
 } from '../../../src/services/tools/adapters/cli/redact.js';
 import { runWithCaller } from '../../../src/common/request/context.js';
 import type { CliPassthroughToolConfig } from '../../../src/config/types.js';
+import { cliPassthroughTool } from '../../helpers/config.js';
 
 const SECRET = 'ghs_Abcdef0123456789ZYXWVU';
 
 function makeConfig(env: CliPassthroughToolConfig['env'] = ['SPLICEDOCK_TEST_TOKEN']): CliPassthroughToolConfig {
-  return {
-    type: 'cli_passthrough',
-    name: 'redaction-test',
+  return cliPassthroughTool({
+    name: 'redaction_test',
     description: 'redaction test',
     command: 'sh',
-    deny_subcommands: [],
     env,
     timeout_ms: 5000,
     known_subcommands: 'off',
     isolate_config: false,
-  };
+  });
 }
 
 function run(script: string, config = makeConfig()): Promise<{ content: Array<{ text: string }>; isError?: boolean }> {

@@ -24,8 +24,8 @@ import { configurePassthrough } from '../../../src/services/tools/adapters/cli/p
 import { createPrometheusMetrics } from '../../../src/services/metrics/adapters/prometheus/index.js';
 import { hashProfileToken } from '../../../src/services/authentication/base.js';
 import { LEGACY_QUERY_TOKEN_ID } from '../../../src/common/request/context.js';
-import type { CliPassthroughToolConfig } from '../../../src/config/types.js';
 import { idOf } from '../../helpers/approval.js';
+import { cliPassthroughTool } from '../../helpers/config.js';
 
 const TOOL = 'echo_approval';
 const RUN = `${TOOL}__run`;
@@ -34,15 +34,13 @@ const OPS_TOKEN = 'placeholder-ops-token';
 // A second, distinct token for the same profile.
 const OPS_TOKEN_2 = 'placeholder-ops-token-2';
 
-const cfg: CliPassthroughToolConfig = {
-  type: 'cli_passthrough',
+const cfg = cliPassthroughTool({
   name: TOOL,
   description: 'echo with an approval-gated subcommand',
   command: 'echo',
-  deny_subcommands: [],
   env: [],
   timeout_ms: 5_000,
-};
+});
 
 let http: Server | null = null;
 let base = '';

@@ -11,6 +11,7 @@ import { callCliPassthrough } from '../../../src/services/tools/adapters/cli/pas
 import type { CliPassthroughToolConfig } from '../../../src/config/types.js';
 import { cliProfile, useBuiltinCliProfiles } from '../../helpers/cli-profiles.js';
 import { unusedBroker } from '../../helpers/broker.js';
+import { cliPassthroughTool } from '../../helpers/config.js';
 
 useBuiltinCliProfiles();
 
@@ -83,16 +84,14 @@ describe('createIsolatedHome', () => {
 });
 
 function mkConfig(overrides: Partial<CliPassthroughToolConfig> = {}): CliPassthroughToolConfig {
-  return {
-    type: 'cli_passthrough',
+  return cliPassthroughTool({
     name: 'env_pass',
     description: 'env for tests',
     command: 'env',
-    deny_subcommands: [],
     env: [],
     timeout_ms: 5000,
     ...overrides,
-  } as CliPassthroughToolConfig;
+  });
 }
 
 function parseEnv(text: string): Record<string, string> {

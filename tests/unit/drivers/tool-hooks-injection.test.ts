@@ -5,6 +5,7 @@ import type { CliPassthroughToolConfig, CliToolPolicy } from '../../../src/confi
 import { runWithCaller } from '../../../src/common/request/context.js';
 import { cliPolicyHooks } from '../../helpers/cli-profiles.js';
 import { unusedBroker } from '../../helpers/broker.js';
+import { cliPassthroughTool } from '../../helpers/config.js';
 
 const SECRET = 'FAKE-SECRET-PLACEHOLDER-1111';
 
@@ -12,15 +13,13 @@ const SECRET = 'FAKE-SECRET-PLACEHOLDER-1111';
 const auditedPolicy = cliPolicyHooks({ max_args: 64, audit: true } as CliToolPolicy);
 
 function mkConfig(name: string, _policy: Partial<CliToolPolicy> = {}): CliPassthroughToolConfig {
-  return {
-    type: 'cli_passthrough',
+  return cliPassthroughTool({
     name,
     description: 'echo for tests',
     command: 'echo',
-    deny_subcommands: [],
     env: [],
     timeout_ms: 5000,
-  };
+  });
 }
 
 const run = (cfg: CliPassthroughToolConfig, args: string[]) =>

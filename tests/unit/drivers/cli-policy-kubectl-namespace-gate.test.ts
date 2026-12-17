@@ -15,9 +15,9 @@ import { compilePolicy, evaluatePolicy, type PolicyDecision } from '../../../src
 import { kubectlNamespaceValues } from '../../../src/services/policy/cli/kubectl/confinement.js';
 import { callCliPassthrough } from '../../../src/services/tools/adapters/cli/passthrough.js';
 import { configurePassthrough } from '../../../src/services/tools/adapters/cli/passthrough.js';
-import type { CliPassthroughToolConfig } from '../../../src/config/types.js';
 import { builtinCliProfiles, cliPolicyHooks, cliProfile, useBuiltinCliProfiles } from '../../helpers/cli-profiles.js';
 import { unusedBroker } from '../../helpers/broker.js';
+import { cliPassthroughTool } from '../../helpers/config.js';
 
 useBuiltinCliProfiles();
 
@@ -215,11 +215,10 @@ describe('callCliPassthrough enforces the namespace gate before spawning', () =>
     const marker = join(dir, 'ran');
     const cmd = join(dir, 'kubectl');
     writeFileSync(cmd, `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 });
-    const config = {
-      type: 'cli_passthrough', name: 'kube_ns_gate', description: 'confined kubectl', command: cmd,
-      deny_subcommands: [], env: [], timeout_ms: 5000, isolate_config: false,
+    const config = cliPassthroughTool({
+      name: 'kube_ns_gate', description: 'confined kubectl', command: cmd, env: [], timeout_ms: 5000, isolate_config: false,
       value_flags, boolean_flags,
-    } as CliPassthroughToolConfig;
+    });
     try {
       const r = await callCliPassthrough(config, 'run', { args }, [cmd], unusedBroker());
       return { isError: r.isError === true, ran: existsSync(marker), text: r.content[0]?.text };

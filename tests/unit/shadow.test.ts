@@ -16,6 +16,7 @@ import ts from 'typescript';
 import { sqliteDb } from "../helpers/sqlite.js";
 import { callCliPassthrough, configurePassthrough } from '../../src/services/tools/adapters/cli/passthrough.js';
 import { unusedBroker } from '../helpers/broker.js';
+import { cliPassthroughTool } from '../helpers/config.js';
 const config={enabled:true,queue_max:2,timeout_ms:10,retention_days:30,sample_rate:1};
 const observation={tool:'gh',profile:'test',argv:['delete','CANARY_SECRET','--force'],cwd:'/CANARY_SECRET'};
 const wait=()=>new Promise(r=>setTimeout(r,40));
@@ -50,7 +51,7 @@ it('provider failure and retention are isolated',async()=>{
 it('actual CLI decision unaffected by a failing observation sink',async()=>{
  configurePassthrough({observationSink: ()=>{throw new Error('provider');},...cliPolicyHooks({max_args:64,audit:false,deny_subcommands:['delete']} as never)});
  try{
- const c={type:'cli_passthrough' as const,name:'echo',description:'test',command:'echo',env:[],timeout_ms:5000};
+ const c=cliPassthroughTool({name:'echo',description:'test',command:'echo',env:[],timeout_ms:5000});
  const allowed=await callCliPassthrough(c,'run',{args:['hello']},['echo'], unusedBroker());
  const denied=await callCliPassthrough(c,'run',{args:['delete']},['echo'], unusedBroker());
  expect(allowed.isError).toBeFalsy();expect(denied.isError).toBe(true);

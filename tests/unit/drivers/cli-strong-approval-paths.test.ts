@@ -14,6 +14,7 @@ import { runWithCaller } from '../../../src/common/request/context.js';
 import { sqliteDb } from '../../helpers/sqlite.js';
 import { builtinCliProfiles, cliPolicyHooks, cliProfile, useBuiltinCliProfiles } from '../../helpers/cli-profiles.js';
 import { unusedBroker } from '../../helpers/broker.js';
+import { cliPassthroughTool } from '../../helpers/config.js';
 
 useBuiltinCliProfiles();
 
@@ -30,10 +31,10 @@ const repoDeletePolicy = {
 };
 
 // Access policy is profile-side: tests serve it through the policy resolver hook.
-const tool = (name = 'gh') => ({
-  type: 'cli_passthrough' as const, name, command: 'gh',
+const tool = (name = 'gh') => (cliPassthroughTool({
+  name, command: 'gh',
   description: 'test', env: [], timeout_ms: 5000,
-});
+}));
 const withPolicy = (policy: Record<string, unknown>) =>
   cliPolicyHooks(policy as unknown as CliToolPolicy);
 

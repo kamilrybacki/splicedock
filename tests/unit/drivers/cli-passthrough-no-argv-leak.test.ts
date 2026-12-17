@@ -9,6 +9,7 @@ import { ApprovalService } from '../../../src/services/approvals/base.js';
 import { runWithCaller } from '../../../src/common/request/context.js';
 import { cliPolicyHooks } from '../../helpers/cli-profiles.js';
 import { unusedBroker } from '../../helpers/broker.js';
+import { cliPassthroughTool } from '../../helpers/config.js';
 
 // Obvious placeholder that looks like a credential passed as argv[0].
 const SECRET = 'FAKE-SECRET-PLACEHOLDER-0000';
@@ -19,15 +20,13 @@ const policyHooks = () => cliPolicyHooks(currentPolicy);
 
 function mkConfig(name: string, policy: Partial<CliToolPolicy>): CliPassthroughToolConfig {
   currentPolicy = { max_args: 64, audit: false, ...policy } as CliToolPolicy;
-  return {
-    type: 'cli_passthrough',
+  return cliPassthroughTool({
     name,
     description: 'echo for tests',
     command: 'echo',
-    deny_subcommands: [],
     env: [],
     timeout_ms: 5000,
-  };
+  });
 }
 
 describe('no raw argv in any sink', () => {

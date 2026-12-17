@@ -15,6 +15,7 @@ import { ApprovalService } from '../../../src/services/approvals/base.js';
 import { runWithCaller } from '../../../src/common/request/context.js';
 import { cliPolicyHooks } from '../../helpers/cli-profiles.js';
 import { unusedBroker } from '../../helpers/broker.js';
+import { cliPassthroughTool } from '../../helpers/config.js';
 
 const TOOL = 'precedence_tool';
 const CALLER = { profile: 'p', tokenId: 'tok-a', authenticated: true };
@@ -44,15 +45,13 @@ describe('bound approval vs narrower deny/require rules', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  const cfg = (): CliPassthroughToolConfig => ({
-    type: 'cli_passthrough',
+  const cfg = (): CliPassthroughToolConfig => (cliPassthroughTool({
     name: TOOL,
     description: 'approval precedence tests',
     command: script,
-    deny_subcommands: [],
     env: [],
     timeout_ms: 5000,
-  });
+  }));
 
   const run = (policy: Partial<CliToolPolicy>, args: string[]) => {
     configurePassthrough({

@@ -9,6 +9,7 @@ import type { ToolCallRecord } from '../../../src/services/tools/hooks.js';
 import type { CallGuard } from '../../../src/services/mcp-guard/call-guard.js';
 import type { McpProxyDriver } from '../../../src/services/upstreams/adapters/mcp/driver.js';
 import { unusedBroker } from '../../helpers/broker.js';
+import { cliPassthroughTool } from '../../helpers/config.js';
 
 function makeServer(opts: {
   toolReg: ToolRegistry;
@@ -133,7 +134,7 @@ describe('onToolCall observer in MCP dispatch', () => {
       id: 'gh__help',
       driver: 'cli_passthrough',
       source: 'file',
-      config: { type: 'cli_passthrough', name: 'gh', command: 'gh', description: 'gh', timeout_ms: 1000, env: [] },
+      config: cliPassthroughTool({ name: 'gh', command: 'gh', description: 'gh', timeout_ms: 1000, env: [] }),
       mcpDef: { name: 'gh__help', description: 'gh', inputSchema: { type: 'object' } },
     });
     const seen: ToolCallRecord[] = [];

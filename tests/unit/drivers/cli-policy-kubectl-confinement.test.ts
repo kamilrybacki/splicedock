@@ -14,9 +14,9 @@ import { compilePolicy, evaluatePolicy, type PolicyDecision } from '../../../src
 import { kubectlConfinementBreach } from '../../../src/services/policy/cli/kubectl/confinement.js';
 import { callCliPassthrough } from '../../../src/services/tools/adapters/cli/passthrough.js';
 import { configurePassthrough } from '../../../src/services/tools/adapters/cli/passthrough.js';
-import type { CliPassthroughToolConfig } from '../../../src/config/types.js';
 import { builtinCliProfiles, cliPolicyHooks, cliProfile, useBuiltinCliProfiles } from '../../helpers/cli-profiles.js';
 import { unusedBroker } from '../../helpers/broker.js';
+import { cliPassthroughTool } from '../../helpers/config.js';
 
 useBuiltinCliProfiles();
 
@@ -164,10 +164,9 @@ describe('callCliPassthrough enforces confinement before spawning', () => {
     const marker = join(dir, 'ran');
     const cmd = join(dir, 'kubectl');
     writeFileSync(cmd, `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 });
-    const config = {
-      type: 'cli_passthrough', name: 'kube_confined', description: 'confined kubectl', command: cmd,
-      deny_subcommands: [], env: [], timeout_ms: 5000, isolate_config: false,
-    } as CliPassthroughToolConfig;
+    const config = cliPassthroughTool({
+      name: 'kube_confined', description: 'confined kubectl', command: cmd, env: [], timeout_ms: 5000, isolate_config: false,
+    });
     configurePassthrough({
       cliProfiles: builtinCliProfiles,
       ...cliPolicyHooks({ max_args: 64, audit: false, require_args: ['--namespace=isolated'] }),
