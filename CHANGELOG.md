@@ -6,6 +6,42 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [7.1.0] - 2026-12-17
+
+### Added
+
+- **Skill discovery hints** (ADR 0019 phase 1), behind Config → Features → `skills.discoveryHints`, off by default. While it is off, the output is unchanged.
+  - Each skill is linked to the tools it references: operator `attach`/`detach` overrides, frontmatter `tools`/`allowed-tools`, and `ns__tool` names in the SKILL.md body.
+  - Linked tools in `tools/list` get one line naming related skills. Only names are added, never descriptions.
+  - `initialize` `instructions` rank skills within a character budget, by pins, then linked tools in the profile, then 24h reads. The top skills get `name: description`.
+  - `pin` globs announce skills that have no tool links.
+  - Only operator-origin skills contribute descriptions and links.
+  - Caps: 12 tools per skill and 3 skills per tool.
+  - Metric: `splicedock_skill_hints_total{surface,skill}`.
+- **Shadow model endpoint:** `server.shadow.endpoint` (http/https, optional) names a self-hosted model.
+  - It receives only the redacted features, with no credentials and no redirects.
+  - Its response is capped at 4 KiB.
+  - Without it, shadow observations stay `unavailable`, as before.
+
+### Fixed
+
+- Shadow mode never had a model provider, so `splicedock_shadow_agreement_total` could not fire. `ShadowObserver.summary()` is now typed and returns numbers, not Postgres bigint strings.
+- **Policies:** the audit author is taken from the authenticated admin. It used to come from a body field (`updated_by`) that a caller could forge.
+- **Tool proposals:** approve or reject on a proposal that was already decided returns 409 `already_decided`. It used to report success. complete returns the row's actual status.
+- **Shutdown:**
+  - An empty `SPLICEDOCK_DRAIN_TIMEOUT_MS` means the 25 s default, not 0 ms.
+  - A failing stop no longer skips the stops after it.
+- **Skills:**
+  - A local skill over its file or byte cap is recorded as a registry rejection. It used to vanish silently.
+  - The startup rejection log line keeps its `message`.
+- Upstream MCP results are typed as any content block (image, audio, resource), not text only.
+
+### Changed
+
+- CI typechecks the tests, enforces the 80% coverage thresholds, and runs the e2e suite.
+
+## [7.0.0] - 2026-12-14
+
 ### Added
 
 - **MCP guard audit-only mode** (Config → Features → *MCP guard blocking*, `mcp_guard.blocking`, default on). Off, the guard warns without auto-blocking: an upstream whose manifest is new or changed, or that fails a check, is recorded as `audit-only:would-hold` or `audit-only:would-deny`, stays available, and still opens a review in Approvals. The override is logged (subject and reason codes only). An operator's explicit rejection is still enforced, and a failing settings read enforces. This closes the gap where `dockwatch.blocking` covered only the indicator layer and a changed manifest silently disabled an upstream's tools until someone approved it.
@@ -16,17 +52,13 @@ All notable changes to this project are recorded here. The format follows
 - **Scan exemptions**: `policy.exemptions` is a list of operator-origin skill paths (exact, or `prefix/*`, each with a required note) that are not scanned.
 - **MCP reviews appear in Approvals**: a 60 s sweep opens each pending MCP review (at most 25 per sweep) as an `mcp_review` approval with the findings as context, so it can be approved or rejected from the central queue and the swipe view. The explicit Dockwatch Approve/Reject request keeps its approve-only semantics.
 
-### Changed
-
-- The common regex safety module uses `node:vm` to time-limit MCP policy regex matching.
-
-## [7.0.0] - 2026-12-14
-
-### Added
-
 - **Dockwatch page**: KPI tiles, an **Awaiting approval** panel listing pending MCP reviews with Approve/Reject buttons (`POST /admin/dockwatch/reviews/decide`; the buttons only open a consent-flow approval that is confirmed in `/admin/approvals`), a Sources table and an **Event log** of feed runs and guard assessments (newest first, repeated guard decisions folded with a count).
 
 - **URLhaus Auth-Key from the admin UI**: Config → API keys has a write-only field for the abuse.ch key (`PUT`/`DELETE /admin/config/secrets/:id`, admin session and CSRF like the feature toggles). The key is resolved at every fetch: the `auth_key_env` variable wins, then the saved value (AES-256-GCM, key derived with HKDF-SHA256 from the admin token), then none, so it can be set or replaced without a restart. The value is never returned, rendered or logged. With no key the URLhaus feed idles and is no longer counted as a required indicator source, unless `urlhaus:hosts` is listed explicitly in `indicator_sources` (then it stays required, fail closed). The Auth-Key is sent only over https with redirects disabled (non-https `base_url` is rejected), keys shorter than 4 characters are refused, errors are masked with the credential the request used and upstream errors use fixed messages, saving or deleting the key runs the feed immediately, and only one `urlhaus` feed entry is allowed. Admission now binds the indicator revision it evaluated, and a discovery pass triggered while another runs is queued as a follow-up instead of dropped.
+
+### Changed
+
+- The common regex safety module uses `node:vm` to time-limit MCP policy regex matching.
 
 ### Fixed
 
