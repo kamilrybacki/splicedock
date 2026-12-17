@@ -58,11 +58,15 @@ export function createCustomSourceRegistry(d: CustomSourceRegistryDeps): CustomS
   const intervals = new Map<string, number>();
 
   const build = (source: string, definition: SourceDefinition): FeedProvider => {
+    const vanishOpt = definition.fetch.maxVanishFraction !== undefined
+      ? { maxVanishFraction: definition.fetch.maxVanishFraction }
+      : {};
     const processSource = definition.process?.source;
     if (processSource !== undefined && d.compileProcessor !== undefined) {
       const compileProc = d.compileProcessor;
       return {
         source,
+        ...vanishOpt,
         async fetchFeed(req) {
           const compiled = await compileProc(processSource);
           if (!compiled.ok) throw new Error('processor failed to load');
@@ -78,10 +82,11 @@ export function createCustomSourceRegistry(d: CustomSourceRegistryDeps): CustomS
     const classifySource = definition.classify?.source;
     if (classifySource === undefined) {
       const inner = createCustomSourceProvider({ definition, fetchText: d.fetchText });
-      return { source, fetchFeed: (req) => inner.fetchFeed(req) };
+      return { source, ...vanishOpt, fetchFeed: (req) => inner.fetchFeed(req) };
     }
     return {
       source,
+      ...vanishOpt,
       async fetchFeed(req) {
         // One sandbox per fetch: its budget is total, so it must not be reused across runs.
         const compiled = await d.compile(classifySource);

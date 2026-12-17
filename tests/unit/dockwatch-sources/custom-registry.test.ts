@@ -92,6 +92,17 @@ const registryDeps = (repo: DockwatchSourcesRepository, extra: Partial<CustomSou
 });
 
 describe('createCustomSourceRegistry', () => {
+  it('forwards fetch.maxVanishFraction to built providers (plain and classified)', async () => {
+    const { repo } = makeRepo();
+    await activeSource(repo, 'plain-src', defJson('plain-src', { fetch: { url: 'https://example.org/a.txt', maxVanishFraction: 0.8 } }));
+    await activeSource(repo, 'cls-src', defJson('cls-src', { fetch: { url: 'https://example.org/b.txt', maxVanishFraction: 1 }, classify: CLASSIFY }));
+    const reg = createCustomSourceRegistry(registryDeps(repo));
+    await reg.reconcile();
+    const bySource = new Map(reg.providers().map(p => [p.source, p]));
+    expect(bySource.get('custom:plain-src')?.maxVanishFraction).toBe(0.8);
+    expect(bySource.get('custom:cls-src')?.maxVanishFraction).toBe(1);
+  });
+
   it('keeps the last good provider when a new version fails to parse', async () => {
     const { repo } = makeRepo();
     await activeSource(repo, 'my-list', defJson('my-list'));
