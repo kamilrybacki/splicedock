@@ -1,17 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 237 48" role="img" aria-labelledby="logo-title">
   <title id="logo-title">Splicedock</title>
-  <path fill="#0D0D0D" d="M0 0h42l6 6v42H6l-6-6z"/>
-  <g fill="none" stroke="#F2F2F2" stroke-width="2" stroke-linejoin="bevel">
+  <path fill="#111111" d="M0 0h42l6 6v42H6l-6-6z"/>
+  <g fill="none" stroke="#EDEDED" stroke-width="2" stroke-linejoin="bevel">
     <path d="M8 14h2l4 4M8 24h5m-5 10h2l4-4M14 18v12"/>
     <path d="M14 18h2l8 12h2l8-12h2"/>
   </g>
-  <path fill="none" stroke="#C9D99A" stroke-width="2" stroke-linejoin="bevel" d="M14 30h2l8-12h2l8 12h2"/>
-  <path fill="none" stroke="#0D0D0D" stroke-width="5" d="m18 27 4-6m6 6 4-6"/>
-  <path fill="none" stroke="#C9D99A" stroke-width="2" d="m17 28.5 6-9"/>
-  <path fill="none" stroke="#F2F2F2" stroke-width="2" d="m27 28.5 6-9"/>
-  <path fill="#F2F2F2" d="M4 12h4v4H4zm0 10h4v4H4zm0 10h4v4H4zM34 14h6l4 4v12l-4 4h-6z"/>
-  <path fill="#0D0D0D" d="M38 19h6v2h-6zm0 4h6v2h-6zm0 4h6v2h-6z"/>
-  <g fill="#0D0D0D" transform="translate(60 33) scale(.034 -.034)">
+  <path fill="none" stroke="#F2EDC4" stroke-width="2" stroke-linejoin="bevel" d="M14 30h2l8-12h2l8 12h2"/>
+  <path fill="none" stroke="#111111" stroke-width="5" d="m18 27 4-6m6 6 4-6"/>
+  <path fill="none" stroke="#F2EDC4" stroke-width="2" d="m17 28.5 6-9"/>
+  <path fill="none" stroke="#EDEDED" stroke-width="2" d="m27 28.5 6-9"/>
+  <path fill="#EDEDED" d="M4 12h4v4H4zm0 10h4v4H4zm0 10h4v4H4zM34 14h6l4 4v12l-4 4h-6z"/>
+  <path fill="#111111" d="M38 19h6v2h-6zm0 4h6v2h-6zm0 4h6v2h-6z"/>
+  <g fill="#111111" transform="translate(60 33) scale(.034 -.034)">
     <path transform="translate(0)" d="M309 -14Q228 -14 166.0 15.0Q104 44 69.0 98.0Q34 152 34 228V256H164V228Q164 165 203.0 133.5Q242 102 309 102Q377 102 410.5 129.0Q444 156 444 198Q444 227 427.5 245.0Q411 263 379.5 274.5Q348 286 303 296L280 301Q208 317 156.5 341.5Q105 366 77.5 406.0Q50 446 50 510Q50 574 80.5 619.5Q111 665 166.5 689.5Q222 714 297 714Q372 714 430.5 688.5Q489 663 522.5 612.5Q556 562 556 486V456H426V486Q426 526 410.5 550.5Q395 575 366.0 586.5Q337 598 297 598Q237 598 208.5 575.5Q180 553 180 514Q180 488 193.5 470.0Q207 452 234.0 440.0Q261 428 303 419L326 414Q401 398 456.5 373.0Q512 348 543.0 307.0Q574 266 574 202Q574 138 541.5 89.5Q509 41 449.5 13.5Q390 -14 309 -14Z"/>
     <path transform="translate(588)" d="M70 -200V496H194V436H212Q229 465 265.0 487.5Q301 510 368 510Q428 510 479.0 480.5Q530 451 561.0 394.0Q592 337 592 256V240Q592 159 561.0 102.0Q530 45 479.0 15.5Q428 -14 368 -14Q323 -14 292.5 -3.5Q262 7 243.5 23.5Q225 40 214 57H196V-200ZM330 96Q389 96 427.5 133.5Q466 171 466 243V253Q466 325 427.0 362.5Q388 400 330 400Q272 400 233.0 362.5Q194 325 194 253V243Q194 171 233.0 133.5Q272 96 330 96Z"/>
     <path transform="translate(1208)" d="M70 0V700H196V0Z"/>
