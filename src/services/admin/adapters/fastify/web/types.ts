@@ -3,6 +3,7 @@
 import type { AdminTokenSet } from '../auth.js';
 import type { AuditEntry } from '../../../../audit/base.js';
 import type { InvalidationPublisher } from '../../../../../contracts/outbound/invalidation/bus.js';
+import type { ToolProposalView } from '../../../../tools/adapters/proposals.js';
 
 /** One untrusted finding from the skill scanner. Rendered escaped and truncated. */
 export interface SkillReviewFindingView {
@@ -162,7 +163,238 @@ export interface SkillsWithdrawPort {
   withdraw(name: string): Promise<SkillsWithdrawOutcome>;
 }
 
+/** Structural Dockwatch status port (admin layer must not import dockwatch/mcp-guard). */
+export interface DockwatchWebPort {
+  readonly maxAgeMs: number;
+  sources(): Promise<ReadonlyArray<{
+    readonly source: string;
+    readonly revision: number | null;
+    readonly publishedAt: number | null;
+    readonly fresh: boolean;
+    readonly indicatorCounts: Readonly<Record<string, number>>;
+  }>>;
+  /** Recent feed runs and guard decisions, newest first. Absent when no event log is wired. */
+  events?(limit: number): Promise<ReadonlyArray<{
+    readonly at: number;
+    readonly level: 'ok' | 'info' | 'warn' | 'error';
+    readonly category: 'feed' | 'guard';
+    readonly subject: string;
+    readonly message: string;
+    readonly count: number;
+  }>>;
+}
+
+/** Structural runtime feature-toggle port (admin layer must not import runtime-settings). */
+export interface FeatureToggleView {
+  readonly key: string;
+  readonly label: string;
+  readonly description: string;
+  readonly warning?: string;
+  readonly enabled: boolean;
+  /** False when the feature cannot act on this gateway (e.g. no feeds configured). */
+  readonly available: boolean;
+  readonly updatedAt: number | null;
+  readonly updatedBy: string | null;
+}
+
+export interface FeatureTogglesPort {
+  list(): Promise<readonly FeatureToggleView[]>;
+  set(key: string, enabled: boolean, actor: string): Promise<{ ok: true } | { ok: false; reason: 'unknown' | 'unavailable' }>;
+}
+
+/**
+ * Write-only operator secrets (Config → API keys). The value is accepted by `set` and never
+ * returned: a view carries only where the effective value comes from.
+ */
+export interface SecretFieldView {
+  readonly id: string;
+  readonly label: string;
+  readonly description: string;
+  /** Env var that, when set, overrides the stored value. */
+  readonly envName: string;
+  readonly state: 'env' | 'ui' | 'unreadable' | 'missing';
+  readonly envSet: boolean;
+  readonly uiStored: 'set' | 'unreadable' | 'none';
+  /** False when a value cannot be stored on this gateway (no admin token to derive the key from). */
+  readonly available: boolean;
+  readonly updatedAt: number | null;
+  readonly updatedBy: string | null;
+}
+
+export interface FeatureSecretsPort {
+  list(): Promise<readonly SecretFieldView[]>;
+  set(id: string, value: string, actor: string): Promise<{ ok: true } | { ok: false; reason: 'unknown' | 'invalid' | 'unavailable' }>;
+  clear(id: string, actor: string): Promise<{ ok: true } | { ok: false; reason: 'unknown' | 'unavailable' }>;
+}
+
+/** Structural mirror of the skill-scan policy (admin layer must not import skills). */
+export interface ScanPolicyShape {
+  readonly version: number;
+  readonly builtins: Readonly<Record<string, { readonly enabled?: boolean; readonly severity?: 'low' | 'medium' | 'high' | 'critical' }>>;
+  readonly custom: ReadonlyArray<{
+    readonly id: string; readonly description: string; readonly pattern: string; readonly requires?: string;
+    readonly flags: string; readonly severity: 'low' | 'medium' | 'high' | 'critical'; readonly enabled: boolean;
+  }>;
+  readonly judge: {
+    readonly enabled: boolean; readonly baseUrl?: string; readonly model?: string;
+    readonly timeoutMs?: number; readonly maxChars?: number;
+    readonly criteria: ReadonlyArray<{ readonly id: string; readonly name: string; readonly prompt: string; readonly severity: 'low' | 'medium' | 'high'; readonly enabled: boolean }>;
+  };
+  readonly exemptions: ReadonlyArray<{ readonly path: string; readonly note: string }>;
+}
+
+export interface ScanPolicyView {
+  readonly policy: ScanPolicyShape;
+  /** Shipped rules the operator may disable or retune. */
+  readonly builtins: ReadonlyArray<{ readonly id: string; readonly severity: 'low' | 'medium' | 'high' | 'critical'; readonly description: string }>;
+  /** Always-on checks that no policy changes. */
+  readonly fixedChecks: ReadonlyArray<{ readonly id: string; readonly description: string }>;
+  /** Skills served without review under an exemption (last registry refresh). */
+  readonly exemptedPaths: readonly string[];
+  /** Whether the LLM judge can run, and where its endpoint comes from. The API key is never exposed. */
+  readonly judge: { readonly configured: boolean; readonly source: 'env' | 'panel' | 'none'; readonly sharedBy?: readonly ['skills', 'mcp', 'code-mode'] };
+  readonly updatedAt: number | null;
+  readonly updatedBy: string | null;
+}
+
+/** Skill-scan rules, judge criteria and exemptions edited from the Dockwatch panel. */
+export interface ScanPolicyWebPort {
+  get(): Promise<ScanPolicyView>;
+  /** Validates the whole policy server-side; nothing is stored unless it is valid. */
+  save(input: unknown, actor: string): Promise<{ ok: true } | { ok: false; errors: readonly string[] }>;
+  /** Back to the shipped rules, no exemptions, judge off. */
+  reset(actor: string): Promise<void>;
+}
+
+type PolicySetting = {
+  readonly updatedAt: number | null;
+  readonly updatedBy: string | null;
+};
+
+type JudgeCriteria = ScanPolicyShape['judge']['criteria'];
+type GuardEffect = 'review' | 'weight';
+type GuardOverride = { readonly enabled?: boolean; readonly severity?: GuardEffect; readonly weight?: number };
+
+export interface McpGuardPolicyView extends PolicySetting {
+  readonly policy: {
+    readonly version?: 1;
+    readonly builtins?: Readonly<Record<string, GuardOverride>>;
+    readonly custom?: ReadonlyArray<{
+      readonly id: string; readonly description: string; readonly pattern: string; readonly flags: string;
+      readonly scope: 'any' | 'name' | 'description' | 'schema'; readonly category: string;
+      readonly effect: GuardEffect; readonly weight?: number; readonly enabled: boolean;
+    }>;
+    readonly scoring?: {
+      readonly reviewThreshold?: number;
+      readonly weights?: Readonly<Record<string, number>>;
+      readonly categoryCaps?: Readonly<Record<string, number>>;
+    };
+    readonly judge?: {
+      readonly enabled: boolean; readonly required: boolean; readonly criteria: JudgeCriteria;
+      readonly maxChars?: number; readonly cacheTtlMs?: number;
+    };
+  };
+  readonly builtins: ReadonlyArray<{
+    readonly id: string; readonly category: string; readonly enabled: boolean;
+    readonly severity: GuardEffect; readonly weight: number;
+    readonly patterns?: ReadonlyArray<{
+      readonly id: string; readonly enabled: boolean; readonly pattern: string; readonly flags: string;
+    }>;
+  }>;
+  readonly limits: Readonly<Record<string, number>>;
+}
+
+export interface CodeModePolicyView extends PolicySetting {
+  readonly policy: {
+    readonly version: 1;
+    readonly mode?: 'off' | 'observe' | 'enforce';
+    readonly model?: string; readonly scriptPrompt?: string; readonly tracePrompt?: string;
+    readonly criteria?: JudgeCriteria;
+    readonly timeoutMs?: number; readonly maxScriptChars?: number; readonly maxStaticCalls?: number;
+  };
+  readonly limits: Readonly<Record<string, number>>;
+}
+
+export type PolicyWebPort<View extends PolicySetting> = Pick<ScanPolicyWebPort, 'save'> & {
+  get(): Promise<View>;
+};
+
+export interface DockwatchPolicyPorts {
+  readonly mcp: PolicyWebPort<McpGuardPolicyView>;
+  readonly codeMode: PolicyWebPort<CodeModePolicyView>;
+}
+
+/** Dockwatch enforcement mode for a custom source (ADR 0018). */
+export type SourceModeView = 'audit' | 'review' | 'block';
+
+/** One custom Dockwatch source as the admin UI needs it. */
+export interface CustomSourceSummary {
+  id: string;
+  name: string;
+  description?: string;
+  activeVersion: number | null;
+  latestVersion: number;
+  mode: SourceModeView;
+  updatedAt: number;
+  snapshot?: { fetchedAt: number | null; indicators: number; stale: boolean };
+}
+
+/** Full detail for editing one source, including the saved definition. */
+export interface CustomSourceDetail extends CustomSourceSummary {
+  versions: { version: number; author: string; createdAt: number }[];
+  definition: unknown;
+}
+
+/** Structural port for custom Dockwatch sources (admin layer must not import the service). */
+export interface CustomSourcesPort {
+  list(): Promise<readonly CustomSourceSummary[]>;
+  get(id: string): Promise<CustomSourceDetail | undefined>;
+  save(
+    definition: unknown,
+    actor: string,
+  ): Promise<{ ok: true; id: string; version: number } | { ok: false; errors: readonly string[] }>;
+  activate(id: string, version: number, actor: string): Promise<boolean>;
+  deactivate(id: string, actor: string): Promise<void>;
+  setMode(id: string, mode: SourceModeView, actor: string): Promise<boolean>;
+  test(definition: unknown): Promise<
+    | { ok: true; indicators: number; labels: Record<string, number>; sample: { kind: string; label: string }[] }
+    | { ok: false; error: string }
+  >;
+  template(): unknown;
+}
+
+/** Structural MCP-guard review port (admin layer must not import mcp-guard). */
+export interface McpReviewWebPort {
+  listPending(): Promise<ReadonlyArray<{
+    readonly subjectKey: string;
+    readonly subjectDigest: string;
+    readonly findingsDigest: string;
+    readonly findingsJson: string | null;
+    readonly createdAt: number;
+  }>>;
+  decide(input: {
+    readonly subjectKey: string;
+    readonly subjectDigest: string;
+    readonly findingsDigest: string;
+    readonly status: 'approved' | 'rejected';
+    readonly by: string;
+  }): Promise<{ readonly outcome: 'requested' | 'already-decided' | 'stale' | 'not-found'; readonly approvalId?: string }>;
+}
+
 export interface WebUiOptions {
+  /** Subjects held for operator review (Dockwatch → Awaiting approval). */
+  mcpReviews?: McpReviewWebPort;
+  /** Runtime feature toggles (Config → Features). */
+  featureToggles?: FeatureTogglesPort;
+  /** Write-only operator secrets (Config → API keys). */
+  featureSecrets?: FeatureSecretsPort;
+  /** Skill-scan policy editor (Dockwatch → Skill scanning). */
+  scanPolicy?: ScanPolicyWebPort;
+  dockwatchPolicies?: DockwatchPolicyPorts;
+  /** Custom Dockwatch sources; absent when the store is not wired. */
+  dockwatchSources?: CustomSourcesPort;
+  /** Dockwatch feed health; absent when no feeds are configured. */
+  dockwatch?: DockwatchWebPort;
   expectedToken: string;
   /** All accepted admin tokens (legacy + named). Defaults to just `expectedToken`. */
   tokens?: AdminTokenSet;
@@ -172,6 +404,8 @@ export interface WebUiOptions {
   snapshot: () => Promise<{
     policies: Array<{
       tool: string;
+      driver?: 'mcp_proxy' | 'http' | 'cli' | 'cli_passthrough';
+      source?: 'file' | 'runtime';
       file_policy: unknown;
       override: unknown;
       effective: unknown;
@@ -230,6 +464,8 @@ export interface WebUiOptions {
   skillsWithdraw?: SkillsWithdrawPort;
   /** Announces a rescan to sibling replicas (Postgres only). */
   invalidation?: InvalidationPublisher;
+  /** Pending agent-proposed runtime tool drafts shown on /admin/tools. */
+  pendingToolProposals?: () => Promise<readonly ToolProposalView[]>;
   grantsEnabled?: boolean;
   approvalsList?: (status?: string) => Promise<
     Array<{

@@ -23,6 +23,8 @@ type Options = {
   signal?: AbortSignal;
   // Required for the real phase. Profile names/tools come from the host, not the snippet.
   allowLive: boolean;
+  // Observes each operation per phase. Best-effort: a throwing observer never changes the run.
+  capture?: (record: { runId: string; phase: ReplayPhase; seq: number; entry: TraceEntry }) => void;
 };
 
 const refused = (text: string): Result => ({ content: [{ type: 'text', text }], isError: true });
@@ -68,11 +70,16 @@ export async function executeWithPreflight(options: Options): Promise<Result> {
     }, phaseSignal);
   };
 
+  const observe = (phase: ReplayPhase, seq: number, entry: TraceEntry) => {
+    try { options.capture?.({ runId, phase, seq, entry }); } catch { /* observer failures are non-fatal */ }
+  };
+
   const record = (observed: TraceEntry) => {
     if (violated) throw Error('Simulation stopped');
     const bytes = Buffer.byteLength(JSON.stringify(observed));
     size += bytes;
     if (bytes > requestLimit || size > traceLimit) throw Error('Simulation trace limit exceeded');
+    observe('preview', requests.length, observed);
     requests.push(observed);
   };
 
@@ -110,6 +117,7 @@ export async function executeWithPreflight(options: Options): Promise<Result> {
       throw Error('Actual operation differs from reviewed trace');
     }
     signal.throwIfAborted();
+    observe('live', index, operation);
     index++;
   };
   const actual = await execute('live', tool => async (request, send) => {

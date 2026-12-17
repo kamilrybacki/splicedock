@@ -1,0 +1,193 @@
+// Admission service (ADR 0017): one entry point deciding whether a remote
+// mcp_proxy upstream's manifest may be exposed. Guard off => always admits and
+// never touches storage, so behaviour is identical to the unguarded path.
+
+import { guardOn } from './guard-switch.js';
+import type { McpGuardRepository } from '../../contracts/outbound/mcp-guard.js';
+import type { Decision, Plan, ReviewInput } from '../../contracts/internal/mcp-guard/pipeline.js';
+import type { JsonValue, ManifestProjection, SubjectSections } from '../../contracts/internal/mcp-guard/subject.js';
+import { canonicalize } from './canonical.js';
+import { manifestDigest, subjectDigest } from './digest.js';
+import { assessManifest, resolveAdmissionPlan, type ManifestJudge } from './assessment.js';
+import { reduceDecision } from './decision.js';
+
+export interface AdmissionInput {
+  readonly subjectKey: string;
+  readonly manifest: ManifestProjection;
+  readonly sections: SubjectSections;
+  readonly facts: Readonly<Record<string, JsonValue>>;
+}
+
+export interface AdmissionOutcome {
+  readonly admitted: boolean;
+  readonly decision?: Decision;
+  readonly subjectDigest?: string;
+  readonly findingsDigest?: string;
+  readonly generation?: number;
+  /** Set when audit-only mode admitted a subject that enforcing mode would have held or denied. */
+  readonly auditOverride?: { readonly wouldHave: 'hold' | 'deny'; readonly reasons: readonly string[] };
+}
+
+export interface AdmissionDeps {
+  readonly repo: McpGuardRepository;
+  /** A function lets a runtime switch flip the guard; a throwing read counts as enabled (fail closed). */
+  readonly enabled: boolean | (() => Promise<boolean>);
+  readonly plan: Plan | (() => Promise<Plan>);
+  readonly fallbackPlan?: Plan;
+  readonly judge?: ManifestJudge;
+  /**
+   * Runtime switch. false = audit-only: an automatic hold or deny is recorded as a warning and the
+   * subject is admitted anyway. An operator's rejection is still honoured; a throwing read enforces.
+   */
+  readonly blocking?: () => Promise<boolean>;
+  /** Called (identifiers and reason codes only) when audit-only mode admitted something enforcement would have stopped. */
+  readonly onAudit?: (event: { readonly subjectKey: string; readonly wouldHave: 'hold' | 'deny'; readonly reasons: readonly string[] }) => void;
+  readonly now: () => number;
+  readonly newId: () => string;
+  /** Extra facts merged under the caller's (e.g. Dockwatch snapshot currency). */
+  /** Opaque token of the evidence revision this admission relies on; stored with the admission. */
+  readonly evidence?: () => Promise<string | null>;
+  /** Receives the caller's facts (incl. `subject`) so supplier facts can be subject-aware. */
+  /**
+   * Preferred over `evidence` + `extraFacts`: ONE scope (sources, snapshot revisions) read once, so the
+   * verdict and the bound token can never describe different source sets or revisions.
+   */
+  readonly capture?: () => Promise<{
+    readonly evidence: string | null;
+    readonly extraFacts: NonNullable<AdmissionDeps['extraFacts']>;
+  }>;
+  readonly extraFacts?: (facts: Readonly<Record<string, JsonValue>>) => Promise<Readonly<Record<string, JsonValue>>>;
+}
+
+export interface AdmissionService {
+  admit(input: AdmissionInput): Promise<AdmissionOutcome>;
+}
+
+/** A throwing supplier adds no facts, so any check that needs them reports failed coverage. */
+async function mergeFacts(
+  facts: Readonly<Record<string, JsonValue>>,
+  extra: AdmissionDeps['extraFacts'],
+): Promise<Readonly<Record<string, JsonValue>>> {
+  if (!extra) return facts;
+  try { return { ...facts, ...(await extra(facts)) }; } catch { return facts; }
+}
+
+async function evidenceScope(deps: AdmissionDeps): Promise<{
+  readonly evidence: string | null;
+  readonly extraFacts: AdmissionDeps['extraFacts'];
+}> {
+  if (deps.capture) {
+    try { return await deps.capture(); } catch { return { evidence: null, extraFacts: undefined }; }
+  }
+  let evidence: string | null;
+  try { evidence = (await deps.evidence?.()) ?? null; } catch { evidence = null; }
+  return { evidence, extraFacts: deps.extraFacts };
+}
+
+type Assessment = Awaited<ReturnType<typeof assessManifest>>;
+type Generation = Awaited<ReturnType<McpGuardRepository['advanceGeneration']>>;
+
+async function reviewInput(
+  repo: McpGuardRepository, key: string, digest: string, findingsDigest: string, wasAdmitted: boolean,
+): Promise<ReviewInput> {
+  const review = await repo.getReview(key, digest, findingsDigest);
+  const live = review && review.status !== 'superseded' ? review : null;
+  return {
+    state: live && (live.status === 'approved' || live.status === 'rejected') ? live.status : 'none',
+    matches: live !== null,
+    candidateNew: !wasAdmitted,
+  };
+}
+
+async function applyAssessment(deps: AdmissionDeps, result: {
+  readonly key: string;
+  readonly digest: string;
+  readonly gen: Generation;
+  readonly assessment: Assessment;
+  readonly decision: Decision;
+  readonly now: number;
+  readonly wasAdmitted: boolean;
+  readonly evidence: string | null;
+  /** Audit-only: keep a pending review open (hold or deny) for a subject that was admitted anyway, so the operator is warned in Approvals. */
+  readonly openReview?: boolean;
+}): Promise<boolean> {
+  const { repo } = deps;
+  const { key, digest, gen, assessment, decision, now, wasAdmitted, evidence, openReview } = result;
+  const seq = gen.assessmentSeq;
+  // Revoke first so a failed audit write cannot leave a previous admission standing.
+  if (decision.action !== 'admit') await repo.revokeIfCurrent(key, digest, seq, now);
+  const findings = { ...assessment.findings, reasons: decision.reasons };
+  await repo.insertAssessment({
+    id: deps.newId(), subjectKey: key, subjectDigest: digest, generation: gen.generation,
+    verdict: decision.verdict, action: decision.action,
+    findingsJson: canonicalize({
+      ...findings, policyRevision: assessment.policyRevision, judgeStatus: assessment.judgeStatus,
+      ...(assessment.flags?.length ? { judgeFlags: assessment.flags } : {}),
+    }),
+    createdAt: now,
+  });
+
+  // All writes bind this assessment's start sequence, including the review proposal.
+  if (decision.action === 'admit') {
+    if (openReview) await repo.openReviewIfLatest(key, digest, assessment.findingsDigest, now, canonicalize(findings), seq);
+    return (wasAdmitted && await repo.refreshEvidence(key, digest, seq, evidence)) ||
+      await repo.admitIfCurrent(key, digest, seq, deps.newId(), now, evidence);
+  }
+  if (decision.action === 'hold') {
+    await repo.openReviewIfLatest(key, digest, assessment.findingsDigest, now, canonicalize(findings), seq);
+  }
+  return false;
+}
+
+async function isBlocking(deps: AdmissionDeps): Promise<boolean> {
+  if (!deps.blocking) return true;
+  try { return await deps.blocking(); } catch { return true; }
+}
+
+/** Audit-only: turns an automatic hold/deny into an admit that still carries the original warning. */
+function auditDecision(decision: Decision): Decision {
+  return {
+    ...decision, action: 'admit', quarantine: false,
+    reasons: [...decision.reasons, `audit-only:would-${decision.action}`],
+    trace: [...decision.trace, 'audit-only'],
+  };
+}
+
+export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
+  const { repo } = deps;
+  return {
+    async admit(input) {
+      if (!(await guardOn(deps.enabled))) return { admitted: true };
+      const now = deps.now();
+      const key = input.subjectKey;
+      const subject: SubjectSections = {
+        ...input.sections,
+        capabilities: { declared: input.sections.capabilities, manifest: manifestDigest(input.manifest) },
+      };
+      const digest = subjectDigest(subject);
+      const gen = await repo.advanceGeneration(key, digest, now);
+      const wasAdmitted = gen.admittedGeneration !== null && (await repo.isAdmitted(key, digest));
+
+      // Capture the evidence revision before its facts so the admission binds evaluated evidence.
+      const { evidence, extraFacts } = await evidenceScope(deps);
+      const plan = await resolveAdmissionPlan(deps.plan, deps.fallbackPlan);
+      const assessment = await assessManifest({
+        plan, manifest: input.manifest, subjectDigest: digest,
+        facts: await mergeFacts(input.facts, extraFacts), judge: deps.judge,
+      });
+      const { constraints, summary, findingsDigest } = assessment;
+      const review = await reviewInput(repo, key, digest, findingsDigest, wasAdmitted);
+      const enforced = reduceDecision(constraints, review, summary);
+      const audit = enforced.action !== 'admit' && !enforced.trace.includes('review-rejected') && !(await isBlocking(deps));
+      const decision = audit ? auditDecision(enforced) : enforced;
+      const admitted = await applyAssessment(deps, {
+        key, digest, gen, assessment, decision, now, wasAdmitted, evidence, openReview: audit,
+      });
+      const auditOverride = audit ? { wouldHave: enforced.action as 'hold' | 'deny', reasons: enforced.reasons } : undefined;
+      if (auditOverride) {
+        try { deps.onAudit?.({ subjectKey: key, ...auditOverride }); } catch { /* logging must never change the verdict */ }
+      }
+      return { admitted, decision, subjectDigest: digest, findingsDigest, generation: gen.generation, ...(auditOverride ? { auditOverride } : {}) };
+    },
+  };
+}

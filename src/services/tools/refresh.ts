@@ -10,9 +10,23 @@ interface RefreshLogger {
   error(message: string, fields?: Record<string, unknown>): void;
 }
 
+interface Deferred {
+  promise: Promise<void>;
+  resolve: () => void;
+  reject: (err: unknown) => void;
+}
+
+function deferred(): Deferred {
+  let resolve!: () => void;
+  let reject!: (err: unknown) => void;
+  const promise = new Promise<void>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
 export class ToolRefreshService {
   private timer?: ReturnType<typeof setInterval>;
-  private running = false;
+  private running?: Promise<void>;
+  private queued?: Deferred;
 
   constructor(
     private readonly configs: McpProxyToolConfig[],
@@ -24,9 +38,33 @@ export class ToolRefreshService {
     private readonly openUpstream: UpstreamToolListerFactory,
   ) {}
 
-  /** Run a single discovery pass across all upstream configs. Safe to call at startup. */
-  async probeOnce(): Promise<void> {
-    await this.tick();
+  /**
+   * Run a discovery pass across all upstream configs. A request that arrives while a pass is
+   * running (e.g. a snapshot was just published) is never dropped: exactly one follow-up pass is
+   * queued, and every such caller resolves when it finishes.
+   */
+  probeOnce(): Promise<void> {
+    if (!this.running) return this.run();
+    this.queued ??= deferred();
+    return this.queued.promise;
+  }
+
+  /**
+   * Start a pass. When it ends, the queued follow-up (if any) is started in the same synchronous
+   * step that releases `running`, so no probe can slip into a gap and overlap it.
+   */
+  private run(): Promise<void> {
+    const p = this.pass().finally(() => {
+      const q = this.queued;
+      this.queued = undefined;
+      if (q) {
+        this.run().then(q.resolve, q.reject);
+      } else if (this.running === p) {
+        this.running = undefined;
+      }
+    });
+    this.running = p;
+    return p;
   }
 
   /** Discover one upstream now (used when an upstream is added or edited at runtime). */
@@ -50,15 +88,15 @@ export class ToolRefreshService {
     }
   }
 
+  /** Timer path: skip while a pass is running (the next tick comes soon anyway). */
   private async tick(): Promise<void> {
     if (this.running) return;
-    this.running = true;
-    try {
-      for (const cfg of this.configs) {
-        await this.refreshUpstream(cfg);
-      }
-    } finally {
-      this.running = false;
+    await this.run();
+  }
+
+  private async pass(): Promise<void> {
+    for (const cfg of this.configs) {
+      await this.refreshUpstream(cfg);
     }
   }
 

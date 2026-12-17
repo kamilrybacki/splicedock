@@ -29,7 +29,9 @@ import { buildSkill, type RegisteredSkill } from './build.js';
 import { SkillBundleReader, createBundleHost, verifyResourceBytes } from './bundle.js';
 import { agentReviewOutcome, isAgentOrigin, unreviewableAgentRejection } from './origin.js';
 import { toCatalogEntry, type SkillCatalogEntry } from './catalog.js';
-import { DEFAULT_RULES, aggregateDigest, parseFindings, scanSkill, verdictOf, type Finding } from './scan/index.js';
+import { aggregateDigest, parseFindings, scanSkill, verdictOf, type Finding, type ScanRule } from './scan/index.js';
+import { activeCriteria, effectiveRules, isExempt } from './scan-policy/effective.js';
+import { EMPTY_POLICY, type ScanPolicy } from './scan-policy/types.js';
 import {
   DEFAULT_SEMANTIC_BUDGET_PER_REFRESH,
   SEMANTIC_UNAVAILABLE_FINDING,
@@ -130,6 +132,11 @@ export interface SkillRegistryOptions {
   semanticReview?: SemanticReview;
   /** Semantic calls one refresh may make; default 20. Skills beyond it stay pending. */
   maxSemanticReviewsPerRefresh?: number;
+  /**
+   * Operator scan policy (custom rules, rule overrides, exemptions). One snapshot
+   * is taken per refresh. A failing provider falls back to the shipped rules.
+   */
+  scanPolicy?: { current(): Promise<ScanPolicy> };
 }
 
 interface Page<T> {
@@ -183,7 +190,14 @@ function scanErrorFinding(): Finding {
 }
 
 /** Counters for one refresh; local so overlapping refreshes stay independent. */
-interface RefreshBudget { reviewRequests: number; semanticCalls: number; epoch: number }
+interface RefreshBudget {
+  reviewRequests: number;
+  semanticCalls: number;
+  epoch: number;
+  /** Rules and policy are one snapshot for the whole refresh. */
+  rules: readonly ScanRule[];
+  policy: ScanPolicy;
+}
 
 /** A skill the scanner held back; `ruleIds` never carry matched content. */
 export interface SkillScanOutcome {
@@ -210,6 +224,7 @@ export class SkillRegistry {
   private readonly maxReviewRequestsPerRefresh: number;
   private readonly _ttlMs: number;
   private readonly semanticReview?: SemanticReview;
+  private readonly semanticAlways: boolean;
   private readonly maxSemanticPerRefresh: number;
   /** Refresh counter and semantic failures, for back-off between refreshes. */
   private refreshEpoch = 0;
@@ -221,6 +236,8 @@ export class SkillRegistry {
   private byPath: RegisteredSkill[] = [];
   /** Paths held out of the catalog by the scanner; their files stay hidden too. */
   private blockedPaths = new Set<string>();
+  private exemptPaths = new Set<string>();
+  private readonly scanPolicy: SkillRegistryOptions['scanPolicy'];
   private rejectionList: SkillRejection[] = [];
   private loaded = false;
   /** The scan running now, the one follow-up queued behind it, and the newest of either. */
@@ -247,6 +264,7 @@ export class SkillRegistry {
     this.onScanOutcome = options.onScanOutcome;
     this.extraRejections = options.extraRejections;
     this.reviewStore = options.reviewStore;
+    this.scanPolicy = options.scanPolicy;
     // Scanning requires both the switch and a store: with no store there is
     // nowhere to persist a decision, so the catalog is left exactly as before.
     this.scanActive = options.scan?.enabled === true && options.reviewStore !== undefined;
@@ -254,7 +272,10 @@ export class SkillRegistry {
     if (options.scan?.semantic === true && options.semanticReview === undefined) {
       throw new Error('scan.semantic requires a semanticReview port');
     }
-    this.semanticReview = options.scan?.semantic === true ? options.semanticReview : undefined;
+    // The port is kept even when `scan.semantic` is off: panel-defined judge
+    // criteria can switch the review on per refresh (see `reviewSkill`).
+    this.semanticReview = options.semanticReview;
+    this.semanticAlways = options.scan?.semantic === true;
     this.maxSemanticPerRefresh = positiveInteger(
       options.maxSemanticReviewsPerRefresh,
       DEFAULT_SEMANTIC_BUDGET_PER_REFRESH,
@@ -371,8 +392,19 @@ export class SkillRegistry {
 
   private async scanAndSwap(): Promise<readonly SkillRejection[]> {
     // Counters are local to this refresh so overlapping refreshes cannot reset each other.
-    const budget: RefreshBudget = { reviewRequests: 0, semanticCalls: 0, epoch: ++this.refreshEpoch };
-    const scanned = await this.source.scan();
+    // The scan starts synchronously (callers rely on it); the policy is read after it.
+    const scanning = this.source.scan();
+    scanning.catch(() => undefined); // awaited below; avoids an unhandled-rejection window
+    const policy = await this.policySnapshot();
+    const budget: RefreshBudget = {
+      reviewRequests: 0,
+      semanticCalls: 0,
+      epoch: ++this.refreshEpoch,
+      rules: effectiveRules(policy),
+      policy,
+    };
+    const exempt = new Set<string>();
+    const scanned = await scanning;
     const built: RegisteredSkill[] = [];
     const rejections: SkillRejection[] = [];
     const blockedPaths = new Set<string>();
@@ -396,7 +428,10 @@ export class SkillRegistry {
       }
       seen.add(value.skill.uri);
 
-      if (this.scanActive) {
+      if (this.scanActive && isExempt(budget.policy, value.path, value.origin)) {
+        // Operator-origin only (isExempt): agent-authored skills are always reviewed.
+        exempt.add(value.path);
+      } else if (this.scanActive) {
         const refusal = await this.reviewSkill(value, budget);
         if (refusal !== undefined) {
           rejections.push(refusal);
@@ -419,6 +454,7 @@ export class SkillRegistry {
     this.byUri = new Map(built.map((entry) => [entry.skill.uri, entry]));
     this.byPath = [...built].sort((a, b) => b.path.length - a.path.length || (a.path < b.path ? -1 : 1));
     this.blockedPaths = blockedPaths;
+    this.exemptPaths = exempt;
     this.rejectionList = rejections;
     this.loaded = true;
     this.refreshedAt = Date.now();
@@ -433,6 +469,22 @@ export class SkillRegistry {
    * The aggregate digest covers every file's content; a cached review row lets
    * unchanged content skip the scan and reuse the operator's decision.
    */
+  /** One policy read per refresh; a failing provider means the shipped rules, never a failed refresh. */
+  /** Paths served without review under an operator exemption (last refresh). */
+  exemptedPaths(): readonly string[] {
+    return [...this.exemptPaths].sort();
+  }
+
+  private async policySnapshot(): Promise<ScanPolicy> {
+    const provider = this.scanPolicy;
+    if (provider === undefined) return EMPTY_POLICY;
+    try {
+      return await provider.current();
+    } catch {
+      return EMPTY_POLICY;
+    }
+  }
+
   private async reviewSkill(entry: RegisteredSkill, budget: RefreshBudget): Promise<SkillRejection | undefined> {
     const files = [...entry.files];
     const digest = aggregateDigest(files.map(([path, resource]) => ({ path, digest: resource.digest })));
@@ -470,7 +522,7 @@ export class SkillRegistry {
       } else {
         // Rules added since the row was written apply to every row, so an
         // approval can never override current critical findings.
-        const rescanned = await this.rescan(entry, bytes, digest, verdict, findings);
+        const rescanned = await this.rescan(entry, bytes, digest, verdict, findings, budget.rules);
         verdict = rescanned.verdict;
         findings = rescanned.findings;
       }
@@ -479,7 +531,7 @@ export class SkillRegistry {
       findings = [scanErrorFinding()];
     } else {
       try {
-        const result = scanSkill(bytes, DEFAULT_RULES, { frontmatter: entry.skill.frontmatter });
+        const result = scanSkill(bytes, budget.rules, { frontmatter: entry.skill.frontmatter });
         verdict = result.verdict;
         findings = result.findings;
       } catch {
@@ -488,7 +540,11 @@ export class SkillRegistry {
       }
     }
 
-    if (row === null && !readFailed && verdict !== 'dangerous' && this.semanticReview !== undefined) {
+    const criteria = activeCriteria(budget.policy);
+    if (
+      row === null && !readFailed && verdict !== 'dangerous' && this.semanticReview !== undefined &&
+      (this.semanticAlways || criteria.length > 0)
+    ) {
       const failureKey = `${entry.path}\0${digest}`;
       const failure = this.semanticFailures.get(failureKey);
       if (budget.semanticCalls >= this.maxSemanticPerRefresh || (failure !== undefined && failure.retryAtEpoch > budget.epoch)) {
@@ -496,7 +552,7 @@ export class SkillRegistry {
       }
       // Reserve the slot before awaiting so the budget holds under any ordering.
       budget.semanticCalls += 1;
-      const outcome = await runSemanticReview(this.semanticReview, bytes);
+      const outcome = await runSemanticReview(this.semanticReview, bytes, criteria);
       if (outcome.kind === 'unavailable') {
         // Nothing is stored. Back off exponentially (2, 4, ... 32 refreshes) so
         // a persistently failing skill stops eating the budget of later ones.
@@ -507,6 +563,9 @@ export class SkillRegistry {
       this.semanticFailures.delete(failureKey);
       if (outcome.kind === 'finding') {
         findings = [...findings, outcome.finding];
+        verdict = verdictOf(findings);
+      } else if (outcome.kind === 'findings') {
+        findings = [...findings, ...outcome.findings];
         verdict = verdictOf(findings);
       }
     }
@@ -569,10 +628,11 @@ export class SkillRegistry {
     digest: string,
     storedVerdict: string,
     stored: readonly Finding[],
+    rules: readonly ScanRule[],
   ): Promise<{ verdict: string; findings: readonly Finding[] }> {
     let merged: Finding[];
     try {
-      const result = scanSkill(bytes, DEFAULT_RULES, { frontmatter: entry.skill.frontmatter });
+      const result = scanSkill(bytes, rules, { frontmatter: entry.skill.frontmatter });
       merged = [...result.findings, ...keepSemantic(stored)];
     } catch {
       return { verdict: 'suspicious', findings: [scanErrorFinding()] };

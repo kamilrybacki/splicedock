@@ -1,3 +1,4 @@
+/* global module */
 // Layer rules for src/. See docs/architecture.md.
 // Service adapters (src/services/<svc>/adapters/**) and root files (src/*.ts)
 // are exempt: no rule below matches them as the importing side.
@@ -48,7 +49,7 @@ const BACKENDS = '^src/services/policy/(cli/profiles/(gh|kubectl)|shape/kubectl|
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
   forbidden: [
-    ...layer('common', '^src/common/', [common], ['node:async_hooks', 'node:crypto']),
+    ...layer('common', '^src/common/', [common], ['node:async_hooks', 'node:crypto', 'node:vm']),
     ...layer('contracts', '^src/contracts/', [common, config, contracts], []),
     ...layer('config', '^src/config/', [common, config, contracts, services], ['zod']),
     ...layer('core', CORE, [common, config, contracts, services],

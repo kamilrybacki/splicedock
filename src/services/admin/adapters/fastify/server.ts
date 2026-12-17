@@ -14,6 +14,8 @@ import { resolveNamedAdminTokens } from './tokens.js';
 import { registerMcpUpstreamRoutes } from './routes/mcp/upstreams.js';
 import type { McpUpstreamManager } from '../../../upstreams/base.js';
 import { registerToolRoutes } from './routes/tools.js';
+import { registerToolProposalRoutes } from './routes/tool-proposals.js';
+import { rowToToolProposalView } from '../../../tools/adapters/proposals.js';
 import { registerProfileRoutes } from './routes/profiles.js';
 import { registerProfileTokenRoutes } from './routes/profiles/tokens.js';
 import { registerManifestRoutes } from './routes/manifest.js';
@@ -22,6 +24,8 @@ import { registerPolicyRoutes, type PolicyRouteTools } from './routes/policies.j
 import type { CliProfileRegistry } from '../../../policy/cli/profiles/index.js';
 import { registerAuditRoutes } from './routes/audit.js';
 import { registerUsageRoutes } from './routes/usage.js';
+import { registerMcpReviewRoutes, type McpReviewPort } from './routes/mcp-reviews.js';
+import { registerDockwatchRoutes, type DockwatchStatusPort } from './routes/dockwatch.js';
 import { registerApprovalRoutes, type ApprovalSkillReviews } from './routes/approvals.js';
 import { registerPushRoutes } from './routes/push.js';
 import { registerWebUiRoutes } from './web.js';
@@ -41,7 +45,7 @@ import type { PushSubscriptionStore } from '../../../database/adapters/push/stor
 import type { PushNotifier } from '../../../approvals/adapters/push/web/notifier.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
 import type { InvalidationPublisher } from '../../../../contracts/outbound/invalidation/bus.js';
-import type { SkillReviewFindingView, SkillReviewView, SkillUsagePort, SkillsCatalog, SkillsRefreshResult, SkillsStatus, SkillsUploadPort, SkillsContentsPort, SkillsWithdrawPort } from './web/types.js';
+import type { CustomSourcesPort, DockwatchPolicyPorts, FeatureSecretsPort, ScanPolicyWebPort, FeatureTogglesPort, SkillReviewFindingView, SkillReviewView, SkillUsagePort, SkillsCatalog, SkillsRefreshResult, SkillsStatus, SkillsUploadPort, SkillsContentsPort, SkillsWithdrawPort } from './web/types.js';
 import { parseFindings } from '../../../skills/base.js';
 
 export interface AdminExtras {
@@ -51,6 +55,14 @@ export interface AdminExtras {
   // CLI profiles for compiling policy overrides (composition root supplies builtins).
   cliProfiles: CliProfileRegistry;
   approvalService?: ApprovalService;
+  /** Operator review of held MCP subjects (ADR 0017); absent when the guard is off. */
+  mcpReviews?: McpReviewPort;
+  dockwatch?: DockwatchStatusPort;
+  featureToggles?: FeatureTogglesPort;
+  featureSecrets?: FeatureSecretsPort;
+  scanPolicy?: ScanPolicyWebPort;
+  dockwatchPolicies?: DockwatchPolicyPorts;
+  dockwatchSources?: CustomSourcesPort;
   breaker?:CircuitBreaker;
   shadow?:ShadowObserver;
   // When present, runtime http/cli tools added via the API are persisted.
@@ -197,6 +209,17 @@ export async function createAdminServer(
     if(consent) registerEnrollmentRoutes(authed,consent);
     registerStatusRoutes(authed, toolRegistry, proxyDrivers);
     registerToolRoutes(authed, toolRegistry, toolService, extras?.store, config.server.cli_whitelist, extras?.invalidation);
+    if (extras?.store) {
+      registerToolProposalRoutes(authed, {
+        store: extras.store,
+        toolRegistry,
+        toolService,
+        mcpUpstreams: extras.mcpUpstreams,
+        cliWhitelist: config.server.cli_whitelist,
+        mcpUpstreamAllowlist: config.server.mcp_upstream_allowlist,
+        invalidation: extras.invalidation,
+      });
+    }
     if (extras?.mcpUpstreams) registerMcpUpstreamRoutes(authed, extras.mcpUpstreams, config.server.mcp_upstream_allowlist, extras.invalidation);
     registerProfileRoutes(authed, profileRegistry, profileService, extras?.store, extras?.invalidation, undefined, extras?.credentials);
     registerManifestRoutes(authed, toolRegistry, profileRegistry, config.server);
@@ -209,6 +232,8 @@ export async function createAdminServer(
       if (extras.approvalService) {
         registerApprovalRoutes(authed, extras.approvalService, config.server.consent.enabled ? config.server.consent.origin : undefined, skillReviews);
       }
+      if (extras.mcpReviews) registerMcpReviewRoutes(authed, extras.mcpReviews);
+      if (extras.dockwatch) registerDockwatchRoutes(authed, extras.dockwatch);
       if (extras.pushStore) {
         registerPushRoutes(authed, extras.pushStore, extras.pushNotifier);
       }
@@ -224,8 +249,15 @@ export async function createAdminServer(
       tokens: adminTokens,
       autheliaBypassSecret: process.env['SPLICEDOCK_AUTHELIA_SECRET'] || undefined,
       snapshot: async () => {
-        const policies = await Promise.all(policyTools.list().map(t => extras.policyStore.view(t.name)));
-        const recent_denies = extras.auditBuffer.recent(50, { decision: 'deny' });
+        const byName = new Map(toolRegistry.getAllTools().map(e => [e.config.name, e] as const));
+        const policies = await Promise.all(
+          [...byName.values()].map(async (e) => ({
+            ...(await extras.policyStore.view(e.config.name)),
+            driver: e.driver,
+            source: e.source,
+          })),
+        );
+        const recent_denies = await extras.auditBuffer.recentCluster(50, { decision: 'deny' });
         const metricsList = extras.toolMetrics.list().map(m => ({
           tool: m.tool, total: m.total, allow: m.allow, deny: m.deny,
           // 24 hourly buckets covering the last 24h — feeds the dashboard
@@ -242,7 +274,7 @@ export async function createAdminServer(
         const view = await extras.policyStore.view(cfg.name, profile ?? undefined);
         const profile_override = profile ? await extras.policyStore.getProfileOverride(tool, profile) : null;
         const m = extras.toolMetrics.get(tool);
-        const recent = extras.auditBuffer.recent(20, { tool });
+        const recent = await extras.auditBuffer.recentCluster(20, { tool });
         return {
           view, profiles, profile, profile_override,
           metric: m ? {
@@ -252,13 +284,26 @@ export async function createAdminServer(
           recent,
         };
       },
-      auditList: async (limit) => extras.auditBuffer.recent(limit),
+      auditList: async (limit) => extras.auditBuffer.recentCluster(limit),
       metricsList: async () => extras.toolMetrics.list().map(m => ({
         tool: m.tool, total: m.total, allow: m.allow, deny: m.deny,
         rule_denies: m.rule_denies, last_ts: m.last_ts, buckets_24h: m.buckets_1h,
       })),
       metricsHourly: () => extras.toolMetrics.hourlyHistory(),
       skillsStatus: extras.skillsStatus,
+      ...(extras.dockwatch ? { dockwatch: extras.dockwatch } : {}),
+      ...(extras.mcpReviews ? { mcpReviews: extras.mcpReviews } : {}),
+      ...(extras.featureToggles ? { featureToggles: extras.featureToggles } : {}),
+      ...(extras.featureSecrets ? { featureSecrets: extras.featureSecrets } : {}),
+      ...(extras.scanPolicy ? { scanPolicy: extras.scanPolicy } : {}),
+      ...(extras.dockwatchPolicies ? { dockwatchPolicies: extras.dockwatchPolicies } : {}),
+      ...(extras.dockwatchSources ? { dockwatchSources: extras.dockwatchSources } : {}),
+      ...(extras.store
+        ? {
+            pendingToolProposals: async () =>
+              (await extras.store!.listToolProposals({ status: 'pending', limit: 25 })).map(rowToToolProposalView),
+          }
+        : {}),
       skillsCatalog: extras.skillsCatalog,
       skillUsage: extras.skillUsage,
       refreshSkills: extras.refreshSkills,

@@ -1,3 +1,6 @@
+import type { ReplayProjectionRepository } from './contracts/outbound/replay-projection.js';
+import type { CallGuard } from './services/mcp-guard/call-guard.js';
+import type { AdmissionService } from './services/mcp-guard/admission.js';
 import { createServer, type Server } from 'node:http';
 import type { McpProxyToolConfig, SplicedockConfig } from './config/types.js';
 import { createMcpExpressApp } from './services/mcp/adapters/express/server.js';
@@ -9,11 +12,13 @@ import type { CredentialBroker } from './services/secrets/base.js';
 import type { TraceReview } from './services/code-mode/trace-review.js';
 import type { ArgsGuard, ArgsGuardOutcome } from './services/policy/args/guard.js';
 import type { ToolRegistry } from './services/tools/registry.js';
+import type { ToolCallObserver } from './services/tools/hooks.js';
 import type { PodResolver } from './services/upstreams/adapters/dns/pods.js';
 import { logger } from './common/logger.js';
 import type { ProfileAccess } from './services/profiles/base.js';
 import type { SkillsConfig } from './config/types.js';
 import { createFsSkillSource } from './services/skills/adapters/fs/index.js';
+import { createBundledSkillSource } from './services/skills/adapters/bundled/dockwatch-authoring.js';
 import type { SkillScanOutcome } from './services/skills/base.js';
 import type { SkillUsageRecorder } from './services/skills/usage.js';
 import { createUpstreamSkillSource } from './services/skills/adapters/upstream/index.js';
@@ -29,6 +34,7 @@ import {
   type SkillReviewStore,
   type SemanticReview,
 } from './services/skills/base.js';
+import type { ScanPolicy } from './services/skills/scan-policy/index.js';
 import type { UpstreamSkillClient } from './contracts/outbound/upstreams/skills.js';
 import { registerSkillsBuiltinTools } from './services/mcp/adapters/express/tools/skills-builtin.js';
 
@@ -47,6 +53,8 @@ export interface SkillReviewWiring {
   semanticReview?: SemanticReview;
   /** Audit/metrics hook for scanner hold-backs. */
   onScanOutcome?: (event: SkillScanOutcome) => void;
+  /** Operator scan policy (custom rules, judge criteria, exemptions); absent = shipped rules only. */
+  scanPolicy?: { current(): Promise<ScanPolicy> };
 }
 
 export interface McpDeps {
@@ -64,6 +72,12 @@ export interface McpDeps {
   readonly skills?: SkillRegistry;
   /** Counts SKILL.md reads; absent when skills are off. */
   readonly skillUsage?: SkillUsageRecorder;
+  /** MCP Guard admission for lazily connected remote upstreams. */
+  readonly guard?: AdmissionService;
+  readonly callGuard?: CallGuard;
+  readonly sensitiveNamespaces?: readonly string[];
+  readonly replayProjections?: ReplayProjectionRepository;
+  readonly onToolCall?: ToolCallObserver;
 }
 
 /** Wrap a source so each scan first clears that upstream's stale refusals. */
@@ -93,6 +107,7 @@ export async function buildSkillRegistry(
   config: SkillsConfig,
   upstreams: readonly SkillUpstream[] = [],
   review?: SkillReviewWiring,
+  options?: { readonly bundled?: boolean },
 ): Promise<SkillRegistry | undefined> {
   if (!config.enabled) return undefined;
 
@@ -109,6 +124,13 @@ export async function buildSkillRegistry(
   const children: CompositeSkillSourceChild[] = [
     { namespace: null, source: fsSource, label: 'filesystem' },
   ];
+  if (options?.bundled === true) {
+    children.push({
+      namespace: 'splicedock',
+      source: createBundledSkillSource(),
+      label: 'bundled:splicedock',
+    });
+  }
   const rejectionsByUpstream = new Map<string, SkillRejection[]>();
 
   for (const upstream of upstreams) {
@@ -156,6 +178,7 @@ export async function buildSkillRegistry(
       ? {}
       : { scan: review.scan, reviewStore: review.reviewStore, onReviewNeeded: review.onReviewNeeded,
           ...(review.onScanOutcome === undefined ? {} : { onScanOutcome: review.onScanOutcome }),
+          ...(review.scanPolicy === undefined ? {} : { scanPolicy: review.scanPolicy }),
           ...(review.semanticReview === undefined ? {} : { semanticReview: review.semanticReview }) }),
   });
   for (const rejection of registry.rejections) {
@@ -217,6 +240,11 @@ export function createMcpServer(deps: McpDeps): Server {
       traceReview: deps.traceReview,
       skills: deps.skills,
       skillUsage: deps.skillUsage,
+      guard: deps.guard,
+      callGuard: deps.callGuard,
+      sensitiveNamespaces: deps.sensitiveNamespaces,
+      replayProjections: deps.replayProjections,
+      onToolCall: deps.onToolCall,
     },
   );
   return createServer(app);

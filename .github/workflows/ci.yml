@@ -1,7 +1,8 @@
 name: CI
 on:
   push:
-    branches: [main]
+    # deploy-test/** builds :<sha> only (no :latest, no release tag), for test deploys from a branch.
+    branches: [main, 'deploy-test/**']
     tags: ['v*.*.*']
   pull_request:
     branches: [main]
@@ -95,7 +96,7 @@ jobs:
   image:
     needs: test
     # main publishes :latest; a release tag (vX.Y.Z) publishes :vX.Y.Z. Both get :<sha>.
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/deploy-test/')
     runs-on: ubuntu-latest
     permissions:
       contents: read

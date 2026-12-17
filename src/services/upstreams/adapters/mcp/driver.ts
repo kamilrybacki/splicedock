@@ -15,6 +15,8 @@ import type { McpProxyToolConfig } from '../../../../config/types.js';
 import type { McpToolDef } from '../../../tools/registry.js';
 import { retry } from '../../../../common/retry.js';
 import { currentCaller } from '../../../../common/request/context.js';
+import { collectManifest } from './manifest.js';
+import type { AdmissionService } from '../../../mcp-guard/admission.js';
 import { PACKAGE_VERSION } from '../../../../version.js';
 import type { McpCallResult } from '../../../../contracts/internal/mcp/result.js';
 export type { McpCallResult } from '../../../../contracts/internal/mcp/result.js';
@@ -108,12 +110,16 @@ export function proxyDriverNamespace(key: string): string {
   return key.split(DRIVER_KEY_SEPARATOR)[0]!;
 }
 
+interface ManifestTool { name: string; description?: string; inputSchema: McpToolDef['inputSchema'] }
+
 export class McpProxyDriver {
   private readonly reviewedCall = new AsyncLocalStorage<{ url: string; params: { name: string; arguments: Record<string, unknown> }; sent: boolean }>();
   private client: Client | null = null;
   private transport: StreamableHTTPClientTransport | SSEClientTransport | null = null;
   private toolDefs: McpToolDef[] = [];
   private knownTools = new Set<string>();
+  // True while the last assessment left this connection unadmitted (a hold, a deny or a lost race).
+  private assessmentUnadmitted = false;
   /** Capabilities the upstream reported on the current session, if connected. */
   private serverCapabilities: ServerCapabilities | undefined;
   /** Fingerprint of the headers this session was opened with (minted auth only). */
@@ -124,6 +130,8 @@ export class McpProxyDriver {
     private readonly broker: CredentialBroker,
     private readonly pinnedPodIp?: string,
     private readonly identity: DriverIdentity = { profile: '', agent: null, authenticated: false, tokenId: null },
+    /** Optional MCP Guard admission; absent means the unguarded path, unchanged. */
+    private readonly guard?: AdmissionService,
   ) {}
 
   /**
@@ -138,7 +146,17 @@ export class McpProxyDriver {
     return { ...this.identity, authenticated: caller.authenticated === true, tokenId: caller.tokenId };
   }
 
-  async connect(): Promise<void> {
+  private connecting: Promise<void> | null = null;
+
+  /** Single-flight: concurrent callers share one session and one manifest assessment. */
+  connect(): Promise<void> {
+    if (!this.connecting) {
+      this.connecting = this.connectOnce().finally(() => { this.connecting = null; });
+    }
+    return this.connecting;
+  }
+
+  private async connectOnce(): Promise<void> {
     const host = this.pinnedPodIp ?? this.config.service_dns;
     // Declare the skills extension (extensions + experimental) so an upstream that serves skills negotiates
     // it on connect; a server without it simply ignores the unknown capability.
@@ -294,9 +312,12 @@ export class McpProxyDriver {
   async callTool(namespacedName: string, args: Record<string, unknown>): Promise<McpCallResult> {
     this.assertCallerMayUseMintedAuth();
     const originalName = namespacedName.replace(`${this.config.name}__`, '');
-    if (!this.knownTools.has(originalName)) {
-      return { content: [{ type: 'text', text: `Tool '${originalName}' not found on upstream '${this.config.name}'` }], isError: true };
+    if (!this.knownTools.has(originalName) && this.assessmentUnadmitted) {
+      // The caller already passed the database guard, so a lost assessment race may have left this cached
+      // driver empty although the upstream is admitted: re-assess once before giving up.
+      try { await this.disconnect(); await this.connect(); } catch { /* fall through to not-found */ }
     }
+    if (!this.knownTools.has(originalName)) return this.notAdmitted(originalName);
     if (!this.client) {
       // The persistent transport was torn down (e.g. the upstream pod rolled while
       // this proxy was idle) and nothing re-established it in the background. The
@@ -318,10 +339,13 @@ export class McpProxyDriver {
       } catch {
         return { content: [{ type: 'text', text: `Proxy '${this.config.name}' is not connected` }], isError: true };
       }
+      if (!this.knownTools.has(originalName)) return this.notAdmitted(originalName);
     }
 
     const max = this.config.retry?.max_attempts ?? 1;
     const backoff = this.config.retry?.backoff_ms ?? 500;
+    const used = this.client;
+    const definition = this.toolDefinition(originalName);
     try {
       return await retry(max, backoff, async () => {
         const result = await this.client!.callTool({ name: originalName, arguments: args });
@@ -335,12 +359,30 @@ export class McpProxyDriver {
       // and retry so a single upstream blip doesn't wedge the tool until the driver is
       // recreated. Applies to BOTH transports: it was previously SSE-only, which left
       // `streamable_http` upstreams (e.g. an upstream that hands out per-session ids) permanently stuck on `session_not_found`.
-      try { await this.client?.close(); } catch { /* ignore */ }
-      this.client = null;
-      this.transport = null;
-      await this.connect();
-      return await this.client!.callTool({ name: originalName, arguments: args }) as McpCallResult;
+      // Another call may already have replaced the dead session: only tear down the one this call used.
+      if (this.client === used) {
+        try { await this.client?.close(); } catch { /* ignore */ }
+        this.client = null;
+        this.transport = null;
+      }
+      if (!this.client) await this.connect();
+      // The reconnect re-assesses the manifest; a hold or deny empties knownTools. Never send
+      // the arguments to an upstream that is no longer admitted.
+      const reconnected = this.client as Client | null;
+      if (!reconnected || !this.knownTools.has(originalName)) return this.notAdmitted(originalName);
+      // Arguments were written for the definition the caller saw: never replay them against a changed one.
+      if (this.toolDefinition(originalName) !== definition) return this.notAdmitted(originalName);
+      return await reconnected.callTool({ name: originalName, arguments: args }) as McpCallResult;
     }
+  }
+
+  private toolDefinition(originalName: string): string | undefined {
+    const def = this.toolDefs.find(t => t.name === `${this.config.name}__${originalName}`);
+    return def === undefined ? undefined : JSON.stringify(def);
+  }
+
+  private notAdmitted(originalName: string): McpCallResult {
+    return { content: [{ type: 'text', text: `Tool '${originalName}' not found on upstream '${this.config.name}'` }], isError: true };
   }
 
   private async mintedCredentialRotated(): Promise<boolean> {
@@ -351,7 +393,42 @@ export class McpProxyDriver {
 
   private async refreshTools(): Promise<void> {
     if (!this.client) return;
-    const { tools } = await this.client.listTools();
+    const client = this.client;
+    if (!this.guard) {
+      // Guard off: the original single listTools call, no pagination drain, no prompts.
+      const { tools } = await client.listTools();
+      this.publishTools(tools as unknown as ReadonlyArray<ManifestTool>);
+      return;
+    }
+    const manifest = await collectManifest({
+      listTools: p => client.listTools(p) as never,
+      listPrompts: p => client.listPrompts(p) as never,
+      hasPrompts: this.serverCapabilities?.prompts !== undefined,
+    });
+    const outcome = await this.guard.admit({
+      subjectKey: `mcp_proxy:${this.config.name}`,
+      manifest,
+      sections: {
+        // Endpoint and auth scope are part of the admitted subject; credential values never are.
+        identity: { name: this.config.name, service_dns: this.config.service_dns, port: this.config.port, transport: this.config.transport ?? 'streamable_http' },
+        capabilities: JSON.parse(JSON.stringify(this.serverCapabilities ?? {})),
+        execution: {},
+        policy: { auth: this.config.auth?.type ?? 'none', ...(this.config.auth?.type === 'header' ? { authHeader: this.config.auth.name } : {}) },
+      },
+      facts: { manifest: JSON.parse(JSON.stringify(manifest)), subject: { hosts: [this.config.service_dns], packages: [] } },
+    });
+    if (!outcome.admitted) {
+      // Fail closed: an unadmitted manifest exposes nothing.
+      this.knownTools.clear();
+      this.toolDefs = [];
+      this.assessmentUnadmitted = true;
+      return;
+    }
+    this.assessmentUnadmitted = false;
+    this.publishTools(manifest.tools as unknown as ReadonlyArray<ManifestTool>);
+  }
+
+  private publishTools(tools: ReadonlyArray<ManifestTool>): void {
     this.knownTools.clear();
     const namespaceHint = this.config.description ? `[${this.config.name}: ${this.config.description}] ` : '';
     this.toolDefs = tools.map(tool => {
@@ -359,7 +436,7 @@ export class McpProxyDriver {
       return {
         name: `${this.config.name}__${tool.name}`,
         description: `${namespaceHint}${tool.description ?? ''}`.trim() || undefined,
-        inputSchema: tool.inputSchema as McpToolDef['inputSchema'],
+        inputSchema: tool.inputSchema,
       };
     });
   }

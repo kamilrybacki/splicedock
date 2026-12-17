@@ -73,7 +73,7 @@ const TAG_FALLBACK = 'border-border-strong text-muted-foreground';
 const TOOL_LINK_CLS = 'hover:text-primary hover:underline';
 const ROW_CLS = 'audit-row cursor-pointer border-b border-border hover:bg-secondary';
 const DETAIL_CLS = 'audit-row-detail border-b border-border bg-secondary';
-const CELL_CLS = 'pr-3';
+const CELL_CLS = 'px-3 py-2';
 
 // ---------------------------------------------------------------------------
 // Pure helpers
@@ -184,11 +184,11 @@ function renderRow(e: AuditEntry, idx: number): string {
   return `<tr class="${ROW_CLS}" data-tool="${escapeHtml(e.tool)}" data-decision="${escapeHtml(e.decision)}" data-rule="${escapeHtml(rule)}" data-ts="${escapeHtml(String(e.ts))}"${e.request_id ? ` data-request-id="${escapeHtml(e.request_id)}"` : ''}
   @click="expanded = expanded === ${idx} ? null : ${idx}"
   x-show="${FILTER_EXPR}">
-<td class="py-1.5 ${CELL_CLS} text-faint" title="${iso}">${clock(e.ts) || '—'}</td>
+<td class="${CELL_CLS} text-faint" title="${iso}">${clock(e.ts) || '—'}</td>
 <td class="${CELL_CLS}">${toolLink(e.tool)}</td>
 <td class="${CELL_CLS}">${tag(e.decision)}</td>
 <td class="${CELL_CLS}">${rule ? escapeHtml(rule) : '<span class="text-faint">—</span>'}</td>
-<td class="text-right tabular-nums text-muted-foreground">${e.argv_len}</td>
+<td class="${CELL_CLS} text-right tabular-nums text-muted-foreground">${e.argv_len}</td>
 </tr>
 <tr class="${DETAIL_CLS}" style="display:none" x-show="expanded === ${idx}">
 <td colspan="5" class="px-3 py-2 text-muted-foreground">ts: <code class="text-foreground">${iso}</code> · argv_len: <code class="text-foreground">${e.argv_len}</code>${requestId}</td>
@@ -222,10 +222,10 @@ function streamTable(entries: ReadonlyArray<AuditEntry>): string {
   const rows = entries.length
     ? entries.map((e, i) => renderRow(e, i)).join('\n')
     : `<tr><td colspan="5" class="py-8 text-center text-muted-foreground">No audit entries yet.</td></tr>`;
-  const th = 'py-2 pr-3 font-normal';
+  const th = 'px-3 py-2.5 font-normal';
   return `<div class="max-h-[520px] overflow-auto">
 <table class="w-full text-xs">
-<thead class="sticky top-0 bg-card text-left font-mono uppercase text-faint"><tr class="border-b border-border-strong"><th class="${th}" title="UTC">Time</th><th class="${th}">Tool</th><th class="${th}">Decision</th><th class="${th}">Rule</th><th class="py-2 text-right font-normal" title="Number of arguments (argv itself is never recorded)">Args</th></tr></thead>
+<thead class="sticky top-0 bg-card text-left font-mono uppercase text-faint"><tr class="border-b border-border-strong"><th class="${th}" title="UTC">Time</th><th class="${th}">Tool</th><th class="${th}">Decision</th><th class="${th}">Rule</th><th class="${th} text-right" title="Number of arguments (argv itself is never recorded)">Args</th></tr></thead>
 <tbody class="font-mono" x-ref="tbody">${rows}</tbody>
 </table>
 </div>
@@ -250,13 +250,13 @@ function toolRow(m: MonitorMetric): string {
     ? `${tag('deny', top.name)} <span class="text-faint">${fmt(top.count)}</span>`
     : '<span class="text-faint">—</span>';
   return `<tr class="border-b border-border hover:bg-secondary">
-<td class="py-1.5 pr-3"><a href="${escapeHtml(toolHref(m.tool))}" class="${TOOL_LINK_CLS}">${escapeHtml(m.tool)}</a></td>
-<td class="pr-3 tabular-nums">${fmt(m.total)}</td>
-<td class="pr-3 tabular-nums">${fmt(m.allow)}</td>
-<td class="pr-3 tabular-nums">${fmt(m.deny)}</td>
-<td class="pr-3 tabular-nums">${percent(m.deny, m.total)}</td>
-<td class="pr-3">${topCell}</td>
-<td>${lastSeenCell(m.last_ts)}</td>
+<td class="px-3 py-2"><a href="${escapeHtml(toolHref(m.tool))}" class="${TOOL_LINK_CLS}">${escapeHtml(m.tool)}</a></td>
+<td class="px-3 py-2 tabular-nums">${fmt(m.total)}</td>
+<td class="px-3 py-2 tabular-nums">${fmt(m.allow)}</td>
+<td class="px-3 py-2 tabular-nums">${fmt(m.deny)}</td>
+<td class="px-3 py-2 tabular-nums">${percent(m.deny, m.total)}</td>
+<td class="px-3 py-2">${topCell}</td>
+<td class="px-3 py-2">${lastSeenCell(m.last_ts)}</td>
 </tr>`;
 }
 
@@ -264,10 +264,10 @@ function perToolPanel(metrics: ReadonlyArray<MonitorMetric>): string {
   if (metrics.length === 0) {
     return panel({ title: 'Per tool · since metrics start', cls: 'mt-4', body: '<p class="text-sm text-muted-foreground">No metrics recorded yet.</p>' });
   }
-  const th = 'py-2 pr-3 font-normal';
+  const th = 'px-3 py-2.5 font-normal';
   const rows = [...metrics].sort((a, b) => b.total - a.total || a.tool.localeCompare(b.tool)).map(toolRow).join('\n');
   const body = `<div class="overflow-auto"><table class="w-full text-xs">
-<thead class="text-left font-mono uppercase text-faint"><tr class="border-b border-border-strong"><th class="${th}">Tool</th><th class="${th}">Total</th><th class="${th}">Allow</th><th class="${th}">Deny</th><th class="${th}">Deny %</th><th class="${th}">Top deny rule</th><th class="py-2 font-normal">Last seen</th></tr></thead>
+<thead class="text-left font-mono uppercase text-faint"><tr class="border-b border-border-strong"><th class="${th}">Tool</th><th class="${th}">Total</th><th class="${th}">Allow</th><th class="${th}">Deny</th><th class="${th}">Deny %</th><th class="${th}">Top deny rule</th><th class="${th}">Last seen</th></tr></thead>
 <tbody class="font-mono">${rows}</tbody>
 </table></div>
 <p class="mt-3 text-xs text-faint">Prometheus scrape: <code class="font-mono">/metrics</code> · JSON: <code class="font-mono">/api/v1/usage</code></p>`;
@@ -316,7 +316,7 @@ const LIVE_SCRIPT = `
     tr.setAttribute('@click', 'expanded = expanded === ' + idx + ' ? null : ' + idx);
     tr.setAttribute('x-show', FILTER_EXPR);
 
-    var tdTime = mkCell(iso ? iso.slice(11, 19) : '—', 'py-1.5 ' + CELL_CLS + ' text-faint');
+    var tdTime = mkCell(iso ? iso.slice(11, 19) : '—', CELL_CLS + ' text-faint');
     if (iso) tdTime.title = iso;
     tr.appendChild(tdTime);
 
@@ -340,7 +340,7 @@ const LIVE_SCRIPT = `
     if (rule) tdRule.textContent = rule; else tdRule.appendChild(mkDash());
     tr.appendChild(tdRule);
 
-    tr.appendChild(mkCell(argvLen, 'text-right tabular-nums text-muted-foreground'));
+    tr.appendChild(mkCell(argvLen, CELL_CLS + ' text-right tabular-nums text-muted-foreground'));
 
     var detail = document.createElement('tr');
     detail.className = DETAIL_CLS;
@@ -466,7 +466,7 @@ export function renderMonitorPage(input: MonitorPageInput): string {
   const decisionArg = escapeHtml(JSON.stringify(input.initialDecision ?? ''));
   return `<script>${LIVE_SCRIPT}</script>
 <div x-data="auditPage(${oldestTs}, ${toolArg}, ${decisionArg})" x-init="init()">
-${pageHead('Monitor', 'Live audit stream and the metrics behind it.', pauseButton())}
+${pageHead('Activity', 'Live tool call log and usage.', pauseButton())}
 ${kpis(input)}
 <div class="mt-6 grid gap-4 lg:grid-cols-2">
 ${denyRulesPanel(input.metrics)}

@@ -1,23 +1,27 @@
-// Approvals page: port of the redesign's routes/approvals.tsx.
+// Approvals page (/admin/approvals & /admin/approvals/:id).
 //
-// Status chips, then a master-detail grid (list of rows + detail panel for the
-// selected one, chosen with ?id=). On the pending tab, small screens get the
-// swipe deck instead of the grid; /admin/swipe redirects here.
+// SpliceDock · Mono Flat Decision Queue:
+//   - One request at a time directly on the canvas (no nested cards).
+//   - Horizontal queue strip, live countdown + 4px proportional drain bar,
+//     full unwrapped command with highlighted rule match, dotted key-value facts,
+//     collapsed Raw payload, fixed thumb-level Reject/Approve bar on mobile
+//     (static under content on desktop), "Up next" rows, and History bottom sheet.
 //
 // Security:
-//   - Every user-controlled value (id, tool, rule, matched, argv, cwd) is
-//     HTML-escaped server-side via escapeHtml().
-//   - The approval id is encodeURIComponent'd on the client before being
-//     embedded into the API path, and read from data-* attributes only.
+//   - Every user-controlled value (id, tool, rule, matched, argv, cwd, context,
+//     skill_review findings) is HTML-escaped server-side via escapeHtml().
+//   - Approval id is encodeURIComponent'd on the client before being embedded
+//     into the API path, and read from data-* attributes only.
+//   - Inline scripts use DOM APIs only (never innerHTML).
 //
 // Endpoints used by client JS:
 //   POST /api/v1/approvals/:id/approve
 //   POST /api/v1/approvals/:id/reject
+//   POST /api/v1/approvals/:id/consent-link (when webauthn_required)
 
 import { escapeHtml } from '../components.js';
-import { icon, pageHead, panel, strongConsentHint, tag } from '../ui.js';
+import { btnCls, icon, strongConsentHint, tag } from '../ui.js';
 import type { SkillReviewView } from '../types.js';
-import { renderSwipePage } from './swipe.js';
 
 export type ApprovalStatus =
   | 'pending'
@@ -54,8 +58,12 @@ export interface ApprovalRowDetail extends ApprovalRowSummary {
 export interface ApprovalsPageInput {
   rows: ApprovalRowSummary[];
   activeTab: string;
-  /** Row shown in the detail panel; defaults to the first row. */
+  /** Row shown on the canvas; defaults to the first row. */
   selectedId?: string;
+  /** Optional status counts shown in the History bottom sheet. */
+  counts?: Partial<Record<ApprovalStatus | 'all', number>>;
+  /** Optional most recent decided request shown in the footer line. */
+  lastDecision?: ApprovalRowSummary | null;
 }
 
 export interface ApprovalDetailInput {
@@ -64,19 +72,87 @@ export interface ApprovalDetailInput {
 
 const ACTION_SCRIPT = `
 (function () {
+  function fmtMMSS(ms) {
+    if (ms <= 0) return '0:00';
+    var total = Math.ceil(ms / 1000);
+    var m = Math.floor(total / 60);
+    var s = total % 60;
+    return m + ':' + (s < 10 ? '0' : '') + s;
+  }
+
   function updateCountdowns() {
-    var nodes = document.querySelectorAll('.countdown[data-expires]');
-    for (var i = 0; i < nodes.length; i++) {
-      var el = nodes[i];
-      var exp = +el.dataset.expires;
-      var diff = exp - Date.now();
-      if (!isFinite(exp)) { el.textContent = ''; continue; }
-      if (diff <= 0) { el.textContent = 'expired'; continue; }
-      var m = Math.floor(diff / 60000);
-      var s = Math.floor((diff % 60000) / 1000);
-      el.textContent = 'expires in ' + m + 'm ' + s + 's';
+    var now = Date.now();
+    var timers = document.querySelectorAll('[data-q-countdown][data-expires]');
+    for (var i = 0; i < timers.length; i++) {
+      var el = timers[i];
+      var exp = Number(el.getAttribute('data-expires'));
+      if (!isFinite(exp)) continue;
+      var diff = exp - now;
+      var urgent = diff < 60000;
+      el.textContent = diff <= 0 ? 'expired' : fmtMMSS(diff);
+      if (urgent) el.classList.add('is-urgent');
+      else el.classList.remove('is-urgent');
+      var wrap = el.closest('.q-timer');
+      if (wrap) {
+        var label = wrap.querySelector('.q-timer-l');
+        if (label) label.textContent = diff <= 0 ? '' : 'left';
+        if (diff <= 0) wrap.setAttribute('aria-label', 'Expired');
+        else {
+          var total = Math.ceil(diff / 1000);
+          var mm = Math.floor(total / 60);
+          var ss = total % 60;
+          wrap.setAttribute('aria-label', 'Expires in ' + mm + ' minutes ' + ss + ' seconds');
+        }
+      }
+    }
+
+    var drains = document.querySelectorAll('[data-q-drain][data-expires]');
+    for (var d = 0; d < drains.length; d++) {
+      var bar = drains[d];
+      var dexp = Number(bar.getAttribute('data-expires'));
+      var dreq = Number(bar.getAttribute('data-requested'));
+      if (!isFinite(dexp)) continue;
+      var rem = Math.max(0, dexp - now);
+      var span = isFinite(dreq) && dexp > dreq ? (dexp - dreq) : 600000;
+      var p = Math.max(0, Math.min(1, rem / span));
+      bar.style.setProperty('--p', p.toFixed(4));
+      if (rem < 60000) bar.classList.add('is-urgent');
+      else bar.classList.remove('is-urgent');
+    }
+
+    var rels = document.querySelectorAll('[data-q-rel]');
+    if (typeof window.timeAgo === 'function') {
+      for (var r = 0; r < rels.length; r++) {
+        var ts = Number(rels[r].getAttribute('data-q-rel'));
+        if (isFinite(ts)) {
+          var ago = window.timeAgo(ts);
+          if (ago) rels[r].textContent = ago;
+        }
+      }
     }
   }
+
+  function setSheetOpen(open) {
+    document.body.classList.toggle('sheet-open', open);
+    var btns = document.querySelectorAll('[data-q-sheet-open]');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+  }
+
+  document.addEventListener('click', function (ev) {
+    var target = ev.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest('[data-q-sheet-open]')) { setSheetOpen(true); return; }
+    if (target.closest('[data-q-sheet-close]')) { setSheetOpen(false); return; }
+  });
+
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && document.body.classList.contains('sheet-open')) {
+      setSheetOpen(false);
+    }
+  });
+
   updateCountdowns();
   setInterval(updateCountdowns, 1000);
 
@@ -84,7 +160,9 @@ const ACTION_SCRIPT = `
     var id = btn.dataset.id;
     if (!id) return;
     var card = btn.closest('.approval-card');
-    var buttons = card ? card.querySelectorAll('button') : [btn];
+    var buttons = card ? card.querySelectorAll('button[data-id]') : [btn];
+    var statusEl = card ? card.querySelector('[data-approval-error]') : null;
+    if (statusEl) statusEl.textContent = '';
     for (var i = 0; i < buttons.length; i++) buttons[i].disabled = true;
     try {
       var res = await fetch('/api/v1/approvals/' + encodeURIComponent(id) + '/' + action, {
@@ -95,23 +173,69 @@ const ACTION_SCRIPT = `
       if (res.ok) {
         var redirect = btn.dataset.redirect || '/admin/approvals?status=pending';
         location.href = redirect;
-      } else {
-        for (var j = 0; j < buttons.length; j++) buttons[j].disabled = false;
-        btn.textContent = 'failed';
+        return;
       }
-    } catch (_) {
+      var msg = 'Decision failed (HTTP ' + res.status + ').';
+      var code = '';
+      try {
+        var j = await res.json();
+        if (j && j.error) {
+          if (j.error.message) msg = j.error.message;
+          if (j.error.code) code = j.error.code;
+        }
+      } catch (_) {}
+      if (action === 'approve' && code === 'webauthn_required') {
+        try {
+          var cRes = await fetch('/api/v1/approvals/' + encodeURIComponent(id) + '/consent-link', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}'
+          });
+          var cJson = await cRes.json().catch(function () { return {}; });
+          if (cRes.ok && cJson && cJson.data && cJson.data.url) {
+            location.assign(cJson.data.url);
+            return;
+          }
+          if (cJson && cJson.error && cJson.error.message) msg = cJson.error.message;
+        } catch (_) {}
+      }
       for (var k = 0; k < buttons.length; k++) buttons[k].disabled = false;
-      btn.textContent = 'failed';
+      if (statusEl) statusEl.textContent = msg;
+      else btn.textContent = 'Failed';
+    } catch (_) {
+      for (var m = 0; m < buttons.length; m++) buttons[m].disabled = false;
+      if (statusEl) statusEl.textContent = 'Could not reach the gateway.';
+      else btn.textContent = 'Failed';
     }
   };
 })();
 `;
 
 const TABS: ReadonlyArray<string> = [
-  'pending', 'approved', 'rejected', 'expired', 'reserved', 'consumed', 'failed', 'all', 'grant', 'automatic',
+  'pending',
+  'approved',
+  'rejected',
+  'expired',
+  'reserved',
+  'consumed',
+  'failed',
+  'all',
+  'grant',
+  'automatic',
 ];
 
-const TAB_LABEL: Readonly<Record<string, string>> = { grant: 'Grant history', automatic: 'Automatic approvals' };
+const TAB_LABEL: Readonly<Record<string, string>> = {
+  pending: 'Pending',
+  approved: 'Approved',
+  rejected: 'Rejected',
+  expired: 'Expired',
+  reserved: 'Reserved',
+  consumed: 'Consumed',
+  failed: 'Failed',
+  all: 'All',
+  grant: 'Grant history',
+  automatic: 'Automatic approvals',
+};
 
 function tabLabel(t: string): string {
   return TAB_LABEL[t] ?? t;
@@ -121,146 +245,357 @@ function truncate(value: string, max: number): string {
   return value.length <= max ? value : `${value.slice(0, max)}…`;
 }
 
-function findingsBlock(view: SkillReviewView): string {
-  if (view.findings.length === 0) return '<p class="text-xs text-muted-foreground">No findings recorded.</p>';
-  return `<ul class="mt-1 space-y-1 text-xs">${view.findings.slice(0, 20).map(finding => `<li class="border border-border p-2">
-<div class="flex flex-wrap items-baseline gap-2"><span class="font-mono text-foreground">${escapeHtml(truncate(finding.ruleId, 80))}</span><span class="font-mono text-[11px] uppercase text-warning">${escapeHtml(finding.severity)}</span></div>
-<div class="font-mono text-[11px] text-faint">${escapeHtml(truncate(finding.file || '(skill)', 160))}:${escapeHtml(String(finding.line))}</div>
-<pre class="mt-1 whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">${escapeHtml(truncate(finding.excerpt, 160))}</pre>
-</li>`).join('')}</ul>`;
-}
-
 function iso(ts: number | null | undefined): string {
   if (ts === null || ts === undefined || !Number.isFinite(ts)) return '—';
-  return new Date(ts).toISOString().replace('T', ' ').slice(0, 19);
+  return new Date(ts).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
 }
 
-function renderChips(activeTab: string, count: number): string {
-  const chips = TABS.filter((t) => t !== 'automatic').map((t) => {
-    const active = t === activeTab;
-    const cls = active
-      ? 'border-primary bg-primary text-primary-foreground'
-      : 'border-border text-muted-foreground hover:bg-secondary';
-    const n = active ? ` <span class="opacity-70">${count}</span>` : '';
-    const current = active ? ' aria-current="page"' : '';
-    return `<a href="/admin/approvals?status=${encodeURIComponent(t)}"${current} class="border px-2.5 py-1 font-mono text-xs uppercase ${cls}">${escapeHtml(tabLabel(t))}${n}</a>`;
-  }).join('');
-  return `<nav aria-label="Status" class="mb-4 flex flex-wrap gap-1">${chips}
-<a href="/admin/approvals?status=automatic" class="ml-auto self-center font-mono text-[11px] uppercase text-faint hover:text-primary">Automatic approvals →</a>
-</nav>`;
+function utcClock(ts: number | null | undefined): string {
+  if (ts === null || ts === undefined || !Number.isFinite(ts)) return '—';
+  return new Date(ts).toISOString().slice(11, 19) + ' UTC';
 }
 
-function listItem(row: ApprovalRowSummary, activeTab: string, selected: boolean): string {
-  const href = `/admin/approvals?status=${encodeURIComponent(activeTab)}&id=${encodeURIComponent(row.id)}`;
-  const cls = selected ? 'border-primary bg-accent' : 'border-border hover:bg-secondary';
-  return `<li id="approval-${escapeHtml(row.id)}"><a href="${escapeHtml(href)}" class="block border p-2.5 ${cls}"${selected ? ' aria-current="true"' : ''}>
-<div class="flex items-center justify-between gap-2 font-mono text-sm"><span class="truncate">${escapeHtml(row.tool)}</span>${tag(row.status)}</div>
-<code class="mt-1 block truncate text-xs text-muted-foreground">${escapeHtml(row.argv.join(' '))}</code>
-</a></li>`;
+function relAge(ts: number | null | undefined, now = Date.now()): string {
+  if (ts === null || ts === undefined || !Number.isFinite(ts)) return '';
+  const diff = Math.max(0, now - ts);
+  const s = Math.floor(diff / 1000);
+  if (s < 60) return `${s}s ago`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  const d = Math.floor(h / 24);
+  return `${d}d ago`;
 }
 
-function listPanel(rows: ApprovalRowSummary[], activeTab: string, selectedId: string | undefined): string {
-  const body = rows.length
-    ? `<ul class="space-y-1">${rows.map((r) => listItem(r, activeTab, r.id === selectedId)).join('')}</ul>`
-    : `<p class="py-6 text-center text-sm text-muted-foreground">No ${escapeHtml(tabLabel(activeTab))} approvals.</p>`;
-  return panel({ title: `${rows.length} ${escapeHtml(tabLabel(activeTab))}`, body });
+function fmtMMSS(ms: number): string {
+  if (ms <= 0) return 'expired';
+  const total = Math.ceil(ms / 1000);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${s < 10 ? '0' : ''}${s}`;
 }
 
-function dtdd(label: string, value: string, ddCls = ''): string {
-  return `<dt class="font-mono uppercase text-faint">${escapeHtml(label)}</dt><dd class="min-w-0 break-words ${ddCls}">${value}</dd>`;
+function drainRatio(requestedAt: number, expiresAt: number, now: number): string {
+  if (!Number.isFinite(expiresAt)) return '0';
+  const rem = Math.max(0, expiresAt - now);
+  const span = Number.isFinite(requestedAt) && expiresAt > requestedAt ? expiresAt - requestedAt : 600_000;
+  return Math.max(0, Math.min(1, rem / span)).toFixed(4);
+}
+
+function formatCommand(tool: string, argv: readonly string[]): string {
+  return argv.length > 0 ? `${tool} ${argv.join(' ')}` : tool;
+}
+
+/** Escapes and styles CLI flags with `.q-flag` without touching untrusted HTML. */
+function highlightFlags(segment: string): string {
+  return segment
+    .split(/(\s+)/)
+    .map((tok) => {
+      if (tok.length > 1 && tok.startsWith('-') && !/^\s+$/.test(tok)) {
+        return `<span class="q-flag">${escapeHtml(tok)}</span>`;
+      }
+      return escapeHtml(tok);
+    })
+    .join('');
+}
+
+/** Full unwrapped command HTML with rule match highlighted in `<mark>` and flags muted. */
+function renderCommandHtml(tool: string, argv: readonly string[], matched: string | null): string {
+  const cmd = formatCommand(tool, argv);
+  if (matched && matched.length > 0) {
+    const idx = cmd.indexOf(matched);
+    if (idx !== -1) {
+      return (
+        highlightFlags(cmd.slice(0, idx)) +
+        `<mark>${escapeHtml(matched)}</mark>` +
+        highlightFlags(cmd.slice(idx + matched.length))
+      );
+    }
+  }
+  return highlightFlags(cmd);
+}
+
+function isStrongConsent(consentMethod: string | null | undefined): boolean {
+  if (!consentMethod) return false;
+  return /webauthn|hardware|strong|fido|key/i.test(consentMethod);
+}
+
+function consentDisplay(consentMethod: string | null | undefined): string {
+  if (!consentMethod) return 'Standard';
+  if (/webauthn|strong/i.test(consentMethod)) return 'Hardware key tap';
+  return consentMethod;
 }
 
 /** The cwd is part of what the operator approves, so it is always shown.
- *  Legacy rows (created before the cwd binding) have none and can never be
- *  consumed. */
+ *  Legacy rows (created before the cwd binding) have none and can never be consumed. */
 function cwdValue(cwd: string | null | undefined): string {
-  return `<code class="font-mono">${cwd ? escapeHtml(cwd) : '(legacy: none recorded; cannot be consumed)'}</code>`;
+  return cwd
+    ? `<code>${escapeHtml(cwd)}</code>`
+    : `<code class="text-warning">(legacy: none recorded; cannot be consumed)</code>`;
 }
 
 function isDetail(row: ApprovalRowSummary | ApprovalRowDetail): row is ApprovalRowDetail {
   return 'approved_at' in row;
 }
 
-function detailBody(row: ApprovalRowSummary | ApprovalRowDetail, redirect: string): string {
-  const id = escapeHtml(row.id);
-  const pending = row.status === 'pending';
-  const expires = pending
-    ? `<span class="countdown text-warning" data-expires="${escapeHtml(String(row.expires_at))}">expires in …</span>`
-    : escapeHtml(iso(row.expires_at));
-  const consent = `<span class="flex items-center gap-1.5">${escapeHtml(row.consent_method ?? '—')}${strongConsentHint()}</span>`;
-  const rows = [
-    dtdd('Tool', `<span class="font-mono">${escapeHtml(row.tool)}</span>`),
-    dtdd('Status', tag(row.status)),
-    dtdd('Requested', `<span class="font-mono">${escapeHtml(iso(row.requested_at))}</span>`),
-    dtdd('Expires', `<span class="font-mono">${expires}</span>`),
-    dtdd('Consent', consent),
-    dtdd('Rule', `<span class="font-mono">${escapeHtml(row.rule)}</span>`),
-    row.matched ? dtdd('Matched', `<span class="font-mono">${escapeHtml(row.matched)}</span>`) : '',
-    dtdd('cwd', cwdValue(row.cwd)),
-    row.approval_context ? dtdd('Context', escapeHtml(row.approval_context)) : '',
-    row.skill_review ? dtdd('Skill', `<span class="font-mono">${escapeHtml(truncate(row.skill_review.skill_path, 160))}</span>`) : '',
-    row.skill_review ? dtdd('Findings', findingsBlock(row.skill_review)) : '',
-  ];
-  if (isDetail(row)) {
-    if (row.approved_at) rows.push(dtdd('Decided', `<span class="font-mono">${escapeHtml(iso(row.approved_at))}</span>${row.approved_by ? ` by <code class="font-mono">${escapeHtml(row.approved_by)}</code>` : ''}`));
-    if (row.consumed_at) rows.push(dtdd('Consumed', `<span class="font-mono">${escapeHtml(iso(row.consumed_at))}</span>`));
+function findingsBlock(view: SkillReviewView): string {
+  if (view.findings.length === 0) {
+    return '<p class="mt-2 text-xs text-muted-foreground">No findings recorded.</p>';
   }
+  return `<ul class="mt-2.5 space-y-2 text-xs">${view.findings
+    .slice(0, 20)
+    .map(
+      (finding) => `<li class="border-l-2 border-warning pl-3 py-1">
+<div class="flex flex-wrap items-center justify-between gap-2">
+  <span class="font-mono font-semibold text-foreground">${escapeHtml(truncate(finding.ruleId, 80))}</span>
+  ${tag(finding.severity === 'critical' || finding.severity === 'high' ? 'deny' : 'suspicious', finding.severity)}
+</div>
+<div class="mt-1 font-mono text-[11px] text-faint">${escapeHtml(truncate(finding.file || '(skill)', 160))}:${escapeHtml(String(finding.line))}</div>
+<pre class="mt-1 whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">${escapeHtml(truncate(finding.excerpt, 160))}</pre>
+</li>`,
+    )
+    .join('')}</ul>`;
+}
+
+function renderActiveRequest(
+  row: ApprovalRowSummary | ApprovalRowDetail,
+  redirect: string,
+  now: number,
+  showPermalink = true,
+): string {
+  const id = escapeHtml(row.id);
+  const shortId = row.id.length > 14 ? `${row.id.slice(0, 8)}…${row.id.slice(-4)}` : row.id;
+  const pending = row.status === 'pending';
+  const remMs = row.expires_at - now;
+  const urgentCls = remMs < 60_000 ? ' is-urgent' : '';
+  const mmss = fmtMMSS(remMs);
+  const ratio = drainRatio(row.requested_at, row.expires_at, now);
+  const strong = isStrongConsent(row.consent_method);
+
+  const rightHeader = pending
+    ? `<div class="q-timer" aria-label="Time remaining">
+        <span class="q-timer-v${urgentCls}" data-q-countdown data-expires="${escapeHtml(String(row.expires_at))}">${escapeHtml(mmss)}</span><span class="q-timer-l">${remMs > 0 ? 'left' : ''}</span>
+      </div>`
+    : tag(row.status);
+
+  const drainBar = pending
+    ? `<div class="q-drain" role="presentation"><i class="${urgentCls.trim()}" data-q-drain data-expires="${escapeHtml(String(row.expires_at))}" data-requested="${escapeHtml(String(row.requested_at))}" style="--p:${ratio}"></i></div>`
+    : '';
+
+  const whyHtml = row.matched
+    ? `Held by <code>${escapeHtml(row.rule)}</code> because it matched <mark>${escapeHtml(row.matched)}</mark>.`
+    : `Held by <code>${escapeHtml(row.rule)}</code>.`;
+
+  const ctxHtml = row.approval_context
+    ? `<blockquote class="q-ctx">${escapeHtml(row.approval_context)}</blockquote>`
+    : '';
+
+  const skillSection = row.skill_review
+    ? `<div class="q-findings">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-warning">Skill review · Findings</span>
+          <code class="text-xs text-foreground">${escapeHtml(truncate(row.skill_review.skill_path, 160))}</code>
+        </div>
+        ${findingsBlock(row.skill_review)}
+      </div>`
+    : '';
+
+  const facts: string[] = [
+    `<div><dt title="Working directory (cwd)">Where</dt><dd>${cwdValue(row.cwd)}</dd></div>`,
+    `<div><dt>Asked</dt><dd><code>${escapeHtml(utcClock(row.requested_at))}</code> · <span data-q-rel="${escapeHtml(String(row.requested_at))}">${escapeHtml(relAge(row.requested_at, now))}</span></dd></div>`,
+    `<div><dt>Consent</dt><dd>${strong ? icon('keyRound', 'size-3.5') : ''}<span>${escapeHtml(consentDisplay(row.consent_method))}</span>${strongConsentHint()}</dd></div>`,
+  ];
+
+  if (isDetail(row)) {
+    if (row.approved_at) {
+      facts.push(
+        `<div><dt>Decided</dt><dd><code>${escapeHtml(iso(row.approved_at))}</code>${row.approved_by ? ` by <code>${escapeHtml(row.approved_by)}</code>` : ''}</dd></div>`,
+      );
+    }
+    if (row.consumed_at) {
+      facts.push(`<div><dt>Consumed</dt><dd><code>${escapeHtml(iso(row.consumed_at))}</code></dd></div>`);
+    }
+  }
+
   const json = escapeHtml(JSON.stringify({ tool: row.tool, argv: row.argv }, null, 2));
+  const permalinkHtml = showPermalink
+    ? `<div class="pb-2 pl-[18px] text-xs"><a href="/admin/approvals/${escapeHtml(encodeURIComponent(row.id))}" class="font-mono text-primary hover:underline">Permalink →</a></div>`
+    : '';
+
   const data = `data-id="${id}" data-redirect="${escapeHtml(redirect)}"`;
-  const actions = pending
-    ? `<div class="mt-4 grid grid-cols-2 gap-2">
-<button type="button" class="inline-flex items-center justify-center gap-1.5 border border-destructive px-3 py-2.5 font-mono text-xs uppercase tracking-wide text-destructive transition-colors hover:bg-destructive/10 disabled:pointer-events-none disabled:opacity-40" ${data} onclick="handleApproval(this, 'reject')">${icon('x')}Reject</button>
-<button type="button" class="inline-flex items-center justify-center gap-1.5 bg-primary px-3 py-2.5 font-mono text-xs uppercase tracking-wide text-primary-foreground transition-colors hover:bg-primary/85 disabled:pointer-events-none disabled:opacity-40" ${data} onclick="handleApproval(this, 'approve')">${icon('check')}Approve</button>
-</div>`
-    : '<p class="mt-4 font-mono text-[11px] uppercase text-faint">not pending; no actions available</p>';
-  return `<dl class="grid grid-cols-[7rem_minmax(0,1fr)] gap-y-2 text-xs">${rows.join('')}</dl>
-<pre class="mt-4 overflow-x-auto border border-border bg-background p-3 font-mono text-xs">${json}</pre>
-${actions}`;
+  const decisionBar = pending
+    ? `<div class="q-decide" role="group" aria-label="Decision for ${escapeHtml(row.tool)}">
+        <button type="button" class="q-btn q-reject" ${data} onclick="handleApproval(this,'reject')">${icon('x', 'size-[18px]')}Reject</button>
+        <button type="button" class="q-btn q-approve" ${data} onclick="handleApproval(this,'approve')">${icon('check', 'size-[18px]')}Approve${strong ? icon('keyRound', 'size-[15px]') : ''}</button>
+      </div>`
+    : `<p class="q-done">Status · <b class="${row.status === 'rejected' || row.status === 'failed' ? 'is-no' : ''}">${escapeHtml(row.status)}</b> — no further actions are available.</p>`;
+
+  return `<article class="q-req approval-card" aria-labelledby="req-active">
+  <div class="q-req-top">
+    <h2 id="req-active" class="q-tool">${escapeHtml(row.tool)}</h2>
+    ${rightHeader}
+  </div>
+  ${drainBar}
+  <pre class="q-cmd"><span class="q-ps">$</span> ${renderCommandHtml(row.tool, row.argv, row.matched)}</pre>
+  <p class="q-why">${whyHtml}</p>
+  ${ctxHtml}
+  ${skillSection}
+  <dl class="q-facts">${facts.join('')}</dl>
+  <details class="q-more">
+    <summary>Raw payload <span title="${id}">${escapeHtml(shortId)}</span></summary>
+    ${permalinkHtml}
+    <pre>${json}</pre>
+  </details>
+  <p data-approval-error role="status" aria-live="polite" class="q-err"></p>
+  ${decisionBar}
+</article>`;
 }
 
-function detailPanel(row: ApprovalRowSummary | ApprovalRowDetail, redirect: string): string {
-  return `<article class="approval-card">${panel({
-    title: `Request <span class="text-faint">${escapeHtml(row.id)}</span>`,
-    action: `<a href="/admin/approvals/${escapeHtml(encodeURIComponent(row.id))}" class="font-mono text-[11px] uppercase text-primary hover:underline">Permalink</a>`,
-    body: detailBody(row, redirect),
-  })}</article>`;
+function renderQueueStrip(rows: readonly ApprovalRowSummary[], activeTab: string, selectedId: string, now: number): string {
+  if (rows.length === 0) return '';
+  const items = rows
+    .map((r, idx) => {
+      const on = r.id === selectedId;
+      const href = `/admin/approvals?status=${encodeURIComponent(activeTab)}&id=${encodeURIComponent(r.id)}`;
+      const rem = r.expires_at - now;
+      const timeHtml =
+        r.status === 'pending'
+          ? `<span class="q-strip-t${rem < 60_000 ? ' is-urgent' : ''}" data-q-countdown data-expires="${escapeHtml(String(r.expires_at))}">${escapeHtml(fmtMMSS(rem))}</span>`
+          : `<span class="q-strip-n">${escapeHtml(r.status)}</span>`;
+      return `<li id="approval-${escapeHtml(r.id)}"${on ? ' class="is-on"' : ''}><a href="${escapeHtml(href)}" class="q-strip-a"${on ? ' aria-current="true"' : ''}><span class="q-strip-n">${idx + 1}</span><span>${escapeHtml(r.tool)}</span>${timeHtml}</a></li>`;
+    })
+    .join('');
+  return `<ol class="q-strip" aria-label="Requests in queue">${items}</ol>`;
 }
 
-function emptyQueue(): string {
-  return `<div class="sd-card py-16 text-center">
-<span class="mx-auto inline-flex size-10 items-center justify-center border border-success/60 text-success">${icon('check', 'size-5')}</span>
-<p class="mt-3 text-sm text-muted-foreground">Queue clear. Nothing to swipe.</p>
+function renderUpNext(rows: readonly ApprovalRowSummary[], activeTab: string, selectedId: string, now: number): string {
+  const rest = rows
+    .map((r, idx) => ({ row: r, num: idx + 1 }))
+    .filter(({ row }) => row.id !== selectedId);
+  if (rest.length === 0) return '';
+  const items = rest
+    .map(({ row, num }) => {
+      const href = `/admin/approvals?status=${encodeURIComponent(activeTab)}&id=${encodeURIComponent(row.id)}`;
+      const cmd = row.argv.length > 0 ? row.argv.join(' ') : row.rule;
+      const rem = row.expires_at - now;
+      const timeHtml =
+        row.status === 'pending'
+          ? `<span class="q-row-t${rem < 60_000 ? ' is-urgent' : ''}" data-q-countdown data-expires="${escapeHtml(String(row.expires_at))}">${escapeHtml(fmtMMSS(rem))}</span>`
+          : `<span class="q-row-t is-muted">${escapeHtml(utcClock(row.requested_at).slice(0, 5))}</span>`;
+      return `<a href="${escapeHtml(href)}" class="q-row">
+  <span class="q-row-n">${num}</span>
+  <span class="q-row-main"><b>${escapeHtml(row.tool)}</b><code>${escapeHtml(truncate(cmd, 80))}</code></span>
+  ${timeHtml}${icon('chevronRight', 'size-4')}
+</a>`;
+    })
+    .join('');
+  return `<section class="q-next" aria-label="Up next">
+  <h3>${activeTab === 'pending' ? 'Up next' : 'More in ' + escapeHtml(tabLabel(activeTab).toLowerCase())}</h3>
+  ${items}
+</section>`;
+}
+
+function renderLastDecision(last: ApprovalRowSummary | null | undefined, now: number): string {
+  if (!last) return '';
+  const cmd = truncate(formatCommand(last.tool, last.argv), 56);
+  const verbCls = last.status === 'rejected' || last.status === 'failed' ? ' class="is-no"' : '';
+  return `<p class="q-done">Last decision · <b${verbCls}>${escapeHtml(last.status)}</b> <code>${escapeHtml(cmd)}</code> · <span data-q-rel="${escapeHtml(String(last.requested_at))}">${escapeHtml(relAge(last.requested_at, now))}</span></p>`;
+}
+
+function renderHistorySheet(
+  activeTab: string,
+  counts: Partial<Record<ApprovalStatus | 'all', number>> | undefined,
+  currentCount: number,
+): string {
+  const countFor = (key: ApprovalStatus | 'all'): string => {
+    const val = counts?.[key] ?? (key === activeTab ? currentCount : undefined);
+    return val !== undefined ? `<span>${val}</span>` : '';
+  };
+  const rowLink = (key: string, label: string, dot: '' | 'plain' | 'ok' | 'no', showCount: boolean): string => {
+    const on = key === activeTab ? ' is-on' : '';
+    const dotHtml = dot === 'ok' ? '<i class="ok"></i>' : dot === 'no' ? '<i class="no"></i>' : dot === 'plain' ? '<i></i>' : '';
+    const right = showCount
+      ? countFor(key as ApprovalStatus | 'all')
+      : icon('chevronRight', 'size-4');
+    return `<a class="q-hrow${on}" href="/admin/approvals?status=${encodeURIComponent(key)}">${dotHtml}${escapeHtml(label)}${right}</a>`;
+  };
+
+  return `<div class="q-sheet" role="dialog" aria-label="History">
+  <div class="q-scrim" data-q-sheet-close></div>
+  <div class="q-sheet-p">
+    <div class="q-grab"></div>
+    <h3>History</h3>
+    ${rowLink('pending', 'Pending', '', true)}
+    ${rowLink('approved', 'Approved', 'ok', true)}
+    ${rowLink('rejected', 'Rejected', 'no', true)}
+    ${rowLink('expired', 'Expired', 'plain', true)}
+    <div class="q-sep">Execution</div>
+    ${rowLink('reserved', 'Reserved', '', true)}
+    ${rowLink('consumed', 'Consumed', '', true)}
+    ${rowLink('failed', 'Failed', '', true)}
+    ${rowLink('all', 'All requests', '', true)}
+    ${rowLink('grant', 'Grant history', '', false)}
+  </div>
 </div>`;
 }
 
 export function renderApprovalsPage(view: ApprovalsPageInput): string {
   const active = TABS.includes(view.activeTab) ? view.activeTab : 'pending';
   const rows = view.rows;
+  const now = Date.now();
   const selected = rows.find((r) => r.id === view.selectedId) ?? rows[0];
-  // A deep link to one request (?id=…) shows that request, not the swipe deck.
-  const swipe = active === 'pending' && !rows.some((r) => r.id === view.selectedId);
   const redirect = `/admin/approvals?status=${encodeURIComponent(active)}`;
-  let content: string;
-  if (swipe && rows.length === 0) {
-    content = `<div class="hidden md:block">${emptyQueue()}</div><div class="md:hidden">${renderSwipePage()}</div>`;
-  } else {
-    const grid = `<div class="${swipe ? 'hidden md:grid' : 'grid'} gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-${listPanel(rows, active, selected?.id)}
-${selected ? detailPanel(selected, redirect) : ''}
-</div>`;
-    content = swipe ? `<div class="md:hidden">${renderSwipePage()}</div>${grid}` : grid;
-  }
+
+  const eyebrow = active === 'pending' ? 'Approval queue' : `Approval history · ${tabLabel(active)}`;
+  const titleHtml =
+    active === 'pending'
+      ? rows.length > 0
+        ? `<span class="q-count">${rows.length}</span> waiting for you`
+        : 'Nothing waiting'
+      : `<span class="q-count">${rows.length}</span> ${escapeHtml(tabLabel(active).toLowerCase())}`;
+
+  const bodyContent = selected
+    ? `${renderQueueStrip(rows, active, selected.id, now)}
+${renderActiveRequest(selected, redirect, now, true)}
+${renderUpNext(rows, active, selected.id, now)}
+${renderLastDecision(view.lastDecision, now)}`
+    : `<div class="q-empty">
+  <p>${active === 'pending' ? 'No tool calls are waiting for your decision right now.' : `No ${escapeHtml(tabLabel(active).toLowerCase())} requests recorded.`}</p>
+  <div class="q-empty-actions">
+    <button type="button" class="${btnCls('outline', true)}" data-q-sheet-open>Browse history</button>
+    ${active !== 'pending' ? `<a href="/admin/approvals?status=pending" class="${btnCls('ghost', true)}">Back to pending</a>` : `<a href="/admin/approvals?status=automatic" class="${btnCls('ghost', true)}">Automatic approvals →</a>`}
+  </div>
+</div>
+${renderLastDecision(view.lastDecision, now)}`;
+
   return `<script>${ACTION_SCRIPT}</script>
-${pageHead('Approvals', 'Calls that wait for a human before they run.')}
-${renderChips(active, rows.length)}
-${content}`;
+<div class="q">
+  <div class="q-head">
+    <div>
+      <div class="q-eyebrow">${escapeHtml(eyebrow)}</div>
+      <h1 class="q-title">${titleHtml}</h1>
+    </div>
+    <button class="q-history" type="button" data-q-sheet-open aria-haspopup="dialog" aria-expanded="false">History ${icon('chevronDown', 'size-4')}</button>
+  </div>
+  ${bodyContent}
+</div>
+${renderHistorySheet(active, view.counts, rows.length)}`;
 }
 
 export function renderApprovalDetail(view: ApprovalDetailInput): string {
   const row = view.row;
+  const now = Date.now();
   const redirect = `/admin/approvals/${encodeURIComponent(row.id)}`;
   return `<script>${ACTION_SCRIPT}</script>
-<p class="mb-4"><a href="/admin/approvals?status=pending" class="inline-flex items-center gap-1 font-mono text-[11px] uppercase text-muted-foreground hover:text-primary">← back to approvals</a></p>
-${pageHead('Approval', 'One request, in full.')}
-<div class="max-w-3xl">${detailPanel(row, redirect)}</div>`;
+<div class="q">
+  <p class="mb-3"><a href="/admin/approvals?status=pending" class="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground hover:text-primary">${icon('chevronLeft', 'size-3.5')}Back to queue</a></p>
+  <div class="q-head">
+    <div>
+      <div class="q-eyebrow">Approval request</div>
+      <h1 class="q-title">${escapeHtml(row.tool)}</h1>
+    </div>
+  </div>
+  ${renderActiveRequest(row, redirect, now, false)}
+</div>`;
 }

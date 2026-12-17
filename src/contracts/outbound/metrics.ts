@@ -39,6 +39,8 @@ export interface MetricsPort {
    * no visible skill), `outcome` a fixed enum; neither carries a raw URI.
    */
   skillReads: CounterPort<'skill' | 'profile' | 'outcome'>;
+  /** MCP Guard call-time verdicts; `event` is a fixed enum, never a subject or caller. */
+  mcpGuardEvents: CounterPort<'event'>;
   profileSelection: CounterPort<'source'>;
   auth: CounterPort<'result'>;
   tokenLifecycle: CounterPort<'event'>;

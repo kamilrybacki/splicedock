@@ -31,8 +31,64 @@ document.addEventListener('alpine:init', () => {
     authToken: '', authUser: '', authPass: '', authHeaderName: '', authHeaderValue: '',
     msg: '', msgError: false, busy: false,
     runtimeTools: [],
+    proposalId: '', proposalToolId: '', proposalBy: '', proposalRationale: '',
+    proposalAuthHint: '', proposalMatchingProfiles: [],
 
-    init() { this.refresh(); },
+    init() { this.refresh(); this.loadProposalFromQuery(); },
+
+    async loadProposalFromQuery() {
+      try {
+        const pid = new URLSearchParams(window.location.search).get('proposal');
+        if (!pid) return;
+        const res = await fetch('/api/v1/tool-proposals/' + encodeURIComponent(pid), { headers: { 'accept': 'application/json' } });
+        if (!res.ok) { this.formError = 'Could not load tool proposal (HTTP ' + res.status + ').'; return; }
+        const body = await res.json();
+        const p = body && body.data;
+        if (!p || !p.config) return;
+        const c = p.config;
+        this.proposalId = p.id || pid;
+        this.proposalToolId = p.toolId || '';
+        this.proposalBy = p.proposedBy || '';
+        this.proposalRationale = p.rationale || '';
+        this.proposalMatchingProfiles = Array.isArray(p.matchingProfiles) ? p.matchingProfiles : [];
+        this.type = c.type || '';
+        this.name = c.name || '';
+        this.namespace = c.namespace || '';
+        this.description = c.description || '';
+        if (c.type === 'http') {
+          this.method = c.method || 'GET';
+          this.url = c.url || '';
+          this.params = Array.isArray(c.params) ? c.params.map(pr => ({
+            _id: this.nextParamId++, name: pr.name || '', in: pr.in || 'query', required: !!pr.required, default: pr.default || '',
+          })) : [];
+        } else if (c.type === 'mcp_proxy') {
+          this.host = c.service_dns || '';
+          this.port = Number(c.port) || 8000;
+          this.transport = c.transport || 'streamable_http';
+        } else if (c.type === 'cli') {
+          this.command = c.command || '';
+          this.args = Array.isArray(c.args) ? [...c.args] : [];
+          this.envs = Array.isArray(c.env) ? [...c.env] : [];
+          this.timeoutMs = Number(c.timeout_ms) || 30000;
+          this.params = Array.isArray(c.params) ? c.params.map(pr => ({
+            _id: this.nextParamId++, name: pr.name || '', in: pr.in || 'query', required: !!pr.required, default: pr.default || '',
+          })) : [];
+        }
+        // Auth credentials are NEVER prefilled from proposals; operator supplies env:/vault: refs.
+        if (p.authRequirement && p.authRequirement.type && p.authRequirement.type !== 'none') {
+          this.authType = p.authRequirement.type;
+          this.authHeaderName = p.authRequirement.headerName || '';
+          this.proposalAuthHint = p.authRequirement.hint || '';
+          this.goTo(2);
+        } else {
+          this.authType = 'none';
+          this.proposalAuthHint = '';
+          this.goTo(3);
+        }
+      } catch {
+        this.formError = 'Could not load tool proposal.';
+      }
+    },
 
     addParam() { this.params.push({ _id: this.nextParamId++, name: '', in: 'query', required: false, default: '' }); },
     removeParam(i) { this.params.splice(i, 1); },
@@ -169,6 +225,11 @@ document.addEventListener('alpine:init', () => {
           body: JSON.stringify(this._buildConfig()),
         });
         if (res.status === 201) {
+          if (this.proposalId) {
+            await fetch('/api/v1/tool-proposals/' + encodeURIComponent(this.proposalId) + '/complete', {
+              method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+            }).catch(() => {});
+          }
           this.msg = 'Added ' + id + '.';
           this._reset();
           this.goTo(0);
@@ -198,6 +259,8 @@ document.addEventListener('alpine:init', () => {
       this.authType = 'none'; this.authToken = ''; this.authUser = ''; this.authPass = '';
       this.authHeaderName = ''; this.authHeaderValue = '';
       this.host = ''; this.port = 8000; this.transport = 'streamable_http';
+      this.proposalId = ''; this.proposalToolId = ''; this.proposalBy = ''; this.proposalRationale = '';
+      this.proposalAuthHint = ''; this.proposalMatchingProfiles = [];
     },
 
     async refresh() {

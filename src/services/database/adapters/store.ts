@@ -20,18 +20,20 @@ import { displayArgv } from '../../policy/args/preview.js';
 
 import Database from 'better-sqlite3';
 import { addSkillUsage, listSkillUsage, pruneSkillUsage } from './skill-usage-store.js';
+import { appendAuditEvents, listAuditEvents, pruneAuditEvents } from './audit-store.js';
 import { applyMetricsDelta, listMetricsRows, readMetricsRow, upsertMetricsRow } from './metrics-store.js';
 import { PgDb } from './postgres/db.js';
 import type {
-  ApprovalRepository, ApprovalRow, ApprovalRowInsert, MetricsDelta, MetricsRepository, MetricsSnapshotRow,
+  ApprovalRepository, ApprovalRow, ApprovalRowInsert, AuditEventRow, AuditRepository, MetricsDelta, MetricsRepository, MetricsSnapshotRow,
   PolicyOverrideRepository, PolicyOverrideRow, ProfileTokenRepository, ProfileTokenRow, RuntimeFingerprint,
-  RuntimeFingerprintSource, RuntimeProfileRepository, RuntimeProfileRow, RuntimeProfileWriteResult, RuntimeToolRepository,
-  RuntimeToolRow, SkillReviewDecision, SkillReviewRepository, SkillReviewRow, SkillReviewStatus,
-  SkillUsageRepository, SkillUsageRow,
+  RuntimeFingerprintSource, RuntimeProfileRepository, RuntimeProfileRow, RuntimeProfileWriteResult, RuntimeToolDriver,
+  RuntimeToolRepository, RuntimeToolRow, SkillReviewDecision, SkillReviewRepository, SkillReviewRow, SkillReviewStatus,
+  SkillUsageRepository, SkillUsageRow, ToolProposalInsert, ToolProposalRepository, ToolProposalRow, ToolProposalStatus,
 } from '../../../contracts/outbound/repositories.js';
 export type {
-  ApprovalRow, ApprovalRowInsert, MetricsDelta, MetricsSnapshotRow, PolicyOverrideRow, ProfileTokenRow,
+  ApprovalRow, ApprovalRowInsert, AuditEventRow, MetricsDelta, MetricsSnapshotRow, PolicyOverrideRow, ProfileTokenRow,
   RuntimeFingerprint, RuntimeProfileRow, RuntimeProfileWriteResult, RuntimeToolRow, SkillReviewRow, SkillReviewStatus,
+  ToolProposalInsert, ToolProposalRow, ToolProposalStatus,
 } from '../../../contracts/outbound/repositories.js';
 import { SqliteDb } from './sqlite/db.js';
 import { isPostgresDsn } from './target.js';
@@ -82,6 +84,8 @@ export class SplicedockStore
     ApprovalRepository,
     SkillReviewRepository,
     SkillUsageRepository,
+    ToolProposalRepository,
+    AuditRepository,
     RuntimeFingerprintSource
 {
   private touchIntervalMs = 60000;
@@ -260,15 +264,18 @@ export class SplicedockStore
    * hashing also catches deletes, which a max(updated_at) would miss.
    */
   async runtimeFingerprint(): Promise<RuntimeFingerprint> {
-    const [tools, profiles, policy] = await Promise.all([
+    const [tools, profiles, policy, dockwatchPolicy] = await Promise.all([
       this.digest('SELECT id, config_json FROM runtime_tools ORDER BY id'),
       this.digest('SELECT name, manifest_yaml, revision, origin, created_at, updated_at FROM runtime_profiles ORDER BY name'),
       Promise.all([
         this.digest('SELECT tool_name, policy_json, updated_at FROM policy_overrides ORDER BY tool_name'),
         this.digest('SELECT tool_name, profile, policy_json, updated_at FROM profile_policy_overrides ORDER BY tool_name, profile'),
       ]).then(([a, b]) => createHash('sha256').update(a + b).digest('hex')),
+      this.digest(`SELECT key, CASE WHEN key = 'secret.skills.judge' THEN NULL ELSE value END AS value, updated_at
+        FROM runtime_settings
+        WHERE key IN ('mcp.guard.policy', 'code-mode.judge.policy', 'skills.scan.policy', 'secret.skills.judge') ORDER BY key`),
     ]);
-    return { tools, profiles, policy };
+    return { tools, profiles, policy, 'mcp-guard': dockwatchPolicy };
   }
 
   private async digest(sql: string): Promise<string> {
@@ -857,6 +864,113 @@ export class SplicedockStore
   upsertMetricsSnapshot(snapshot: Omit<MetricsSnapshotRow, 'updated_at'>): Promise<void> {
     return upsertMetricsRow(this.db, snapshot);
   }
+
+  // ---------------------------------------------------------------------
+  // tool_proposals
+  // ---------------------------------------------------------------------
+
+  async insertToolProposal(row: ToolProposalInsert): Promise<ToolProposalRow> {
+    await this.db
+      .prepare(
+        `INSERT INTO tool_proposals
+           (id, tool_id, driver, status, proposal_json, auth_requirement_json, rationale,
+            findings_json, matching_profiles_json, proposed_by, created_at)
+         VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        row.id,
+        row.tool_id,
+        row.driver,
+        row.proposal_json,
+        row.auth_requirement_json,
+        row.rationale,
+        row.findings_json,
+        row.matching_profiles_json,
+        row.proposed_by,
+        row.created_at,
+      );
+    return {
+      ...row,
+      status: 'pending',
+      decided_at: null,
+      decided_by: null,
+      decision_note: null,
+    };
+  }
+
+  async getToolProposal(id: string): Promise<ToolProposalRow | null> {
+    const row = (await this.db
+      .prepare(
+        `SELECT id, tool_id, driver, status, proposal_json, auth_requirement_json, rationale,
+                findings_json, matching_profiles_json, proposed_by, created_at, decided_at, decided_by, decision_note
+           FROM tool_proposals WHERE id = ?`,
+      )
+      .get(id)) as ToolProposalRaw | undefined;
+    return row ? mapToolProposal(row) : null;
+  }
+
+  async listToolProposals(opts: { status?: ToolProposalStatus; limit?: number } = {}): Promise<ToolProposalRow[]> {
+    const limit = Math.max(1, Math.min(opts.limit ?? 100, 200));
+    const cols = `id, tool_id, driver, status, proposal_json, auth_requirement_json, rationale,
+                  findings_json, matching_profiles_json, proposed_by, created_at, decided_at, decided_by, decision_note`;
+    const rows = (opts.status
+      ? await this.db
+          .prepare(`SELECT ${cols} FROM tool_proposals WHERE status = ? ORDER BY created_at DESC LIMIT ?`)
+          .all(opts.status, limit)
+      : await this.db
+          .prepare(`SELECT ${cols} FROM tool_proposals ORDER BY created_at DESC LIMIT ?`)
+          .all(limit)) as ToolProposalRaw[];
+    return rows.map(mapToolProposal);
+  }
+
+  async hasPendingToolProposal(toolId: string): Promise<boolean> {
+    const row = await this.db
+      .prepare(`SELECT 1 AS found FROM tool_proposals WHERE tool_id = ? AND status = 'pending' LIMIT 1`)
+      .get(toolId);
+    return row !== undefined;
+  }
+
+  async countPendingToolProposals(): Promise<number> {
+    const row = (await this.db
+      .prepare(`SELECT count(*) AS n FROM tool_proposals WHERE status = 'pending'`)
+      .get()) as { n: number | bigint } | undefined;
+    return Number(row?.n ?? 0);
+  }
+
+  async resolveToolProposal(
+    id: string,
+    status: 'approved' | 'rejected',
+    by: string | null,
+    now: number,
+    note: string | null = null,
+  ): Promise<boolean> {
+    const info = await this.db
+      .prepare(
+        `UPDATE tool_proposals SET status = ?, decided_by = ?, decided_at = ?, decision_note = ?
+           WHERE id = ? AND status = 'pending'`,
+      )
+      .run(status, by, now, note, id);
+    return info.changes > 0;
+  }
+
+  // ---------------------------------------------------------------------
+  // audit_events
+  // ---------------------------------------------------------------------
+
+  async appendAuditEvents(entries: readonly AuditEventRow[]): Promise<void> {
+    await appendAuditEvents(this.db, entries);
+  }
+
+  async listAuditEvents(
+    limit: number,
+    opts?: { tool?: string; decision?: 'allow' | 'deny' | 'approval' },
+  ): Promise<AuditEventRow[]> {
+    return listAuditEvents(this.db, limit, opts);
+  }
+
+  async pruneAuditEvents(keepLatest: number): Promise<void> {
+    await pruneAuditEvents(this.db, keepLatest);
+  }
 }
 
 interface ApprovalRowRaw {
@@ -888,6 +1002,42 @@ interface SkillReviewRaw {
   decided_by: string | null;
   decided_at: number | null;
   created_at: number;
+}
+
+interface ToolProposalRaw {
+  id: string;
+  tool_id: string;
+  driver: string;
+  status: string;
+  proposal_json: string;
+  auth_requirement_json: string | null;
+  rationale: string | null;
+  findings_json: string;
+  matching_profiles_json: string;
+  proposed_by: string;
+  created_at: number | bigint;
+  decided_at: number | bigint | null;
+  decided_by: string | null;
+  decision_note: string | null;
+}
+
+function mapToolProposal(r: ToolProposalRaw): ToolProposalRow {
+  return {
+    id: r.id,
+    tool_id: r.tool_id,
+    driver: r.driver as RuntimeToolDriver,
+    status: r.status as ToolProposalStatus,
+    proposal_json: r.proposal_json,
+    auth_requirement_json: r.auth_requirement_json,
+    rationale: r.rationale,
+    findings_json: r.findings_json,
+    matching_profiles_json: r.matching_profiles_json,
+    proposed_by: r.proposed_by,
+    created_at: Number(r.created_at),
+    decided_at: r.decided_at === null ? null : Number(r.decided_at),
+    decided_by: r.decided_by,
+    decision_note: r.decision_note,
+  };
 }
 
 function mapSkillReview(r: SkillReviewRaw): SkillReviewRow {

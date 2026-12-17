@@ -62,10 +62,16 @@ describe('MCP endpoint error responses', () => {
     expect(JSON.stringify(warn.mock.calls)).not.toContain('secret-marker');
   });
 
-  it('answers a body over the JSON limit with a 413 JSON error', async () => {
-    vi.spyOn(logger, 'warn').mockImplementation(() => {});
+  it('accepts a 200 KiB JSON-RPC body without tripping 413', async () => {
     await start();
     const res = await postRaw(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: { pad: 'x'.repeat(200 * 1024) } }));
+    expect(res.status).not.toBe(413);
+  });
+
+  it('answers a body over the 2 MiB JSON limit with a 413 JSON error', async () => {
+    vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    await start();
+    const res = await postRaw(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: { pad: 'x'.repeat(2.2 * 1024 * 1024) } }));
     expect(res.status).toBe(413);
     expect(res.headers.get('content-type')).toMatch(/^application\/json/);
     const text = await res.text();

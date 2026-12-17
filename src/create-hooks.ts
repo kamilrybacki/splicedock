@@ -1,4 +1,6 @@
-import type { ToolHooks } from './services/tools/hooks.js';
+import type { CodeModeJudgeState } from './code-mode-judge-resolver.js';
+import type { AdmissionService } from './services/mcp-guard/admission.js';
+import type { ToolCallObserver, ToolHooks } from './services/tools/hooks.js';
 import type { CircuitBreaker } from './services/policy/breaker/index.js';
 import type { ShadowObserver } from './services/shadow/base.js';
 import type { ApprovalService } from './services/approvals/base.js';
@@ -29,7 +31,7 @@ export type CodeModeGate = (code: string) => Promise<ArgsGuardOutcome>;
 
 /** Same idea as the args guard slot, for the Code Mode judge. With the judge
  *  off there is no gate at all; with it on, scripts are refused until `bind`. */
-export function createCodeModeGateSlot(config: JudgeConfig | undefined): { readonly gate: CodeModeGate | undefined; bind(next: CodeModeGate): void } {
+export function createCodeModeGateSlot(config: JudgeConfig | true | undefined): { readonly gate: CodeModeGate | undefined; bind(next: CodeModeGate): void } {
   if (!config) return { gate: undefined, bind: () => undefined };
   let current: CodeModeGate | undefined;
   return {
@@ -56,7 +58,7 @@ export function createJudgeGate(config: JudgeConfig, deps: ToolHooksDeps): CodeM
 
 /** Slot for the in-process preflight trace reviewer. With the judge off there
  *  is none (the `_REVIEW_URL` sidecar applies); with it on, traces are refused until `bind`. */
-export function createTraceReviewSlot(config: JudgeConfig | undefined): { readonly review: TraceReview | undefined; bind(next: TraceReview): void } {
+export function createTraceReviewSlot(config: JudgeConfig | true | undefined): { readonly review: TraceReview | undefined; bind(next: TraceReview): void } {
   if (!config) return { review: undefined, bind: () => undefined };
   let current: TraceReview | undefined;
   return {
@@ -72,6 +74,28 @@ export function createJudgeTraceReviewer(config: JudgeConfig, deps: ToolHooksDep
     judge: createTraceJudge(config),
     decision: e => deps.metrics.policyDecisions.inc(e as unknown as Record<string, string>),
   });
+}
+
+const offSettle = {
+  dispatched: async () => undefined,
+  preSendFailure: async () => undefined,
+  result: async () => undefined,
+};
+
+export function createRuntimeCodeModeHooks(resolve: () => Promise<CodeModeJudgeState>, deps: ToolHooksDeps) {
+  const review: TraceReview = Object.assign(async (...args: Parameters<TraceReview>) => {
+    const state = await resolve();
+    return state.kind === 'active' ? createJudgeTraceReviewer(state.config, deps)(...args) : false;
+  }, {
+    available: async () => (await resolve()).kind === 'active',
+  });
+  const gate: CodeModeGate = async code => {
+    const state = await resolve();
+    if (state.kind === 'off') return { kind: 'proceed', settle: offSettle };
+    if (state.kind === 'active') return createJudgeGate(state.config, deps)(code);
+    return { kind: 'blocked', message: 'Code Mode judge configuration is unavailable' };
+  };
+  return { gate, review };
 }
 
 /** The argument-policy guard for every tool type, on the same sinks,
@@ -100,6 +124,35 @@ export interface ToolHooksDeps {
   readonly approvalService: ApprovalService;
 }
 
+/** Slot for recording non-passthrough tool dispatches (mcp_proxy, http, cli)
+ *  into AuditBuffer and ToolMetrics once those services are constructed. */
+export function createToolCallObserverSlot(): { readonly observe: ToolCallObserver; bind(next: ToolCallObserver): void } {
+  let current: ToolCallObserver | undefined;
+  return {
+    observe: record => { current?.(record); },
+    bind: next => { current = next; },
+  };
+}
+
+export function createToolCallObserver(deps: Pick<ToolHooksDeps, 'auditBuffer' | 'toolMetrics'>): ToolCallObserver {
+  return record => {
+    deps.auditBuffer.push({
+      ts: Date.now(),
+      tool: record.tool,
+      decision: record.decision,
+      ...(record.rule === undefined ? {} : { rule: record.rule }),
+      argv_len: record.argv_len,
+      ...(record.request_id === undefined ? {} : { request_id: record.request_id }),
+    });
+    deps.toolMetrics.record({
+      tool: record.tool,
+      decision: record.decision,
+      ...(record.rule === undefined ? {} : { rule: record.rule }),
+      ...(record.duration_ms === undefined ? {} : { duration_ms: record.duration_ms }),
+    });
+  };
+}
+
 /** Everything the CLI passthrough consults per call: the policy override
  *  store, audit/metrics/shadow sinks, the breaker and the approval flow. */
 export function createToolHooks(deps: ToolHooksDeps): ToolHooks {
@@ -115,5 +168,20 @@ export function createToolHooks(deps: ToolHooksDeps): ToolHooks {
       approvalService.makeHook(tool, cwd, undefined, requireStrong, approvalContext),
     approvalSettler: approvalService,
     cliProfiles: builtinCliProfiles,
+  };
+}
+
+/** Drivers are built before the store exists, so they get a slot. Guard off: admits
+ *  everything. Guard on but unbound: refuses (fail closed) until `bind` runs. */
+export function createAdmissionSlot(enabled: boolean): { readonly service: AdmissionService; bind(next: AdmissionService): void } {
+  let current: AdmissionService | undefined;
+  return {
+    service: {
+      admit: async input => {
+        if (current) return await current.admit(input);
+        return { admitted: !enabled };
+      },
+    },
+    bind: next => { current = next; },
   };
 }

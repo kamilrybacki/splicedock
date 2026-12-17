@@ -10,11 +10,15 @@
 // Alpine.js with a `data-tool` attribute, so no tool name is ever embedded
 // in a JS string literal.
 
+import type { ToolProposalView } from '../../../../../tools/adapters/proposals.js';
 import { escapeHtml } from '../components.js';
 import { FIELD, icon, linkBtn, pageHead, panel, tag } from '../ui.js';
+import { renderProposedToolsPanel, renderToolAuthoringBanner } from './tool-authoring-banner.js';
 
 interface ToolRow {
   tool: string;
+  driver?: string;
+  source?: string;
   file_policy: unknown;
   override: unknown;
   effective: unknown;
@@ -41,12 +45,14 @@ export interface ToolsViewInput {
   metrics: Metric[];
   /** Caller passes the pending approvals count; 0 if approvals are not wired. */
   pending_approvals_count?: number;
+  /** Agent-proposed runtime tool drafts awaiting operator review. */
+  proposals?: readonly ToolProposalView[];
 }
 
 const FILTER_EXPR = '!q || $el.dataset.tool.toLowerCase().includes(q.toLowerCase())';
 
-/** Every policy in the snapshot belongs to a cli_passthrough tool. */
-const DRIVER = 'cli_passthrough';
+/** Fallback driver label when an older test fixture omits `driver`. */
+const DEFAULT_DRIVER = 'cli_passthrough';
 
 function hasEntries(v: unknown): boolean {
   return Array.isArray(v) && v.length > 0;
@@ -81,18 +87,20 @@ function calls24h(m: Metric | undefined): string {
 function renderToolRow(p: ToolRow, m: Metric | undefined): string {
   const toolEsc = escapeHtml(p.tool);
   const href = `/admin/tools/${encodeURIComponent(p.tool)}`;
+  const driverLabel = escapeHtml(p.driver ?? DEFAULT_DRIVER);
+  const sourceLabel = p.override ? 'override' : escapeHtml(p.source ?? 'file');
   return `<tr data-tool="${toolEsc}" x-show="${FILTER_EXPR}" class="border-b border-border hover:bg-secondary">
-<td class="py-2 pr-3"><a href="${escapeHtml(href)}" class="font-mono text-sm text-foreground hover:text-primary">${toolEsc}</a></td>
-<td class="pr-3 font-mono">${DRIVER}</td>
-<td class="pr-3">${policyTag(policyMode(p.effective))}</td>
-<td class="pr-3 text-right font-mono tabular-nums">${calls24h(m)}</td>
-<td class="pr-3 text-right font-mono tabular-nums">${denyRate(m)}</td>
-<td class="font-mono text-faint">${p.override ? 'override' : 'file'}</td>
+<td class="px-3 py-2.5"><a href="${escapeHtml(href)}" class="font-mono text-sm text-foreground hover:text-primary">${toolEsc}</a></td>
+<td class="px-3 py-2.5 font-mono">${driverLabel}</td>
+<td class="px-3 py-2.5">${policyTag(policyMode(p.effective))}</td>
+<td class="px-3 py-2.5 text-right font-mono tabular-nums">${calls24h(m)}</td>
+<td class="px-3 py-2.5 text-right font-mono tabular-nums">${denyRate(m)}</td>
+<td class="px-3 py-2.5 font-mono text-faint">${sourceLabel}</td>
 </tr>`;
 }
 
-const TH = 'py-2 pr-3 font-normal';
-const TH_NUM = 'py-2 pr-3 text-right font-normal';
+const TH = 'px-3 py-2.5 font-normal';
+const TH_NUM = 'px-3 py-2.5 text-right font-normal';
 
 function searchBox(): string {
   return `<label class="relative w-48">
@@ -112,7 +120,7 @@ function emptyTools(): string {
 function toolsTable(rows: string): string {
   return `<div class="overflow-x-auto"><table class="w-full text-xs">
 <thead class="text-left font-mono uppercase text-faint"><tr class="border-b border-border-strong">
-<th class="${TH}">Tool</th><th class="${TH}">Driver</th><th class="${TH}">Policy</th><th class="${TH_NUM}">24h</th><th class="${TH_NUM}">Deny rate</th><th class="py-2 font-normal">Source</th>
+<th class="${TH}">Tool</th><th class="${TH}">Driver</th><th class="${TH}">Policy</th><th class="${TH_NUM}">24h</th><th class="${TH_NUM}">Deny rate</th><th class="${TH}">Source</th>
 </tr></thead>
 <tbody>${rows}</tbody>
 </table></div>`;
@@ -132,5 +140,7 @@ function renderToolsPanel(view: ToolsViewInput): string {
 
 export function renderToolsPage(view: ToolsViewInput): string {
   return `${pageHead('Tools', 'Register, inspect and govern the tools your agents can reach.', linkBtn('/admin/tools/new', `${icon('plus')}Add tool`))}
+${renderToolAuthoringBanner()}
+${renderProposedToolsPanel(view.proposals)}
 ${renderToolsPanel(view)}`;
 }

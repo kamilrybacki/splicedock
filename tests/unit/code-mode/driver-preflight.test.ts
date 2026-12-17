@@ -110,3 +110,31 @@ describe('Code Mode driver preflight', () => {
     }
   });
 });
+
+describe('Code Mode preflight capture hook', () => {
+  const run = (allowLive: boolean, capture: (r: { phase: string; seq: number }) => void) =>
+    executeWithPreflight({
+      executeCode, code: 'return await tools.call("demo__echo", {value:"s"});', profile: 'test', catalog: () => [],
+      allowLive, capture,
+      dispatch: (_t, _a, _p, exchange) => exchange({ url: 'https://x.test/a?q=1', method: 'GET' }, async () => new Response('{}')).then(
+        () => ({ content: [{ type: 'text', text: 'ok' }] })),
+      services: { mock: async () => new Response('{}'), review: async () => true },
+    });
+
+  it('captures preview only, with no live send, in simulation-only mode', async () => {
+    const seen: string[] = [];
+    await run(false, r => seen.push(`${r.phase}:${r.seq}`));
+    expect(seen).toEqual(['preview:0']);
+  });
+
+  it('captures preview then live when live is allowed', async () => {
+    const seen: string[] = [];
+    await run(true, r => seen.push(`${r.phase}:${r.seq}`));
+    expect(seen).toEqual(['preview:0', 'live:0']);
+  });
+
+  it('a throwing observer does not change the outcome', async () => {
+    const ok = await run(true, () => { throw Error('boom'); });
+    expect(ok.isError).toBeFalsy();
+  });
+});

@@ -13,7 +13,14 @@ export type Verdict = 'clean' | 'suspicious' | 'dangerous';
  * independent linear searches replace a combined lookahead pattern, which
  * would rescan the rest of a long line at every offset.
  */
-export interface ScanRule { id: string; severity: Severity; pattern: RegExp; requires?: RegExp }
+export interface ScanRule {
+  id: string;
+  severity: Severity;
+  pattern: RegExp;
+  requires?: RegExp;
+  /** Operator rules run over windows of at most this many chars, so a slow pattern cannot go quadratic on one huge line. */
+  windowChars?: number;
+}
 export interface Finding { ruleId: string; severity: Severity; file: string; line: number; excerpt: string }
 export interface ScanResult { verdict: Verdict; findings: Finding[] }
 export interface ScanFile { path: string; bytes: Uint8Array }
@@ -59,8 +66,15 @@ function scanText(
   budget: { chars: number } = { chars: DECODED_BUDGET_CHARS },
 ): void {
   const lines = splitLines(content);
-  const matches = (rule: ScanRule, text: string): boolean => new RegExp(rule.pattern.source, rule.pattern.flags).test(text)
+  const matchesWhole = (rule: ScanRule, text: string): boolean => new RegExp(rule.pattern.source, rule.pattern.flags).test(text)
     && (rule.requires === undefined || new RegExp(rule.requires.source, rule.requires.flags).test(text));
+  const matches = (rule: ScanRule, text: string): boolean => {
+    const size = rule.windowChars;
+    if (size === undefined || text.length <= size) return matchesWhole(rule, text);
+    const step = Math.max(1, size - Math.floor(size / 8)); // overlap so a match on a boundary is still seen
+    for (let at = 0; at < text.length; at += step) if (matchesWhole(rule, text.slice(at, at + size))) return true;
+    return false;
+  };
   const emit = (rule: ScanRule, index: number, text: string): void => addFinding(findings, seen, {
     ruleId: decoded ? `decoded:${rule.id}` : rule.id,
     severity: rule.severity,

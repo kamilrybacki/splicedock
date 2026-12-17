@@ -1,3 +1,37 @@
+import { createMcpJudgeCache } from './services/database/adapters/mcp-judge-cache.js';
+import { randomUUID } from 'node:crypto';
+import { createAdmissionService } from './services/mcp-guard/admission.js';
+import { buildDefaultPlan } from './services/mcp-guard/defaults.js';
+import { enforcementOf, type IndicatorMatch } from './services/mcp-guard/indicator-match.js';
+import { createMcpPolicyProvider } from './services/mcp-guard/policy/index.js';
+import { createCodeModePolicyProvider } from './services/code-mode/judge-policy.js';
+import { createCodeModeJudgeResolver } from './code-mode-judge-resolver.js';
+import { createMcpManifestJudge } from './create-mcp-manifest-judge.js';
+import { createDockwatchPolicyPorts } from './dockwatch-policy-ports.js';
+import { createReplayProjectionStore } from './services/database/adapters/replay-projection-store.js';
+import { createCallGuard } from './services/mcp-guard/call-guard.js';
+import { createPatternSecretMatcher } from './services/mcp-guard/secret-patterns.js';
+import { createReviewService } from './services/mcp-guard/review.js';
+import { createReviewApprovals, startProposalSweep, type ReviewApprovals } from './services/mcp-guard/review-approvals.js';
+import type { McpReviewPort } from './services/admin/adapters/fastify/routes/mcp-reviews.js';
+import { gateIndicatorHooks } from './dockwatch-gate.js';
+import { createRuntimeFlags, DOCKWATCH_BLOCKING, DOCKWATCH_ENFORCEMENT, DOCKWATCH_FEEDS, MCP_GUARD, MCP_GUARD_BLOCKING, feedFeatureKey, feedFeatures, isFeedFeatureKey, type RuntimeFlags } from './services/runtime-settings/index.js';
+import { createRuntimeSettingsStore } from './services/database/adapters/runtime-settings-store.js';
+import { createSourceRequirements } from './dockwatch-sources.js';
+import { createFeatureSecretsPort } from './dockwatch-secrets-port.js';
+import { createSkillsJudgeResolver } from './skills-judge-resolver.js';
+import { createSecretStore, SKILLS_JUDGE_SECRET_KEY, URLHAUS_SECRET_KEY } from './services/runtime-settings/secrets.js';
+import { createScanPolicyProvider, createScanPolicyStore, rulesSourceFrom } from './services/skills/scan-policy/provider.js';
+import { createScanPolicyPort } from './scan-policy-port.js';
+import { createDockwatchStore } from './services/database/adapters/dockwatch-store.js';
+import { createDockwatchSourcesStore } from './services/database/adapters/dockwatch-sources-store.js';
+import { createCustomSourceRegistry, seedConfiguredCustomSources } from './dockwatch-custom-sources.js';
+import { connectCustomSourceFeeds, createCustomSourcesPort } from './dockwatch-sources-admin.js';
+import { createGuardedFetchText } from './services/dockwatch-sources/adapters/fetcher.js';
+import { compileClassifier, compileProcessor } from './services/dockwatch-sources/adapters/transpile.js';
+import { mergeStarterPackSources } from './services/dockwatch-sources/starter-pack.js';
+import { buildDockwatchEvents } from './dockwatch-events.js';
+import { createMcpGuardStore } from './services/database/adapters/mcp-guard-store.js';
 import { hostname } from 'node:os';
 import { loadConfig } from './config-file.js';
 import { logger, setLogFormat, setLogLevel, setLogSink } from './common/logger.js';
@@ -35,6 +69,7 @@ import type { McpProxyToolConfig } from './config/types.js';
 import { AuditBuffer } from './services/audit/base.js';
 import { ToolMetrics } from './services/metrics/base.js';
 import { PolicyStore } from './services/policy/base.js';
+import type { FeatureTogglesPort } from './services/admin/adapters/fastify/web/types.js';
 import { createAdminServer } from './services/admin/adapters/fastify/server.js';
 import { createConfigReloader } from './services/admin/config-reload.js';
 import { setApprovalWaitHandler } from './services/mcp/adapters/express/server.js';
@@ -47,17 +82,23 @@ import { createSkillsContents } from './create-skills-contents.js';
 import { createSkillsWithdraw } from './create-skills-withdraw.js';
 import { createSkillsLearn } from './create-skills-learn.js';
 import { registerSkillLearnTool } from './services/mcp/adapters/express/tools/skill-learn-builtin.js';
-import { createArgsGuardSlot, createCodeModeGateSlot, createTraceReviewSlot, createJudgeGate, createJudgeTraceReviewer, createToolArgsGuard, createToolHooks } from './create-hooks.js';
-import { loadJudgeConfig, loadSkillsJudgeConfig } from './services/code-mode/judge.js';
+import { registerDockwatchBuiltinTools } from './services/mcp/adapters/express/tools/dockwatch-builtin.js';
+import { registerToolAuthoringBuiltinTools } from './services/mcp/adapters/express/tools/tool-authoring-builtin.js';
+import { createAdmissionSlot, createArgsGuardSlot, createCodeModeGateSlot, createTraceReviewSlot, createRuntimeCodeModeHooks, createToolArgsGuard, createToolCallObserver, createToolCallObserverSlot, createToolHooks } from './create-hooks.js';
 import { createSkillSemanticReview } from './create-skill-judge.js';
 import { buildSkillRegistry, createMcpServer, installSkillsBuiltinTools, type SkillUpstream } from './create-mcp.js';
 import { createBreaker, createShadow } from './create-observers.js';
 import { builtinCliProfiles } from './builtin-backends.js';
 import { createAccessPolicyValidator, createFilePolicySource, type PolicyDefaultsRef } from './services/policy/access.js';
 import { proxyConfigsOf, registerFileTools, resolveAvailablePassthroughs } from './create-tools.js';
+import type { DockwatchStatusPort } from './services/admin/adapters/fastify/routes/dockwatch.js';
+import { buildDockwatchStatusPort, buildFeedProviders, startFeedLoop } from './dockwatch-feeds.js';
 import { drainTimeoutMs, registerShutdown } from './shutdown.js';
 
 const CONFIG_PATH = process.env['SPLICEDOCK_CONFIG'] ?? '/etc/splicedock/splicedock.yaml';
+const REPROBE_DEBOUNCE_MS = 60_000;
+/** How often pending MCP reviews are (re)proposed in the Approvals queue. */
+const MCP_PROPOSAL_SWEEP_MS = 60_000;
 
 setLogSink(stdoutLogSink);
 if (logLevelFromEnv(process.env)) setLogLevel(logLevelFromEnv(process.env) ?? 'info');
@@ -107,6 +148,8 @@ async function discoverUpstreams(config: Config, reg: Registries) {
   const { toolRegistry, toolService, metrics, availablePassthroughs } = reg;
   const proxyConfigs = proxyConfigsOf(config.tools);
   const podResolver = new PodResolver();
+  // Bound to the real service once the store opens; fails closed until then when enabled.
+  const admissionSlot = createAdmissionSlot(config.mcp_guard.enabled);
   // Always built (even with zero YAML upstreams) so runtime upstreams added via the
   // admin API/wizard are discovered and refreshed. proxyConfigs is shared with the
   // MCP server and mutated by McpUpstreamManager.
@@ -115,12 +158,12 @@ async function discoverUpstreams(config: Config, reg: Registries) {
     proxyConfigs.length > 0 ? Math.min(...proxyConfigs.map(c => c.refresh_interval_ms)) : 600_000,
     // Discovery has no caller, so a minted auth cannot be resolved: probe the
     // upstream without it. Calls mint per caller through the proxy driver.
-    cfg => new McpProxyDriver(usesMintedCredential(cfg.auth) ? { ...cfg, auth: { type: 'none' } } : cfg, reg.credentials),
+    cfg => new McpProxyDriver(usesMintedCredential(cfg.auth) ? { ...cfg, auth: { type: 'none' } } : cfg, reg.credentials, undefined, undefined, admissionSlot.service),
   );
   await refreshService.probeOnce();
   refreshService.start();
   registerFileTools(config.tools, toolService, toolRegistry, availablePassthroughs);
-  return { proxyConfigs, podResolver, refreshService };
+  return { proxyConfigs, podResolver, refreshService, admissionSlot };
 }
 
 type Upstream = Awaited<ReturnType<typeof discoverUpstreams>>;
@@ -158,19 +201,162 @@ function buildSkillUpstreams(
 /** Persistence (policy overrides, metrics, runtime tools/profiles, approvals, tokens) and the MCP server. */
 async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Registries, up: Upstream) {
   const { toolRegistry, toolService, profileRegistry, profileService, metrics } = reg;
-  const { proxyConfigs, podResolver, refreshService } = up;
+  const { proxyConfigs, podResolver, refreshService, admissionSlot } = up;
   const dbTarget = resolveDbTarget(env);
   const store = await SplicedockStore.open(dbTarget);
+  const guardRepo = createMcpGuardStore(store.consentDatabase());
+  const runtimeSettings = createRuntimeSettingsStore(store.consentDatabase());
+  // Operator-set secrets: env wins, else the encrypted runtime_settings value, resolved at every fetch.
+  const urlhausFeed = config.mcp_guard.feeds.find((f) => f.type === 'urlhaus');
+  const urlhausSecret = createSecretStore({
+    repo: runtimeSettings,
+    token: env[config.server.admin_token_env],
+    env,
+    envName: urlhausFeed?.type === 'urlhaus' ? urlhausFeed.auth_key_env : '',
+    settingKey: URLHAUS_SECRET_KEY,
+    now: Date.now,
+  });
+  const skillsJudgeSecret = createSecretStore({
+    repo: runtimeSettings,
+    token: env[config.server.admin_token_env],
+    env,
+    envName: 'SPLICEDOCK_SKILLS_JUDGE_API_KEY',
+    settingKey: SKILLS_JUDGE_SECRET_KEY,
+    now: Date.now,
+  });
+  const scanPolicyProvider = createScanPolicyProvider({
+    repo: runtimeSettings,
+    onError: (message) => logger.error(message),
+  });
+  const codeModePolicy = createCodeModePolicyProvider(runtimeSettings, () => logger.warn('Code Mode policy unavailable; using environment settings'));
+  const judgeResolver = createSkillsJudgeResolver({
+    env, policy: scanPolicyProvider, key: skillsJudgeSecret,
+  });
+  const resolveCodeModeJudge = createCodeModeJudgeResolver({
+    env, policy: codeModePolicy.current, shared: judgeResolver,
+    warn: () => logger.warn('Code Mode judge configuration could not be applied; checking environment settings'),
+  });
+  const feeds = buildFeedProviders(config.mcp_guard.feeds, { urlhaus: () => urlhausSecret.getKey(), urlhausPresent: () => urlhausSecret.hasKey() }, (u, init) => fetch(u, init));
+  const indicatorSources = [...new Set([...config.mcp_guard.indicator_sources, ...feeds.providers.map((p) => p.source)])];
+  const dockwatchRepo = createDockwatchStore(store.consentDatabase());
+  const sourcesRepo = createDockwatchSourcesStore(store.consentDatabase());
+  const fetchText = createGuardedFetchText({
+    resolveSecret: async (name) => env['SPLICEDOCK_SOURCE_SECRET_' + name.toUpperCase().replace(/-/g, '_')] || undefined,
+  });
+  const sourcesToSeed = mergeStarterPackSources(
+    config.mcp_guard.starter_pack,
+    config.mcp_guard.custom_sources,
+    env['SPLICEDOCK_DOCKWATCH_STARTER_PACK'],
+  );
+  if (sourcesToSeed.length > 0) {
+    const seeded = await seedConfiguredCustomSources(sourcesRepo, sourcesToSeed);
+    if (seeded > 0) logger.info('Seeded Dockwatch threat sources', { count: seeded });
+  }
+  const registry = createCustomSourceRegistry({
+    repo: sourcesRepo, fetchText, compile: compileClassifier, compileProcessor,
+    onIssue: (id, reason) => logger.warn('Custom Dockwatch source issue', { id, reason }),
+  });
+  await registry.reconcile();
+  // Runtime switches (admin UI → Config → Features); flipping re-assesses admissions at once.
+  const flags = createRuntimeFlags({
+    repo: runtimeSettings,
+    extraFeatures: feedFeatures(feeds.providers.map((p) => p.source)),
+    onChange: (key, enabled) => {
+      logger.warn('runtime feature toggled', { key, enabled });
+      return refreshService.probeOnce();
+    },
+  });
+  // Config-listed sources are always required (even with no key: fail closed); a feed drops out
+  // while its switch is off, and an implicit, unconfigured feed (urlhaus without a key) is not required.
+  const requirements = createSourceRequirements({
+    explicitSources: config.mcp_guard.indicator_sources, feedSources: feeds.providers.map((p) => p.source),
+    configured: feeds.configured, feedEnabled: (src) => flags.isEnabled(feedFeatureKey(src)),
+  });
+  const gate = config.mcp_guard.enabled || indicatorSources.length > 0 ? gateIndicatorHooks({
+    repo: dockwatchRepo, sources: () => requirements.active(), maxAgeMs: config.mcp_guard.indicator_max_age_ms,
+    optionalSources: async () => registry.sources(),
+    modeOf: (source) => registry.modeOf(source),
+    onSourceAudit: (info) => logger.info('Custom Dockwatch source finding (not enforced)', info),
+    enabled: async () => ((await requirements.anyRequirable()) || registry.sources().length > 0) && (await flags.isEnabled(DOCKWATCH_ENFORCEMENT)),
+    blocking: () => flags.isEnabled(DOCKWATCH_BLOCKING),
+    onAudit: ({ kind, detail }) => {
+      if (kind === 'match') {
+        const { source, kind: indicatorKind, severity, mode } = JSON.parse(detail) as IndicatorMatch;
+        if (source.startsWith('custom:')) {
+          if (mode === undefined || enforcementOf(mode, severity) !== 'none') {
+            logger.info('Custom Dockwatch source finding (not enforced)', { source, kind: indicatorKind, label: severity, mode });
+          }
+          return;
+        }
+      }
+      logger.warn('dockwatch audit-only: would block', { kind, detail });
+    },
+  }) : undefined;
+  // Runtime kill switch; only meaningful when the guard was enabled in config at boot.
+  const guardEnabled: boolean | (() => Promise<boolean>) = config.mcp_guard.enabled ? () => flags.isEnabled(MCP_GUARD) : false;
+  const planOptions = { requireIndicatorSnapshot: indicatorSources.length > 0, matchIndicators: indicatorSources.length === 0 };
+  const mcpPolicy = createMcpPolicyProvider({
+    repo: runtimeSettings, planOptions,
+    onError: () => logger.warn('MCP guard policy unavailable; using shipped checks and last valid custom rules'),
+  });
+  admissionSlot.bind(createAdmissionService({
+    repo: guardRepo, enabled: guardEnabled,
+    blocking: () => flags.isEnabled(MCP_GUARD_BLOCKING),
+    onAudit: (e) => logger.warn('MCP guard audit-only: admitted despite a would-be ' + e.wouldHave, { subject: e.subjectKey, reasons: e.reasons }),
+    plan: mcpPolicy.current, fallbackPlan: buildDefaultPlan(planOptions), judge: createMcpManifestJudge(judgeResolver, fetch, Date.now, createMcpJudgeCache(store.consentDatabase())),
+    now: Date.now, newId: randomUUID,
+    evidence: gate?.evidence,
+    extraFacts: gate?.extraFacts,
+    capture: gate?.capture,
+  }));
+  // Discovery ran before the store existed and was refused while the guard was unbound.
+  if (config.mcp_guard.enabled) await refreshService.probeOnce();
+  const feedLoop = config.mcp_guard.enabled ? startFeedLoop({
+    repo: dockwatchRepo, built: feeds, intervalMs: config.mcp_guard.feed_refresh_ms,
+    intervalOf: (source) => registry.intervalOf(source),
+    enabled: async (source) => (await flags.isEnabled(DOCKWATCH_FEEDS))
+      && (source.startsWith('custom:') || (await flags.isEnabled(feedFeatureKey(source)))),
+    holder: `${hostname()}:${process.pid}`, onPublished: () => refreshService.probeOnce(),
+  }) : undefined;
+  const customFeeds = connectCustomSourceFeeds(registry, feeds.providers, (providers) => feedLoop?.reconcile(providers));
+  const stopFeeds = () => { customFeeds.stop(); feedLoop?.(); };
+  let lastReprobe = 0;
+  const callGuard = createCallGuard({
+    repo: guardRepo, enabled: guardEnabled, now: Date.now,
+    ttlMs: config.mcp_guard.sensitivity_ttl_ms, secrets: createPatternSecretMatcher(),
+    onEvent: event => metrics.mcpGuardEvents.inc({ event }),
+    evidenceFresh: gate?.evidenceFresh,
+    currentEvidence: gate?.evidence,
+    // A newer snapshot denies until re-assessed: re-probe (debounced) so the admission is re-bound.
+    onEvidenceStale: () => {
+      const t = Date.now();
+      if (t - lastReprobe < REPROBE_DEBOUNCE_MS) return;
+      lastReprobe = t;
+      void refreshService.probeOnce().catch(() => undefined);
+    },
+  });
+  // Guard off: no review API and no replay capture (behaviour identical to before).
+  const mcpReviewService = config.mcp_guard.enabled ? createReviewService({ repo: guardRepo, onDecided: () => refreshService.probeOnce() }) : undefined;
+  // Decisions go through the operator consent flow; the approval service is built later.
+  const mcpApprovalsSlot: { current?: ReviewApprovals; stopSweep?: () => void } = {};
+  const mcpReviews: McpReviewPort | undefined = mcpReviewService && {
+    listPending: () => mcpReviewService.listPending(),
+    async decide(input) {
+      const approvals = mcpApprovalsSlot.current;
+      if (!approvals) throw new Error('mcp review approvals not ready');
+      const r = await approvals.requestDecision(input);
+      return r.outcome === 'requested' ? { outcome: 'requested', approvalId: r.approvalId } : { outcome: r.outcome };
+    },
+  };
   const upstreams = new McpUpstreamManager(proxyConfigs, toolRegistry, refreshService, store, logger);
   await seedProfilesFromConfig(store, config.profiles, logger, yamlManifestCodec);
   // 4.0 moved backend credentials onto the tool; drop the key from manifests stored before that.
   await stripLegacyProfileCredentials(store, logger, yamlManifestCodec);
   const stopTokenSweep = startTokenSweep(store, config.server.token_policy, metrics);
   const argsGuardSlot = createArgsGuardSlot();
-  // Throws on a bad judge config: a typo must not silently run Code Mode ungated.
-  const judgeConfig = loadJudgeConfig(env);
-  const codeModeGateSlot = createCodeModeGateSlot(judgeConfig);
-  const traceReviewSlot = createTraceReviewSlot(judgeConfig);
+  const codeModeGateSlot = createCodeModeGateSlot(true);
+  const traceReviewSlot = createTraceReviewSlot(true);
+  const toolCallObserverSlot = createToolCallObserverSlot();
   // Skills (ADR 0012): build the catalog from the filesystem plus any opted-in
   // upstreams and install the builtin fallback tools. Disabled config yields no
   // registry and no tools, leaving the server exactly as it was before skills.
@@ -182,13 +368,13 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const skills = await buildSkillRegistry(config.skills, skillUpstreams.upstreams, {
     scan: config.skills.scan,
     reviewStore: repositorySkillReviewStore(store),
+    scanPolicy: scanPolicyProvider,
     onReviewNeeded: skillReviews.onReviewNeeded,
     onScanOutcome: skillObserver.onScanOutcome,
-    // Throws on a bad judge config: semantic scanning must never be silently off.
-    semanticReview: config.skills.scan.semantic
-      ? createSkillSemanticReview(loadSkillsJudgeConfig(env))
-      : undefined,
-  });
+    // Always present: the endpoint is resolved per call (env, else panel + stored key). An
+    // unconfigured judge reports "unavailable", so new skills wait in pending_review.
+    semanticReview: createSkillSemanticReview(judgeResolver),
+  }, { bundled: true });
   if (skills !== undefined) skillReviews.bindRegistry(skills);
   installSkillsBuiltinTools(skills, profileService, config.skills.maxResponseBytes);
   // skill__learn (ADR 0015): registered only when a learn root is configured;
@@ -198,6 +384,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
       skills: config.skills,
       registry: skills,
       reviews: repositorySkillReviewStore(store),
+      rules: rulesSourceFrom(scanPolicyProvider),
       // Skill content is never logged: only identifiers, digest and verdicts.
       audit: (event) => logger.info('Skills learn requested', { ...event }),
     }),
@@ -207,20 +394,80 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   skillUsage?.start();
   const mcpServer = createMcpServer({
     skillUsage,
+    guard: admissionSlot.service,
+    callGuard,
+    sensitiveNamespaces: config.mcp_guard.sensitive_namespaces,
+    replayProjections: config.mcp_guard.enabled ? createReplayProjectionStore(store.consentDatabase()) : undefined,
     argsGuard: argsGuardSlot.guard,
     codeModeGate: codeModeGateSlot.gate,
     traceReview: traceReviewSlot.review,
+    onToolCall: toolCallObserverSlot.observe,
     config, profileService, toolRegistry, proxyConfigs, podResolver, metrics, store, credentials: reg.credentials, skills,
   });
 
-  const { invalidationBus, cacheSync } = await createCacheSync({ store, dbTarget, config, toolRegistry, toolService, profileRegistry, upstreams, credentials: reg.credentials, skills });
+  const reloadMcpGuard = async () => {
+    mcpPolicy.invalidate();
+    codeModePolicy.invalidate();
+    scanPolicyProvider.invalidate();
+    // RefreshService coalesces overlapping triggers with a trailing pass.
+    if (config.mcp_guard.enabled) await refreshService.probeOnce();
+  };
+  const { invalidationBus, cacheSync } = await createCacheSync({
+    store, dbTarget, config, toolRegistry, toolService, profileRegistry, upstreams, credentials: reg.credentials, skills,
+    invalidateScanPolicy: () => scanPolicyProvider.invalidate(), reloadMcpGuard,
+  });
+  const dockwatchPolicies = createDockwatchPolicyPorts({ repo: runtimeSettings, bus: invalidationBus, reload: reloadMcpGuard });
+  const publishSharedChange = async (kind: 'skills') => {
+    await Promise.all([invalidationBus.publish(kind), invalidationBus.publish('mcp-guard')]);
+    void reloadMcpGuard().catch(() => logger.warn('Dockwatch policy reload failed'));
+  };
   // A skill_review decision must reach sibling replicas, which only rescan on a 'skills' message.
   skillReviews.bindPublisher(invalidationBus);
   // Re-register UI/API-added tools and profiles persisted from previous runs.
   await loadRuntimeTools(store, toolRegistry, toolService, logger, config.server.cli_whitelist);
   await upstreams.syncFromStore();
   await loadRuntimeProfiles(store, profileRegistry, logger, yamlManifestCodec);
-  return { store, upstreams, skills, skillUsage, skillReviews, skillDrivers: skillUpstreams.drivers, stopTokenSweep, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, judgeConfig, invalidationBus, cacheSync };
+  const dockwatchPresent = () => config.mcp_guard.enabled || indicatorSources.length > 0 || registry.sources().length > 0;
+  const dockwatch: DockwatchStatusPort | undefined = !dockwatchPresent() ? undefined : {
+    ...buildDockwatchStatusPort(dockwatchRepo, async () => [...await requirements.active(), ...registry.sources()], config.mcp_guard.indicator_max_age_ms),
+    events: (limit: number) => buildDockwatchEvents(dockwatchRepo, guardRepo, limit),
+  };
+  const dockwatchSources = createCustomSourcesPort({
+    repo: sourcesRepo, dockwatch: dockwatchRepo, fetchText, compile: compileClassifier, compileProcessor,
+    maxAgeMs: config.mcp_guard.indicator_max_age_ms, onChanged: customFeeds.onChanged,
+  });
+  registerDockwatchBuiltinTools(dockwatchSources);
+  registerToolAuthoringBuiltinTools({
+    proposals: store,
+    toolRegistry,
+    profileRegistry,
+    mcpUpstreams: upstreams,
+    cliWhitelist: config.server.cli_whitelist,
+    mcpUpstreamAllowlist: config.server.mcp_upstream_allowlist,
+  });
+  // Admin Config → API keys; a changed key re-assesses admissions at once.
+  const featureSecrets = createFeatureSecretsPort({
+    urlhaus: urlhausFeed?.type === 'urlhaus'
+      ? { store: urlhausSecret, envName: urlhausFeed.auth_key_env, available: Boolean(env[config.server.admin_token_env]) }
+      : undefined,
+    skillsJudge: {
+      store: skillsJudgeSecret, envName: 'SPLICEDOCK_SKILLS_JUDGE_API_KEY', available: Boolean(env[config.server.admin_token_env]),
+      onChange: () => publishSharedChange('skills'),
+    },
+    onChange: () => refreshService.probeOnce(),
+    onKeyChanged: () => feedLoop?.kick('urlhaus:hosts'),
+    warn: (m) => logger.warn(m),
+  });
+  // Dockwatch → Skill scanning: edit rules, judge criteria and exemptions without a redeploy.
+  const scanPolicyPort = createScanPolicyPort({
+    store: createScanPolicyStore({ repo: runtimeSettings }),
+    provider: scanPolicyProvider,
+    publish: publishSharedChange,
+    env,
+    judge: judgeResolver,
+    exemptedPaths: () => skills?.exemptedPaths() ?? [],
+  });
+  return { store, mcpReviews, dockwatch, dockwatchSources, dockwatchPresent, flags, featureSecrets, scanPolicyPort, dockwatchPolicies, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, scanPolicyProvider, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, toolCallObserverSlot, resolveCodeModeJudge, invalidationBus, cacheSync };
 }
 
 type Persistence = Awaited<ReturnType<typeof openPersistence>>;
@@ -229,8 +476,9 @@ type Persistence = Awaited<ReturnType<typeof openPersistence>>;
 async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: Registries, db: Persistence) {
   const { store, invalidationBus, cacheSync } = db;
   const { metrics } = reg;
-  const auditBuffer = new AuditBuffer(2000); // in-memory only; Loki has the long-term log
-  const toolMetrics = new ToolMetrics(store);
+  const auditBuffer = new AuditBuffer(2000, store);
+  await auditBuffer.start();
+  const toolMetrics = new ToolMetrics(store, 10_000);
   await toolMetrics.start();
   const policyDefaults: PolicyDefaultsRef = { current: config.policy_defaults };
   const toolConfigFor = (name: string) => reg.toolRegistry.getAllTools().find(e => e.config.name === name)?.config;
@@ -247,8 +495,16 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
   const shadow = await createShadow(store, config, metrics, env);
   const breaker = await createBreaker(store, config, metrics);
   const { approvalService, pushStore, pushNotifier } = createApprovals(store, config, metrics, env, {
-    onDecision: async (info) => { await db.skillReviews.onDecision(info); },
+    onDecision: async (info) => {
+      await db.skillReviews.onDecision(info);
+      if (info.decision === 'approved' || info.decision === 'rejected') await db.mcpApprovalsSlot.current?.onDecision(info);
+    },
   });
+  if (db.mcpReviewService) {
+    db.mcpApprovalsSlot.current = createReviewApprovals({ review: db.mcpReviewService, approvals: approvalService });
+    // Held MCP subjects show up in the central Approvals queue (swipe) without a click in Dockwatch.
+    db.mcpApprovalsSlot.stopSweep = startProposalSweep(db.mcpApprovalsSlot.current, MCP_PROPOSAL_SWEEP_MS);
+  }
   db.skillReviews.bindApprovals(approvalService);
   // The catalog was scanned before the approval service existed; rescan now so
   // suspicious skills get their first (capped) batch of review requests. A
@@ -266,11 +522,10 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
   };
   configurePassthrough(createToolHooks(hookDeps));
   db.argsGuardSlot.bind(createToolArgsGuard(hookDeps));
-  if (db.judgeConfig) {
-    db.codeModeGateSlot.bind(createJudgeGate(db.judgeConfig, hookDeps));
-    db.traceReviewSlot.bind(createJudgeTraceReviewer(db.judgeConfig, hookDeps));
-    logger.info(`Code Mode judge enabled (mode=${db.judgeConfig.mode}, model=${db.judgeConfig.model})`);
-  }
+  db.toolCallObserverSlot.bind(createToolCallObserver(hookDeps));
+  const codeModeHooks = createRuntimeCodeModeHooks(db.resolveCodeModeJudge, hookDeps);
+  db.codeModeGateSlot.bind(codeModeHooks.gate);
+  db.traceReviewSlot.bind(codeModeHooks.review);
   // Validate the complete config before reloading breaker/shadow and consent strength.
   const configReloader = createConfigReloader(() => loadConfig(CONFIG_PATH), { breaker, shadow, policy: { reconfigureDefaults: (next) => { policyDefaults.current = next; policyStore.notifyFileChange(); } } }, logger);
   process.on('SIGHUP', () => { void configReloader.reload(); });
@@ -280,14 +535,36 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
 type PolicyServices = Awaited<ReturnType<typeof buildPolicyServices>>;
 
 /** Admin API entry adapter. */
+/** Adapts RuntimeFlags to the admin's structural port; Dockwatch toggles only act when feeds/sources exist. */
+function createFeatureTogglesPort(flags: RuntimeFlags, dockwatchPresent: () => boolean, guardConfigured: boolean): FeatureTogglesPort {
+  const dockwatchKey = (key: string): boolean => key === DOCKWATCH_ENFORCEMENT || key === DOCKWATCH_FEEDS || key === DOCKWATCH_BLOCKING || isFeedFeatureKey(key);
+  const available = (key: string): boolean => key === MCP_GUARD || key === MCP_GUARD_BLOCKING ? guardConfigured : dockwatchPresent() || !dockwatchKey(key);
+  return {
+    list: async () => (await flags.list()).map((f) => ({
+      key: f.key, label: f.label, description: f.description, warning: f.warning,
+      enabled: f.enabled, available: available(f.key), updatedAt: f.updatedAt, updatedBy: f.updatedBy,
+    })),
+    set: async (key, enabled, actor) => {
+      if (!available(key)) return { ok: false, reason: 'unavailable' };
+      const r = await flags.set(key, enabled, actor);
+      return r.ok ? { ok: true } : { ok: false, reason: 'unknown' };
+    },
+  };
+}
+
 async function startAdminServer(config: Config, reg: Registries, db: Persistence, svc: PolicyServices) {
   // proxyDrivers map is empty (no shared connections); the status route lists
   // zero upstreams but tool counts still reflect the refresh-populated registry.
   const skillRegistry = db.skills;
+  const dockwatchSourceOptions = { dockwatchSources: db.dockwatchSources };
   const adminServer = await createAdminServer(
     reg.toolRegistry, reg.profileRegistry, reg.toolService, reg.profileService, new Map(), config, reg.metrics,
     {
       auditBuffer: svc.auditBuffer, toolMetrics: svc.toolMetrics, policyStore: svc.policyStore, cliProfiles: builtinCliProfiles, approvalService: svc.approvalService,
+      mcpReviews: db.mcpReviews, dockwatch: db.dockwatch,
+      ...dockwatchSourceOptions,
+      featureToggles: createFeatureTogglesPort(db.flags, db.dockwatchPresent, config.mcp_guard.enabled),
+      featureSecrets: db.featureSecrets, scanPolicy: db.scanPolicyPort, dockwatchPolicies: db.dockwatchPolicies,
       store: db.store, mcpUpstreams: db.upstreams, breaker: svc.breaker, shadow: svc.shadow,
       pushStore: svc.pushStore, pushNotifier: svc.pushNotifier, invalidation: db.invalidationBus,
       credentials: reg.credentials,
@@ -297,7 +574,7 @@ async function startAdminServer(config: Config, reg: Registries, db: Persistence
         await skillRegistry.refresh();
         return { count: skillRegistry.count, rejections: skillRegistry.rejections.length };
       },
-      skillsUpload: createSkillsUpload({ skills: config.skills, registry: skillRegistry }),
+      skillsUpload: createSkillsUpload({ skills: config.skills, registry: skillRegistry, rules: rulesSourceFrom(db.scanPolicyProvider) }),
       skillsContents: createSkillsContents({ skills: config.skills, registry: skillRegistry }),
       skillsWithdraw: createSkillsWithdraw({ skills: config.skills, registry: skillRegistry }),
       skillsStatus: async () => {
@@ -337,7 +614,7 @@ function installShutdown(env: NodeJS.ProcessEnv, reg: Registries, db: Persistenc
   registerShutdown({
     mcpServer: db.mcpServer,
     drainTimeoutMs: drainTimeoutMs(env),
-    stops: [() => adminServer.close(), () => db.cacheSync.stop(), () => db.invalidationBus.stop(), () => svc.toolMetrics.stop(), () => svc.approvalService.stop(), () => Promise.all(db.skillDrivers.map((driver) => driver.disconnect().catch(() => undefined))), () => reg.credentials.close(), db.stopTokenSweep, () => db.skillUsage?.stop(), () => db.store.close(), stopTracing],
+    stops: [() => adminServer.close(), () => db.cacheSync.stop(), () => db.invalidationBus.stop(), () => svc.auditBuffer.stop(), () => svc.toolMetrics.stop(), () => svc.approvalService.stop(), () => Promise.all(db.skillDrivers.map((driver) => driver.disconnect().catch(() => undefined))), () => reg.credentials.close(), db.stopTokenSweep, db.stopFeeds, () => db.mcpApprovalsSlot.stopSweep?.(), () => db.skillUsage?.stop(), () => db.store.close(), stopTracing],
   });
 }
 

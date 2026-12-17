@@ -56,6 +56,7 @@ export interface CacheSyncDeps {
    * and resyncs only (a missed NOTIFY heals on the next resync or Rescan).
    */
   readonly reloadSkills?: () => Promise<unknown>;
+  readonly reloadMcpGuard?: () => Promise<unknown>;
 }
 
 type Kind = keyof RuntimeFingerprint;
@@ -124,6 +125,7 @@ export class CacheSync {
       tools: coalesce(async () => { await deps.reloadTools(); }, (e) => this.reloadFailed('tools', e)),
       profiles: coalesce(() => this.reloadProfilesAndPurge(), (e) => this.reloadFailed('profiles', e)),
       policy: coalesce(async () => { deps.invalidatePolicy(); }, (e) => this.reloadFailed('policy', e)),
+      'mcp-guard': coalesce(async () => { await deps.reloadMcpGuard?.(); }, (e) => this.reloadFailed('mcp-guard', e)),
     };
     this.skillsReloader = coalesce(
       async () => { await deps.reloadSkills?.(); },
@@ -157,8 +159,8 @@ export class CacheSync {
       this.deps.invalidatePolicy(msg.key);
       return;
     }
-    if (msg.kind === 'tools') {
-      await this.reloadKind('tools');
+    if (msg.kind === 'tools' || msg.kind === 'mcp-guard') {
+      await this.reloadKind(msg.kind);
       return;
     }
     if (msg.kind === 'skills') {
@@ -240,7 +242,7 @@ export class CacheSync {
   }
 
   async reloadAll(): Promise<void> {
-    await Promise.all([this.reloadKind('tools'), this.reloadKind('profiles'), this.reloadKind('policy'), this.skillsReloader()]);
+    await Promise.all([this.reloadKind('tools'), this.reloadKind('profiles'), this.reloadKind('policy'), this.reloadKind('mcp-guard'), this.skillsReloader()]);
   }
 
   /**
@@ -301,7 +303,7 @@ export class CacheSync {
       this.deps.log.warn('cache reconcile: fingerprint failed', { error: errMsg(err) });
       return;
     }
-    const kinds = (['tools', 'profiles', 'policy'] as const).filter(
+    const kinds = (['tools', 'profiles', 'policy', 'mcp-guard'] as const).filter(
       (k) => this.baseline === null || this.baseline[k] !== current[k],
     );
     if (kinds.length === 0) return;
@@ -310,8 +312,8 @@ export class CacheSync {
     // Only advance the baseline for kinds that reloaded; a failed one is
     // retried on the next tick instead of being forgotten.
     const base: RuntimeFingerprint = this.baseline ?? EMPTY_FINGERPRINT;
-    const next = { ...base };
-    for (const [k, ok] of results) if (ok) next[k] = current[k];
+    let next = { ...base };
+    for (const [k, ok] of results) if (ok) next = { ...next, [k]: current[k] };
     this.baseline = next;
   }
 

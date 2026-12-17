@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { AuditBuffer, type AuditEntry } from '../../../src/services/audit/base.js';
+import { SplicedockStore } from '../../../src/services/database/adapters/store.js';
 
 function mk(tool: string, decision: 'allow' | 'deny', extras: Partial<AuditEntry> = {}): AuditEntry {
   return {
@@ -70,5 +71,69 @@ describe('AuditBuffer', () => {
   it('survives empty buffer reads', () => {
     const buf = new AuditBuffer(10);
     expect(buf.recent(5)).toEqual([]);
+  });
+});
+
+describe('AuditBuffer persistence', () => {
+  it('hydrates recent entries across restart without firing SSE listeners', async () => {
+    const store = await SplicedockStore.open(':memory:');
+    const first = new AuditBuffer(50, store, 0);
+    await first.start();
+    first.push(mk('grafana', 'allow', { ts: 1000, rule: 'query_prometheus', argv_len: 2, request_id: 'r1' }));
+    first.push(mk('vault', 'deny', { ts: 2000, rule: 'args_policy.secret', argv_len: 1, request_id: 'r2' }));
+    await first.stop();
+
+    const second = new AuditBuffer(50, store, 0);
+    const live: AuditEntry[] = [];
+    second.subscribe(e => live.push(e));
+    await second.start();
+
+    expect(live).toEqual([]);
+    const recent = second.recent(10);
+    expect(recent.map(e => [e.tool, e.decision, e.rule])).toEqual([
+      ['vault', 'deny', 'args_policy.secret'],
+      ['grafana', 'allow', 'query_prometheus'],
+    ]);
+    await second.stop();
+    await store.close();
+  });
+
+  it('recentCluster merges entries written by sibling replicas and filters by tool/decision', async () => {
+    const store = await SplicedockStore.open(':memory:');
+    const podA = new AuditBuffer(50, store, 0);
+    const podB = new AuditBuffer(50, store, 0);
+    await podA.start();
+    await podB.start();
+
+    podA.push(mk('grafana', 'allow', { ts: 1000, rule: 'list_dashboards' }));
+    await podA.flush();
+    podB.push(mk('argocd', 'deny', { ts: 2000, rule: 'mcp_guard.blocked' }));
+
+    const all = await podB.recentCluster(10);
+    expect(all.map(e => e.tool)).toEqual(['argocd', 'grafana']);
+
+    const denies = await podB.recentCluster(10, { decision: 'deny' });
+    expect(denies.map(e => e.tool)).toEqual(['argocd']);
+
+    const grafanaOnly = await podB.recentCluster(10, { tool: 'grafana' });
+    expect(grafanaOnly.map(e => e.rule)).toEqual(['list_dashboards']);
+
+    await podA.stop();
+    await podB.stop();
+    await store.close();
+  });
+
+  it('prunes old rows to keepLatest', async () => {
+    const store = await SplicedockStore.open(':memory:');
+    await store.appendAuditEvents([
+      mk('t1', 'allow', { ts: 1 }),
+      mk('t2', 'allow', { ts: 2 }),
+      mk('t3', 'allow', { ts: 3 }),
+      mk('t4', 'allow', { ts: 4 }),
+    ]);
+    await store.pruneAuditEvents(2);
+    const kept = await store.listAuditEvents(10);
+    expect(kept.map(e => e.tool)).toEqual(['t4', 't3']);
+    await store.close();
   });
 });

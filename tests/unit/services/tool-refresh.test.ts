@@ -72,4 +72,59 @@ describe('ToolRefreshService', () => {
     expect(mockDriver.disconnect).toHaveBeenCalled();
     expect(mockMetrics.refreshFailures.inc).toHaveBeenCalledWith({ upstream: 'seq' });
   });
+
+  it('a probe requested while one is running is queued, not dropped, and coalesced to one follow-up', async () => {
+    let release!: () => void;
+    mockDriver.listTools.mockImplementationOnce(() => new Promise((r) => { release = () => r([]); }));
+    const first = svc.probeOnce();
+    await vi.waitFor(() => expect(mockDriver.listTools).toHaveBeenCalledTimes(1));
+    const second = svc.probeOnce(); // e.g. a snapshot was just published
+    const third = svc.probeOnce();
+    expect(mockDriver.listTools).toHaveBeenCalledTimes(1);
+    release();
+    await Promise.all([first, second, third]);
+    expect(mockDriver.listTools).toHaveBeenCalledTimes(2); // exactly one follow-up pass
+  });
+
+  it('the follow-up pass has finished when its caller is resolved', async () => {
+    let release!: () => void;
+    mockDriver.listTools.mockImplementationOnce(() => new Promise((r) => { release = () => r([]); }));
+    const first = svc.probeOnce();
+    await vi.waitFor(() => expect(mockDriver.listTools).toHaveBeenCalledTimes(1));
+    const second = svc.probeOnce();
+    release();
+    await second;
+    expect(mockDriver.listTools).toHaveBeenCalledTimes(2);
+    await first;
+  });
+
+  it('is single-flight across the hand-off: a probe landing as a pass ends never overlaps the queued follow-up', async () => {
+    let active = 0;
+    let maxActive = 0;
+    let total = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    mockDriver.listTools.mockImplementation(async () => {
+      const n = ++total;
+      active++;
+      maxActive = Math.max(maxActive, active);
+      if (n === 1) await gate; else await new Promise((r) => setTimeout(r, 5));
+      active--;
+      return [];
+    });
+    const first = svc.probeOnce();
+    // A caller already waiting on the first pass re-probes the instant it settles. Its reaction is
+    // registered before the follow-up is queued, so it runs in the hand-off gap (running cleared,
+    // follow-up not yet started).
+    const late: Promise<void>[] = [];
+    void first.then(() => { late.push(svc.probeOnce()); });
+    const queued = svc.probeOnce();
+    release();
+    await Promise.all([first, queued]);
+    await Promise.all(late);
+    expect(maxActive).toBe(1);
+    expect(total).toBeGreaterThanOrEqual(2);
+    mockDriver.listTools.mockReset();
+    mockDriver.listTools.mockResolvedValue([{ name: 'test-tool', description: 'desc', inputSchema: {} }]);
+  });
 });

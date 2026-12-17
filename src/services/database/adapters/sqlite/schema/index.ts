@@ -1,3 +1,4 @@
+import { MCP_JUDGE_CACHE_SCHEMA } from '../../mcp-judge-cache.js';
 // Everything that brings a SQLite file to the current schema. The order is
 // the historical order of SplicedockStore.open; each migration keeps its own
 // transaction semantics. Postgres uses postgres/schema.ts instead.
@@ -14,6 +15,12 @@ import { migrateBreakerState } from './breaker.js';
 import { migrateShadowLog } from './shadow.js';
 import { migrateSkillReviews } from './skill-reviews.js';
 import { migrateSkillUsage } from './skill-usage.js';
+import { migrateMcpGuard } from './mcp-guard.js';
+import { migrateDockwatch } from './dockwatch.js';
+import { migrateDockwatchSources } from './dockwatch-sources.js';
+import { migrateToolProposals } from './tool-proposals.js';
+import { migrateRuntimeSettings } from './runtime-settings.js';
+import { migrateAuditEvents } from './audit-events.js';
 
 export async function migrateSqlite(db: SqlDb): Promise<void> {
   await db.exec(SCHEMA);
@@ -31,4 +38,11 @@ export async function migrateSqlite(db: SqlDb): Promise<void> {
   await migrateShadowLog(db);
   await migrateSkillReviews(db);
   await migrateSkillUsage(db);
+  await migrateMcpGuard(db);
+  await migrateDockwatch(db);
+  await migrateDockwatchSources(db);
+  await migrateToolProposals(db);
+  await migrateRuntimeSettings(db);
+  await migrateAuditEvents(db);
+  await db.exec(MCP_JUDGE_CACHE_SCHEMA);
 }

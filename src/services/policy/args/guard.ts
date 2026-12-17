@@ -80,10 +80,10 @@ export function createArgsGuard(deps: ArgsGuardDeps): ArgsGuard {
     }
   };
 
-  const emit = (tool: string, decision: 'deny' | 'approval_required', rule: string, argc: number): void => {
+  const emit = (tool: string, configName: string, decision: 'deny' | 'approval_required', rule: string, argc: number): void => {
     deps.decision?.({ tool, profile: deps.profile(), decision, rule });
-    deps.audit?.({ tool, decision: 'deny', rule, argv_len: argc });
-    deps.metrics?.({ tool, decision: 'deny', rule });
+    deps.audit?.({ tool: configName, decision: 'deny', rule, argv_len: argc });
+    deps.metrics?.({ tool: configName, decision: 'deny', rule });
   };
 
   return async ({ tool, configName, args, dryRun }) => {
@@ -95,22 +95,22 @@ export function createArgsGuard(deps: ArgsGuardDeps): ArgsGuard {
     const rule = ruleId(result.rule);
     if (result.decision === 'deny') {
       if (!await breakerOk(true)) return blocked('breaker_unavailable');
-      emit(tool, 'deny', rule, argc);
+      emit(tool, configName, 'deny', rule, argc);
       return denied(result.rule);
     }
     if (dryRun) return proceed();
     if (!deps.approve) {
-      emit(tool, 'deny', rule, argc);
+      emit(tool, configName, 'deny', rule, argc);
       return denied(result.rule);
     }
     const verdict = await deps.approve(tool, access.require_strong === true)(result.canonical, result.rule);
-    if (verdict.approved) return approvedOutcome(tool, rule, verdict.id, argc);
+    if (verdict.approved) return approvedOutcome(tool, configName, rule, verdict.id, argc);
     if (!('id' in verdict)) {
-      emit(tool, 'deny', rule, argc);
+      emit(tool, configName, 'deny', rule, argc);
       return denied(result.rule);
     }
     if (!await breakerOk(false)) return blocked('breaker_unavailable');
-    emit(tool, 'approval_required', rule, argc);
+    emit(tool, configName, 'approval_required', rule, argc);
     const ttl = Math.max(0, Math.round((verdict.expires_at - now()) / 1000));
     return blocked(
       `Approval required: ${JSON.stringify(verdict.payload ?? { approval_id: verdict.id })}. ` +
@@ -118,13 +118,13 @@ export function createArgsGuard(deps: ArgsGuardDeps): ArgsGuard {
     );
   };
 
-  async function approvedOutcome(tool: string, rule: string, id: string, argc: number): Promise<ArgsGuardOutcome> {
+  async function approvedOutcome(tool: string, configName: string, rule: string, id: string, argc: number): Promise<ArgsGuardOutcome> {
     if (!await breakerOk(false)) {
       try { await deps.settler?.release(id); } catch { /* the reservation expires on its own */ }
       return blocked('breaker_unavailable');
     }
     deps.decision?.({ tool, profile: deps.profile(), decision: 'approved', rule: 'approval' });
-    deps.audit?.({ tool, decision: 'allow', rule, argv_len: argc });
+    deps.audit?.({ tool: configName, decision: 'allow', rule, argv_len: argc });
     return proceed(settleFor(id, deps.settler));
   }
 }

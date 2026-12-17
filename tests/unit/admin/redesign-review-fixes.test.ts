@@ -8,18 +8,23 @@ const row = (id: string) => ({
 });
 
 describe('approvals deep link', () => {
-  it('shows the swipe deck for the plain pending queue', () => {
-    expect(renderApprovalsPage({ rows: [row('a'), row('b')], activeTab: 'pending' })).toContain('id="swipe-deck"');
+  it('selects the first pending request by default in the decision queue', () => {
+    const html = renderApprovalsPage({ rows: [row('a'), row('b')], activeTab: 'pending' });
+    expect(html).toContain('class="q"');
+    expect(html).toContain('id="approval-a" class="is-on"');
+    expect(html).toContain('data-id="a"');
   });
 
-  it('shows the selected request instead of the swipe deck when ?id matches', () => {
+  it('selects the matching request when ?id matches', () => {
     const html = renderApprovalsPage({ rows: [row('a'), row('b')], activeTab: 'pending', selectedId: 'b' });
-    expect(html).not.toContain('id="swipe-deck"');
+    expect(html).toContain('id="approval-b" class="is-on"');
+    expect(html).toContain('data-id="b"');
   });
 
-  it('falls back to the swipe deck when ?id is unknown', () => {
+  it('falls back to the first request when ?id is unknown', () => {
     const html = renderApprovalsPage({ rows: [row('a')], activeTab: 'pending', selectedId: 'zzz' });
-    expect(html).toContain('id="swipe-deck"');
+    expect(html).toContain('id="approval-a" class="is-on"');
+    expect(html).toContain('data-id="a"');
   });
 });
 

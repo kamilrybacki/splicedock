@@ -111,6 +111,7 @@ export interface RuntimeFingerprint {
   readonly tools: string;
   readonly profiles: string;
   readonly policy: string;
+  readonly 'mcp-guard'?: string;
 }
 
 export interface ApprovalRowInsert {
@@ -302,6 +303,68 @@ export interface SkillReviewRepository {
     findingsJson: string,
   ): Promise<boolean>;
   listSkillReviews(opts?: { status?: SkillReviewStatus }): Promise<SkillReviewRow[]>;
+}
+
+export type ToolProposalStatus = 'pending' | 'approved' | 'rejected';
+
+export interface ToolProposalRow {
+  id: string;
+  tool_id: string;
+  driver: RuntimeToolDriver;
+  status: ToolProposalStatus;
+  proposal_json: string;
+  auth_requirement_json: string | null;
+  rationale: string | null;
+  findings_json: string;
+  matching_profiles_json: string;
+  proposed_by: string;
+  created_at: number;
+  decided_at: number | null;
+  decided_by: string | null;
+  decision_note: string | null;
+}
+
+export interface ToolProposalInsert {
+  id: string;
+  tool_id: string;
+  driver: RuntimeToolDriver;
+  proposal_json: string;
+  auth_requirement_json: string | null;
+  rationale: string | null;
+  findings_json: string;
+  matching_profiles_json: string;
+  proposed_by: string;
+  created_at: number;
+}
+
+export interface ToolProposalRepository {
+  insertToolProposal(row: ToolProposalInsert): Promise<ToolProposalRow>;
+  getToolProposal(id: string): Promise<ToolProposalRow | null>;
+  listToolProposals(opts?: { status?: ToolProposalStatus; limit?: number }): Promise<ToolProposalRow[]>;
+  hasPendingToolProposal(toolId: string): Promise<boolean>;
+  countPendingToolProposals(): Promise<number>;
+  resolveToolProposal(
+    id: string,
+    status: 'approved' | 'rejected',
+    by: string | null,
+    now: number,
+    note?: string | null,
+  ): Promise<boolean>;
+}
+
+export interface AuditEventRow {
+  ts: number;
+  tool: string;
+  decision: 'allow' | 'deny' | 'approval';
+  rule?: string;
+  argv_len: number;
+  request_id?: string;
+}
+
+export interface AuditRepository {
+  appendAuditEvents(entries: readonly AuditEventRow[]): Promise<void>;
+  listAuditEvents(limit: number, opts?: { tool?: string; decision?: 'allow' | 'deny' | 'approval' }): Promise<AuditEventRow[]>;
+  pruneAuditEvents(keepLatest: number): Promise<void>;
 }
 
 export interface RuntimeFingerprintSource {

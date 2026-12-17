@@ -24,6 +24,18 @@ export type MetricsSink = (args: {
   duration_ms?: number;
 }) => void;
 
+/** Non-sensitive call record emitted for every non-passthrough MCP tool dispatch. */
+export interface ToolCallRecord {
+  readonly tool: string;
+  readonly decision: 'allow' | 'deny';
+  readonly rule?: string;
+  readonly argv_len: number;
+  readonly duration_ms?: number;
+  readonly request_id?: string;
+}
+
+export type ToolCallObserver = (record: ToolCallRecord) => void;
+
 export interface PolicyDecisionEvent {
   tool: string;
   profile: string;

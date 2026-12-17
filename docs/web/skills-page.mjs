@@ -1,8 +1,9 @@
 /** Sections of the "Skills" page. Helpers come from pages.mjs to avoid a circular import. */
-export function skillsSections({ terminal, table, paragraph }) {
+export function skillsSections({ terminal, table, paragraph, demo }) {
   return [
     ['idea', 'The idea in one minute', paragraph('A skill is a directory with a <code>SKILL.md</code> and optional bundled files: a runbook, a checklist, a set of gotchas. Splicedock serves skills to any MCP client as <code>skill://</code> resources, so they live in one place instead of in per-client files. Each profile sees only the skills its globs match.') +
-      paragraph('Skills are prompt content, so they are untrusted until scanned. Splicedock never executes bundled scripts. It scans every skill, blocks dangerous ones and holds suspicious ones for a person to decide.')],
+      paragraph('Skills are prompt content, so they are untrusted until scanned. Splicedock never executes bundled scripts. It scans every skill, blocks dangerous ones and holds suspicious ones for a person to decide.') +
+      demo('skillsMcp')],
     ['enable', 'Turn it on', paragraph('Skills are off by default. Name the roots to scan and give each profile the globs it may see.') + terminal('Gateway configuration', [
       'skills:',
       '  enabled: true',
@@ -25,7 +26,7 @@ export function skillsSections({ terminal, table, paragraph }) {
       ['<code>skills.upload.dir</code>', 'first of <code>dirs</code>', 'Root that uploads are written into. Must be one of <code>skills.dirs</code>.'],
       ['<code>skills.scan.enabled</code>', '<code>true</code>', 'Scan every served file. Turning it off serves skills unscanned.'],
       ['<code>skills.scan.onSuspicious</code>', '<code>review</code>', '<code>review</code> asks a person; <code>reject</code> blocks without asking.'],
-      ['<code>skills.scan.semantic</code>', '<code>false</code>', 'Also ask a model. It can only escalate to review, never clear or block. Needs <code>SPLICEDOCK_SKILLS_JUDGE_*</code>.'],
+      ['<code>skills.scan.semantic</code>', '<code>false</code>', 'Also ask a model. It can only escalate to review, never clear or block. Needs <code>SPLICEDOCK_SKILLS_JUDGE_*</code> or the settings in <strong>Dockwatch → Skill scanning</strong>, where custom regex and judge rules and exemptions are also managed.'],
     ])],
     ['scan', 'How scanning decides', table(['Verdict', 'Result'], [
       ['<code>clean</code>', 'Served.'],

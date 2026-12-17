@@ -1,3 +1,4 @@
+import { MCP_JUDGE_CACHE_SCHEMA } from '../mcp-judge-cache.js';
 // Final-state Postgres schema. SQLite grows its schema through ALTER-based
 // migrations (PRAGMA table_info); Postgres has no legacy installs, so it is
 // created in one idempotent step. Keep in sync with SCHEMA in store.ts and
@@ -105,6 +106,74 @@ CREATE TABLE IF NOT EXISTS skill_usage (
   skill TEXT NOT NULL, profile TEXT NOT NULL, hour BIGINT NOT NULL, reads BIGINT NOT NULL DEFAULT 0,
   last_ts BIGINT NOT NULL, PRIMARY KEY (skill, profile, hour));
 CREATE INDEX IF NOT EXISTS skill_usage_hour ON skill_usage (hour);
+CREATE TABLE IF NOT EXISTS mcp_generations (
+  subject_key TEXT PRIMARY KEY, subject_digest TEXT NOT NULL, generation BIGINT NOT NULL,
+  admitted_generation BIGINT, admitted_assessment_id TEXT, updated_at BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS mcp_assessments (
+  id TEXT PRIMARY KEY, subject_key TEXT NOT NULL, subject_digest TEXT NOT NULL, generation BIGINT NOT NULL,
+  verdict TEXT NOT NULL, action TEXT NOT NULL, findings_json TEXT NOT NULL, created_at BIGINT NOT NULL);
+ALTER TABLE mcp_generations ADD COLUMN IF NOT EXISTS admitted_evidence TEXT;
+ALTER TABLE mcp_generations ADD COLUMN IF NOT EXISTS assess_seq BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE mcp_generations ADD COLUMN IF NOT EXISTS applied_seq BIGINT NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS mcp_assessments_subject ON mcp_assessments (subject_key, created_at);
+CREATE TABLE IF NOT EXISTS mcp_reviews (
+  subject_key TEXT NOT NULL, subject_digest TEXT NOT NULL, findings_digest TEXT NOT NULL, findings_json TEXT,
+  status TEXT NOT NULL DEFAULT 'pending', decided_by TEXT, decided_at BIGINT, created_at BIGINT NOT NULL,
+  PRIMARY KEY (subject_key, subject_digest, findings_digest));
+ALTER TABLE mcp_reviews ADD COLUMN IF NOT EXISTS findings_json TEXT;
+CREATE TABLE IF NOT EXISTS mcp_admissions (
+  id BIGSERIAL PRIMARY KEY, subject_key TEXT NOT NULL, subject_digest TEXT NOT NULL,
+  generation BIGINT NOT NULL, assessment_id TEXT NOT NULL, admitted_at BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS mcp_subject_indicators (
+  subject_key TEXT NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (subject_key, kind, value));
+CREATE TABLE IF NOT EXISTS dockwatch_leases (source TEXT PRIMARY KEY, holder TEXT NOT NULL, expires_at BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS dockwatch_feed_runs (
+  id TEXT PRIMARY KEY, source TEXT NOT NULL, url_template TEXT NOT NULL, started_at BIGINT NOT NULL,
+  finished_at BIGINT, status TEXT NOT NULL DEFAULT 'running', detail TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS dockwatch_snapshots (
+  source TEXT NOT NULL, revision BIGINT NOT NULL, run_id TEXT NOT NULL, published_at BIGINT NOT NULL,
+  PRIMARY KEY (source, revision));
+CREATE TABLE IF NOT EXISTS dockwatch_indicators (
+  source TEXT NOT NULL, revision BIGINT NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL, severity TEXT NOT NULL,
+  PRIMARY KEY (source, revision, kind, value));
+CREATE TABLE IF NOT EXISTS dockwatch_assertions (
+  source TEXT NOT NULL, revision BIGINT NOT NULL, advisory_id TEXT NOT NULL, package_key TEXT NOT NULL,
+  withdrawn BIGINT NOT NULL, PRIMARY KEY (source, revision, advisory_id, package_key));
+CREATE TABLE IF NOT EXISTS dockwatch_changes (
+  source TEXT NOT NULL, revision BIGINT NOT NULL, kind TEXT NOT NULL, created_at BIGINT NOT NULL,
+  PRIMARY KEY (source, revision));
+CREATE TABLE IF NOT EXISTS dockwatch_metadata_cache (
+  key TEXT PRIMARY KEY, value_json TEXT NOT NULL, fetched_at BIGINT NOT NULL, expires_at BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS dockwatch_source_versions (
+  id TEXT NOT NULL, version BIGINT NOT NULL, definition_json TEXT NOT NULL,
+  created_at BIGINT NOT NULL, created_by TEXT NOT NULL, PRIMARY KEY (id, version));
+CREATE TABLE IF NOT EXISTS dockwatch_source_state (
+  id TEXT PRIMARY KEY, active_version BIGINT, mode TEXT NOT NULL DEFAULT 'audit', updated_at BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS tool_proposals (
+  id TEXT PRIMARY KEY, tool_id TEXT NOT NULL, driver TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+  proposal_json TEXT NOT NULL, auth_requirement_json TEXT, rationale TEXT,
+  findings_json TEXT NOT NULL DEFAULT '[]', matching_profiles_json TEXT NOT NULL DEFAULT '[]',
+  proposed_by TEXT NOT NULL, created_at BIGINT NOT NULL, decided_at BIGINT, decided_by TEXT, decision_note TEXT);
+CREATE INDEX IF NOT EXISTS idx_tool_proposals_status_created ON tool_proposals (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tool_proposals_tool_status ON tool_proposals (tool_id, status);
+CREATE TABLE IF NOT EXISTS runtime_settings (
+  key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at BIGINT NOT NULL, updated_by TEXT NOT NULL);
+${MCP_JUDGE_CACHE_SCHEMA}
+CREATE TABLE IF NOT EXISTS mcp_sensitivity (
+  profile TEXT NOT NULL, agent TEXT NOT NULL, token_id TEXT NOT NULL, expires_at BIGINT NOT NULL,
+  PRIMARY KEY (profile, agent, token_id));
+CREATE TABLE IF NOT EXISTS mcp_replay_projections (
+  profile TEXT NOT NULL, run_id TEXT NOT NULL, phase TEXT NOT NULL, seq INTEGER NOT NULL,
+  tool TEXT NOT NULL, kind TEXT NOT NULL, method TEXT NOT NULL, target TEXT NOT NULL,
+  body_digest TEXT NOT NULL, bytes INTEGER NOT NULL, created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL,
+  PRIMARY KEY (profile, run_id, phase, seq)
+  );
+CREATE TABLE IF NOT EXISTS audit_events (
+  id BIGSERIAL PRIMARY KEY, ts BIGINT NOT NULL, tool TEXT NOT NULL, decision TEXT NOT NULL,
+  rule TEXT, argv_len INTEGER NOT NULL, request_id TEXT);
+CREATE INDEX IF NOT EXISTS audit_events_ts ON audit_events (ts DESC, id DESC);
+CREATE INDEX IF NOT EXISTS audit_events_tool_ts ON audit_events (tool, ts DESC, id DESC);
+CREATE INDEX IF NOT EXISTS audit_events_decision_ts ON audit_events (decision, ts DESC, id DESC);
 `;
 
 /**

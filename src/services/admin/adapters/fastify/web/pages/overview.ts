@@ -74,7 +74,7 @@ function kpis(input: OverviewInput, buckets: ReadonlyArray<number>): string {
   const decided = allow + deny;
   const rate = decided === 0 ? '—' : `${((deny / decided) * 100).toFixed(1)}%`;
   const calls24 = buckets.reduce((a, b) => a + b, 0);
-  return `<div class="grid grid-cols-2 gap-3 lg:grid-cols-5">
+  return `<div class="grid grid-cols-2 gap-3 lg:grid-cols-5 [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-1">
 ${kpi({ label: 'Calls · 24h', value: fmt(calls24), hint: `${input.toolNames.length} tools registered` })}
 ${kpi({ label: 'Allowed', value: fmt(allow), hint: 'since metrics start' })}
 ${kpi({ label: 'Deny rate', value: rate, tone: 'deny', hint: `${fmt(deny)} blocked` })}
@@ -85,11 +85,11 @@ ${skillsKpi(input.skills)}
 
 function trafficRow(e: OverviewAuditRow): string {
   const op = e.rule ? e.rule : `${e.argv_len} arg${e.argv_len === 1 ? '' : 's'}`;
-  return `<li class="grid grid-cols-[4.5rem_6rem_minmax(0,1fr)_auto] items-center gap-2 py-1.5">
+  return `<li class="-mx-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-[3px] px-2.5 py-2.5 transition-colors hover:bg-secondary/60 sm:grid sm:grid-cols-[4.5rem_6rem_minmax(0,1fr)_auto]">
 <span class="text-faint">${clock(e.ts)}</span>
-<span class="truncate">${escapeHtml(e.tool)}</span>
-<span class="truncate text-muted-foreground">${escapeHtml(op)}</span>
-${tag(e.decision)}
+<span class="truncate font-semibold text-foreground">${escapeHtml(e.tool)}</span>
+<span class="min-w-0 flex-1 truncate text-muted-foreground">${escapeHtml(op)}</span>
+<span class="ml-auto sm:ml-0">${tag(e.decision)}</span>
 </li>`;
 }
 
@@ -99,7 +99,7 @@ function trafficPanel(input: OverviewInput, buckets: ReadonlyArray<number>): str
     : '<p class="mt-3 text-sm text-muted-foreground">No calls recorded yet.</p>';
   return panel({
     title: 'Traffic · last 24h',
-    action: panelLink('/admin/monitor', 'Open monitor'),
+    action: panelLink('/admin/monitor', 'Open Audit'),
     body: `${sparkline(buckets, 'Calls per hour, last 24 hours')}${rows}`,
   });
 }
@@ -110,7 +110,7 @@ function toolsPanel(input: OverviewInput): string {
     .map((name) => {
       const m = byTool.get(name);
       const dot = m && m.deny > 0 ? 'bg-warning' : 'bg-success';
-      return `<li><a href="/admin/tools/${encodeURIComponent(name)}" class="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 px-1 py-1 hover:bg-secondary">
+      return `<li><a href="/admin/tools/${encodeURIComponent(name)}" class="-mx-2.5 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5 rounded-[3px] px-2.5 py-2 transition-colors hover:bg-secondary">
 <span class="size-2 ${dot}" aria-hidden="true"></span>
 <span class="truncate font-mono text-sm">${escapeHtml(name)}</span>
 <span class="font-mono text-xs text-faint">${fmt(m?.total ?? 0)} calls</span>
@@ -124,59 +124,75 @@ function toolsPanel(input: OverviewInput): string {
 }
 
 function pendingItem(a: OverviewPending): string {
-  const strong = a.consent_method ? tag('pending', 'strong consent') : '';
-  return `<li class="border border-border p-2.5">
-<div class="flex items-center justify-between gap-2"><span class="font-mono text-sm">${escapeHtml(a.tool)} <span class="text-faint">· ${escapeHtml(a.rule)}</span></span>${strong}</div>
-<code class="mt-1 block break-all text-xs text-muted-foreground">${escapeHtml(a.argv.join(' '))}</code>
-<a href="/admin/approvals?status=pending&id=${encodeURIComponent(a.id)}" class="mt-2 inline-flex items-center gap-1 font-mono text-[11px] uppercase text-primary">Review ${icon('arrowRight', 'size-3')}</a>
+  const strong = a.consent_method ? tag('pending', 'Strong consent') : '';
+  return `<li class="flex flex-col gap-3 py-3.5 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between">
+<div class="min-w-0 flex-1">
+<div class="flex flex-wrap items-center gap-2">${tag('pending', 'Needs approval')}${strong}<span class="text-xs text-faint">Rule: <code class="font-mono text-muted-foreground">${escapeHtml(a.rule)}</code></span></div>
+<p class="mt-1.5 text-[15px] font-semibold text-foreground"><code class="font-mono text-sm">${escapeHtml(a.tool)}</code> is waiting for your approval</p>
+<code class="mt-1 block break-all rounded-md bg-secondary/70 px-2.5 py-1 font-mono text-xs text-muted-foreground">${escapeHtml(a.argv.join(' '))}</code>
+</div>
+<div class="shrink-0 self-end sm:self-auto">${linkBtn(`/admin/approvals?status=pending&id=${encodeURIComponent(a.id)}`, 'Review', 'primary')}</div>
 </li>`;
 }
 
 function decisionPanel(input: OverviewInput): string {
-  let body: string;
   if (input.pending === null) {
-    body = '<p class="text-sm text-muted-foreground">Approvals are not enabled on this gateway.</p>';
-  } else if (input.pending.length === 0) {
-    body = '<p class="text-sm text-muted-foreground">Nothing waiting. Agents are running within policy.</p>';
-  } else {
-    body = `<ul class="space-y-2">${input.pending.map(pendingItem).join('')}</ul>`;
+    return '';
   }
-  return panel({ title: 'Needs your decision', action: panelLink('/admin/approvals', 'All approvals'), body });
+  if (input.pending.length === 0) {
+    return `<section class="sd-card mb-6 flex items-center gap-4 p-5">
+<span aria-hidden="true" class="flex size-10 shrink-0 items-center justify-center rounded-full bg-success/15 text-success">${icon('check', 'size-5')}</span>
+<div><p class="text-[15px] font-semibold text-foreground">Nothing needs you right now</p><p class="mt-0.5 text-sm text-muted-foreground">Approvals and issues will appear here as soon as they come up.</p></div>
+</section>`;
+  }
+  return panel({
+    title: 'Needs your attention',
+    cls: 'mb-6',
+    action: panelLink('/admin/approvals', 'All approvals'),
+    body: `<ul class="divide-y divide-border">${input.pending.map(pendingItem).join('')}</ul>`,
+  });
 }
 
 function deniesPanel(input: OverviewInput): string {
   const denies = input.recentDenies.slice(0, MAX_DENIES);
   const body = denies.length
-    ? `<ul class="divide-y divide-border font-mono text-xs">${denies
+    ? `<ul class="divide-y divide-border text-sm">${denies
         .map(
-          (e) => `<li class="grid grid-cols-[4.5rem_minmax(0,1fr)_auto] gap-2 py-1.5">
-<span class="text-faint">${clock(e.ts)}</span>
-<span class="truncate">${escapeHtml(e.tool)}</span>
-<span class="text-destructive">${escapeHtml(e.rule ?? 'deny')}</span>
+          (e) => `<li class="-mx-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[3px] px-2.5 py-2.5 transition-colors hover:bg-secondary/60 sm:grid sm:grid-cols-[4.5rem_minmax(0,1fr)_auto]">
+<span class="font-mono text-xs text-faint">${clock(e.ts)}</span>
+<span class="min-w-0 flex-1 truncate font-mono text-[13px] text-foreground">${escapeHtml(e.tool)}</span>
+${tag('deny', e.rule ?? 'Blocked')}
 </li>`,
         )
         .join('')}</ul>`
-    : '<p class="text-sm text-muted-foreground">No denies yet.</p>';
-  return panel({ title: 'Recent denies', body });
+    : '<p class="text-sm text-muted-foreground">No blocked calls yet.</p>';
+  return panel({ title: 'Recent blocks', action: panelLink('/admin/monitor', 'Open Audit'), body });
 }
 
 export function renderOverviewPage(input: OverviewInput): string {
   const buckets = sumBuckets(input.metrics);
+  const pendingCount = input.pending?.length ?? 0;
+  const verdict =
+    pendingCount > 0
+      ? `${pendingCount} ${pendingCount === 1 ? 'thing needs' : 'things need'} your attention`
+      : 'Everything is protected';
+  const subtitle =
+    pendingCount > 0
+      ? 'Review waiting approvals below. Everything else is running within policy.'
+      : 'No approvals are waiting and every MCP call passes through your active protections.';
   return `${pageHead(
-    'Gateway overview',
-    'Every MCP call your agents make passes through here.',
-    linkBtn('/admin/tools/new', `${icon('plus')}Add tool`),
+    verdict,
+    subtitle,
+    `<div class="flex flex-wrap items-center gap-2">${linkBtn('/admin/dockwatch', `${icon('shieldAlert', 'size-4')}Guard`, 'outline')}${linkBtn('/admin/tools/new', `${icon('plus', 'size-4')}Add tool`)}</div>`,
   )}
+${decisionPanel(input)}
 ${kpis(input, buckets)}
 <div class="mt-6 grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
 ${trafficPanel(input, buckets)}
 ${toolsPanel(input)}
 </div>
 <div class="mt-4 grid gap-4 lg:grid-cols-2">
-${decisionPanel(input)}
 ${deniesPanel(input)}
-</div>
-<div class="mt-4">
 ${skillsPanel(input.skills)}
 </div>`;
 }

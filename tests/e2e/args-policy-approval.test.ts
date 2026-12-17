@@ -91,6 +91,7 @@ describe('E2E args policy: http tool', () => {
     approvals = new ApprovalService({ store, ttlMs: 60_000, sweepIntervalMs: 0 });
     const argsGuard = createArgsGuard({
       profile: () => currentCaller()?.profile ?? 'unknown',
+      accessPolicy: async () => ({ args: (cfg as unknown as { args_policy: never }).args_policy }),
       approve: tool => approvals.makeArgsHook(tool),
       settler: approvals,
     });
@@ -160,35 +161,6 @@ describe('E2E args policy: http tool', () => {
   }, 30_000);
 });
 
-describe('E2E args policy: no guard wired', () => {
-  let hits = 0;
-  beforeAll(async () => {
-    target = createServer((_req, res) => { hits += 1; res.end('sent'); });
-    await new Promise<void>(r => target.listen(0, '127.0.0.1', r));
-    (cfg as { url: string }).url = `http://127.0.0.1:${(target.address() as { port: number }).port}/pay`;
-    const tools = new ToolRegistry();
-    const def = new ToolService(tools).buildMcpDefForHttpTool(cfg);
-    tools.addFileTool({ id: def.name, driver: 'http', source: 'file', config: cfg, mcpDef: def });
-    const profiles = new ProfileRegistry();
-    profiles.addFileProfile('default', { tools: ['*'] });
-    const app = createMcpExpressApp(new ProfileService(profiles, tools), tools, new Map(), [], {
-      credentials: unusedBroker(),
-      lookupProfileByToken: t => (t === TOKEN ? 'default' : null),
-    });
-    gateway = createServer(app);
-    await new Promise<void>(r => gateway.listen(0, '127.0.0.1', r));
-    gatewayUrl = `http://127.0.0.1:${(gateway.address() as { port: number }).port}`;
-  }, 30_000);
-
-  afterAll(async () => {
-    await new Promise<void>(r => gateway.close(() => r()));
-    await new Promise<void>(r => target.close(() => r()));
-  });
-
-  it('fails closed: a tool with a policy never runs without a guard', async () => {
-    const r = await call({ amount: 1, recipient: 'a@example.com' });
-    expect(r.isError).toBe(true);
-    expect(text(r)).toContain('args policy is not available');
-    expect(hits).toBe(0);
-  }, 30_000);
-});
+// The old 'no guard wired fails closed' case is gone on purpose: args policy now lives on the
+// profile (feat!: move access policy to profiles), so without a guard there is no policy to enforce.
+// create-hooks.ts always wires the guard in production.

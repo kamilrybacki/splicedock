@@ -118,3 +118,15 @@ export async function spillResultFiles(result: ToolResult, cfg: ResultFilesConfi
   const keepStructured = structuredContent !== undefined && !spilled.some(b64 => serialized.includes(b64));
   return keepStructured ? { ...rest, content, structuredContent } : { ...rest, content };
 }
+
+/** Best-effort removal of the files a spilled result references (used when a result is withdrawn after the spill). */
+export async function removeSpilledFiles(result: ToolResult): Promise<void> {
+  if (!Array.isArray(result.content)) return;
+  for (const block of result.content) {
+    if (block.type !== 'text' || typeof block.text !== 'string') continue;
+    try {
+      const ref = JSON.parse(block.text) as { kind?: unknown; path?: unknown };
+      if (ref.kind === RESULT_FILE_KIND && typeof ref.path === 'string') await rm(ref.path, { force: true });
+    } catch { /* not a reference */ }
+  }
+}

@@ -23,6 +23,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { ToolRegistry } from '../../src/services/tools/registry.js';
 import { ProfileRegistry } from '../../src/services/profiles/registry.js';
 import { ProfileService } from '../../src/services/profiles/base.js';
+import { configurePassthrough } from '../../src/services/tools/adapters/cli/passthrough.js';
 import { ToolService } from '../../src/services/tools/base.js';
 import { createMcpExpressApp } from '../../src/services/mcp/adapters/express/server.js';
 import type { CliPassthroughToolConfig } from '../../src/config/types.js';
@@ -103,6 +104,8 @@ describe('E2E cli-policy — live MCP HTTP path', () => {
     profileRegistry.addFileProfile('default', { tools: ['*'] });
     const profileService = new ProfileService(profileRegistry, toolRegistry);
 
+    // Policy is profile-side now; hand the tool's declared policy to the dispatcher.
+    configurePassthrough({ effectivePolicyResolver: cfg => ({ cli: cfg.policy ?? (cfg.deny_subcommands.length ? { deny_subcommands: cfg.deny_subcommands } : undefined) }) });
     const app = createMcpExpressApp(
       profileService,
       toolRegistry,
@@ -120,6 +123,7 @@ describe('E2E cli-policy — live MCP HTTP path', () => {
   }, 30_000);
 
   afterAll(async () => {
+    configurePassthrough({});
     if (mcpServer) {
       await new Promise<void>((resolve, reject) => {
         mcpServer!.close(err => (err ? reject(err) : resolve()));

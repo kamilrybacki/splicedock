@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { argsPolicySchema } from '../services/policy/args/schema.js';
+import { sourceDefinitionSchema } from '../services/dockwatch-sources/definition.js';
+import { STARTER_PACK_IDS } from '../services/dockwatch-sources/starter-pack.js';
 
 // A key that no longer exists. Tool and top-level schemas are not strict, so
 // without this a stale key would be stripped silently and the policy it held
@@ -574,6 +576,53 @@ export const skillsConfigSchema = z
 
 export const splicedockConfigSchema = z.object({
   observability: observabilitySchema,
+  // MCP Guard (ADR 0017). Off by default: with it off, behaviour is identical to before.
+  mcp_guard: z.object({
+    enabled: z.boolean().default(false),
+    /** Upstream namespaces whose tools taint the caller as having read sensitive data. */
+    sensitive_namespaces: z.array(z.string()).default([]),
+    /** How long a sensitive read blocks untrusted dispatch for that caller. */
+    sensitivity_ttl_ms: z.number().int().positive().default(3_600_000),
+    /** Dockwatch sources that must have a fresh snapshot before any mcp_proxy admission. Empty = gate off. */
+    indicator_sources: z.array(z.string().min(1)).default([]),
+    /** Max age of the newest snapshot of each indicator source. */
+    indicator_max_age_ms: z.number().int().positive().default(86_400_000),
+    /** Built-in Dockwatch feed providers; their sources join `indicator_sources` automatically. */
+    feeds: z.array(z.discriminatedUnion('type', [
+      z.object({ type: z.literal('certpl'), base_url: z.url().default('https://hole.cert.pl') }),
+      z.object({
+        type: z.literal('threatcafe'), base_url: z.url().default('https://threat.cafe'),
+        /** Pinned Ed25519 SPKI PEM; never fetched from the feed origin. */
+        public_key_pem: z.string().min(1), key_id: z.string().min(1),
+      }),
+      z.object({
+        type: z.literal('urlhaus'),
+        /** https only: the Auth-Key is sent as a header and must never travel in clear. */
+        base_url: z.url({ protocol: /^https$/ }).default('https://urlhaus-api.abuse.ch'),
+        /** Env var holding the abuse.ch Auth-Key; the key itself never lives in config. */
+        auth_key_env: z.string().min(1).default('SPLICEDOCK_URLHAUS_AUTH_KEY'),
+      }),
+    ])).default([]).superRefine((feeds, ctx) => {
+      // One entry per provider type: the type is the Dockwatch source, so duplicates would share a
+      // snapshot stream, a refresh timer and a kick slot (and, for urlhaus, a single Auth-Key).
+      const seen = new Set<string>();
+      feeds.forEach((e, i) => {
+        if (seen.has(e.type)) {
+          ctx.addIssue({ code: 'custom', path: [i], message: `at most one ${e.type} feed entry is allowed (entries of one type share a source, a refresh timer and, for urlhaus, the Auth-Key)` });
+        }
+        seen.add(e.type);
+      });
+    }),
+    feed_refresh_ms: z.number().int().min(60_000).default(3_600_000),
+    /** Optional curated starter-pack sources seeded once on boot (false by default; or SPLICEDOCK_DOCKWATCH_STARTER_PACK=true). */
+    starter_pack: z.union([z.boolean(), z.array(z.enum(STARTER_PACK_IDS))]).default(false),
+    /** Declarative deployment-specific Dockwatch sources (ADR 0018), seeded once on boot when absent from DB. */
+    custom_sources: z.array(z.strictObject({
+      definition: sourceDefinitionSchema,
+      mode: z.enum(['audit', 'review', 'block']).default('audit'),
+      active: z.boolean().default(true),
+    })).default([]),
+  }).prefault({}),
   skills: skillsConfigSchema,
   server: z
     .object({

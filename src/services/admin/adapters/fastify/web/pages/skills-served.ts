@@ -79,7 +79,7 @@ function expandedPanel(skill: SkillsCatalogServed, features: SkillsContentsFeatu
 <div><div class="font-mono text-[11px] uppercase tracking-wider text-faint">Available to profiles</div><div class="mt-1 flex flex-wrap items-center gap-1">${profileTags(skill.profiles)}</div></div>
 <div><div class="font-mono text-[11px] uppercase tracking-wider text-faint">Location</div><div class="mt-1 break-all font-mono text-xs text-muted-foreground">${escapeHtml(skill.path)}</div></div>
 ${features.contents ? contentsShell(skill) : ''}
-<div class="flex flex-wrap gap-2">${copy}${features.withdraw ? withdrawButton(skill) : ''}</div>
+<div class="flex flex-wrap justify-end gap-2 sm:justify-start">${copy}${features.withdraw ? withdrawButton(skill) : ''}</div>
 </div>`;
 }
 
@@ -87,7 +87,7 @@ function servedRow(skill: SkillsCatalogServed, features: SkillsContentsFeatures,
   const searchText = `${skill.name} ${skill.description}`.toLowerCase();
   return `<li data-skill-name="${escapeHtml(skill.name)}" data-skill-text="${escapeHtml(searchText)}" data-skill-profiles="${escapeHtml(JSON.stringify(skill.profiles))}">
 <details class="group">
-<summary class="flex cursor-pointer list-none items-start gap-2 py-3 [&::-webkit-details-marker]:hidden">
+<summary class="-mx-2.5 flex cursor-pointer list-none items-start gap-2 rounded-[3px] px-2.5 py-3 transition-colors hover:bg-secondary/50 [&::-webkit-details-marker]:hidden">
 <span class="mt-0.5 shrink-0 text-faint">${icon('chevronDown', 'size-4 transition-transform group-open:rotate-180')}</span>
 <span class="min-w-0 flex-1">
 <span class="flex flex-wrap items-baseline gap-x-2 gap-y-1"><span class="break-all font-mono text-sm font-bold text-foreground">${escapeHtml(skill.name)}</span><span class="font-mono text-[11px] text-faint" title="Aggregate content digest">${escapeHtml(skill.digest.slice(0, SHORT_DIGEST_LENGTH))}</span>${tag('allow', 'served')}</span>

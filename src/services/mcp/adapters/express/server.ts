@@ -1,3 +1,5 @@
+import type { CallGuard } from '../../../mcp-guard/call-guard.js';
+import type { AdmissionService } from '../../../mcp-guard/admission.js';
 import type { OperationExchange } from '../../../../contracts/outbound/operation/exchange.js';
 import { codeModeDef } from '../../../code-mode/base.js';
 import { executeCode } from '../../../code-mode/adapters/quickjs/executor.js';
@@ -13,9 +15,12 @@ import type { ToolResult } from '../../../../contracts/outbound/tool-result.js';
 import type { ProfileAccess } from '../../../profiles/base.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
 import type { ToolRegistry } from '../../../tools/registry.js';
-import { spillResultFiles } from '../../../upstreams/adapters/mcp/result-files.js';
+import type { ToolCallObserver } from '../../../tools/hooks.js';
+import { spillResultFiles, removeSpilledFiles } from '../../../upstreams/adapters/mcp/result-files.js';
 import { McpProxyDriver, proxyDriverKey, usesMintedCredential } from '../../../upstreams/adapters/mcp/driver.js';
 import { executeWithPreflight } from '../../../code-mode/preflight.js';
+import { projectEntry } from '../../../mcp-guard/projection.js';
+import type { Projection, ReplayProjectionRepository } from '../../../../contracts/outbound/replay-projection.js';
 import { localPreflightServices } from '../../../code-mode/adapters/http/preflight.js';
 import type { TraceReview } from '../../../code-mode/trace-review.js';
 import { callHttpTool, type HttpExchange } from '../../../tools/adapters/http/driver.js';
@@ -84,6 +89,13 @@ export function buildMcpServer(
   skills?: SkillRegistry,
   /** Counts SKILL.md reads; absent when usage stats are off. */
   skillUsage?: { record(event: SkillReadEvent): void },
+  /** MCP Guard admission for remote mcp_proxy upstreams; absent means unguarded. */
+  guard?: AdmissionService,
+  callGuard?: CallGuard,
+  sensitiveNamespaces: readonly string[] = [],
+  replayProjections?: ReplayProjectionRepository,
+  /** Records non-passthrough tool calls (mcp_proxy, http, cli) for WebUI metrics & audit. */
+  onToolCall?: ToolCallObserver,
 ): Server {
   if (!credentials) throw new Error('buildMcpServer requires a credential broker');
   const broker: CredentialBroker = credentials;
@@ -131,14 +143,30 @@ export function buildMcpServer(
     skillImport: profileService.isSkillImportEnabled?.(profile) === true,
     skillLearn: profileService.isSkillLearnEnabled?.(profile) === true,
   };
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: [
-      ...(profileService.isCodeModeEnabled(profile) ? [codeModeDef] : []),
-      ...listedBuiltinTools('head', builtinAccess),
-      ...profileService.getToolsForProfile(profile),
-      ...listedBuiltinTools('tail', builtinAccess),
-    ],
-  }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => {
+    const profileTools = profileService.getToolsForProfile(profile);
+    let visible = profileTools;
+    if (callGuard) {
+      // Withdraw tools of any remote upstream that is not currently admitted.
+      const verdicts = new Map<string, boolean>();
+      const keep: typeof profileTools = [];
+      for (const tool of profileTools) {
+        if (toolRegistry?.getTool(tool.name)?.driver !== 'mcp_proxy') { keep.push(tool); continue; }
+        const key = `mcp_proxy:${tool.name.split('__')[0] ?? ''}`;
+        if (!verdicts.has(key)) verdicts.set(key, await callGuard.isAdmitted(key).catch(() => false));
+        if (verdicts.get(key)) keep.push(tool);
+      }
+      visible = keep;
+    }
+    return {
+      tools: [
+        ...(profileService.isCodeModeEnabled(profile) ? [codeModeDef] : []),
+        ...listedBuiltinTools('head', builtinAccess),
+        ...visible,
+        ...listedBuiltinTools('tail', builtinAccess),
+      ],
+    };
+  });
 
   const dispatch = async (toolName: string, rawArgs: Record<string, unknown>, signal?: AbortSignal, exchange?: HttpExchange, operation?: OperationExchange): Promise<ToolResult> => {
     const requestId = randomUUID().slice(0, 12);
@@ -193,6 +221,9 @@ export function buildMcpServer(
     // Bounded labels only: the registered tool name and its config namespace, never arguments.
     const upstream = toolName.split('__')[0] ?? toolName;
     let errorKind: 'tool_error' | 'exception' | undefined;
+    let guardDeniedRule: string | undefined;
+    // Generation the call was admitted under; release must still be on it.
+    let callGeneration: number | undefined;
     const span = trace.getTracer('splicedock').startSpan('tool.call', {
       attributes: { 'splicedock.tool': safeName, 'splicedock.profile': profile, 'splicedock.driver': entry.driver, 'splicedock.request_id': requestId },
     });
@@ -214,6 +245,33 @@ export function buildMcpServer(
         metrics?.toolCallErrors.inc({ upstream, tool: safeName, kind: errorKind });
         span.setStatus({ code: SpanStatusCode.ERROR });
       }
+      if (onToolCall && entry.driver !== 'cli_passthrough' && exchange === undefined) {
+        const configName = entry.config.name;
+        const argc = Object.keys(rawArgs).length;
+        if (guardDeniedRule !== undefined) {
+          onToolCall({
+            tool: configName,
+            decision: 'deny',
+            rule: guardDeniedRule,
+            argv_len: argc,
+            duration_ms: durationMs,
+            request_id: requestId,
+          });
+        } else {
+          const subtool =
+            entry.driver === 'mcp_proxy' && toolName.startsWith(`${configName}__`)
+              ? toolName.slice(configName.length + 2)
+              : undefined;
+          onToolCall({
+            tool: configName,
+            decision: 'allow',
+            ...(subtool ? { rule: subtool } : {}),
+            argv_len: argc,
+            duration_ms: durationMs,
+            request_id: requestId,
+          });
+        }
+      }
       span.end();
       logger.info('tool call', {
         request_id: requestId,
@@ -227,11 +285,56 @@ export function buildMcpServer(
       });
     }
 
-    function spillFor(cfg: McpProxyToolConfig | undefined, r: ToolResult): Promise<ToolResult> | ToolResult {
-      return cfg?.result_files ? spillResultFiles(r, cfg.result_files) : r;
+    async function spillFor(cfg: McpProxyToolConfig | undefined, r: ToolResult): Promise<ToolResult> {
+      // Revocation can land while the call is in flight: discard the late result.
+      if (callGuard && !(await callGuard.isAdmitted(`mcp_proxy:${toolName.split('__')[0] ?? ''}`, callGeneration))) {
+        guardDeniedRule = 'mcp_guard.not_admitted';
+        logger.warn('mcp guard discarded late result', { tool: safeName, reason: 'not-admitted' });
+        return { content: [{ type: 'text', text: 'Result blocked by MCP Guard: not-admitted' }], isError: true } as ToolResult;
+      }
+      // Inspect BEFORE spilling: a blocked result must never reach disk or the caller.
+      const blocked = (await callGuard?.checkResult(r)) ?? null;
+      if (blocked) {
+        guardDeniedRule = `mcp_guard.${blocked}`;
+        logger.warn('mcp guard blocked result', { tool: safeName, reason: blocked });
+        return { content: [{ type: 'text', text: `Result blocked by MCP Guard: ${blocked}` }], isError: true } as ToolResult;
+      }
+      // The check above awaits: a revoke that landed meanwhile must still stop the release.
+      if (callGuard && !(await callGuard.isAdmitted(`mcp_proxy:${toolName.split('__')[0] ?? ''}`, callGeneration))) {
+        guardDeniedRule = 'mcp_guard.not_admitted';
+        logger.warn('mcp guard discarded late result', { tool: safeName, reason: 'not-admitted' });
+        return { content: [{ type: 'text', text: 'Result blocked by MCP Guard: not-admitted' }], isError: true } as ToolResult;
+      }
+      if (!cfg?.result_files) return r;
+      const spilled = await spillResultFiles(r, cfg.result_files);
+      // The spill awaits too: a revoke that landed during it must not leave artifacts or references behind.
+      if (callGuard && !(await callGuard.isAdmitted(`mcp_proxy:${toolName.split('__')[0] ?? ''}`, callGeneration))) {
+        await removeSpilledFiles(spilled);
+        guardDeniedRule = 'mcp_guard.not_admitted';
+        logger.warn('mcp guard discarded late result', { tool: safeName, reason: 'not-admitted' });
+        return { content: [{ type: 'text', text: 'Result blocked by MCP Guard: not-admitted' }], isError: true } as ToolResult;
+      }
+      return spilled;
     }
 
     async function route(): Promise<ToolResult> {
+      if (callGuard) {
+        const caller = currentCaller();
+        const guardCaller = { profile, agent: agent ?? null, authenticated: caller?.authenticated === true, tokenId: caller?.tokenId ?? null };
+        const ns = toolName.split('__')[0] ?? '';
+        // Mark BEFORE the sensitive read runs so no interleaving lets both through.
+        if (entry.driver !== 'mcp_proxy' && sensitiveNamespaces.includes(ns)) await callGuard.recordSensitiveRead(guardCaller);
+        if (entry.driver === 'mcp_proxy') {
+          const verdict = await callGuard.checkCall({ caller: guardCaller, subjectKey: `mcp_proxy:${ns}`, args: rawArgs });
+          if (!verdict.allowed) {
+            guardDeniedRule = verdict.ruleIds?.length ? `mcp_guard.${verdict.ruleIds[0]}` : `mcp_guard.${verdict.reason}`;
+            logger.warn('mcp guard denied call', { tool: safeName, reason: verdict.reason, rule_ids: verdict.ruleIds });
+            const rules = verdict.ruleIds?.length ? ` (${verdict.ruleIds.join(', ')})` : '';
+            return { content: [{ type: 'text', text: `Call blocked by MCP Guard: ${verdict.reason}${rules}` }], isError: true } as ToolResult;
+          }
+          callGeneration = verdict.generation;
+        }
+      }
       if (entry.driver === 'mcp_proxy') {
         const namespace = toolName.split('__')[0];
         // A minted credential is per caller: a driver carries one credential
@@ -272,6 +375,7 @@ export function buildMcpServer(
                     authenticated: currentCaller()?.authenticated === true,
                     tokenId: currentCaller()?.tokenId ?? null,
                   },
+                  guard,
                 );
                 const connectStart = Date.now();
                 try {
@@ -357,11 +461,15 @@ export function buildMcpServer(
       const mock = process.env.SPLICEDOCK_CODE_MODE_MOCK_URL;
       const review = process.env.SPLICEDOCK_CODE_MODE_REVIEW_URL;
       const caller = currentCaller();
-      if (!mock || (!review && !traceReview) || !caller?.authenticated || !['observe', 'enforce'].includes(mode)) {
+      if (!mock || !caller?.authenticated || !['observe', 'enforce'].includes(mode) ||
+          (!review && (!traceReview || await traceReview.available?.() === false))) {
         return { content: [{ type: 'text', text: 'Code Mode preflight requires an authenticated profile and configured local sidecars' }], isError: true };
       }
-      return executeWithPreflight({
+      const projections: Projection[] = [];
+      let capturedRun = '';
+      const result = await executeWithPreflight({
         executeCode,
+        capture: replayProjections ? ({ runId, phase, seq, entry }) => { capturedRun = runId; projections.push(projectEntry(entry, phase, seq)); } : undefined,
         code,
         profile,
         catalog: () => profileService.getToolsForProfile(profile).filter(tool => ['http', 'mcp_proxy', 'cli', 'cli_passthrough'].includes(toolRegistry?.getTool(tool.name)?.driver ?? '')),
@@ -373,6 +481,11 @@ export function buildMcpServer(
         signal,
         allowLive: mode === 'enforce',
       });
+      if (replayProjections && projections.length) {
+        // Best-effort audit trail: a storage failure never changes the run's outcome.
+        await replayProjections.record(profile, capturedRun, projections, Date.now(), 24 * 3600_000).catch(() => undefined);
+      }
+      return result;
     }
     return executeCode(code, () => profileService.getToolsForProfile(profile), (tool, input, runSignal) => dispatch(tool, input, runSignal ?? signal), signal);
   }
@@ -409,8 +522,17 @@ export interface McpExpressAppOptions {
   traceReview?: TraceReview;
   /** Skills catalog; absent means no Skills extension. */
   skills?: SkillRegistry;
+  /** MCP Guard admission shared by every lazily connected upstream; absent means unguarded. */
+  guard?: AdmissionService;
+  /** MCP Guard call-time enforcement; absent means no enforcement. */
+  callGuard?: CallGuard;
+  /** Upstream namespaces whose use taints the caller as having read sensitive data. */
+  sensitiveNamespaces?: readonly string[];
+  replayProjections?: ReplayProjectionRepository;
   /** Counts SKILL.md reads; absent when usage stats are off. */
   skillUsage?: { record(event: SkillReadEvent): void };
+  /** Records non-passthrough tool calls (mcp_proxy, http, cli) for WebUI metrics & audit. */
+  onToolCall?: ToolCallObserver;
 }
 
 /**
@@ -442,7 +564,9 @@ export function createMcpExpressApp(
   // so it survives pod restarts and scales across replicas. The legacy stateful
   // `/sse` + `/messages` transport was removed (2026-06-17) — its in-memory session
   // Map dropped sessions on any stream cut, and the client never re-initialised.
-  app.post('/mcp', express.json(), async (req: Request, res: Response) => {
+  // Allow up to 2 MiB JSON-RPC payloads on /mcp (accommodates 1 MiB tool arguments + JSON framing)
+  // rather than Express's 100 KiB default, while still bounding request buffering against abuse.
+  app.post('/mcp', express.json({ limit: '2mb' }), async (req: Request, res: Response) => {
     // Bearer profile binding: a valid profile token binds the session to its
     // profile and the ?profile= query is ignored. An unknown bearer is 401 and
     // never falls back to the query — that fallback would be a self-escalation
@@ -500,6 +624,11 @@ export function createMcpExpressApp(
       options.traceReview,
       options.skills,
       options.skillUsage,
+      options.guard,
+      options.callGuard,
+      options.sensitiveNamespaces,
+      options.replayProjections,
+      options.onToolCall,
     );
     // Closing the HTTP response must abort SDK request handlers, including waits.
     const onDisconnect = () => { void server.close().catch(logCloseFailure); };

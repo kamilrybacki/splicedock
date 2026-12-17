@@ -1,5 +1,5 @@
 import type { PolicyDecisionEvent } from '../tools/hooks.js';
-import { DEFAULT_MAX_STATIC_CALLS, requestVerdict, type JudgeConfig, type JudgeVerdict } from './judge.js';
+import { DEFAULT_MAX_STATIC_CALLS, judgeInstructions, requestVerdict, type JudgeConfig, type JudgeVerdict } from './judge.js';
 import type { ObservedRequest, PreflightServices, TraceEntry } from './preflight.js';
 import { readOnlyMatcher, type ReadOnlyPredicate } from './static-check.js';
 
@@ -11,7 +11,7 @@ import { readOnlyMatcher, type ReadOnlyPredicate } from './static-check.js';
  *  but a clean trace plus an explicit `allow` refuses the replay; nothing is
  *  sent upstream. It is a heuristic layer, not a security boundary. */
 
-export type TraceReview = PreflightServices['review'];
+export type TraceReview = PreflightServices['review'] & { readonly available?: () => Promise<boolean> };
 export type TraceJudge = (serialisedTrace: string) => Promise<JudgeVerdict>;
 
 export interface TraceReport {
@@ -108,7 +108,7 @@ const traceSystemPrompt = (nonce: string): string => [
 export function createTraceJudge(config: JudgeConfig, fetchImpl: typeof fetch = fetch): TraceJudge {
   return async serialised => {
     if (serialised.length > config.maxScriptChars) return { verdict: 'escalate', reason: 'trace_too_large' };
-    return requestVerdict(config, traceSystemPrompt, serialised, fetchImpl);
+    return requestVerdict(config, nonce => [traceSystemPrompt(nonce), ...judgeInstructions(config, config.tracePrompt)].join('\n'), serialised, fetchImpl);
   };
 }
 

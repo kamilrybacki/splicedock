@@ -6,6 +6,7 @@ import { renderAutomaticApprovals } from './web/pages/approvals/automatic.js';
 // Routes: GET/POST /admin/login, POST /admin/logout, GET /admin/,
 //         GET /admin/tools, GET /admin/tools/new, GET /admin/tools/:name,
 //         GET /admin/monitor, GET /admin/approvals[/:id], GET /admin/config,
+//         GET /admin/dockwatch (feed health),
 //         GET /admin/skills, POST /admin/skills/refresh (Rescan; CSRF header + rate limit),
 //         POST /admin/skills/upload (only registered when skills.upload.enabled; CSRF + rate limit)
 // GET /admin/metrics (hourly detail). Legacy redirects: /admin/audit -> /admin/monitor;
@@ -27,15 +28,40 @@ import { renderToolNewPage } from './web/pages/tool-new.js';
 import { renderMonitorPage, parseDecisionFilter } from './web/pages/monitor.js';
 import { renderMetricsPage } from './web/pages/metrics.js';
 import { renderConfigPage } from './web/pages/config.js';
+import { renderGuardSettingsPage } from './web/pages/guard-settings.js';
 import { renderSkillsPage } from './web/pages/skills.js';
+import { parseDockwatchTab, renderDockwatchPage, type DockwatchPageReview, type DockwatchPageState, type DockwatchPoliciesSection } from './web/pages/dockwatch.js';
 import { registerSkillsUploadRoute } from './web/skills-upload-route.js';
 import { registerSkillsContentsRoutes } from './web/skills-contents-route.js';
+import { registerFeatureToggleRoute } from './web/features-route.js';
+import { registerDockwatchReviewRoute } from './web/dockwatch-reviews-route.js';
+import { registerSecretRoutes } from './web/secrets-route.js';
+import { registerDockwatchPolicyRoutes } from './web/dockwatch-policy-route.js';
+import { registerDockwatchSourcesRoutes } from './web/dockwatch-sources-route.js';
+import type { CustomSourcesView } from './web/pages/dockwatch-sources.js';
+import { registerScanPolicyRoutes } from './web/scan-policy-route.js';
 import { registerSkillsWithdrawRoute } from './web/skills-withdraw-route.js';
 import { escapeHtml } from './web/components.js';
 import { pageHead, panel } from './web/ui.js';
 import { renderApprovalsPage, renderApprovalDetail } from './web/pages/approvals.js';
 import { MANIFEST, SERVICE_WORKER, ICON_SIZES, renderIconPng } from './web/pwa.js';
-import type { SkillUsageView, SkillsCatalog, WebUiOptions } from './web/types.js';
+import type { CodeModePolicyView, FeatureSecretsPort, FeatureTogglesPort, McpGuardPolicyView, ScanPolicyView, SkillUsageView, SkillsCatalog, WebUiOptions } from './web/types.js';
+
+const EVENT_LOG_LIMIT = 100;
+
+function reviewReasons(findingsJson: string | null): readonly string[] {
+  if (findingsJson === null) return [];
+  try {
+    const reasons = (JSON.parse(findingsJson) as { reasons?: unknown }).reasons;
+    return Array.isArray(reasons) ? reasons.filter((r): r is string => typeof r === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function toPageReview(r: { subjectKey: string; subjectDigest: string; findingsDigest: string; findingsJson: string | null; createdAt: number }): DockwatchPageReview {
+  return { subjectKey: r.subjectKey, subjectDigest: r.subjectDigest, findingsDigest: r.findingsDigest, reasons: reviewReasons(r.findingsJson), since: r.createdAt };
+}
 
 export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): void {
   const authCtx = buildSessionCtx(opts);
@@ -44,6 +70,8 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
   const legacy: ReadonlyArray<[string, string]> = [
     ['/admin/profiles', '/admin/config'],
     ['/admin/swipe', '/admin/approvals'],
+    ['/admin/centralize', '/admin/tools'],
+    ['/admin/guard', '/admin/dockwatch'],
   ];
   for (const [from, to] of legacy) {
     app.get(from, async (req, reply) => {
@@ -104,6 +132,10 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
   async function pendingCount(): Promise<number> {
     return (await pendingRows())?.length ?? 0;
   }
+  async function heldReviewCount(): Promise<number> {
+    if (!opts.mcpReviews) return 0;
+    try { return (await opts.mcpReviews.listPending()).length; } catch { return 0; }
+  }
 
   /** Per-skill reads; undefined (never throws) when the usage lookup fails. */
   async function skillUsage(): Promise<ReadonlyMap<string, SkillUsageView> | undefined> {
@@ -141,25 +173,41 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
       pending,
       skills: await skillsOverview(),
     });
-    reply.type('text/html').send(renderPage({ title: 'Overview', navKey: 'overview', body, pendingCount: pending?.length ?? 0 }));
+    const heldCount = await heldReviewCount();
+    reply.type('text/html').send(renderPage({ title: 'Overview', navKey: 'overview', body, pendingCount: pending?.length ?? 0, dockwatchHeldCount: heldCount }));
   });
 
   app.get('/admin/tools', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    const [{ policies, recent_denies, metrics }, pending_approvals_count] = await Promise.all([opts.snapshot(), pendingCount()]);
-    reply.type('text/html').send(renderPage({ title: 'Tools', navKey: 'tools', body: renderToolsPage({ policies, recent_denies, metrics, pending_approvals_count }), pendingCount: pending_approvals_count }));
+    const [{ policies, recent_denies, metrics }, pending_approvals_count, heldCount, proposals] = await Promise.all([
+      opts.snapshot(),
+      pendingCount(),
+      heldReviewCount(),
+      opts.pendingToolProposals ? opts.pendingToolProposals().catch(() => []) : Promise.resolve([]),
+    ]);
+    reply.type('text/html').send(
+      renderPage({
+        title: 'Tools · Centralize',
+        navKey: 'centralize',
+        subKey: 'tools',
+        body: renderToolsPage({ policies, recent_denies, metrics, pending_approvals_count, proposals }),
+        pendingCount: pending_approvals_count,
+        dockwatchHeldCount: heldCount,
+      }),
+    );
   });
 
   app.get('/admin/tools/new', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    reply.type('text/html').send(renderPage({ title: 'Add tool', navKey: 'tools', body: renderToolNewPage(), pendingCount: await pendingCount() }));
+    const [pending, heldCount] = await Promise.all([pendingCount(), heldReviewCount()]);
+    reply.type('text/html').send(renderPage({ title: 'Add tool · Centralize', navKey: 'centralize', subKey: 'tools', body: renderToolNewPage(), pendingCount: pending, dockwatchHeldCount: heldCount }));
   });
 
   app.get<{ Params: { name: string }; Querystring: { profile?: string } }>('/admin/tools/:name', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    const [d, count] = await Promise.all([opts.detail(req.params.name, req.query.profile || undefined), pendingCount()]);
-    if (!d) { reply.code(404).type('text/html').send(renderPage({ title: '404', navKey: 'tools', body: notice('Tool not found', `No tool named ${escapeHtml(req.params.name)} is registered.`, '/admin/tools', 'All tools'), pendingCount: count })); return; }
-    reply.type('text/html').send(renderPage({ title: d.view.tool as string, navKey: 'tools', body: renderToolDetail({ tool: req.params.name, view: d.view, profiles: d.profiles, profile: d.profile, profile_override: d.profile_override, metric: d.metric, recent: d.recent }), pendingCount: count }));
+    const [d, count, heldCount] = await Promise.all([opts.detail(req.params.name, req.query.profile || undefined), pendingCount(), heldReviewCount()]);
+    if (!d) { reply.code(404).type('text/html').send(renderPage({ title: '404', navKey: 'centralize', subKey: 'tools', body: notice('Tool not found', `No tool named ${escapeHtml(req.params.name)} is registered.`, '/admin/tools', 'All tools'), pendingCount: count, dockwatchHeldCount: heldCount })); return; }
+    reply.type('text/html').send(renderPage({ title: d.view.tool as string, navKey: 'centralize', subKey: 'tools', body: renderToolDetail({ tool: req.params.name, view: d.view, profiles: d.profiles, profile: d.profile, profile_override: d.profile_override, metric: d.metric, recent: d.recent }), pendingCount: count, dockwatchHeldCount: heldCount }));
   });
 
   app.get<{ Querystring: { decision?: string } }>('/admin/audit', async (req, reply) => {
@@ -170,28 +218,144 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
 
   app.get('/admin/metrics', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    const [raw, count] = await Promise.all([opts.metricsList(), pendingCount()]);
+    const [raw, count, heldCount] = await Promise.all([opts.metricsList(), pendingCount(), heldReviewCount()]);
     const metrics = raw.map((m) => ({ ...m, last_ts: m.last_ts ?? 0 }));
     const hourly = opts.metricsHourly?.() ?? null;
-    reply.type('text/html').send(renderPage({ title: 'Metrics', navKey: 'monitor', body: `<div class="legacy-ui">${renderMetricsPage({ metrics, ...(hourly ? { hourly } : {}) })}</div>`, pendingCount: count }));
+    reply.type('text/html').send(renderPage({ title: 'Metrics · Audit', navKey: 'audit', subKey: 'metrics', body: `<div class="legacy-ui">${renderMetricsPage({ metrics, ...(hourly ? { hourly } : {}) })}</div>`, pendingCount: count, dockwatchHeldCount: heldCount }));
   });
 
   app.get<{ Querystring: { tool?: string; decision?: string } }>('/admin/monitor', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    const [entries, raw, count] = await Promise.all([opts.auditList(200), opts.metricsList(), pendingCount()]);
+    const [entries, raw, count, heldCount] = await Promise.all([opts.auditList(200), opts.metricsList(), pendingCount(), heldReviewCount()]);
     const tools = Array.from(new Set(entries.map((e) => e.tool)));
     const metrics = raw.map((m) => ({ ...m, last_ts: m.last_ts ?? 0 }));
-    reply.type('text/html').send(renderPage({ title: 'Monitor', navKey: 'monitor', body: renderMonitorPage({ entries, tools, metrics, initialTool: typeof req.query.tool === 'string' ? req.query.tool.slice(0, 200) : undefined, initialDecision: parseDecisionFilter(req.query.decision) }), pendingCount: count }));
+    reply.type('text/html').send(renderPage({ title: 'Activity · Audit', navKey: 'audit', subKey: 'activity', body: renderMonitorPage({ entries, tools, metrics, initialTool: typeof req.query.tool === 'string' ? req.query.tool.slice(0, 200) : undefined, initialDecision: parseDecisionFilter(req.query.decision) }), pendingCount: count, dockwatchHeldCount: heldCount }));
+  });
+
+  app.get('/admin/guard/settings', async (req, reply) => {
+    if (!requireSession(req, reply, authCtx)) return;
+    let features: Awaited<ReturnType<FeatureTogglesPort['list']>> | undefined;
+    try {
+      features = await opts.featureToggles?.list();
+    } catch (error) {
+      logger.warn('feature toggles unavailable', { error: error instanceof Error ? error.message : String(error) });
+    }
+    let secrets: Awaited<ReturnType<FeatureSecretsPort['list']>> | undefined;
+    try {
+      secrets = await opts.featureSecrets?.list();
+    } catch (error) {
+      logger.warn('feature secrets unavailable', { error: error instanceof Error ? error.message : String(error) });
+    }
+    let judge: ScanPolicyView | undefined;
+    try {
+      judge = await opts.scanPolicy?.get();
+    } catch (error) {
+      logger.warn('scan policy unavailable for guard settings', { error: error instanceof Error ? error.message : String(error) });
+    }
+    const [pending, heldCount] = await Promise.all([pendingCount(), heldReviewCount()]);
+    reply.type('text/html').send(renderPage({
+      title: 'Guard settings · Guard',
+      navKey: 'guard',
+      subKey: 'guard-settings',
+      body: renderGuardSettingsPage({ ...(features ? { features } : {}), ...(secrets ? { secrets } : {}), ...(judge ? { judge } : {}) }),
+      pendingCount: pending,
+      dockwatchHeldCount: heldCount,
+    }));
   });
 
   app.get('/admin/config', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    const skillsStatus = await opts.skillsStatus?.();
+    const [pending, heldCount] = await Promise.all([pendingCount(), heldReviewCount()]);
     reply.type('text/html').send(renderPage({
-      title: 'Config',
-      navKey: 'config',
-      body: renderConfigPage(skillsStatus ? { skillsStatus } : {}),
+      title: 'Settings',
+      navKey: 'settings',
+      body: renderConfigPage({}),
+      pendingCount: pending,
+      dockwatchHeldCount: heldCount,
+    }));
+  });
+
+  app.get<{ Querystring: { tab?: string } }>('/admin/dockwatch', async (req, reply) => {
+    if (!requireSession(req, reply, authCtx)) return;
+    const activeTab = parseDockwatchTab(req.query.tab);
+    let state: DockwatchPageState = { kind: 'not_configured' };
+    if (opts.dockwatch) {
+      try {
+        state = { kind: 'ok', maxAgeMs: opts.dockwatch.maxAgeMs, now: Date.now(), sources: await opts.dockwatch.sources() };
+        if (opts.dockwatch.events) {
+          try {
+            state = { ...state, events: await opts.dockwatch.events(EVENT_LOG_LIMIT) };
+          } catch (error) {
+            logger.warn('dockwatch event log unavailable', { error: error instanceof Error ? error.message : String(error) });
+            state = { ...state, eventsError: true };
+          }
+        }
+      } catch (error) {
+        logger.warn('dockwatch status unavailable', { error: error instanceof Error ? error.message : String(error) });
+        state = { kind: 'error', message: 'Could not read Dockwatch status.' };
+      }
+    }
+    if (state.kind === 'ok' && opts.mcpReviews) {
+      try {
+        state = { ...state, reviews: (await opts.mcpReviews.listPending()).map(toPageReview) };
+      } catch (error) {
+        logger.warn('dockwatch approval queue unavailable', { error: error instanceof Error ? error.message : String(error) });
+        state = { ...state, reviewsError: true };
+      }
+    }
+    if (state.kind === 'ok' && opts.featureToggles) {
+      try {
+        // Literal mirrors DOCKWATCH_ENFORCEMENT in services/runtime-settings (admin must not import it).
+        const enforcement = (await opts.featureToggles.list()).find((f) => f.key === 'dockwatch.enforcement');
+        if (enforcement && !enforcement.enabled) state = { kind: 'disabled' };
+      } catch (error) {
+        logger.warn('feature toggles unavailable', { error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    let scan: { view?: ScanPolicyView; unavailable?: boolean } | undefined;
+    if (opts.scanPolicy) {
+      try {
+        scan = { view: await opts.scanPolicy.get() };
+      } catch (error) {
+        logger.warn('skill scan policy unavailable', { error: error instanceof Error ? error.message : String(error) });
+        scan = { unavailable: true };
+      }
+    }
+    let policies: DockwatchPoliciesSection | undefined;
+    if (opts.dockwatchPolicies) {
+      let mcp: { view?: McpGuardPolicyView; unavailable?: boolean };
+      try {
+        mcp = { view: await opts.dockwatchPolicies.mcp.get() };
+      } catch (error) {
+        logger.warn('mcp guard policy unavailable', { error: error instanceof Error ? error.message : String(error) });
+        mcp = { unavailable: true };
+      }
+      let codeMode: { view?: CodeModePolicyView; unavailable?: boolean };
+      try {
+        codeMode = { view: await opts.dockwatchPolicies.codeMode.get() };
+      } catch (error) {
+        logger.warn('code mode policy unavailable', { error: error instanceof Error ? error.message : String(error) });
+        codeMode = { unavailable: true };
+      }
+      policies = { mcp, codeMode };
+    }
+    let customSources: CustomSourcesView | undefined;
+    if (opts.dockwatchSources) {
+      try {
+        customSources = { sources: await opts.dockwatchSources.list(), template: opts.dockwatchSources.template() };
+      } catch (error) {
+        logger.warn('custom dockwatch sources unavailable', { error: error instanceof Error ? error.message : String(error) });
+        customSources = { unavailable: true };
+      }
+    }
+    const heldCount = state.kind === 'ok' && state.reviews ? state.reviews.length : await heldReviewCount();
+    reply.type('text/html').send(renderPage({
+      title: 'Protections · Guard',
+      navKey: 'guard',
+      subKey: 'protections',
+      body: renderDockwatchPage(state, scan, policies, customSources, activeTab),
       pendingCount: await pendingCount(),
+      dockwatchHeldCount: heldCount,
     }));
   });
 
@@ -203,12 +367,18 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     } catch (error) {
       logger.warn('skills catalog unavailable', { error: error instanceof Error ? error.message : String(error) });
     }
-    const usage = catalog?.enabled ? await skillUsage() : undefined;
+    const [usage, pending, heldCount] = await Promise.all([
+      catalog?.enabled ? skillUsage() : Promise.resolve(undefined),
+      pendingCount(),
+      heldReviewCount(),
+    ]);
     reply.type('text/html').send(renderPage({
-      title: 'Skills',
-      navKey: 'skills',
+      title: 'Skills · Centralize',
+      navKey: 'centralize',
+      subKey: 'skills',
       body: renderSkillsPage({ ...(catalog ? { catalog } : {}), ...(usage ? { usage } : {}), ...(opts.skillsContents ? { contents: true } : {}), ...(opts.skillsWithdraw ? { withdraw: true } : {}), ...(opts.skillsUpload ? { upload: opts.skillsUpload.limits } : {}) }),
-      pendingCount: await pendingCount(),
+      pendingCount: pending,
+      dockwatchHeldCount: heldCount,
     }));
   });
 
@@ -241,29 +411,53 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     reply.send({ ok: true, count: result.count, rejections: result.rejections });
   });
 
+  registerDockwatchReviewRoute(app, authCtx, opts.mcpReviews);
+  if (opts.featureToggles) registerFeatureToggleRoute(app, authCtx, opts.featureToggles);
+  if (opts.featureSecrets) registerSecretRoutes(app, authCtx, opts.featureSecrets);
+  if (opts.scanPolicy) registerScanPolicyRoutes(app, authCtx, opts.scanPolicy);
+  if (opts.dockwatchPolicies) registerDockwatchPolicyRoutes(app, authCtx, opts.dockwatchPolicies);
+  if (opts.dockwatchSources) registerDockwatchSourcesRoutes(app, authCtx, opts.dockwatchSources);
   if (opts.skillsUpload) registerSkillsUploadRoute(app, opts, authCtx, opts.skillsUpload);
   if (opts.skillsContents) registerSkillsContentsRoutes(app, authCtx, opts.skillsContents);
   if (opts.skillsWithdraw) registerSkillsWithdrawRoute(app, opts, authCtx, opts.skillsWithdraw);
 
   app.get<{ Querystring: { status?: string; id?: string } }>('/admin/approvals', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    if (!opts.approvalsList) { reply.code(503).type('text/html').send(renderPage({ title: 'Approvals', navKey: 'approvals', body: notice('Approvals not enabled', 'No approval service is wired in this splicedock instance.') })); return; }
+    const heldCount = await heldReviewCount();
+    if (!opts.approvalsList) { reply.code(503).type('text/html').send(renderPage({ title: 'Approvals · Guard', navKey: 'guard', subKey: 'approvals', body: notice('Approvals not enabled', 'No approval service is wired in this splicedock instance.'), dockwatchHeldCount: heldCount })); return; }
     const activeTab = (req.query.status && ['pending','approved','rejected','expired','reserved','consumed','failed','all','grant','automatic'].includes(req.query.status)) ? req.query.status : 'pending';
     if (activeTab === 'automatic') {
-      reply.type('text/html').send(renderPage({ title: 'Automatic approvals', navKey: 'approvals', body: renderAutomaticApprovals(), pendingCount: await pendingCount() }));
+      reply.type('text/html').send(renderPage({ title: 'Automatic approvals · Guard', navKey: 'guard', subKey: 'automatic', body: renderAutomaticApprovals(), pendingCount: await pendingCount(), dockwatchHeldCount: heldCount }));
       return;
     }
-    const [rows, count] = await Promise.all([opts.approvalsList(activeTab === 'all' ? undefined : activeTab), pendingCount()]);
+    const [rows, allRows] = await Promise.all([
+      opts.approvalsList(activeTab === 'all' ? undefined : activeTab),
+      activeTab === 'all' ? Promise.resolve(null) : opts.approvalsList(undefined).catch(() => null),
+    ]);
+    const pool = allRows ?? rows;
+    const counts: Record<string, number> = { all: pool.length };
+    let lastDecision: (typeof pool)[number] | null = null;
+    for (const r of pool) {
+      counts[r.status] = (counts[r.status] ?? 0) + 1;
+      if (
+        (r.status === 'approved' || r.status === 'rejected') &&
+        (!lastDecision || r.requested_at > lastDecision.requested_at)
+      ) {
+        lastDecision = r;
+      }
+    }
+    const count = counts.pending ?? (activeTab === 'pending' ? rows.length : await pendingCount());
     const selectedId = typeof req.query.id === 'string' ? req.query.id : undefined;
-    reply.type('text/html').send(renderPage({ title: 'Approvals', navKey: 'approvals', body: renderApprovalsPage({ rows, activeTab, selectedId }), pendingCount: count }));
+    reply.type('text/html').send(renderPage({ title: 'Approvals · Guard', navKey: 'guard', subKey: 'approvals', body: renderApprovalsPage({ rows, activeTab, selectedId, counts, lastDecision }), pendingCount: count, dockwatchHeldCount: heldCount }));
   });
 
   app.get<{ Params: { id: string } }>('/admin/approvals/:id', async (req, reply) => {
     if (!requireSession(req, reply, authCtx)) return;
-    if (!opts.approvalDetail) { reply.code(503).type('text/html').send(renderPage({ title: 'Approval', navKey: 'approvals', body: notice('Approvals not enabled', 'No approval service is wired in this splicedock instance.') })); return; }
+    const heldCount = await heldReviewCount();
+    if (!opts.approvalDetail) { reply.code(503).type('text/html').send(renderPage({ title: 'Approval · Guard', navKey: 'guard', subKey: 'approvals', body: notice('Approvals not enabled', 'No approval service is wired in this splicedock instance.'), dockwatchHeldCount: heldCount })); return; }
     const [row, count] = await Promise.all([opts.approvalDetail(req.params.id), pendingCount()]);
-    if (!row) { reply.code(404).type('text/html').send(renderPage({ title: 'Approval', navKey: 'approvals', body: notice('Approval not found', 'It may have expired or been removed.', '/admin/approvals', 'All approvals'), pendingCount: count })); return; }
-    reply.type('text/html').send(renderPage({ title: `Approval ${row.id}`, navKey: 'approvals', body: renderApprovalDetail({ row }), pendingCount: count }));
+    if (!row) { reply.code(404).type('text/html').send(renderPage({ title: 'Approval', navKey: 'guard', subKey: 'approvals', body: notice('Approval not found', 'It may have expired or been removed.', '/admin/approvals', 'All approvals'), pendingCount: count, dockwatchHeldCount: heldCount })); return; }
+    reply.type('text/html').send(renderPage({ title: `Approval ${row.id} · Guard`, navKey: 'guard', subKey: 'approvals', body: renderApprovalDetail({ row }), pendingCount: count, dockwatchHeldCount: heldCount }));
   });
 
   const brandAssets = {

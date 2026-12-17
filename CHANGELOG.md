@@ -6,6 +6,45 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **MCP guard audit-only mode** (Config → Features → *MCP guard blocking*, `mcp_guard.blocking`, default on). Off, the guard warns without auto-blocking: an upstream whose manifest is new or changed, or that fails a check, is recorded as `audit-only:would-hold` or `audit-only:would-deny`, stays available, and still opens a review in Approvals. The override is logged (subject and reason codes only). An operator's explicit rejection is still enforced, and a failing settings read enforces. This closes the gap where `dockwatch.blocking` covered only the indicator layer and a changed manifest silently disabled an upstream's tools until someone approved it.
+
+- **Dockwatch MCP and Code Mode policies.** Operators can edit manifest rules, scoring, and judge criteria or update the Code Mode gate through the admin API. Manifest judges can only add review, with verdicts cached across replicas. All three judge planes share the skills connection and encrypted API key. Policy saves trigger upstream re-probes across replicas.
+
+- **Skill-scanning policy in Dockwatch** (`/admin/dockwatch`, section *Skill scanning*): the built-in deterministic rules can be disabled or have their severity changed, and custom rules can be added without a redeploy: regex rules (checked for catastrophic backtracking and run with a match budget) and LLM-judge rules (a name plus a criterion prompt). The judge is escalate-only (ADR 0013): it can send a skill to human review, never clear or block one. Judge settings (base URL, model, timeout, max chars) live in the panel; its API key is write-only and encrypted like the URLhaus key (env > saved > none), and `SPLICEDOCK_SKILLS_JUDGE_*` keeps working when nothing is set in the panel. Upload, learn and the registry refresh all read the same effective rules; if the policy store fails they fall back to the shipped rules plus the last good custom rules. Custom regexes run in 2048-character line windows, disabling a rule does not release skills already held (ADR 0013 rescan only worsens), and the judge URL may not carry a query or fragment. Changes apply within 5 s, are audited by log line (actor and counts only) plus "last changed by/at" in the panel.
+- **Scan exemptions**: `policy.exemptions` is a list of operator-origin skill paths (exact, or `prefix/*`, each with a required note) that are not scanned.
+- **MCP reviews appear in Approvals**: a 60 s sweep opens each pending MCP review (at most 25 per sweep) as an `mcp_review` approval with the findings as context, so it can be approved or rejected from the central queue and the swipe view. The explicit Dockwatch Approve/Reject request keeps its approve-only semantics.
+
+### Changed
+
+- The common regex safety module uses `node:vm` to time-limit MCP policy regex matching.
+
+## [7.0.0] - 2026-12-14
+
+### Added
+
+- **Dockwatch page**: KPI tiles, an **Awaiting approval** panel listing pending MCP reviews with Approve/Reject buttons (`POST /admin/dockwatch/reviews/decide`; the buttons only open a consent-flow approval that is confirmed in `/admin/approvals`), a Sources table and an **Event log** of feed runs and guard assessments (newest first, repeated guard decisions folded with a count).
+
+- **URLhaus Auth-Key from the admin UI**: Config → API keys has a write-only field for the abuse.ch key (`PUT`/`DELETE /admin/config/secrets/:id`, admin session and CSRF like the feature toggles). The key is resolved at every fetch: the `auth_key_env` variable wins, then the saved value (AES-256-GCM, key derived with HKDF-SHA256 from the admin token), then none, so it can be set or replaced without a restart. The value is never returned, rendered or logged. With no key the URLhaus feed idles and is no longer counted as a required indicator source, unless `urlhaus:hosts` is listed explicitly in `indicator_sources` (then it stays required, fail closed). The Auth-Key is sent only over https with redirects disabled (non-https `base_url` is rejected), keys shorter than 4 characters are refused, errors are masked with the credential the request used and upstream errors use fixed messages, saving or deleting the key runs the feed immediately, and only one `urlhaus` feed entry is allowed. Admission now binds the indicator revision it evaluated, and a discovery pass triggered while another runs is queued as a follow-up instead of dropped.
+
+### Fixed
+
+- `publishSnapshot` inserts indicators and assertions with multi-row `INSERT ... ON CONFLICT DO NOTHING` (chunks of at most 30k bound parameters); a ~394k-indicator CERT.pl feed publishes in ~20 s instead of ~4 min.
+- Admission now evaluates the indicator facts and binds the evidence token from one captured set of required sources and snapshot revisions, so clearing and restoring the URLhaus key between the two reads can no longer let a stale token match.
+- The effective URLhaus key (env or saved) is validated before a request is built: too short, too long or non-header-safe values are treated as no key and never echoed into errors or logs.
+- Every Dockwatch feed fetch has a deadline (`FETCH_TIMEOUT_MS`, 120 s) and an abort signal; a hung fetch no longer blocks the queued re-run, and stopping the loop aborts it.
+- Overlapping admission assessments of one subject are ordered by a per-subject sequence taken at assessment start (`mcp_generations.assess_seq`/`applied_seq`, added in place on SQLite and Postgres). Admit, evidence refresh and `McpGuardRepository.revokeIfCurrent` (which replaces `revoke`) apply only while no newer-started assessment has applied, and record their sequence in the same UPDATE: the assessment that started last wins, so an older allow can no longer defeat a newer hold (including one that bound a newer evidence revision), and a delayed older hold can no longer revoke a newer allow of the same evidence. A deny/hold on a subject that is not admitted yet is recorded too, so an older allow cannot admit after it.
+- A Dockwatch feed run no longer calls the provider when its signal is already aborted, and never publishes a result that arrives after an abort or after its fetch deadline (a provider that blocks the event loop starves the timer, so the deadline is also checked by timestamp before the result is used and again before publishing).
+- A Dockwatch feed run checks its deadline after the indicator and assertion arrays are materialized, immediately before publishing, so a large feed that crosses the deadline while they are built is not published.
+- A stale allow no longer re-admits after a subject's digest goes A -> B -> A: an admit applies only while its assessment is still the latest-started one for that digest (`assess_seq = seq`), so an older allow that finishes after a newer assessment started does not admit and the newer one decides.
+- The MCP call guard decides from ONE read of the generation row (generation, digest and admitted generation together), so a revoke plus re-admit between two reads can no longer pass an old generation.
+- A stale hold no longer supersedes the winning hold's pending review: reviews are opened and superseded only while the assessment is still the latest-started one (`openReviewIfLatest`).
+- A hold or deny is now recorded (revoke) before its review is opened, so a failing review store still leaves the subject held; the error propagates afterwards.
+- **Deployment note:** the assessment-sequence migration must not be rolled out with old and new replicas sharing one Postgres; use a single replica or a recreate strategy (see ADR 0017).
+- The tool-discovery follow-up pass starts in the same step that ends the running pass, so a probe can no longer overlap it.
+- `mcp_guard.feeds` rejects duplicate entries of any provider type (certpl and threatcafe previously shared one timer and kick slot). A config that lists the same type twice must be merged into one entry per type before upgrading, or startup validation fails.
+
 ## [6.5.1] - 2026-12-13
 
 ### Fixed
