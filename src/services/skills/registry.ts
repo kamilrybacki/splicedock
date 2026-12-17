@@ -25,6 +25,7 @@ import {
   type SkillSource,
   type SkillSourceDirEntry,
 } from './types.js';
+import type { ServedSkill } from './hints/types.js';
 import { buildSkill, type RegisteredSkill } from './build.js';
 import { SkillBundleReader, createBundleHost, verifyResourceBytes } from './bundle.js';
 import { agentReviewOutcome, isAgentOrigin, unreviewableAgentRejection } from './origin.js';
@@ -245,6 +246,7 @@ export class SkillRegistry {
   private followUp: Promise<readonly SkillRejection[]> | undefined;
   private latest: Promise<readonly SkillRejection[]> | undefined;
   private refreshedAt: number | undefined;
+  private readonly catalogListeners = new Set<() => void>();
   private readonly bundleReader = new SkillBundleReader(createBundleHost({
     catalog: () => ({ byUri: this.byUri, byPath: this.byPath }),
     allows: (globs, skill) => this.allows(globs, skill),
@@ -323,6 +325,41 @@ export class SkillRegistry {
   catalog(): readonly SkillCatalogEntry[] {
     this.ensureReady();
     return this.entries.map(toCatalogEntry).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+
+  /**
+   * Plain copies of every served skill, ungated, for the discovery-hint index.
+   * Never hands out registry objects, so a caller cannot mutate the catalog.
+   */
+  servedSkills(): readonly ServedSkill[] {
+    this.ensureReady();
+    return this.entries.map((entry) => ({
+      path: entry.path,
+      uri: entry.skill.uri,
+      name: entry.skill.frontmatter.name,
+      description: entry.skill.frontmatter.description,
+      origin: entry.origin,
+      frontmatter: { ...entry.skill.frontmatter },
+    }));
+  }
+
+  /** SKILL.md text of one served skill (digest-verified), ungated. */
+  async readSkillMarkdown(uri: string): Promise<string> {
+    const file = await this.readFile(uri, 'SKILL.md');
+    return new TextDecoder().decode(file.bytes);
+  }
+
+  /** Listener fires after every refresh that swapped the catalog. Returns an unsubscribe. */
+  onCatalogChanged(listener: () => void): () => void {
+    this.catalogListeners.add(listener);
+    return () => { this.catalogListeners.delete(listener); };
+  }
+
+  private notifyCatalogChanged(): void {
+    for (const listener of [...this.catalogListeners]) {
+      // A hint failure must never fail a refresh.
+      try { listener(); } catch { /* listener errors are theirs to handle */ }
+    }
   }
 
   /**
@@ -459,6 +496,7 @@ export class SkillRegistry {
     this.loaded = true;
     this.refreshedAt = Date.now();
 
+    this.notifyCatalogChanged();
     for (const refused of rejections) this.onReject?.(refused);
     return [...rejections];
   }

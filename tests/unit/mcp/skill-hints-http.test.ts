@@ -1,0 +1,90 @@
+// The express /mcp handler pre-resolves the ranked instructions for `initialize`
+// only. These tests go through real HTTP so that hand-off is covered.
+
+import { createServer } from 'node:http';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createMcpExpressApp } from '../../../src/services/mcp/adapters/express/server.js';
+import { skillsInstructions } from '../../../src/services/mcp/adapters/express/skills-instructions.js';
+import { unregisterBuiltinTool } from '../../../src/services/mcp/adapters/express/tools/builtin.js';
+import {
+  SKILLS_BUNDLE_TOOL, SKILLS_GET_TOOL, SKILLS_LIST_TOOL, SKILLS_READ_TOOL, registerSkillsBuiltinTools,
+} from '../../../src/services/mcp/adapters/express/tools/skills-builtin.js';
+import { ProfileService } from '../../../src/services/profiles/base.js';
+import { ProfileRegistry } from '../../../src/services/profiles/registry.js';
+import { createDiscoveryHints } from '../../../src/services/skills/hints/wire.js';
+import { SkillRegistry } from '../../../src/services/skills/registry.js';
+import { ToolRegistry } from '../../../src/services/tools/registry.js';
+import { unusedBroker } from '../../helpers/broker.js';
+import { MutableSource, skillMd } from '../skills/helpers/mutable-source.js';
+
+let server: ReturnType<typeof createServer> | undefined;
+
+afterEach(async () => {
+  if (server) await new Promise<void>((resolve, reject) => server?.close((err) => (err ? reject(err) : resolve())));
+  server = undefined;
+  for (const name of [SKILLS_LIST_TOOL, SKILLS_GET_TOOL, SKILLS_READ_TOOL, SKILLS_BUNDLE_TOOL]) unregisterBuiltinTool(name);
+});
+
+async function rpc(port: number, method: string, params: unknown): Promise<Record<string, unknown>> {
+  const res = await fetch(`http://127.0.0.1:${port}/mcp?profile=default`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  });
+  const text = await res.text();
+  const data = text.split('\n').find((l) => l.startsWith('data:'))?.slice(5) ?? text;
+  return (JSON.parse(data) as { result: Record<string, unknown> }).result;
+}
+
+const INIT = { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '1' } };
+
+async function start(enabled: boolean, withHints = true) {
+  const tools = new ToolRegistry();
+  tools.addFileTool({
+    id: 'vault__read', driver: 'mcp_proxy', source: 'file',
+    config: { type: 'mcp_proxy', name: 'vault', service_dns: 'x.default.svc.cluster.local', port: 8000, refresh_interval_ms: 600_000 },
+    mcpDef: { name: 'vault__read', description: 'Reads.', inputSchema: { type: 'object' } },
+  } as never);
+  const profiles = new ProfileRegistry();
+  profiles.addFileProfile('default', { tools: ['vault__*'], skills: ['**'] });
+  const source = new MutableSource();
+  source.put('ops/vault-help', { 'SKILL.md': skillMd('vault-help', 'Use vault__read.\n') });
+  const skills = await SkillRegistry.create({ source });
+  registerSkillsBuiltinTools({ registry: skills });
+  const hints = createDiscoveryHints({
+    skills, toolNames: () => ['vault__read'], flags: { isEnabled: async () => enabled }, upstreamNames: [],
+  });
+  await hints.index.settled();
+  const app = createMcpExpressApp(new ProfileService(profiles, tools), tools, new Map(), [], {
+    credentials: unusedBroker(), requireProfileToken: false, skills,
+    ...(withHints ? { skillHints: hints.port } : {}),
+  });
+  server = createServer(app);
+  await new Promise<void>((resolve) => server?.listen(0, '127.0.0.1', resolve));
+  return { port: (server.address() as { port: number }).port, skills };
+}
+
+describe('POST /mcp with discovery hints', () => {
+  it('toggle on: initialize carries the ranked block and tools/list the pointer', async () => {
+    const { port } = await start(true);
+    const init = await rpc(port, 'initialize', INIT);
+    expect(String(init.instructions)).toContain('- vault-help: vault-help skill');
+    const list = await rpc(port, 'tools/list', {});
+    const desc = (list.tools as { name: string; description: string }[]).find((t) => t.name === 'vault__read')?.description;
+    expect(desc).toContain('Related skills: vault-help.');
+  });
+
+  it('toggle off: initialize is exactly the plain skills line', async () => {
+    const { port, skills } = await start(false);
+    const init = await rpc(port, 'initialize', INIT);
+    expect(init.instructions).toBe(skillsInstructions(skills, ['**']));
+    const list = await rpc(port, 'tools/list', {});
+    expect(JSON.stringify(list)).not.toContain('Related skills');
+  });
+
+  it('no skillHints option: the plain output, as before', async () => {
+    const { port, skills } = await start(true, false);
+    const init = await rpc(port, 'initialize', INIT);
+    expect(init.instructions).toBe(skillsInstructions(skills, ['**']));
+  });
+});

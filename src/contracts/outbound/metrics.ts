@@ -39,6 +39,11 @@ export interface MetricsPort {
    * no visible skill), `outcome` a fixed enum; neither carries a raw URI.
    */
   skillReads: CounterPort<'skill' | 'profile' | 'outcome'>;
+  /**
+   * Skill discovery hints emitted (ADR 0019). `surface` is `instructions` or `tool`;
+   * `skill` is the registry path of an eligible operator skill.
+   */
+  skillHints: CounterPort<'surface' | 'skill'>;
   /** MCP Guard call-time verdicts; `event` is a fixed enum, never a subject or caller. */
   mcpGuardEvents: CounterPort<'event'>;
   profileSelection: CounterPort<'source'>;

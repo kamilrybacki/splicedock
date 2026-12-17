@@ -21,6 +21,7 @@ import { createFsSkillSource } from './services/skills/adapters/fs/index.js';
 import { createBundledSkillSource } from './services/skills/adapters/bundled/dockwatch-authoring.js';
 import type { SkillScanOutcome } from './services/skills/base.js';
 import type { SkillUsageRecorder } from './services/skills/usage.js';
+import type { SkillHintsPort } from './services/skills/hints/service.js';
 import { createUpstreamSkillSource } from './services/skills/adapters/upstream/index.js';
 import {
   SkillRegistry,
@@ -72,6 +73,8 @@ export interface McpDeps {
   readonly skills?: SkillRegistry;
   /** Counts SKILL.md reads; absent when skills are off. */
   readonly skillUsage?: SkillUsageRecorder;
+  /** ADR 0019 discovery hints; absent when skills are off. */
+  readonly skillHints?: SkillHintsPort;
   /** MCP Guard admission for lazily connected remote upstreams. */
   readonly guard?: AdmissionService;
   readonly callGuard?: CallGuard;
@@ -240,6 +243,7 @@ export function createMcpServer(deps: McpDeps): Server {
       traceReview: deps.traceReview,
       skills: deps.skills,
       skillUsage: deps.skillUsage,
+      skillHints: deps.skillHints,
       guard: deps.guard,
       callGuard: deps.callGuard,
       sensitiveNamespaces: deps.sensitiveNamespaces,

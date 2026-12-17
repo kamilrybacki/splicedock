@@ -15,7 +15,7 @@ import { createReviewService } from './services/mcp-guard/review.js';
 import { createReviewApprovals, startProposalSweep, type ReviewApprovals } from './services/mcp-guard/review-approvals.js';
 import type { McpReviewPort } from './services/admin/adapters/fastify/routes/mcp-reviews.js';
 import { gateIndicatorHooks } from './dockwatch-gate.js';
-import { createRuntimeFlags, DOCKWATCH_BLOCKING, DOCKWATCH_ENFORCEMENT, DOCKWATCH_FEEDS, MCP_GUARD, MCP_GUARD_BLOCKING, feedFeatureKey, feedFeatures, isFeedFeatureKey, type RuntimeFlags } from './services/runtime-settings/index.js';
+import { createRuntimeFlags, DOCKWATCH_BLOCKING, DOCKWATCH_ENFORCEMENT, DOCKWATCH_FEEDS, MCP_GUARD, MCP_GUARD_BLOCKING, SKILLS_DISCOVERY_HINTS, feedFeatureKey, feedFeatures, isFeedFeatureKey, type RuntimeFlags } from './services/runtime-settings/index.js';
 import { createRuntimeSettingsStore } from './services/database/adapters/runtime-settings-store.js';
 import { createSourceRequirements } from './dockwatch-sources.js';
 import { createFeatureSecretsPort } from './dockwatch-secrets-port.js';
@@ -86,6 +86,7 @@ import { registerDockwatchBuiltinTools } from './services/mcp/adapters/express/t
 import { registerToolAuthoringBuiltinTools } from './services/mcp/adapters/express/tools/tool-authoring-builtin.js';
 import { createAdmissionSlot, createArgsGuardSlot, createCodeModeGateSlot, createTraceReviewSlot, createRuntimeCodeModeHooks, createToolArgsGuard, createToolCallObserver, createToolCallObserverSlot, createToolHooks } from './create-hooks.js';
 import { createSkillSemanticReview } from './create-skill-judge.js';
+import { createDiscoveryHints } from './services/skills/hints/wire.js';
 import { buildSkillRegistry, createMcpServer, installSkillsBuiltinTools, type SkillUpstream } from './create-mcp.js';
 import { createBreaker, createShadow } from './create-observers.js';
 import { builtinCliProfiles } from './builtin-backends.js';
@@ -392,8 +393,19 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   // Per-skill read counts: persisted hourly buckets shared by every replica.
   const skillUsage = skills === undefined ? undefined : new SkillUsageRecorder({ store, metrics: reg.metrics });
   skillUsage?.start();
+  // Discovery hints (ADR 0019): the index always builds; the runtime toggle is read per request.
+  const skillHints = skills === undefined ? undefined : createDiscoveryHints({
+    skills,
+    toolNames: () => toolRegistry.getAllTools().map((entry) => entry.mcpDef.name),
+    flags,
+    config: config.skills.discoveryHints,
+    upstreamNames: skillUpstreams.upstreams.map((upstream) => upstream.name),
+    usage: skillUsage,
+    metrics: reg.metrics,
+  });
   const mcpServer = createMcpServer({
     skillUsage,
+    skillHints: skillHints?.port,
     guard: admissionSlot.service,
     callGuard,
     sensitiveNamespaces: config.mcp_guard.sensitive_namespaces,
@@ -467,7 +479,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     judge: judgeResolver,
     exemptedPaths: () => skills?.exemptedPaths() ?? [],
   });
-  return { store, mcpReviews, dockwatch, dockwatchSources, dockwatchPresent, flags, featureSecrets, scanPolicyPort, dockwatchPolicies, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, scanPolicyProvider, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, argsGuardSlot, codeModeGateSlot, traceReviewSlot, toolCallObserverSlot, resolveCodeModeJudge, invalidationBus, cacheSync };
+  return { store, mcpReviews, dockwatch, dockwatchSources, dockwatchPresent, flags, featureSecrets, scanPolicyPort, dockwatchPolicies, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, scanPolicyProvider, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, skillHints, argsGuardSlot, codeModeGateSlot, traceReviewSlot, toolCallObserverSlot, resolveCodeModeJudge, invalidationBus, cacheSync };
 }
 
 type Persistence = Awaited<ReturnType<typeof openPersistence>>;
@@ -536,9 +548,9 @@ type PolicyServices = Awaited<ReturnType<typeof buildPolicyServices>>;
 
 /** Admin API entry adapter. */
 /** Adapts RuntimeFlags to the admin's structural port; Dockwatch toggles only act when feeds/sources exist. */
-function createFeatureTogglesPort(flags: RuntimeFlags, dockwatchPresent: () => boolean, guardConfigured: boolean): FeatureTogglesPort {
+function createFeatureTogglesPort(flags: RuntimeFlags, dockwatchPresent: () => boolean, guardConfigured: boolean, skillsEnabled: boolean): FeatureTogglesPort {
   const dockwatchKey = (key: string): boolean => key === DOCKWATCH_ENFORCEMENT || key === DOCKWATCH_FEEDS || key === DOCKWATCH_BLOCKING || isFeedFeatureKey(key);
-  const available = (key: string): boolean => key === MCP_GUARD || key === MCP_GUARD_BLOCKING ? guardConfigured : dockwatchPresent() || !dockwatchKey(key);
+  const available = (key: string): boolean => key === SKILLS_DISCOVERY_HINTS ? skillsEnabled : key === MCP_GUARD || key === MCP_GUARD_BLOCKING ? guardConfigured : dockwatchPresent() || !dockwatchKey(key);
   return {
     list: async () => (await flags.list()).map((f) => ({
       key: f.key, label: f.label, description: f.description, warning: f.warning,
@@ -563,7 +575,7 @@ async function startAdminServer(config: Config, reg: Registries, db: Persistence
       auditBuffer: svc.auditBuffer, toolMetrics: svc.toolMetrics, policyStore: svc.policyStore, cliProfiles: builtinCliProfiles, approvalService: svc.approvalService,
       mcpReviews: db.mcpReviews, dockwatch: db.dockwatch,
       ...dockwatchSourceOptions,
-      featureToggles: createFeatureTogglesPort(db.flags, db.dockwatchPresent, config.mcp_guard.enabled),
+      featureToggles: createFeatureTogglesPort(db.flags, db.dockwatchPresent, config.mcp_guard.enabled, config.skills.enabled),
       featureSecrets: db.featureSecrets, scanPolicy: db.scanPolicyPort, dockwatchPolicies: db.dockwatchPolicies,
       store: db.store, mcpUpstreams: db.upstreams, breaker: svc.breaker, shadow: svc.shadow,
       pushStore: svc.pushStore, pushNotifier: svc.pushNotifier, invalidation: db.invalidationBus,
@@ -614,7 +626,7 @@ function installShutdown(env: NodeJS.ProcessEnv, reg: Registries, db: Persistenc
   registerShutdown({
     mcpServer: db.mcpServer,
     drainTimeoutMs: drainTimeoutMs(env),
-    stops: [() => adminServer.close(), () => db.cacheSync.stop(), () => db.invalidationBus.stop(), () => svc.auditBuffer.stop(), () => svc.toolMetrics.stop(), () => svc.approvalService.stop(), () => Promise.all(db.skillDrivers.map((driver) => driver.disconnect().catch(() => undefined))), () => reg.credentials.close(), db.stopTokenSweep, db.stopFeeds, () => db.mcpApprovalsSlot.stopSweep?.(), () => db.skillUsage?.stop(), () => db.store.close(), stopTracing],
+    stops: [() => adminServer.close(), () => db.cacheSync.stop(), () => db.invalidationBus.stop(), () => svc.auditBuffer.stop(), () => svc.toolMetrics.stop(), () => svc.approvalService.stop(), () => Promise.all(db.skillDrivers.map((driver) => driver.disconnect().catch(() => undefined))), () => reg.credentials.close(), db.stopTokenSweep, db.stopFeeds, () => db.mcpApprovalsSlot.stopSweep?.(), () => db.skillUsage?.stop(), () => db.skillHints?.index.stop(), () => db.store.close(), stopTracing],
   });
 }
 

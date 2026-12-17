@@ -106,6 +106,13 @@ export function createPrometheusMetrics() {
     registers: [registry],
   });
 
+  const skillHints = new Counter({
+    name: 'splicedock_skill_hints_total',
+    help: 'Skill discovery hints emitted, by surface (instructions or tool) and skill registry path',
+    labelNames: ['surface', 'skill'] as const,
+    registers: [registry],
+  });
+
   const profileSelection = new Counter({
     name: 'splicedock_profile_selection_total',
     help: 'MCP requests by how the profile was selected',
@@ -144,7 +151,7 @@ export function createPrometheusMetrics() {
     exposition: () => registry.metrics(),
     contentType: registry.contentType,
     policyDecisions,
-    approvals, approvalGrantUsed, skillEvents, skillReads, mcpGuardEvents,
+    approvals, approvalGrantUsed, skillEvents, skillReads, skillHints, mcpGuardEvents,
     profileSelection,
     sessionsActive,
     sessionsTotal,

@@ -43,6 +43,8 @@ import type { SkillReadEvent } from '../../../skills/usage.js';
 import { registerSkillHandlers, SKILLS_CAPABILITY, SKILLS_EXTENSION_ID } from './skills.js';
 import { composeInstructions, limitsInstructions, profileHasResultFiles } from './limits-instructions.js';
 import { skillsInstructions } from './skills-instructions.js';
+import { withPointer } from '../../../skills/hints/pointer.js';
+import type { SkillHintsPort } from '../../../skills/hints/service.js';
 
 /** Install (or, with undefined, remove) the approvals__wait built-in. */
 export function setApprovalWaitHandler(handler: ApprovalWaitHandler | undefined): void {
@@ -55,6 +57,28 @@ type DriverMap = Map<string, McpProxyDriver>;
 /** Strip non-printable and control characters to prevent log injection. */
 function sanitizeForLog(value: string): string {
   return value.replace(/[^\x20-\x7E]/g, '');
+}
+
+/**
+ * ADR 0019: the ranked instructions block, computed only for an `initialize`
+ * request (the only one whose result carries instructions). Any failure or an
+ * off toggle yields undefined, which keeps today's plain name list.
+ */
+async function rankedInstructionsFor(
+  options: Pick<McpExpressAppOptions, 'skills' | 'skillHints'>,
+  profileService: ProfileAccess,
+  profile: string,
+  body: unknown,
+): Promise<string | undefined> {
+  if (!options.skills || !options.skillHints) return undefined;
+  if ((body as { method?: unknown } | null | undefined)?.method !== 'initialize') return undefined;
+  try {
+    const globs = profileService.getSkillsForProfile?.(profile) ?? [];
+    const tools = profileService.getToolsForProfile(profile).map((tool) => tool.name);
+    return await options.skillHints.instructions(globs, tools);
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -96,6 +120,10 @@ export function buildMcpServer(
   replayProjections?: ReplayProjectionRepository,
   /** Records non-passthrough tool calls (mcp_proxy, http, cli) for WebUI metrics & audit. */
   onToolCall?: ToolCallObserver,
+  /** ADR 0019: ranked instructions block, resolved per `initialize` request; undefined keeps today's list. */
+  rankedSkillInstructions?: string,
+  /** ADR 0019: tool pointers. Absent, or toggle off, means tool descriptions are unchanged. */
+  skillHints?: SkillHintsPort,
 ): Server {
   if (!credentials) throw new Error('buildMcpServer requires a credential broker');
   const broker: CredentialBroker = credentials;
@@ -103,7 +131,7 @@ export function buildMcpServer(
   // initialize result names the ones this profile can read (names only).
   const skillGlobs = profileService.getSkillsForProfile?.(profile) ?? [];
   const instructions = composeInstructions([
-    skills ? skillsInstructions(skills, skillGlobs) : undefined,
+    skills ? (rankedSkillInstructions ?? skillsInstructions(skills, skillGlobs)) : undefined,
     limitsInstructions({
       resultFiles: profileHasResultFiles(proxyConfigs, profileService.getToolsForProfile(profile)),
     }),
@@ -158,11 +186,19 @@ export function buildMcpServer(
       }
       visible = keep;
     }
+    // ADR 0019: pointers go on copies of registry tools only, and only when the
+    // profile has the skills fallback tools and the toggle is on.
+    const pointers = skills && skillHints && builtinAccess.hasSkills
+      ? await skillHints.pointers(skillGlobs, visible.map((tool) => tool.name)).catch(() => undefined)
+      : undefined;
+    const listed = pointers && pointers.size > 0
+      ? visible.map((tool) => { const line = pointers.get(tool.name); return line === undefined ? tool : withPointer(tool, line); })
+      : visible;
     return {
       tools: [
         ...(profileService.isCodeModeEnabled(profile) ? [codeModeDef] : []),
         ...listedBuiltinTools('head', builtinAccess),
-        ...visible,
+        ...listed,
         ...listedBuiltinTools('tail', builtinAccess),
       ],
     };
@@ -533,6 +569,8 @@ export interface McpExpressAppOptions {
   skillUsage?: { record(event: SkillReadEvent): void };
   /** Records non-passthrough tool calls (mcp_proxy, http, cli) for WebUI metrics & audit. */
   onToolCall?: ToolCallObserver;
+  /** ADR 0019 skill discovery hints; absent means none. */
+  skillHints?: SkillHintsPort;
 }
 
 /**
@@ -607,6 +645,7 @@ export function createMcpExpressApp(
     }
 
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    const rankedSkillInstructions = await rankedInstructionsFor(options, profileService, profile, req.body);
     const server = buildMcpServer(
       profile,
       profileService,
@@ -629,6 +668,8 @@ export function createMcpExpressApp(
       options.sensitiveNamespaces,
       options.replayProjections,
       options.onToolCall,
+      rankedSkillInstructions,
+      options.skillHints,
     );
     // Closing the HTTP response must abort SDK request handlers, including waits.
     const onDisconnect = () => { void server.close().catch(logCloseFailure); };

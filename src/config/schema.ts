@@ -520,6 +520,29 @@ function refineAgentRoots(skills: SkillsRefineInput, ctx: z.RefinementCtx): void
   }
 }
 
+// Discovery hints (ADR 0019). Optional: absent means the documented defaults.
+// `pin` and `overrides[].skill` are globs over the skill path; `attach` and
+// `detach` take tool names or globs. `detach` wins over `attach`.
+export const skillHintsConfigSchema = z
+  .object({
+    maxToolsPerSkill: z.number().int().positive().default(12),
+    maxSkillsPerTool: z.number().int().positive().default(3),
+    instructionsBudget: z.number().int().min(200).default(1500),
+    pin: z.array(z.string().min(1)).default([]),
+    overrides: z
+      .array(
+        z
+          .object({
+            skill: z.string().min(1),
+            attach: z.array(z.string().min(1)).default([]),
+            detach: z.array(z.string().min(1)).default([]),
+          })
+          .strict(),
+      )
+      .default([]),
+  })
+  .strict();
+
 // Skills over MCP (SEP-2640 / ADR 0012): serve SKILL.md directories as
 // `skill://` resources, gated per profile. Disabled by default, so an operator
 // opts in and names the roots to scan. Limits mirror the extension caps.
@@ -566,6 +589,9 @@ export const skillsConfigSchema = z
     // be on: such skills are always held for review, even when the scan is clean.
     import: agentRootSchema,
     learn: agentRootSchema,
+    // ADR 0019 tuning and operator overrides; the feature itself is the runtime
+    // toggle `skills.discoveryHints`, off by default.
+    discoveryHints: skillHintsConfigSchema.optional(),
   })
   .strict()
   .superRefine((skills, ctx) => {
@@ -711,6 +737,7 @@ export type CliToolPolicy = z.infer<typeof cliToolPolicySchema>;
 export type ToolAccessPolicy = z.infer<typeof toolAccessPolicySchema>;
 export type ProfileConfig = z.infer<typeof profileSchema>;
 export type SkillsConfig = z.infer<typeof skillsConfigSchema>;
+export type SkillHintsConfigInput = z.input<typeof skillHintsConfigSchema>;
 export type CredentialSource = z.infer<typeof credentialSourceSchema>;
 export type CredentialProviderConfig = z.infer<typeof credentialProviderSchema>;
 export type CredentialStorageConfig = z.infer<typeof credentialStorageSchema>;
