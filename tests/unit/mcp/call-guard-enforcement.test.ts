@@ -3,7 +3,7 @@ import { ProfileService } from '../../../src/services/profiles/base.js';
 import { ToolRegistry } from '../../../src/services/tools/registry.js';
 import { ProfileRegistry } from '../../../src/services/profiles/registry.js';
 import type { McpProxyToolConfig } from '../../../src/config/types.js';
-import type { McpCallResult } from '../../../src/contracts/internal/mcp/result.js';
+import type { UpstreamCallResult } from '../../../src/contracts/internal/mcp/result.js';
 import { unusedBroker } from '../../helpers/broker.js';
 
 const handlers = new Map<string, (req: unknown) => unknown>();
@@ -198,11 +198,9 @@ describe('express call guard enforcement', () => {
       recordSensitiveRead: vi.fn(),
       isAdmitted: async () => ++n < 3, // pre-check and post-inspection pass, the one after the spill sees the revoke
     }, [], { dir, max_bytes: 1000, max_total_bytes: 1000 });
-    // McpCallResult types content as text-only, but a real upstream can return image blocks (the
-    // driver casts its result). JSON.parse yields the untyped shape such a result has on the wire.
-    const imageResult: McpCallResult = JSON.parse(
-      JSON.stringify({ content: [{ type: 'image', data: Buffer.from('blob').toString('base64'), mimeType: 'image/png' }] }),
-    );
+    const imageResult: UpstreamCallResult = {
+      content: [{ type: 'image', data: Buffer.from('blob').toString('base64'), mimeType: 'image/png' }],
+    };
     const { McpProxyDriver } = await import('../../../src/services/upstreams/adapters/mcp/driver.js');
     const callTool = vi.spyOn(McpProxyDriver.prototype, 'callTool').mockImplementation(async () => imageResult);
     try {
