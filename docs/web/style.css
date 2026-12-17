@@ -103,7 +103,9 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 p { margin: 0 0 1.15em; }
 code {
   font: 400 0.85em/1.55 var(--mono);
-  overflow-wrap: anywhere;
+  /* break-word, not anywhere: anywhere shrinks a cell's min-content, so
+     tables squeeze columns and split words mid-way instead of scrolling. */
+  overflow-wrap: break-word;
 }
 p code, li code, td code, summary code {
   background: var(--sec);
@@ -328,7 +330,8 @@ pre code {
 /* Main article */
 main {
   min-width: 0;
-  max-width: 960px;
+  /* Wide enough for tables and code; prose keeps its own ~820px measure. */
+  max-width: 1180px;
   padding: 40px 0 0;
 }
 .page-kicker {
@@ -600,6 +603,7 @@ th {
   text-transform: uppercase;
   padding: 12px 16px;
   border-bottom: 1px solid var(--border-strong);
+  white-space: nowrap;
 }
 td {
   border-top: 1px solid var(--border);
@@ -610,7 +614,7 @@ tbody tr:nth-child(even) {
   background: color-mix(in oklch, var(--sec) 45%, transparent);
 }
 td:first-child { font-weight: 600; }
-td code { font-size: 12px; }
+td code { font-size: 12px; overflow-wrap: normal; }
 
 /* Details disclosure */
 details:not(.mobile-menu):not(.page-toc) {
