@@ -111,6 +111,12 @@ The instructions line becomes a short ranked block within a fixed budget
     `SkillUsageRecorder.stats()`.
 
   Ties are broken by name, so output is deterministic.
+- **Pins.** Config `skills.discoveryHints.pin` is a list of skill path globs.
+  A pinned eligible skill is always listed first with its description, whether
+  or not it links to any tool. This is the way to announce general-purpose
+  skills (writing style, review checklists, workflows) that no tool relates to.
+  Pins count against the budget. If the pinned skills alone go over the budget,
+  the extra pins drop to name-only, and a warning is logged at load time.
 - **Top skills** get `name: description`. The description is taken from
   eligible (operator-origin) skills only. It is reduced to printable ASCII, cut
   at 120 characters on a word boundary, and has newlines removed.
