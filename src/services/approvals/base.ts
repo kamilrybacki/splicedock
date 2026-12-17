@@ -55,7 +55,6 @@ export interface ApprovalServiceOptions {
   shapes?: ShapeRegistry;
   onGrantUsed?: (tool:string,verb:string)=>void;
   consentEnabled?:boolean;
-  consentOrigin?: string;
   linkTtlMs?:number;
 
   /** Approval TTL in milliseconds. Default 10 min. */
