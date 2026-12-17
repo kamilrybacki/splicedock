@@ -12,23 +12,50 @@ export interface ToolPointer {
   readonly skills: readonly HintedSkill[];
 }
 
+/** What decides the order of a tool's linked skills for one profile. */
+export interface PointerRanking {
+  /** Tool names this profile can see; coverage counts linked tools inside it. */
+  readonly profileTools: ReadonlySet<string>;
+  /** Reads in the last 24 hours, by skill path. */
+  readonly reads: ReadonlyMap<string, number>;
+}
+
+const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/** Pinned first, then coverage of this profile's tools, then recent reads, then name and URI. */
+export function rankForProfile(skills: readonly HintedSkill[], ranking: PointerRanking): HintedSkill[] {
+  const coverage = new Map(skills.map((skill) => [skill.uri, skill.tools.filter((tool) => ranking.profileTools.has(tool)).length] as const));
+  const reads = (skill: HintedSkill): number => ranking.reads.get(skill.path) ?? 0;
+  return [...skills].sort((a, b) =>
+    Number(b.pinned) - Number(a.pinned)
+    || (coverage.get(b.uri) ?? 0) - (coverage.get(a.uri) ?? 0)
+    || reads(b) - reads(a)
+    || byName(a.name, b.name)
+    || byName(a.uri, b.uri));
+}
+
 /**
  * The pointer for one tool: the best `maxSkills` linked skills that the profile
- * can see (the candidate list is already ranked), or undefined when none.
+ * can see, ranked for that profile, or undefined when none.
  */
 export function pointerFor(
   snapshot: HintSnapshot,
   tool: string,
-  visibleUris: ReadonlySet<string>,
+  isVisible: (uri: string) => boolean,
   maxSkills: number,
+  ranking: PointerRanking,
 ): ToolPointer | undefined {
+  const candidates: HintedSkill[] = [];
+  for (const uri of snapshot.candidatesByTool.get(tool) ?? []) {
+    const skill = snapshot.byUri.get(uri);
+    if (skill !== undefined && isVisible(uri)) candidates.push(skill);
+  }
   const picked: HintedSkill[] = [];
   const names: string[] = [];
-  for (const uri of snapshot.candidatesByTool.get(tool) ?? []) {
+  for (const skill of rankForProfile(candidates, ranking)) {
     if (picked.length >= maxSkills) break;
-    const skill = visibleUris.has(uri) ? snapshot.byUri.get(uri) : undefined;
-    const name = skill === undefined ? '' : hintName(skill.name);
-    if (skill === undefined || name === '' || names.includes(name)) continue;
+    const name = hintName(skill.name);
+    if (name === '' || names.includes(name)) continue;
     picked.push(skill);
     names.push(name);
   }

@@ -49,9 +49,19 @@ to whenever its served set changes (scan, review approval, withdrawal). It keeps
 the result in memory next to the catalog. `tools/list` and `initialize` only
 read it.
 
+The build is lazy: with the toggle off no SKILL.md is read. The first request
+after the toggle is switched on starts the build. A newer catalog cancels a
+build that is still running, between batches of reads. Parsed references are
+cached by SKILL.md digest, so a refresh re-reads only skills that changed. The
+resolved mapping is cached against the tool registry's revision, so a tool
+registered later gets its pointer without a catalog change.
+
 A skill is **eligible** only when all of the following hold:
 
 - its origin is `operator`;
+- it does not come from a third-party source. The upstream adapter marks its
+  entries `thirdParty`, and those are never eligible, even under an operator
+  namespace;
 - it is currently served, which means it passed scan and review (ADR 0013) and
   has not been withdrawn or blocked.
 
@@ -62,7 +72,8 @@ The mapping comes from three sources, applied in this order:
 
 1. **Operator overrides in config.** These are the source of truth: an
    `attach` list and a `detach` list of tool names or globs, matched by skill
-   path glob.
+   path glob. `detach` removes references before the cap is checked, so
+   detaching noise can bring a skill back under the cap.
 2. **Deterministic references.** These are tool names that appear in the
    frontmatter or in `SKILL.md`, matched exactly against the tool registry. The
    frontmatter keys are `tools` and `allowed-tools`. In the body, only tokens
@@ -76,9 +87,12 @@ The mapping comes from three sources, applied in this order:
 Caps:
 
 - at most `maxToolsPerSkill` tools per skill (default 12; a skill over the cap
-  links to none and is logged, because it is probably a generic reference);
-- at most `maxSkillsPerTool` skills per tool (default 3; ties go to the highest
-  ranked, see below).
+  links to none and is logged, because it is probably a generic reference). A
+  body too large to scan in full (over 512 distinct tokens or 262,144 characters) counts as
+  over the cap. Override links always stay;
+- at most `maxSkillsPerTool` skills per tool (default 3). The choice is made per
+  profile, at request time: skills that cover more of the profile's visible
+  tools come first, then recent reads, then name.
 
 ### 2. Pointers in tool descriptions
 
@@ -121,7 +135,8 @@ The instructions line becomes a short ranked block within a fixed budget
   eligible (operator-origin) skills only. It is reduced to printable ASCII, cut
   at 120 characters on a word boundary, and has newlines removed.
 - **Other skills** are listed by name only, as today, until the budget runs
-  out. The remainder is counted (`+N more`).
+  out. The remainder is counted (`+N more`). The budget is strict: room for the
+  `+N more` tail is reserved, so the block never exceeds it.
 - Non-eligible skills that the profile can read still appear by name, exactly
   as today. They never get a description.
 
@@ -134,7 +149,8 @@ the usage counts are shared across replicas, every replica ranks the same way.
   It counts hints emitted. Comparing it with `splicedock_skill_reads_total`
   gives a hint-to-read conversion rate.
 - The admin skills page shows each skill's linked tools and where each link
-  came from (override, reference, confirmed proposal).
+  came from (`override` or `reference`; `confirmed proposal` arrives with phase
+  2). The section is hidden while the toggle is off.
 
 ## Consequences
 

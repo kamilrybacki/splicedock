@@ -8,6 +8,8 @@ export function served(path: string, over: Partial<ServedSkill> = {}): ServedSki
     name,
     description: `About ${name}`,
     origin: 'operator',
+    thirdParty: false,
+    skillMdDigest: '',
     frontmatter: { name, description: `About ${name}` },
     ...over,
   };

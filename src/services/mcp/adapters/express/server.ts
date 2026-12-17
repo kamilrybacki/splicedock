@@ -76,7 +76,11 @@ async function rankedInstructionsFor(
     const globs = profileService.getSkillsForProfile?.(profile) ?? [];
     const tools = profileService.getToolsForProfile(profile).map((tool) => tool.name);
     return await options.skillHints.instructions(globs, tools);
-  } catch {
+  } catch (error) {
+    logger.warn('skill hints: initialize instructions failed, serving the plain list', {
+      profile,
+      error: error instanceof Error ? error.message : String(error),
+    });
     return undefined;
   }
 }
@@ -189,7 +193,13 @@ export function buildMcpServer(
     // ADR 0019: pointers go on copies of registry tools only, and only when the
     // profile has the skills fallback tools and the toggle is on.
     const pointers = skills && skillHints && builtinAccess.hasSkills
-      ? await skillHints.pointers(skillGlobs, visible.map((tool) => tool.name)).catch(() => undefined)
+      ? await skillHints.pointers(skillGlobs, visible.map((tool) => tool.name)).catch((error: unknown) => {
+        logger.warn('skill hints: tool pointers failed, listing tools unchanged', {
+          profile,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return undefined;
+      })
       : undefined;
     const listed = pointers && pointers.size > 0
       ? visible.map((tool) => { const line = pointers.get(tool.name); return line === undefined ? tool : withPointer(tool, line); })

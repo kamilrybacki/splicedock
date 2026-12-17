@@ -397,9 +397,9 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const skillHints = skills === undefined ? undefined : createDiscoveryHints({
     skills,
     toolNames: () => toolRegistry.getAllTools().map((entry) => entry.mcpDef.name),
+    toolRevision: () => toolRegistry.revision,
     flags,
     config: config.skills.discoveryHints,
-    upstreamNames: skillUpstreams.upstreams.map((upstream) => upstream.name),
     usage: skillUsage,
     metrics: reg.metrics,
   });
@@ -581,6 +581,7 @@ async function startAdminServer(config: Config, reg: Registries, db: Persistence
       pushStore: svc.pushStore, pushNotifier: svc.pushNotifier, invalidation: db.invalidationBus,
       credentials: reg.credentials,
       skillUsage: db.skillUsage,
+      ...(db.skillHints ? { skillLinks: { links: db.skillHints.links } } : {}),
       skillsCatalog: createSkillsCatalog({ skills: db.skills, store: db.store, profiles: reg.profileRegistry, pod: hostname() }),
       refreshSkills: skillRegistry === undefined ? undefined : async () => {
         await skillRegistry.refresh();

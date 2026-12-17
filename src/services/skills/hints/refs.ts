@@ -29,12 +29,19 @@ export function extractRefs(frontmatter: Readonly<Record<string, unknown>>, body
       (GLOB_CHARS.test(item) ? globs : exact).add(item);
     }
   }
+  let truncated = false;
   for (const match of body.slice(0, MAX_BODY_CHARS).matchAll(TOOL_TOKEN)) {
     // A sentence-ending dot or a trailing dash is punctuation, not part of the name.
-    exact.add(match[0].replace(/[.-]+$/, ''));
-    if (exact.size >= MAX_REFS) break;
+    const token = match[0].replace(/[.-]+$/, '');
+    if (exact.has(token)) continue;
+    // Past the cap the scan cannot tell which tokens are tools, so the skill is
+    // treated as over maxToolsPerSkill (links to none) rather than half-linked.
+    if (exact.size >= MAX_REFS) { truncated = true; break; }
+    exact.add(token);
   }
-  return { exact: [...exact].slice(0, MAX_REFS), globs: [...globs].slice(0, MAX_REFS) };
+  if (globs.size > MAX_REFS) truncated = true;
+  const refs = { exact: [...exact], globs: [...globs].slice(0, MAX_REFS) };
+  return truncated ? { ...refs, truncated: true } : refs;
 }
 
 /** Registry tool names matched by the references: exact names, plus glob expansion. Sorted, unique. */

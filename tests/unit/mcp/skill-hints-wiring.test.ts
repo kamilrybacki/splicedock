@@ -55,7 +55,6 @@ async function setup(enabled: boolean) {
     skills,
     toolNames: () => tools.getAllTools().map((e) => e.mcpDef.name),
     flags: { isEnabled: async () => enabled },
-    upstreamNames: [],
   });
   await hints.index.settled();
   return { skills, hints };

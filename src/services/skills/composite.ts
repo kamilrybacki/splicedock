@@ -81,6 +81,8 @@ export function createCompositeSkillSource(
               files: entry.files,
               // Adapter-set (ADR 0015): dropping it would relabel an agent skill as operator.
               ...(entry.origin === undefined ? {} : { origin: entry.origin }),
+              // Adapter-set (ADR 0019): dropping it would make upstream content hint-eligible.
+              ...(entry.thirdParty === true ? { thirdParty: true as const } : {}),
             }));
           } catch (err) {
             onError?.(child.label, err);

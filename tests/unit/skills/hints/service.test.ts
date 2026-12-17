@@ -3,12 +3,11 @@ import { setLogSink } from '../../../../src/common/logger.js';
 import { SkillHintIndex, type HintSkillSource } from '../../../../src/services/skills/hints/index.js';
 import { createSkillHints } from '../../../../src/services/skills/hints/service.js';
 import { hintSettings, type ServedSkill } from '../../../../src/services/skills/hints/types.js';
-import type { SkillListPage } from '../../../../src/services/skills/types.js';
 import { served } from './helpers.js';
 
 const TOOLS = ['vault__read', 'gh__run'];
 
-function fixture(opts: { skills?: ServedSkill[]; bodies?: Record<string, string>; untrusted?: string[]; settings?: Parameters<typeof hintSettings>[0] } = {}) {
+function fixture(opts: { skills?: ServedSkill[]; bodies?: Record<string, string>; settings?: Parameters<typeof hintSettings>[0]; revision?: () => number } = {}) {
   const skills = opts.skills ?? [
     served('ops/vault-help', { description: 'Reading secrets safely' }),
     served('ops/pr-flow', { description: 'Pull request flow' }),
@@ -25,13 +24,15 @@ function fixture(opts: { skills?: ServedSkill[]; bodies?: Record<string, string>
     onCatalogChanged: (cb) => { listener = cb; return () => { listener = undefined; }; },
   };
   const settings = hintSettings(opts.settings);
-  const index = new SkillHintIndex({ source, toolNames: () => TOOLS, settings, untrustedNamespaces: opts.untrusted });
+  const reads: string[] = [];
+  const counted: HintSkillSource = { ...source, readSkillMd: async (uri) => { reads.push(uri); return source.readSkillMd(uri); } };
+  let revision = 0;
+  const index = new SkillHintIndex({ source: counted, toolNames: () => TOOLS, toolRevision: opts.revision ?? (() => revision), settings });
   const catalog = {
-    list: (globs: readonly string[]): SkillListPage => ({
-      skills: globs.length === 0 ? [] : skills.map((s) => ({ uri: s.uri, frontmatter: { name: s.name, description: s.description }, resources: [] })),
-    }),
+    visibleSkillRefs: (globs: readonly string[]) => (globs.length === 0 ? [] : skills.map((s) => ({ uri: s.uri, name: s.name }))),
+    admitsUri: (uri: string, globs: readonly string[]) => globs.length > 0 && skills.some((s) => s.uri === uri),
   };
-  return { skills, index, catalog, settings, fire: () => listener?.() };
+  return { skills, index, catalog, settings, reads, fire: () => listener?.(), bumpTools: () => { revision += 1; } };
 }
 
 afterEach(() => setLogSink(() => {}));
@@ -40,23 +41,22 @@ describe('SkillHintIndex', () => {
   it('builds links from SKILL.md bodies for operator skills', async () => {
     const f = fixture();
     f.index.start();
-    await f.index.settled();
+    await f.index.ensureBuilt();
     expect(f.index.snapshot().candidatesByTool.get('vault__read')).toEqual(['skill://ops/vault-help/SKILL.md']);
   });
 
-  it('ignores import, learn and upstream-namespace skills', async () => {
+  it('ignores import, learn and third-party (upstream) skills', async () => {
     const f = fixture({
       skills: [
         served('ops/a'),
         served('imp/b', { origin: 'import' }),
         served('lrn/c', { origin: 'learn' }),
-        served('up/d'),
+        served('up/d', { thirdParty: true }),
       ],
       bodies: Object.fromEntries(['a', 'b', 'c', 'd'].map((n) => [`skill://${n === 'a' ? 'ops' : n === 'b' ? 'imp' : n === 'c' ? 'lrn' : 'up'}/${n}/SKILL.md`, 'vault__read'])),
-      untrusted: ['up'],
     });
     f.index.start();
-    await f.index.settled();
+    await f.index.ensureBuilt();
     expect([...f.index.snapshot().byUri.keys()]).toEqual(['skill://ops/a/SKILL.md']);
   });
 
@@ -68,7 +68,7 @@ describe('SkillHintIndex', () => {
       bodies: {},
     });
     f.index.start();
-    await f.index.settled();
+    await f.index.ensureBuilt();
     expect(f.index.snapshot().byUri.get('skill://ops/a/SKILL.md')?.tools).toEqual(['gh__run']);
     expect(lines.join('')).toContain('ops/a');
   });
@@ -76,7 +76,7 @@ describe('SkillHintIndex', () => {
   it('rebuilds when the catalog changes and drops the old mapping', async () => {
     const f = fixture();
     f.index.start();
-    await f.index.settled();
+    await f.index.ensureBuilt();
     f.skills.length = 0;
     f.fire();
     await f.index.settled();
@@ -88,7 +88,7 @@ describe('SkillHintIndex', () => {
     setLogSink((l) => lines.push(l));
     const f = fixture({ settings: { maxToolsPerSkill: 1 }, bodies: { 'skill://ops/vault-help/SKILL.md': 'vault__read gh__run', 'skill://ops/pr-flow/SKILL.md': '' } });
     f.index.start();
-    await f.index.settled();
+    await f.index.ensureBuilt();
     expect(f.index.snapshot().byUri.get('skill://ops/vault-help/SKILL.md')?.tools).toEqual([]);
     expect(lines.join('')).toContain('"references":2');
   });
@@ -102,7 +102,7 @@ describe('SkillHintIndex', () => {
       settings: { pin: ['p/*'] },
     });
     f.index.start();
-    await f.index.settled();
+    await f.index.ensureBuilt();
     f.index.snapshot();
     f.index.snapshot();
     expect(lines.filter((l) => l.includes('pinned skills exceed'))).toHaveLength(1);
@@ -167,7 +167,7 @@ describe('createSkillHints', () => {
 
   it('fails to no hints when the index throws', async () => {
     const f = fixture();
-    const broken = { snapshot: () => { throw new Error('boom'); } } as unknown as SkillHintIndex;
+    const broken = { ensureBuilt: async () => {}, snapshot: () => { throw new Error('boom'); } } as unknown as SkillHintIndex;
     const port = createSkillHints({ index: broken, settings: f.settings, flags: { isEnabled: async () => true }, flagKey: 'k', catalog: f.catalog });
     expect(await port.instructions(['**'], TOOLS)).toBeUndefined();
     expect((await port.pointers(['**'], TOOLS)).size).toBe(0);

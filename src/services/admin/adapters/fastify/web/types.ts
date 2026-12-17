@@ -43,6 +43,18 @@ export interface SkillUsagePort {
   stats(): Promise<ReadonlyMap<string, SkillUsageView>>;
 }
 
+/** One discovery-hint link (ADR 0019): a tool and where the link came from. */
+export interface SkillLinkView {
+  tool: string;
+  source: 'override' | 'reference';
+}
+
+/** Read side of discovery hints; supplied by the composition root. */
+export interface SkillLinksPort {
+  /** Linked tools per skill path; undefined while hints are off. */
+  links(): Promise<ReadonlyMap<string, readonly SkillLinkView[]> | undefined>;
+}
+
 /** One served skill, with the profiles whose `skills` globs let them use it. */
 export interface SkillsCatalogServed {
   name: string;
@@ -454,6 +466,8 @@ export interface WebUiOptions {
   skillsCatalog?: () => SkillsCatalog | Promise<SkillsCatalog>;
   /** Per-skill read counts for the Overview and Skills pages; absent when skills are not wired. */
   skillUsage?: SkillUsagePort;
+  /** Discovery-hint links per skill (ADR 0019); absent when skills are not wired. */
+  skillLinks?: SkillLinksPort;
   /** Rescans the skills source on this pod (the composition root calls the registry). */
   refreshSkills?: () => Promise<SkillsRefreshResult>;
   /** Skill bundle upload; omitted (route 404, form hidden) when disabled. */

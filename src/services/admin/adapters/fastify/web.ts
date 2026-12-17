@@ -45,7 +45,7 @@ import { escapeHtml } from './web/components.js';
 import { pageHead, panel } from './web/ui.js';
 import { renderApprovalsPage, renderApprovalDetail } from './web/pages/approvals.js';
 import { MANIFEST, SERVICE_WORKER, ICON_SIZES, renderIconPng } from './web/pwa.js';
-import type { CodeModePolicyView, FeatureSecretsPort, FeatureTogglesPort, McpGuardPolicyView, ScanPolicyView, SkillUsageView, SkillsCatalog, WebUiOptions } from './web/types.js';
+import type { CodeModePolicyView, FeatureSecretsPort, FeatureTogglesPort, McpGuardPolicyView, ScanPolicyView, SkillLinkView, SkillUsageView, SkillsCatalog, WebUiOptions } from './web/types.js';
 
 const EVENT_LOG_LIMIT = 100;
 
@@ -144,6 +144,16 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
       return await opts.skillUsage.stats();
     } catch (error) {
       logger.warn('skill usage unavailable', { error: error instanceof Error ? error.message : String(error) });
+      return undefined;
+    }
+  }
+  /** Hint links per skill; undefined (never throws) when off or failing. */
+  async function skillLinks(): Promise<ReadonlyMap<string, readonly SkillLinkView[]> | undefined> {
+    if (!opts.skillLinks) return undefined;
+    try {
+      return await opts.skillLinks.links();
+    } catch (error) {
+      logger.warn('skill links unavailable', { error: error instanceof Error ? error.message : String(error) });
       return undefined;
     }
   }
@@ -367,8 +377,9 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     } catch (error) {
       logger.warn('skills catalog unavailable', { error: error instanceof Error ? error.message : String(error) });
     }
-    const [usage, pending, heldCount] = await Promise.all([
+    const [usage, links, pending, heldCount] = await Promise.all([
       catalog?.enabled ? skillUsage() : Promise.resolve(undefined),
+      catalog?.enabled ? skillLinks() : Promise.resolve(undefined),
       pendingCount(),
       heldReviewCount(),
     ]);
@@ -376,7 +387,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
       title: 'Skills · Centralize',
       navKey: 'centralize',
       subKey: 'skills',
-      body: renderSkillsPage({ ...(catalog ? { catalog } : {}), ...(usage ? { usage } : {}), ...(opts.skillsContents ? { contents: true } : {}), ...(opts.skillsWithdraw ? { withdraw: true } : {}), ...(opts.skillsUpload ? { upload: opts.skillsUpload.limits } : {}) }),
+      body: renderSkillsPage({ ...(catalog ? { catalog } : {}), ...(usage ? { usage } : {}), ...(links ? { links } : {}), ...(opts.skillsContents ? { contents: true } : {}), ...(opts.skillsWithdraw ? { withdraw: true } : {}), ...(opts.skillsUpload ? { upload: opts.skillsUpload.limits } : {}) }),
       pendingCount: pending,
       dockwatchHeldCount: heldCount,
     }));

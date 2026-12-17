@@ -9,6 +9,10 @@ export interface ServedSkill {
   readonly name: string;
   readonly description: string;
   readonly origin: SkillOrigin;
+  /** Proxied from a third-party upstream MCP server: never eligible. */
+  readonly thirdParty: boolean;
+  /** Digest of SKILL.md as served; keys the reference cache. Empty when unknown. */
+  readonly skillMdDigest: string;
   /** Frontmatter copy; the extractor reads `tools` and `allowed-tools`. */
   readonly frontmatter: Readonly<Record<string, unknown>>;
 }
@@ -17,6 +21,8 @@ export interface ServedSkill {
 export interface SkillRefs {
   readonly exact: readonly string[];
   readonly globs: readonly string[];
+  /** More distinct tokens than the reference cap: treated as over `maxToolsPerSkill`. */
+  readonly truncated?: boolean;
 }
 
 /** Tuning and operator overrides; every field has a default. */
@@ -70,14 +76,19 @@ export interface HintedSkill {
   readonly name: string;
   readonly description: string;
   readonly pinned: boolean;
-  /** Linked registry tool names, sorted. */
+  /** Linked registry tool names: attached first, then referenced. */
   readonly tools: readonly string[];
+  /** Where each linked tool came from, in the same order as `tools`. */
+  readonly linkSources: readonly HintLinkSource[];
 }
+
+/** Provenance of one skill -> tool link, shown on the admin skills page. */
+export type HintLinkSource = 'override' | 'reference';
 
 /** Immutable result of one index build. */
 export interface HintSnapshot {
   readonly byUri: ReadonlyMap<string, HintedSkill>;
-  /** Per tool: linked skill URIs, best first (pinned, coverage, name). Not yet capped. */
+  /** Per tool: every linked skill URI, pre-sorted (pinned, links, name, uri). Ranked per request and capped by the caller. */
   readonly candidatesByTool: ReadonlyMap<string, readonly string[]>;
 }
 

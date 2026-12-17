@@ -4,12 +4,11 @@
 
 import { logger } from '../../../common/logger.js';
 import type { MetricsPort } from '../../../contracts/outbound/metrics.js';
-import type { SkillListPage } from '../types.js';
 
 import { buildRankedInstructions, type VisibleSkill } from './instructions.js';
 import type { SkillHintIndex } from './index.js';
 import { pointerFor } from './pointer.js';
-import type { SkillHintsSettings } from './types.js';
+import type { HintLinkSource, SkillHintsSettings } from './types.js';
 
 /** What the express server uses; implemented by `createSkillHints`. */
 export interface SkillHintsPort {
@@ -24,33 +23,32 @@ export interface SkillHintsDeps {
   readonly settings: SkillHintsSettings;
   readonly flags: { isEnabled(key: string): Promise<boolean> };
   readonly flagKey: string;
-  readonly catalog: { list(globs: readonly string[], cursor?: string): SkillListPage };
+  readonly catalog: {
+    /** Every skill the globs admit, in one pass. */
+    visibleSkillRefs(globs: readonly string[]): readonly VisibleSkill[];
+    /** Whether the globs admit this skill URI. */
+    admitsUri(uri: string, globs: readonly string[]): boolean;
+  };
   readonly usage?: { stats(): Promise<ReadonlyMap<string, { readonly reads24h: number }>> };
   readonly metrics?: Partial<Pick<MetricsPort, 'skillHints'>>;
   readonly now?: () => number;
 }
 
 const USAGE_TTL_MS = 60_000;
-const MAX_PAGES = 1_000;
-
-function visibleSkills(catalog: SkillHintsDeps['catalog'], globs: readonly string[]): VisibleSkill[] {
-  const out: VisibleSkill[] = [];
-  let cursor: string | undefined;
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const result = catalog.list(globs, cursor);
-    for (const skill of result.skills) out.push({ uri: skill.uri, name: skill.frontmatter.name });
-    cursor = result.nextCursor;
-    if (cursor === undefined) break;
-  }
-  return out;
-}
+/** After a failed usage read, wait this long before asking again. */
+const USAGE_RETRY_MS = 10_000;
 
 export function createSkillHints(deps: SkillHintsDeps): SkillHintsPort {
   const now = deps.now ?? Date.now;
   let usageCache: { readonly at: number; readonly reads: ReadonlyMap<string, number> } | undefined;
 
   const enabled = async (): Promise<boolean> => {
-    try { return await deps.flags.isEnabled(deps.flagKey); } catch { return false; }
+    try {
+      return await deps.flags.isEnabled(deps.flagKey);
+    } catch (error) {
+      logger.warn('skill hints: could not read the toggle, treating hints as off', { error: error instanceof Error ? error.message : String(error) });
+      return false;
+    }
   };
 
   const reads = async (): Promise<ReadonlyMap<string, number>> => {
@@ -61,8 +59,13 @@ export function createSkillHints(deps: SkillHintsDeps): SkillHintsPort {
       const fresh = new Map([...stats].map(([path, stat]) => [path, stat.reads24h] as const));
       usageCache = { at: now(), reads: fresh };
       return fresh;
-    } catch {
-      return new Map(); // usage only orders ties; ranking without it is still valid
+    } catch (error) {
+      // Usage only orders ties, so ranking without it is still valid. Keep the
+      // last good numbers and back off instead of asking on every request.
+      logger.warn('skill hints: could not read skill usage, ranking without fresh reads', { error: error instanceof Error ? error.message : String(error) });
+      const kept = usageCache?.reads ?? new Map<string, number>();
+      usageCache = { at: now() - USAGE_TTL_MS + USAGE_RETRY_MS, reads: kept };
+      return kept;
     }
   };
 
@@ -74,10 +77,11 @@ export function createSkillHints(deps: SkillHintsDeps): SkillHintsPort {
     async instructions(globs, profileTools) {
       try {
         if (globs.length === 0 || !(await enabled())) return undefined;
+        await deps.index.ensureBuilt();
         const snapshot = deps.index.snapshot();
         if (snapshot.byUri.size === 0) return undefined;
         const ranked = buildRankedInstructions({
-          visible: visibleSkills(deps.catalog, globs),
+          visible: deps.catalog.visibleSkillRefs(globs),
           snapshot,
           profileTools: new Set(profileTools),
           reads: await reads(),
@@ -96,13 +100,23 @@ export function createSkillHints(deps: SkillHintsDeps): SkillHintsPort {
       const none = new Map<string, string>();
       try {
         if (globs.length === 0 || toolNames.length === 0 || !(await enabled())) return none;
+        await deps.index.ensureBuilt();
         const snapshot = deps.index.snapshot();
         if (snapshot.candidatesByTool.size === 0) return none;
-        const visibleUris = new Set(visibleSkills(deps.catalog, globs).map((skill) => skill.uri));
+        const linkedTools = toolNames.filter((tool) => (snapshot.candidatesByTool.get(tool)?.length ?? 0) > 0);
+        if (linkedTools.length === 0) return none;
+        // Visibility is checked only for candidate skills, once each.
+        const visibility = new Map<string, boolean>();
+        const isVisible = (uri: string): boolean => {
+          let seen = visibility.get(uri);
+          if (seen === undefined) { seen = deps.catalog.admitsUri(uri, globs); visibility.set(uri, seen); }
+          return seen;
+        };
+        const ranking = { profileTools: new Set(toolNames), reads: await reads() };
         const lines = new Map<string, string>();
         const emitted = new Set<string>();
-        for (const tool of toolNames) {
-          const pointer = pointerFor(snapshot, tool, visibleUris, deps.settings.maxSkillsPerTool);
+        for (const tool of linkedTools) {
+          const pointer = pointerFor(snapshot, tool, isVisible, deps.settings.maxSkillsPerTool, ranking);
           if (pointer === undefined) continue;
           lines.set(tool, pointer.line);
           for (const skill of pointer.skills) emitted.add(skill.path);
@@ -115,4 +129,33 @@ export function createSkillHints(deps: SkillHintsDeps): SkillHintsPort {
       }
     },
   };
+}
+
+/** One skill -> tool link as the admin skills page shows it. */
+export interface SkillLinkView {
+  readonly tool: string;
+  readonly source: HintLinkSource;
+}
+
+/**
+ * Linked tools per skill path, for the admin skills page. Undefined while the
+ * toggle is off (nothing is built then) or when the lookup fails.
+ */
+export async function skillLinks(
+  index: SkillHintIndex,
+  flags: { isEnabled(key: string): Promise<boolean> },
+  flagKey: string,
+): Promise<ReadonlyMap<string, readonly SkillLinkView[]> | undefined> {
+  try {
+    if (!(await flags.isEnabled(flagKey))) return undefined;
+    await index.ensureBuilt();
+    const out = new Map<string, readonly SkillLinkView[]>();
+    for (const skill of index.snapshot().byUri.values()) {
+      out.set(skill.path, skill.tools.map((tool, i) => ({ tool, source: skill.linkSources[i] ?? 'reference' })));
+    }
+    return out;
+  } catch (error) {
+    logger.warn('skill hint links unavailable', { error: error instanceof Error ? error.message : String(error) });
+    return undefined;
+  }
 }

@@ -5,7 +5,7 @@
 import { minimatch } from 'minimatch';
 
 import { resolveRefs } from './refs.js';
-import type { HintedSkill, HintSnapshot, ServedSkill, SkillHintsSettings, SkillRefs } from './types.js';
+import type { HintedSkill, HintLinkSource, HintSnapshot, ServedSkill, SkillHintsSettings, SkillRefs } from './types.js';
 
 export interface MappingInput {
   readonly skill: ServedSkill;
@@ -19,7 +19,7 @@ export interface MappingOptions {
   readonly onOverCap?: (path: string, count: number) => void;
 }
 
-const matchesPath = (path: string, glob: string): boolean => glob !== '' && minimatch(path, glob, { dot: true });
+export const matchesPath = (path: string, glob: string): boolean => glob !== '' && minimatch(path, glob, { dot: true });
 
 function expand(patterns: readonly string[], toolNames: readonly string[]): string[] {
   const out = new Set<string>();
@@ -30,24 +30,28 @@ function expand(patterns: readonly string[], toolNames: readonly string[]): stri
 }
 
 /**
- * Precedence: references are computed first (a skill over `maxToolsPerSkill`
- * references links to none); then every matching override's `attach` is added;
- * `detach` is applied last and wins over both. Attached tools rank ahead of
- * referenced ones, then the per-skill cap applies.
+ * Precedence: `detach` is applied first, so a tool the operator detached never
+ * counts toward the cap; the remaining references are then capped (a skill over
+ * `maxToolsPerSkill` references, or whose scan was truncated, links to none);
+ * every matching override's `attach` is added and ranks ahead of references,
+ * and the per-skill cap applies to the result.
  */
-function linksFor(input: MappingInput, options: MappingOptions): string[] {
+function linksFor(input: MappingInput, options: MappingOptions): { tools: string[]; sources: HintLinkSource[] } {
   const { skill, refs } = input;
   const { settings, toolNames } = options;
-  let referenced = resolveRefs(refs, toolNames);
-  if (referenced.length > settings.maxToolsPerSkill) {
+  const matching = settings.overrides.filter((o) => matchesPath(skill.path, o.skill));
+  const detached = new Set(expand(matching.flatMap((o) => o.detach), toolNames));
+  const attached = expand(matching.flatMap((o) => o.attach), toolNames).filter((tool) => !detached.has(tool));
+  let referenced = resolveRefs(refs, toolNames).filter((tool) => !detached.has(tool));
+  if (refs.truncated === true || referenced.length > settings.maxToolsPerSkill) {
     options.onOverCap?.(skill.path, referenced.length);
     referenced = [];
   }
-  const matching = settings.overrides.filter((o) => matchesPath(skill.path, o.skill));
-  const attached = expand(matching.flatMap((o) => o.attach), toolNames);
-  const detached = new Set(expand(matching.flatMap((o) => o.detach), toolNames));
-  const ordered = [...attached, ...referenced.filter((tool) => !attached.includes(tool))];
-  return ordered.filter((tool) => !detached.has(tool)).slice(0, settings.maxToolsPerSkill);
+  const linked: [string, HintLinkSource][] = [
+    ...attached.map((tool) => [tool, 'override'] as [string, HintLinkSource]),
+    ...referenced.filter((tool) => !attached.includes(tool)).map((tool) => [tool, 'reference'] as [string, HintLinkSource]),
+  ].slice(0, settings.maxToolsPerSkill);
+  return { tools: linked.map(([tool]) => tool), sources: linked.map(([, source]) => source) };
 }
 
 const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -55,13 +59,15 @@ const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 export function buildSnapshot(inputs: readonly MappingInput[], options: MappingOptions): HintSnapshot {
   const hinted: HintedSkill[] = inputs.map((input) => {
     const { skill } = input;
+    const links = linksFor(input, options);
     return {
       path: skill.path,
       uri: skill.uri,
       name: skill.name,
       description: skill.description,
       pinned: options.settings.pin.some((glob) => matchesPath(skill.path, glob)),
-      tools: linksFor(input, options),
+      tools: links.tools,
+      linkSources: links.sources,
     };
   });
   const rank = (a: HintedSkill, b: HintedSkill): number =>

@@ -11,6 +11,7 @@ import {
 } from '../../../src/services/mcp/adapters/express/tools/skills-builtin.js';
 import { ProfileService } from '../../../src/services/profiles/base.js';
 import { ProfileRegistry } from '../../../src/services/profiles/registry.js';
+import type { SkillHintsPort } from '../../../src/services/skills/hints/service.js';
 import { createDiscoveryHints } from '../../../src/services/skills/hints/wire.js';
 import { SkillRegistry } from '../../../src/services/skills/registry.js';
 import { ToolRegistry } from '../../../src/services/tools/registry.js';
@@ -38,7 +39,7 @@ async function rpc(port: number, method: string, params: unknown): Promise<Recor
 
 const INIT = { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '1' } };
 
-async function start(enabled: boolean, withHints = true) {
+async function start(enabled: boolean, withHints: boolean | SkillHintsPort = true) {
   const tools = new ToolRegistry();
   tools.addFileTool({
     id: 'vault__read', driver: 'mcp_proxy', source: 'file',
@@ -52,12 +53,12 @@ async function start(enabled: boolean, withHints = true) {
   const skills = await SkillRegistry.create({ source });
   registerSkillsBuiltinTools({ registry: skills });
   const hints = createDiscoveryHints({
-    skills, toolNames: () => ['vault__read'], flags: { isEnabled: async () => enabled }, upstreamNames: [],
+    skills, toolNames: () => ['vault__read'], flags: { isEnabled: async () => enabled },
   });
   await hints.index.settled();
   const app = createMcpExpressApp(new ProfileService(profiles, tools), tools, new Map(), [], {
     credentials: unusedBroker(), requireProfileToken: false, skills,
-    ...(withHints ? { skillHints: hints.port } : {}),
+    ...(withHints === false ? {} : { skillHints: withHints === true ? hints.port : withHints }),
   });
   server = createServer(app);
   await new Promise<void>((resolve) => server?.listen(0, '127.0.0.1', resolve));
@@ -76,6 +77,18 @@ describe('POST /mcp with discovery hints', () => {
 
   it('toggle off: initialize is exactly the plain skills line', async () => {
     const { port, skills } = await start(false);
+    const init = await rpc(port, 'initialize', INIT);
+    expect(init.instructions).toBe(skillsInstructions(skills, ['**']));
+    const list = await rpc(port, 'tools/list', {});
+    expect(JSON.stringify(list)).not.toContain('Related skills');
+  });
+
+  it('a throwing hints port falls back to the plain list and unchanged tools', async () => {
+    const broken: SkillHintsPort = {
+      instructions: async () => { throw new Error('boom'); },
+      pointers: async () => { throw new Error('boom'); },
+    };
+    const { port, skills } = await start(true, broken);
     const init = await rpc(port, 'initialize', INIT);
     expect(init.instructions).toBe(skillsInstructions(skills, ['**']));
     const list = await rpc(port, 'tools/list', {});

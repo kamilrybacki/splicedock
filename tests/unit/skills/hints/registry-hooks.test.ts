@@ -3,6 +3,8 @@
 
 import { describe, expect, it } from 'vitest';
 import { SkillRegistry } from '../../../../src/services/skills/registry.js';
+import { createCompositeSkillSource } from '../../../../src/services/skills/composite.js';
+import { ToolRegistry } from '../../../../src/services/tools/registry.js';
 import { MutableSource, skillMd } from '../helpers/mutable-source.js';
 
 async function registry() {
@@ -39,5 +41,51 @@ describe('SkillRegistry hint hooks', () => {
     off();
     await reg.refresh();
     expect(calls).toBe(1);
+  });
+
+  it('servedSkills deep-copies nested frontmatter', async () => {
+    const source = new MutableSource();
+    source.put('ops/alpha', { 'SKILL.md': skillMd('alpha') });
+    source.entries = source.entries.map((e) => ({ ...e, frontmatter: { ...e.frontmatter, metadata: { tags: ['a'] } } }));
+    const reg = await SkillRegistry.create({ source });
+    const copy = reg.servedSkills()[0]?.frontmatter as { metadata: { tags: string[] } };
+    copy.metadata.tags.push('hacked');
+    expect((reg.servedSkills()[0]?.frontmatter as { metadata: { tags: string[] } }).metadata.tags).toEqual(['a']);
+  });
+
+  it('carries the upstream thirdParty flag through the composite and the registry', async () => {
+    const local = new MutableSource();
+    local.put('alpha', { 'SKILL.md': skillMd('alpha') });
+    const upstream = new MutableSource();
+    upstream.put('beta', { 'SKILL.md': skillMd('beta') });
+    upstream.entries = upstream.entries.map((e) => ({ ...e, thirdParty: true as const }));
+    const source = createCompositeSkillSource([
+      { namespace: 'ops', source: local, label: 'local' },
+      { namespace: 'up', source: upstream, label: 'up' },
+    ]);
+    expect((await source.scan()).map((e) => [e.path, e.thirdParty === true])).toEqual([['ops/alpha', false], ['up/beta', true]]);
+    const reg = await SkillRegistry.create({ source });
+    const flags = Object.fromEntries(reg.servedSkills().map((s) => [s.path, s.thirdParty]));
+    expect(flags).toEqual({ 'ops/alpha': false, 'up/beta': true });
+  });
+});
+
+describe('ToolRegistry.revision', () => {
+  it('bumps on every mutation and not on reads', () => {
+    const tools = new ToolRegistry();
+    const entry = {
+      id: 't1', driver: 'http', source: 'runtime',
+      config: { type: 'http', name: 't1', namespace: 'test', description: 'd', method: 'GET', url: 'http://example.com', params: [], auth: { type: 'none' } },
+      mcpDef: { name: 't1', inputSchema: { type: 'object' } },
+    } as never;
+    const r0 = tools.revision;
+    tools.addRuntimeTool(entry);
+    const r1 = tools.revision;
+    expect(r1).toBeGreaterThan(r0);
+    tools.getAllTools();
+    tools.getTool('t1');
+    expect(tools.revision).toBe(r1);
+    tools.removeTool('t1');
+    expect(tools.revision).toBeGreaterThan(r1);
   });
 });

@@ -30,6 +30,8 @@ const run = (s: ReturnType<typeof setup>, over: { reads?: Map<string, number>; b
     budget: over.budget ?? 1500,
   });
 
+const pins = (snapshot: ReturnType<typeof setup>['snapshot']) => [...snapshot.byUri.values()];
+
 describe('buildRankedInstructions ranking', () => {
   it('ranks by coverage of tools the profile can see, then reads, then name', () => {
     const s = setup([
@@ -137,10 +139,10 @@ describe('pins', () => {
   it('pinsOverflow reports when pins alone exceed the budget or the description cap', () => {
     const long = 'd'.repeat(110);
     const s = setup(['one', 'two', 'three'].map((n) => ({ path: `p/${n}`, tools: [], description: long })), { pin: ['p/*'] });
-    expect(pinsOverflow(s.snapshot, 330)).toBe(true);
-    expect(pinsOverflow(s.snapshot, 1500)).toBe(false);
+    expect(pinsOverflow(pins(s.snapshot), 330)).toBe(true);
+    expect(pinsOverflow(pins(s.snapshot), 1500)).toBe(false);
     const nine = setup(Array.from({ length: MAX_DESCRIBED + 1 }, (_, i) => ({ path: `p/s${i}`, tools: [] })), { pin: ['p/*'] });
-    expect(pinsOverflow(nine.snapshot, 100_000)).toBe(true);
-    expect(pinsOverflow(setup([{ path: 'x/a', tools: ['vault__read'] }]).snapshot, 1500)).toBe(false);
+    expect(pinsOverflow(pins(nine.snapshot), 100_000)).toBe(true);
+    expect(pinsOverflow(pins(setup([{ path: 'x/a', tools: ['vault__read'] }]).snapshot), 1500)).toBe(false);
   });
 });

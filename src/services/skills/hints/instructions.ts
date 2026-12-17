@@ -33,6 +33,7 @@ export interface RankedInstructions {
 }
 
 interface Ranked {
+  readonly uri: string;
   readonly name: string;
   readonly hinted: HintedSkill | undefined;
   readonly coverage: number;
@@ -46,6 +47,7 @@ function rank(input: InstructionsInput): Ranked[] {
     .map((skill): Ranked => {
       const hinted = input.snapshot.byUri.get(skill.uri);
       return {
+        uri: skill.uri,
         name: hintName(skill.name),
         hinted,
         coverage: hinted === undefined ? 0 : hinted.tools.filter((tool) => input.profileTools.has(tool)).length,
@@ -57,7 +59,11 @@ function rank(input: InstructionsInput): Ranked[] {
     Number(b.hinted?.pinned ?? false) - Number(a.hinted?.pinned ?? false)
     || b.coverage - a.coverage
     || b.reads - a.reads
-    || byName(a.name, b.name));
+    // An eligible skill outranks an ineligible one of equal standing, so names
+    // the catalog cannot describe never crowd out ones it can.
+    || Number(b.hinted !== undefined) - Number(a.hinted !== undefined)
+    || byName(a.name, b.name)
+    || byName(a.uri, b.uri));
 }
 
 /**
@@ -75,11 +81,17 @@ export function buildRankedInstructions(input: InstructionsInput): RankedInstruc
   // Once a skill that should be described does not fit, nothing ranked below it
   // is described either: pins come first, so an overflowing pin drops to
   // name-only and the budget is spent in rank order.
+  // While any skill may still end up in the name-only line, room is kept for at
+  // least `Other skills: (+N more)`, so the text never exceeds the budget.
+  const reserveFor = OTHERS.length + ` (+${rows.length} more)`.trim().length + 1;
   let spent = false;
   rows.forEach((row, index) => {
-    const description = index < MAX_DESCRIBED && row.hinted !== undefined ? hintDescription(row.hinted.description) : '';
+    const describable = describedSkills.length < MAX_DESCRIBED && row.hinted !== undefined;
+    const description = describable ? hintDescription((row.hinted as HintedSkill).description) : '';
     const line = `- ${row.name}: ${description}`;
-    if (description !== '' && !spent && line.length + 1 <= room) {
+    const othersPending = rest.length > 0 || index < rows.length - 1;
+    const reserve = othersPending ? reserveFor : 0;
+    if (description !== '' && !spent && line.length + 1 + reserve <= room) {
       described.push(line);
       describedSkills.push(row.hinted as HintedSkill);
       room -= line.length + 1;
@@ -110,7 +122,10 @@ function fitNames(names: readonly string[], room: number): string | undefined {
     kept.push(name);
     used += cost;
   }
-  if (kept.length === 0) return tailFor(names.length).trim();
+  if (kept.length === 0) {
+    const tail = tailFor(names.length).trim();
+    return tail.length <= room ? tail : undefined;
+  }
   return kept.join(', ') + tailFor(names.length - kept.length);
 }
 
@@ -118,8 +133,14 @@ function fitNames(names: readonly string[], room: number): string | undefined {
  * True when the pinned skills alone cannot all be described inside the budget
  * (or exceed the description cap). Used for the one-time load warning.
  */
-export function pinsOverflow(snapshot: HintSnapshot, budget: number): boolean {
-  const pinned = [...snapshot.byUri.values()]
+export interface PinCandidate {
+  readonly name: string;
+  readonly description: string;
+  readonly pinned: boolean;
+}
+
+export function pinsOverflow(skills: Iterable<PinCandidate>, budget: number): boolean {
+  const pinned = [...skills]
     .filter((skill) => skill.pinned)
     .map((skill) => ({ name: hintName(skill.name), description: hintDescription(skill.description) }))
     .filter((skill) => skill.name !== '' && skill.description !== '');
