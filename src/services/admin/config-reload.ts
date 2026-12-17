@@ -3,7 +3,6 @@ import type { SplicedockConfig } from '../../config/types.js';
 /** What the reloader needs from each reconfigurable service. */
 export interface ConfigReloadTargets {
   readonly breaker: { reconfigure(next: SplicedockConfig['server']['breaker']): Promise<void> };
-  readonly shadow: { reconfigure(next: SplicedockConfig['server']['shadow']): void };
   readonly policy: { reconfigureDefaults(next: SplicedockConfig['policy_defaults']): void };
 }
 
@@ -13,7 +12,7 @@ export interface ConfigReloadLog {
 }
 
 export interface ConfigReloader {
-  /** Re-reads the full config and applies breaker, shadow and policy_defaults. Never throws. */
+  /** Re-reads the full config and applies breaker and policy_defaults. Never throws. */
   reload(): Promise<void>;
 }
 
@@ -28,11 +27,10 @@ export function createConfigReloader(
       try {
         const next = load();
         await targets.breaker.reconfigure(next.server.breaker);
-        targets.shadow.reconfigure(next.server.shadow);
         targets.policy.reconfigureDefaults(next.policy_defaults);
-        log.info('breaker/shadow/policy_defaults configuration reloaded');
+        log.info('breaker/policy_defaults configuration reloaded');
       } catch (err) {
-        log.warn('breaker/shadow reload refused', { error: err instanceof Error ? err.message : String(err) });
+        log.warn('breaker/policy_defaults reload refused', { error: err instanceof Error ? err.message : String(err) });
       }
     },
   };

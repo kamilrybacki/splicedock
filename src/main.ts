@@ -88,7 +88,7 @@ import { createAdmissionSlot, createArgsGuardSlot, createCodeModeGateSlot, creat
 import { createSkillSemanticReview } from './create-skill-judge.js';
 import { createDiscoveryHints } from './services/skills/hints/wire.js';
 import { buildSkillRegistry, createMcpServer, installSkillsBuiltinTools, type SkillUpstream } from './create-mcp.js';
-import { createBreaker, createShadow } from './create-observers.js';
+import { createBreaker } from './create-observers.js';
 import { builtinCliProfiles } from './builtin-backends.js';
 import { createAccessPolicyValidator, createFilePolicySource, type PolicyDefaultsRef } from './services/policy/access.js';
 import { proxyConfigsOf, registerFileTools, resolveAvailablePassthroughs } from './create-tools.js';
@@ -485,7 +485,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
 
 type Persistence = Awaited<ReturnType<typeof openPersistence>>;
 
-/** Audit, policy, shadow, breaker, approvals; installs the passthrough hooks and the SIGHUP reload. */
+/** Audit, policy, breaker, approvals; installs the passthrough hooks and the SIGHUP reload. */
 async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: Registries, db: Persistence) {
   const { store, invalidationBus, cacheSync } = db;
   const { metrics } = reg;
@@ -505,7 +505,6 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
   policyStore.onChange((tool) => { void invalidationBus.publish('policy', tool); });
   if (store.isPostgres) cacheSync.startReconcile();
 
-  const shadow = await createShadow(store, config, metrics, env);
   const breaker = await createBreaker(store, config, metrics);
   const { approvalService, pushStore, pushNotifier } = createApprovals(store, config, metrics, env, {
     onDecision: async (info) => {
@@ -531,7 +530,7 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
   }
   setApprovalWaitHandler(async (id, timeout, caller, signal) => await approvalService.wait(id, timeout, caller, signal));
   const hookDeps = {
-    policyStore, auditBuffer, toolMetrics, metrics, shadow, breaker, approvalService,
+    policyStore, auditBuffer, toolMetrics, metrics, breaker, approvalService,
   };
   configurePassthrough(createToolHooks(hookDeps));
   db.argsGuardSlot.bind(createToolArgsGuard(hookDeps));
@@ -539,10 +538,10 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
   const codeModeHooks = createRuntimeCodeModeHooks(db.resolveCodeModeJudge, hookDeps);
   db.codeModeGateSlot.bind(codeModeHooks.gate);
   db.traceReviewSlot.bind(codeModeHooks.review);
-  // Validate the complete config before reloading breaker/shadow and consent strength.
-  const configReloader = createConfigReloader(() => loadConfig(CONFIG_PATH), { breaker, shadow, policy: { reconfigureDefaults: (next) => { policyDefaults.current = next; policyStore.notifyFileChange(); } } }, logger);
+  // Validate the complete config before reloading breaker and consent strength.
+  const configReloader = createConfigReloader(() => loadConfig(CONFIG_PATH), { breaker, policy: { reconfigureDefaults: (next) => { policyDefaults.current = next; policyStore.notifyFileChange(); } } }, logger);
   process.on('SIGHUP', () => { void configReloader.reload(); });
-  return { auditBuffer, toolMetrics, policyStore, shadow, breaker, approvalService, pushStore, pushNotifier };
+  return { auditBuffer, toolMetrics, policyStore, breaker, approvalService, pushStore, pushNotifier };
 }
 
 type PolicyServices = Awaited<ReturnType<typeof buildPolicyServices>>;
@@ -578,7 +577,7 @@ async function startAdminServer(config: Config, reg: Registries, db: Persistence
       ...dockwatchSourceOptions,
       featureToggles: createFeatureTogglesPort(db.flags, db.dockwatchPresent, config.mcp_guard.enabled, config.skills.enabled),
       featureSecrets: db.featureSecrets, scanPolicy: db.scanPolicyPort, dockwatchPolicies: db.dockwatchPolicies,
-      store: db.store, mcpUpstreams: db.upstreams, breaker: svc.breaker, shadow: svc.shadow,
+      store: db.store, mcpUpstreams: db.upstreams, breaker: svc.breaker,
       pushStore: svc.pushStore, pushNotifier: svc.pushNotifier, invalidation: db.invalidationBus,
       credentials: reg.credentials,
       skillUsage: db.skillUsage,

@@ -79,8 +79,8 @@ describe.skipIf(!TEST_PG_DSN)(TEST_PG_DSN ? 'PgDb capabilities (Postgres)' : `Pg
       expect(db.ensureSchema()).toBe(a);
       await a;
       await db.ensureSchema();
-      const t = await db.prepare("SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema=current_schema() AND table_name IN ('breaker_state','s1_shadow_log','consent_challenges')").get() as { n: number };
-      expect(t.n).toBe(3);
+      const t = await db.prepare("SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema=current_schema() AND table_name IN ('breaker_state','consent_challenges')").get() as { n: number };
+      expect(t.n).toBe(2);
     } finally { await db.close(); }
   });
 

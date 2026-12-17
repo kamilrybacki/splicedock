@@ -1,4 +1,3 @@
-import type {ShadowObserver} from '../../../shadow/base.js';
 import type {CircuitBreaker} from '../../../policy/breaker/index.js';
 import { ConsentStore } from '../../../approvals/consent/store.js';
 import { WebAuthnConsent } from '../../../approvals/adapters/fastify/webauthn.js';
@@ -64,7 +63,6 @@ export interface AdminExtras {
   dockwatchPolicies?: DockwatchPolicyPorts;
   dockwatchSources?: CustomSourcesPort;
   breaker?:CircuitBreaker;
-  shadow?:ShadowObserver;
   // When present, runtime http/cli tools added via the API are persisted.
   store?: SplicedockStore;
   pushStore?: PushSubscriptionStore;
@@ -198,7 +196,6 @@ export async function createAdminServer(
   // auth hook to its own scope only — keeping the health route above public.
   await app.register(async (authed) => {
     authed.addHook('preHandler', buildAdminAuthHook(adminTokens));
-    if(extras?.shadow)authed.get('/api/v1/shadow/summary',async()=>await extras.shadow!.summary());
     if(extras?.breaker){
       authed.get('/api/v1/breaker',async()=>await extras.breaker!.list());
       authed.post<{Params:{scope:string;action:string}}>('/api/v1/breaker/:scope/:action',async(req,reply)=>{

@@ -79,10 +79,6 @@ CREATE TABLE IF NOT EXISTS breaker_audit(id BIGSERIAL PRIMARY KEY, ts BIGINT, sc
 CREATE TABLE IF NOT EXISTS breaker_probe_ids(scope TEXT NOT NULL, approval_id TEXT NOT NULL, PRIMARY KEY(scope, approval_id));
 CREATE TABLE IF NOT EXISTS breaker_migrations(version TEXT PRIMARY KEY);
 INSERT INTO breaker_migrations(version) VALUES ('strong-recovery-v1') ON CONFLICT DO NOTHING;
-CREATE TABLE IF NOT EXISTS s1_shadow_log(id BIGSERIAL PRIMARY KEY, ts BIGINT NOT NULL, tool TEXT NOT NULL, profile TEXT NOT NULL,
-  features TEXT NOT NULL, deterministic_decision TEXT NOT NULL, s1_label TEXT, s1_confidence DOUBLE PRECISION,
-  s1_latency_ms BIGINT, outcome TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS s1_shadow_age ON s1_shadow_log(ts);
 CREATE TABLE IF NOT EXISTS standing_grants (
   id TEXT PRIMARY KEY, profile TEXT NOT NULL, token_id TEXT NOT NULL, tool TEXT NOT NULL,
   verb_path TEXT NOT NULL, resource_kind TEXT NOT NULL, namespace TEXT NOT NULL,

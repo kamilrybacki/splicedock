@@ -15,7 +15,6 @@ export function policyGuideSections({ terminal, table, paragraph }) {
         ['Let a person decide each time', c('approval_subcommands') + ' or ' + c('approval_subcommand_paths'), 'A swipe on the phone page approves one call.'],
         ['Need a hardware key to approve', c('server.consent') + ' with ' + c('require_strong: true'), 'WebAuthn consent in the browser.'],
         ['Stop an agent that keeps probing', c('server.breaker'), 'Forces strong approval after many denials.'],
-        ['Try a rule without risk', c('server.shadow'), 'Observes only. It never changes a decision.'],
         ['Change a rule right now', 'A policy override', 'No restart. Test it with the dry-run first.'],
         ['Limit runtime MCP upstream hosts', c('server.mcp_upstream_allowlist'), 'Deny by default.'],
         ['See every allowed call', c('audit: true'), 'Allowed calls are logged too.'],
@@ -37,16 +36,16 @@ export function policyGuideSections({ terminal, table, paragraph }) {
       paragraph('Planning is free. Applying needs a person. Set ' + c('require_strong: true') + ' on its policy entry if a swipe is not enough.') +
       terminal('splicedock.yaml', 'server:\n  cli_whitelist: [terraform]\ntools:\n  - type: cli_passthrough\n    name: terraform\n    description: Terraform with approval for apply\n    command: terraform\n\npolicy_defaults:\n  terraform:\n    cli:\n      allow_subcommands: [init, validate, plan, apply]\n      approval_subcommands: [apply]\n      audit: true') +
       paragraph('Test it. ' + c('{"args": ["plan"]}') + ' runs. ' + c('{"args": ["apply"]}') + ' returns ' + c('Approval required: ...') + ' and a push message reaches the phone. Swipe to approve on ' + c('/admin/swipe') + ', call ' + c('approvals__wait') + ', then repeat the same ' + c('apply') + ' call.') +
-      '<h3>Recipe 5: roll out gradually with shadow mode, then enforce</h3>' +
+      '<h3>Recipe 5: roll out gradually in observe mode, then enforce</h3>' +
       paragraph('Go in small steps. Turn on the observers first, look at what they say, then enforce.') +
       '<ol>' +
-      '<li>Turn on the breaker in ' + c('observe') + ' mode and the shadow observer.</li>' +
+      '<li>Turn on the breaker and the token inactivity sweep in ' + c('observe') + ' mode.</li>' +
       '<li>Turn on ' + c('audit: true') + ' for the tools you care about.</li>' +
       '<li>Test each new rule with the dry-run before you save it.</li>' +
       '<li>After a week, read the log and the audit page. Fix rules that deny normal work.</li>' +
       '<li>Switch ' + c('breaker.mode') + ' and ' + c('token_policy.inactivity_mode') + ' to ' + c('enforce') + '.</li>' +
       '</ol>' +
-      terminal('server YAML', 'server:\n  breaker:\n    mode: observe\n  shadow:\n    enabled: true\n    sample_rate: 0.5\n  token_policy:\n    inactivity_mode: observe')],
+      terminal('server YAML', 'server:\n  breaker:\n    mode: observe\n  token_policy:\n    inactivity_mode: observe')],
     ['troubleshooting', 'Troubleshooting and FAQ', paragraph('Start with the text the agent got. It tells you which kind of problem this is.') +
       table(['The agent sees', 'It means', 'What to do'], [
         [c(DENIED + '<rule>'), 'A policy rule denied the call. The name after the dot is the rule.', 'Run the same argv in the dry-run to read the full message.'],

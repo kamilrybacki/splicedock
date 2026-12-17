@@ -12,7 +12,6 @@ import { SCHEMA, migrateApprovalBinding, migrateMetricsHourlyAnchor, migrateMetr
 import { migrateApprovalConsent } from './consent.js';
 import { migrateApprovalBroker } from './broker.js';
 import { migrateBreakerState } from './breaker.js';
-import { migrateShadowLog } from './shadow.js';
 import { migrateSkillReviews } from './skill-reviews.js';
 import { migrateSkillUsage } from './skill-usage.js';
 import { migrateMcpGuard } from './mcp-guard.js';
@@ -35,7 +34,6 @@ export async function migrateSqlite(db: SqlDb): Promise<void> {
   await migratePushSubscriptions(db);
   await migrateProfileCatalog(db);
   await migrateBreakerState(db);
-  await migrateShadowLog(db);
   await migrateSkillReviews(db);
   await migrateSkillUsage(db);
   await migrateMcpGuard(db);

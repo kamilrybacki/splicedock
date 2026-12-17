@@ -79,16 +79,4 @@ describe('SplicedockStore on Postgres (PGlite, functional parity)', () => {
     expect((await g.exceptions()).filter((e) => e.tool === 'helm')).toHaveLength(0);
   });
 
-  it('shadow log: summary aggregate queries run on Postgres', async () => {
-    const { ShadowObserver } = await import('../../../src/services/shadow/base.js');
-    const db = store.consentDatabase();
-    const q = await ShadowObserver.create(db, { enabled: true, retention_days: 7, sample_rate: 1, queue_max: 10, timeout_ms: 100 } as never);
-    await db.prepare("INSERT INTO s1_shadow_log(ts, tool, profile, features, deterministic_decision, s1_label, s1_confidence, s1_latency_ms, outcome) VALUES (?,?,?,?,?,?,?,?,?)")
-      .run(Date.now(), 'kubectl', 'p', '{}', 'allow', 'escalate', 0.9, 12, 'ok');
-    const s = await q.summary();
-    expect(s.p95_ms).toBe(12);
-    const outcomes = s.outcomes as { count: number | string }[]; // summary() leaves the rows untyped
-    expect(Number(outcomes[0]?.count)).toBe(1);
-    expect(s.escalations_per_day).toHaveLength(1);
-  });
 });

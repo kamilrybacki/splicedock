@@ -111,15 +111,10 @@ Label values are bounded. `tool` is a registered tool name and `upstream` is the
 | `splicedock_cli_deny_total` | counter | `tool`, `rule` |
 | `splicedock_cli_last_duration_ms` | gauge | `tool` |
 
-### Shadow model and circuit breaker
+### Circuit breaker
 
 | Metric | Type | Labels |
 |--------|------|--------|
-| `splicedock_shadow_total` | counter | `outcome` |
-| `splicedock_shadow_agreement_total` | counter | `result` |
-| `splicedock_shadow_latency_seconds` | histogram | none |
-| `splicedock_shadow_queue_depth` | gauge | none |
-| `splicedock_shadow_feature_psi` | gauge | `feature` |
 | `splicedock_breaker_state` | gauge | `scope` |
 | `splicedock_breaker_transitions_total` | counter | `scope`, `to` |
 | `splicedock_breaker_would_trip_total` | counter | `scope` |

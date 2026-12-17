@@ -2,7 +2,6 @@ import type { CodeModeJudgeState } from './code-mode-judge-resolver.js';
 import type { AdmissionService } from './services/mcp-guard/admission.js';
 import type { ToolCallObserver, ToolHooks } from './services/tools/hooks.js';
 import type { CircuitBreaker } from './services/policy/breaker/index.js';
-import type { ShadowObserver } from './services/shadow/base.js';
 import type { ApprovalService } from './services/approvals/base.js';
 import type { AuditBuffer } from './services/audit/base.js';
 import type { ToolMetrics } from './services/metrics/base.js';
@@ -119,7 +118,6 @@ export interface ToolHooksDeps {
   readonly auditBuffer: AuditBuffer;
   readonly toolMetrics: ToolMetrics;
   readonly metrics: PrometheusMetrics;
-  readonly shadow: ShadowObserver;
   readonly breaker: CircuitBreaker;
   readonly approvalService: ApprovalService;
 }
@@ -154,14 +152,13 @@ export function createToolCallObserver(deps: Pick<ToolHooksDeps, 'auditBuffer' |
 }
 
 /** Everything the CLI passthrough consults per call: the policy override
- *  store, audit/metrics/shadow sinks, the breaker and the approval flow. */
+ *  store, audit/metrics sinks, the breaker and the approval flow. */
 export function createToolHooks(deps: ToolHooksDeps): ToolHooks {
-  const { approvalService, auditBuffer, toolMetrics, metrics, shadow, policyStore } = deps;
+  const { approvalService, auditBuffer, toolMetrics, metrics, policyStore } = deps;
   return {
     effectivePolicyResolver: async (cfg, profile) => await policyStore.effective(cfg.name, profile),
     auditSink: entry => auditBuffer.push({ ...entry, ts: Date.now() }),
     metricsSink: entry => toolMetrics.record(entry),
-    observationSink: (e, argv, cwd) => shadow.submit({ tool: e.tool, profile: e.profile, argv, cwd }, e.decision),
     policyDecisionSink: e => metrics.policyDecisions.inc(e as unknown as Record<string, string>),
     circuitBreaker: deps.breaker,
     approvalHookFactory: (tool, { cwd, requireStrong, approvalContext }) =>

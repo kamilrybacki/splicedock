@@ -32,7 +32,6 @@ export type {
   AuditSink,
   EffectivePolicyResolver,
   MetricsSink,
-  ObservationSink,
   PolicyDecisionEvent,
   ToolHooks,
 } from '../../hooks.js';
@@ -271,7 +270,6 @@ export async function callCliPassthrough(
       rule: decision.ok ? ('approval' in decision ? 'approval' : 'none') : decision.rule,
     };
     injected.policyDecisionSink?.(policyEvent);
-    try{injected.observationSink?.(policyEvent,cmdArgs,runCwd);}catch{/* observers never affect execution */}
     if (!decision.ok) {
       logger.warn('cli_passthrough policy deny', {
         tool: config.name,

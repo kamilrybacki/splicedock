@@ -14,7 +14,7 @@ import {
 } from '../../src/create-hooks.js';
 import type { CodeModeJudgeState } from '../../src/code-mode-judge-resolver.js';
 import { createApprovals, type Approvals } from '../../src/create-approvals.js';
-import { createBreaker, createShadow } from '../../src/create-observers.js';
+import { createBreaker } from '../../src/create-observers.js';
 import { parseConfig } from '../../src/config-file.js';
 import { builtinCliProfiles } from '../../src/builtin-backends.js';
 import { setLogSink } from '../../src/common/logger.js';
@@ -28,7 +28,6 @@ import { ToolMetrics } from '../../src/services/metrics/base.js';
 import { createPrometheusMetrics, type PrometheusMetrics } from '../../src/services/metrics/adapters/prometheus/index.js';
 import { SplicedockStore } from '../../src/services/database/adapters/store.js';
 import { PolicyStore } from '../../src/services/policy/base.js';
-import type { ShadowObserver } from '../../src/services/shadow/base.js';
 import type { CircuitBreaker } from '../../src/services/policy/breaker/index.js';
 
 const YAML = `
@@ -36,9 +35,6 @@ server:
   port: 8788
   admin_port: 8789
   admin_token_env: SPLICEDOCK_ADMIN_TOKEN
-  shadow:
-    enabled: true
-    sample_rate: 1
 profiles: {}
 tools: []
 `;
@@ -82,7 +78,6 @@ describe('create-hooks', () => {
   let auditBuffer: AuditBuffer;
   let toolMetrics: ToolMetrics;
   let approvals: Approvals;
-  let shadow: ShadowObserver;
   let breaker: CircuitBreaker;
   let policyStore: PolicyStore;
   let filePolicies: Record<string, ToolAccessPolicy | undefined>;
@@ -96,11 +91,10 @@ describe('create-hooks', () => {
     auditBuffer = new AuditBuffer(50);
     toolMetrics = new ToolMetrics();
     approvals = createApprovals(store, config, metrics, {});
-    shadow = await createShadow(store, config, metrics, {});
     breaker = await createBreaker(store, config, metrics);
     filePolicies = {};
     policyStore = new PolicyStore(store, (tool, profile) => filePolicies[profile ? `${profile}:${tool}` : tool] ?? filePolicies[tool]);
-    deps = { policyStore, auditBuffer, toolMetrics, metrics, shadow, breaker, approvalService: approvals.approvalService };
+    deps = { policyStore, auditBuffer, toolMetrics, metrics, breaker, approvalService: approvals.approvalService };
   });
 
   afterEach(async () => {
@@ -440,15 +434,6 @@ tools:
       hooks.policyDecisionSink?.(policyDecision);
       hooks.policyDecisionSink?.(policyDecision);
       expect(await samples(metrics.policyDecisions)).toEqual([{ tool: 'x', profile: 'ops', decision: 'allow', rule: 'none', value: 2 }]);
-    });
-
-    it('observation sink submits the call to the shadow observer with the decision', async () => {
-      const hooks = createToolHooks(deps);
-      hooks.observationSink?.({ ...policyDecision, tool: 'gh_cli' }, ['pr', 'list'], '/work');
-      await vi.waitFor(async () => {
-        const rows = await store.consentDatabase().prepare('SELECT count(*) AS n FROM s1_shadow_log').get();
-        expect(rows).toEqual({ n: 1 });
-      });
     });
 
     it('approval hook factory binds the hook to the cwd and leaves caller resolution to the request', async () => {

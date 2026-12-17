@@ -44,8 +44,6 @@ export interface PolicyDecisionEvent {
   rule: string;
 }
 
-export type ObservationSink = (e: PolicyDecisionEvent, argv: readonly string[], cwd: string) => void;
-
 /** `ctx.cwd` is the realpath of the directory the command will be spawned in;
  *  approvals are bound to it. */
 export type ApprovalHookFactory = (toolName: string, ctx: { cwd: string; requireStrong?: boolean; approvalContext?: string }) => ApprovalHook;
@@ -68,7 +66,6 @@ export interface ToolHooks {
   readonly effectivePolicyResolver?: EffectivePolicyResolver;
   readonly auditSink?: AuditSink;
   readonly metricsSink?: MetricsSink;
-  readonly observationSink?: ObservationSink;
   readonly policyDecisionSink?: (e: PolicyDecisionEvent) => void;
   readonly circuitBreaker?: CircuitBreaker;
   readonly approvalHookFactory?: ApprovalHookFactory;

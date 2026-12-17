@@ -1,38 +1,10 @@
 import type { SplicedockConfig } from './config/types.js';
-import type { Env } from './env-config.js';
-import { shadowKillSwitchFromEnv } from './env-config.js';
 import { CircuitBreaker } from './services/policy/breaker/index.js';
 import { builtinReadonlyProbes } from './builtin-backends.js';
-import { ShadowObserver } from './services/shadow/base.js';
-import { httpProvider } from './services/shadow/model.js';
 import type { SplicedockStore } from './services/database/adapters/store.js';
 import type { PrometheusMetrics } from './services/metrics/adapters/prometheus/index.js';
 
 const BREAKER_STATE_LEVEL = { open: 2, half_open: 1 } as const;
-
-export async function createShadow(
-  store: SplicedockStore,
-  config: SplicedockConfig,
-  metrics: PrometheusMetrics,
-  env: Env,
-): Promise<ShadowObserver> {
-  // reconfigure() updates this object in place, so the provider sees a reloaded endpoint.
-  const shadowConfig = config.server.shadow;
-  const shadow = await ShadowObserver.create(
-    store.consentDatabase(),
-    shadowConfig,
-    httpProvider(() => shadowConfig.endpoint),
-    (outcome, latency, depth, agreement) => {
-      metrics.shadowTotal.inc({ outcome });
-      metrics.shadowLatency.observe(latency / 1000);
-      metrics.shadowDepth.set(depth);
-      if (agreement) metrics.shadowAgreement.inc({ result: agreement });
-    },
-    () => shadowKillSwitchFromEnv(env),
-  );
-  metrics.setShadowPSICollector(() => shadow.psi());
-  return shadow;
-}
 
 export function createBreaker(
   store: SplicedockStore,

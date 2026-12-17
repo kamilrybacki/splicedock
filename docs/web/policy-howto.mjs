@@ -190,15 +190,4 @@ export const HOWTO = {
       'Switching to ' + c('enforce') + ' before you looked at the observe results.',
     ],
   },
-  shadow: {
-    when: 'Use it to watch decisions without risk before you tighten rules. It never changes a decision.',
-    yaml: ['server YAML', 'server:\n  shadow:\n    enabled: true\n    sample_rate: 0.5\n    queue_max: 1000\n    timeout_ms: 300\n    retention_days: 30\n    endpoint: http://shadow-model.internal:9000/predict'],
-    sees: '<p>Nothing. It is silent for the agent.</p>',
-    verify: '<p>Make a few calls and read the gateway log. Set ' + c('SPLICEDOCK_SHADOW=off') + ' to switch it off at once.</p>',
-    mistakes: [
-      'Expecting it to block anything. It only observes.',
-      'A ' + c('sample_rate') + ' must be between 0 and 1.',
-      'No ' + c('endpoint') + ': every observation is then ' + c('unavailable') + ' and there is no agreement to read.',
-    ],
-  },
 };
