@@ -3,6 +3,7 @@ import { SplicedockStore } from '../../../src/services/database/adapters/store.j
 import { ApprovalService, argvHash } from '../../../src/services/approvals/base.js';
 import { LEGACY_QUERY_TOKEN_ID, runWithCaller } from '../../../src/common/request/context.js';
 import { logger } from '../../../src/common/logger.js';
+import { idOf } from '../../helpers/approval.js';
 
 const INPUT = { tool: 'kubectl', argv: ['rollout', 'undo'], rule: 'approval_subcommand_paths' as const, matched: 'rollout undo' };
 const A1 = { profile: 'profA', tokenId: 'tok-1', authenticated: true };
@@ -37,13 +38,13 @@ describe('ApprovalService — caller binding', () => {
   it('same profile + token creates, reserves, then consumes on finalize', async () => {
     const first = await call(A1);
     expect(first.approved).toBe(false);
-    expect(await svc.approve(first.id, 'admin')).toBe(true);
+    expect(await svc.approve(idOf(first), 'admin')).toBe(true);
     const second = await call(A1);
     expect(second.approved).toBe(true);
-    expect((await svc.get(first.id))?.status).toBe('reserved');
-    expect(await svc.finalize(first.id)).toBe(true);
-    expect((await svc.get(first.id))?.status).toBe('consumed');
-    expect((await svc.get(first.id))?.profile).toBe('profA');
+    expect((await svc.get(idOf(first)))?.status).toBe('reserved');
+    expect(await svc.finalize(idOf(first))).toBe(true);
+    expect((await svc.get(idOf(first)))?.status).toBe('consumed');
+    expect((await svc.get(idOf(first)))?.profile).toBe('profA');
   });
 
   it.each([
@@ -51,16 +52,16 @@ describe('ApprovalService — caller binding', () => {
     ['other token', A2],
   ])('%s does not consume, logs binding_refused, row stays approved', async (_n, other) => {
     const first = await call(A1);
-    await svc.approve(first.id, 'admin');
+    await svc.approve(idOf(first), 'admin');
     const warn = vi.spyOn(logger, 'warn');
     const res = await call(other);
     expect(res.approved).toBe(false);
-    expect(res.id).not.toBe(first.id);
-    expect((await svc.get(first.id))?.status).toBe('approved');
+    expect(idOf(res)).not.toBe(idOf(first));
+    expect((await svc.get(idOf(first)))?.status).toBe('approved');
     const refused = warn.mock.calls.find(c => c[0] === 'approval binding_refused');
     expect(refused).toBeTruthy();
     const ctx = JSON.stringify(refused![1]);
-    expect(ctx).toContain(first.id);
+    expect(ctx).toContain(idOf(first));
     expect(ctx).not.toContain('undo');
     expect(ctx).not.toContain('tok-');
     expect(events).toContainEqual(['kubectl', 'binding_refused']);
@@ -71,24 +72,24 @@ describe('ApprovalService — caller binding', () => {
 
   it('double consume fails (second call is a fresh pending row)', async () => {
     const first = await call(A1);
-    await svc.approve(first.id, null);
+    await svc.approve(idOf(first), null);
     expect((await call(A1)).approved).toBe(true);
     expect((await call(A1)).approved).toBe(false);
   });
 
   it('expired approval is not consumable', async () => {
     const first = await call(A1);
-    await svc.approve(first.id, null);
+    await svc.approve(idOf(first), null);
     now += 600_001;
     expect((await call(A1)).approved).toBe(false);
   });
 
   it('missing identity fails closed and consumes nothing', async () => {
     const first = await call(A1);
-    await svc.approve(first.id, null);
+    await svc.approve(idOf(first), null);
     const res = await call(undefined);
     expect(res).toEqual({ approved: false, refused: 'approval_requires_profile_token' });
-    expect((await svc.get(first.id))?.status).toBe('approved');
+    expect((await svc.get(idOf(first)))?.status).toBe('approved');
     expect(await svc.list({ status: 'pending' })).toHaveLength(0);
     expect(events).toContainEqual(['kubectl', 'identity_refused']);
   });
@@ -133,23 +134,23 @@ describe('ApprovalService — caller binding', () => {
   it('explicit caller argument works without async context', async () => {
     const hook = svc.makeHook('kubectl', CWD, A1);
     const first = await hook(INPUT);
-    await svc.approve(first.id, null);
+    await svc.approve(idOf(first), null);
     expect((await hook(INPUT)).approved).toBe(true);
   });
 
   it('pending rows are per-caller (no cross-caller reuse)', async () => {
     const a = await call(A1);
     const b = await call(B1);
-    expect(a.id).not.toBe(b.id);
+    expect(idOf(a)).not.toBe(idOf(b));
   });
 
   it('emits approval events', async () => {
     const first = await call(A1);
-    await svc.approve(first.id, 'x');
+    await svc.approve(idOf(first), 'x');
     await call(A1);
-    await svc.finalize(first.id);
+    await svc.finalize(idOf(first));
     const second = await call(A1);
-    await svc.reject(second.id, 'x');
+    await svc.reject(idOf(second), 'x');
     const names = events.map(e => e[1]);
     expect(names).toEqual(['requested', 'approved', 'consumed', 'requested', 'rejected']);
   });

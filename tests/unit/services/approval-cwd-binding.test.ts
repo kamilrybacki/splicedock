@@ -10,6 +10,7 @@ import Database from 'better-sqlite3';
 import { SplicedockStore } from '../../../src/services/database/adapters/store.js';
 import { ApprovalService, argvHash } from '../../../src/services/approvals/base.js';
 import { renderApprovalDetail, renderApprovalsPage } from '../../../src/services/admin/adapters/fastify/web/pages/approvals.js';
+import { idOf } from '../../helpers/approval.js';
 
 const INPUT = { tool: 'kubectl', argv: ['rollout', 'undo'], rule: 'approval_subcommand_paths' as const, matched: 'rollout undo' };
 const CALLER = { profile: 'profA', tokenId: 'tok-1', authenticated: true };
@@ -29,27 +30,27 @@ describe('ApprovalService — cwd binding', () => {
   it('records the cwd on the pending row', async () => {
     const first = await svc.makeHook('kubectl', DIR_A, CALLER)(INPUT);
     expect(first.approved).toBe(false);
-    expect((await svc.get(first.id))?.cwd).toBe(DIR_A);
+    expect((await svc.get(idOf(first)))?.cwd).toBe(DIR_A);
     expect((await svc.list({}))[0]?.cwd).toBe(DIR_A);
   });
 
   it('an approval for one cwd is not consumed from another cwd', async () => {
     const first = await svc.makeHook('kubectl', DIR_A, CALLER)(INPUT);
-    expect(await svc.approve(first.id, 'admin')).toBe(true);
+    expect(await svc.approve(idOf(first), 'admin')).toBe(true);
 
     const other = await svc.makeHook('kubectl', DIR_B, CALLER)(INPUT);
     expect(other.approved).toBe(false);
-    expect(other.id).not.toBe(first.id);
-    expect((await svc.get(first.id))?.status).toBe('approved');
+    expect(idOf(other)).not.toBe(idOf(first));
+    expect((await svc.get(idOf(first)))?.status).toBe('approved');
 
     const same = await svc.makeHook('kubectl', DIR_A, CALLER)(INPUT);
-    expect(same).toEqual({ approved: true, id: first.id });
+    expect(same).toEqual({ approved: true, id: idOf(first) });
   });
 
   it('pending rows are not reused across cwds', async () => {
     const a = await svc.makeHook('kubectl', DIR_A, CALLER)(INPUT);
     const b = await svc.makeHook('kubectl', DIR_B, CALLER)(INPUT);
-    expect(a.id).not.toBe(b.id);
+    expect(idOf(a)).not.toBe(idOf(b));
   });
 
   it('argvHash depends on the cwd', () => {

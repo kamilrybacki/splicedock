@@ -2,6 +2,7 @@ import { builtinShapes } from '../../../src/builtin-backends.js';
 import { describe, it, expect } from 'vitest';
 import { SplicedockStore } from '../../../src/services/database/adapters/store.js';
 import { ApprovalService } from '../../../src/services/approvals/base.js';
+import { idOf } from '../../helpers/approval.js';
 
 const caller = { profile: 'test', tokenId: 'fixture', authenticated: true };
 const context = 'Clean up completed batch jobs after investigating failed scheduled runs';
@@ -13,23 +14,23 @@ describe('rejecting an approval already superseded by a grant', () => {
     const request = (name: string) =>
       svc.makeHook('kubectl', '/workspace', caller, false, context)({ tool: 'kubectl', argv: ['delete', 'job', 'job-' + name, '-n', 'batch'], rule: 'approval_subcommands', matched: 'delete' });
     const execute = async (name: string) => {
-      const out = await request(name); await svc.approve(out.id!, 'operator');
-      const approved = await request(name); await svc.finalize(approved.id!); await svc.executionResult(approved.id!, true);
+      const out = await request(name); await svc.approve(idOf(out), 'operator');
+      const approved = await request(name); await svc.finalize(idOf(approved)); await svc.executionResult(idOf(approved), true);
     };
     const pending = await request('x');
     await execute('one'); await execute('two'); await execute('three');
     expect(await svc.listGrants()).toHaveLength(1);
     // A request matching the grant supersedes the still-pending approval.
     expect((await request('x')).approved).toBe(true);
-    expect((await svc.get(pending.id!))?.status).toBe('rejected');
+    expect((await svc.get(idOf(pending)))?.status).toBe('rejected');
 
-    expect(await svc.reject(pending.id!, 'operator')).toBe(true);
+    expect(await svc.reject(idOf(pending), 'operator')).toBe(true);
 
     const db = store.consentDatabase();
     expect(await db.prepare('SELECT COUNT(*) AS n FROM standing_grants WHERE revoked_at IS NULL').get()).toEqual({ n: 0 });
     expect((await db.prepare('SELECT COUNT(*) AS n FROM grant_blocks').get() as { n: number }).n).toBeGreaterThan(0);
     // A second rejection is a no-op, not another revocation round.
-    expect(await svc.reject(pending.id!, 'operator')).toBe(false);
+    expect(await svc.reject(idOf(pending), 'operator')).toBe(false);
     await store.close();
   });
 

@@ -4,6 +4,7 @@ import { SplicedockStore } from '../../../src/services/database/adapters/store.j
 import { ApprovalService } from '../../../src/services/approvals/base.js';
 import { builtinShapes } from '../../../src/builtin-backends.js';
 import { TEST_PG_DSN, PG_SKIP_REASON, createIsolatedSchema, holdRowLocks, untilLockWaiters, type IsolatedSchema } from '../../helpers/pg-test.js';
+import { idOf } from '../../helpers/approval.js';
 
 // Two ApprovalService instances, each on its own SplicedockStore pool over one
 // schema, stand in for two Splicedock replicas sharing a standing grant.
@@ -28,9 +29,9 @@ async function replicas() {
     svc.makeHook('kubectl', '/workspace', caller, false, context)({ tool: 'kubectl', argv: ['delete', 'job', 'job-' + name, '-n', 'batch'], rule: 'approval_subcommands', matched: 'delete' });
   // Manually approve, reserve and consume one operation; returns the consumed id.
   const consumed = async (svc: ApprovalService, name: string) => {
-    const out = await request(svc, name); await svc.approve(out.id!, 'operator');
+    const out = await request(svc, name); await svc.approve(idOf(out), 'operator');
     const approved = await request(svc, name); expect(approved.approved).toBe(true);
-    await svc.finalize(approved.id!); return approved.id!;
+    await svc.finalize(idOf(approved)); return idOf(approved);
   };
   const execute = async (svc: ApprovalService, name: string) => { await svc.executionResult(await consumed(svc, name), true); };
   return { svcA, svcB, raw, request, consumed, execute };
@@ -69,9 +70,9 @@ describe.skipIf(!TEST_PG_DSN)(TEST_PG_DSN ? 'standing grant races (Postgres)' : 
     const r = await replicas();
     const pending = await r.request(r.svcA, 'x');
     const id = await oneUseGrant(r);
-    const holder = holdRowLocks(r.raw, `SELECT 1 FROM pending_approvals WHERE id='${pending.id}' FOR UPDATE`);
+    const holder = holdRowLocks(r.raw, `SELECT 1 FROM pending_approvals WHERE id='${idOf(pending)}' FOR UPDATE`);
     await holder.held;
-    const rejection = r.svcB.reject(pending.id!, 'operator');
+    const rejection = r.svcB.reject(idOf(pending), 'operator');
     await untilLockWaiters(r.raw, 1);
     const request = r.request(r.svcA, 'x');
     const settled = Promise.allSettled([rejection, request]);
@@ -80,7 +81,7 @@ describe.skipIf(!TEST_PG_DSN)(TEST_PG_DSN ? 'standing grant races (Postgres)' : 
     const results = await settled;
     expect(results[0]).toEqual({ status: 'fulfilled', value: true });
     expect(results[1].status).toBe('fulfilled');
-    expect((await r.svcA.get(pending.id!))?.status).toBe('rejected');
+    expect((await r.svcA.get(idOf(pending)))?.status).toBe('rejected');
     expect(await r.raw.prepare('SELECT revoked_at FROM standing_grants WHERE id=?').get(id)).toMatchObject({ revoked_at: expect.any(Number) });
     expect((await grants(r.raw))[0]!.use_count).toBe(0);
   });

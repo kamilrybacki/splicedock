@@ -25,6 +25,7 @@ import { createPrometheusMetrics } from '../../../src/services/metrics/adapters/
 import { hashProfileToken } from '../../../src/services/authentication/base.js';
 import { LEGACY_QUERY_TOKEN_ID } from '../../../src/common/request/context.js';
 import type { CliPassthroughToolConfig } from '../../../src/config/types.js';
+import { idOf } from '../../helpers/approval.js';
 
 const TOOL = 'echo_approval';
 const RUN = `${TOOL}__run`;
@@ -212,7 +213,7 @@ describe('approval wait HTTP errors', () => {
     setApprovalWaitHandler(async (id, timeout, caller, signal) => await approvals.wait(id, timeout, caller, signal));
     const owner = { profile: 'ops', tokenId: `tok-${hashProfileToken(OPS_TOKEN).slice(0,16)}`, authenticated: true };
     const input = { argv: ARGV, rule: 'approval_subcommands' as const, matched: 'undo' };
-    const id = (await approvals.makeHook(TOOL, '/workspace', owner)(input)).id!;
+    const id = idOf(await approvals.makeHook(TOOL, '/workspace', owner)(input));
     const wait = async (id: string, timeout_s: number) => {
       const response = await fetch(`${base}/mcp`, {
         method: 'POST',
@@ -232,7 +233,7 @@ describe('approval wait HTTP errors', () => {
       expect(limited).toContain('"isError":true');
       controller.abort();
       await waits;
-      const foreignId = (await approvals.makeHook(TOOL, '/workspace', { ...owner, tokenId: 'foreign' })(input)).id!;
+      const foreignId = idOf(await approvals.makeHook(TOOL, '/workspace', { ...owner, tokenId: 'foreign' })(input));
       for (const hiddenId of ['missing', foreignId]) {
         const hidden = await wait(hiddenId, 0);
         expect(hidden).toContain('approval not found');
