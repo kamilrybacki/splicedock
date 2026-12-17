@@ -90,7 +90,7 @@ describe('E2E cli-policy — live MCP HTTP path', () => {
   beforeAll(async () => {
     const toolRegistry = new ToolRegistry();
     const profileRegistry = new ProfileRegistry();
-    const toolService = new ToolService();
+    const toolService = new ToolService(toolRegistry);
 
     for (const cfg of [echoPolicyConfig, echoLegacyConfig]) {
       const defs = toolService.buildMcpDefsForCliPassthroughTool(cfg);

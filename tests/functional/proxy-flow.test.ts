@@ -6,15 +6,16 @@ import { createHarness, type Harness } from './harness.js';
 import { createStubUpstream, type StubUpstream } from './stub-upstream.js';
 import type { McpProxyToolConfig } from '../../src/config/types.js';
 import { unusedBroker } from '../helpers/broker.js';
+import { contentOf } from '../helpers/content.js';
+import { mcpProxyTool, profileConfig } from '../helpers/config.js';
 
 function makeProxyConfig(name: string, stub: StubUpstream): McpProxyToolConfig {
-  return {
-    type: 'mcp_proxy',
+  return mcpProxyTool({
     name,
     service_dns: stub.host,
     port: stub.port,
     refresh_interval_ms: 600_000,
-  };
+  });
 }
 
 describe('Proxy flow — tool listing', () => {
@@ -34,7 +35,7 @@ describe('Proxy flow — tool listing', () => {
       config: { profiles: { default: { tools: ['*'] } } },
       proxyDrivers: new Map([['vault', driver]]),
     });
-    h.profileRegistry.addFileProfile('default', { tools: ['*'] });
+    h.profileRegistry.addFileProfile('default', profileConfig({ tools: ['*'] }));
     for (const def of driver.getToolDefs()) {
       h.toolRegistry.addFileTool({
         id: def.name,
@@ -99,7 +100,7 @@ describe('Proxy flow — tool listing', () => {
       config: { profiles: { example: { tools: ['vault__*'] } } },
       proxyDrivers: new Map([['vault', vaultDriver2], ['grafana', grafanaDriver]]),
     });
-    localH.profileRegistry.addFileProfile('example', { tools: ['vault__*'] });
+    localH.profileRegistry.addFileProfile('example', profileConfig({ tools: ['vault__*'] }));
 
     for (const def of vaultDriver2.getToolDefs()) {
       localH.toolRegistry.addFileTool({
@@ -155,7 +156,7 @@ describe('Proxy flow — tool calling', () => {
       config: { profiles: { default: { tools: ['*'] } } },
       proxyDrivers: new Map([['vault', driver]]),
     });
-    h.profileRegistry.addFileProfile('default', { tools: ['*'] });
+    h.profileRegistry.addFileProfile('default', profileConfig({ tools: ['*'] }));
     for (const def of driver.getToolDefs()) {
       h.toolRegistry.addFileTool({
         id: def.name,
@@ -180,7 +181,7 @@ describe('Proxy flow — tool calling', () => {
     try {
       const result = await client.callTool({ name: 'vault__read_secret', arguments: {} });
       expect(result.isError).toBeFalsy();
-      expect(result.content[0]).toEqual({ type: 'text', text: 'super-secret' });
+      expect(contentOf(result)[0]).toEqual({ type: 'text', text: 'super-secret' });
     } finally {
       await client.close();
     }
@@ -229,7 +230,7 @@ describe('Proxy flow — response handling', () => {
       config: { profiles: { default: { tools: ['*'] } } },
       proxyDrivers: new Map([['myapi', driver]]),
     });
-    h.profileRegistry.addFileProfile('default', { tools: ['*'] });
+    h.profileRegistry.addFileProfile('default', profileConfig({ tools: ['*'] }));
     for (const def of driver.getToolDefs()) {
       h.toolRegistry.addFileTool({
         id: def.name,
@@ -253,8 +254,8 @@ describe('Proxy flow — response handling', () => {
 
     try {
       const result = await client.callTool({ name: 'myapi__get_data', arguments: {} });
-      expect(result.content).toHaveLength(1);
-      expect(result.content[0]).toEqual({ type: 'text', text: '{"key":"value"}' });
+      expect(contentOf(result)).toHaveLength(1);
+      expect(contentOf(result)[0]).toEqual({ type: 'text', text: '{"key":"value"}' });
     } finally {
       await client.close();
     }

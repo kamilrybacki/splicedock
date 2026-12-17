@@ -54,7 +54,7 @@ describe('SplicedockStore runtime_tools', () => {
   it('skips malformed config rows instead of throwing', async () => {
     await store.upsertRuntimeTool('good__one', 'http', httpConfig);
     // Corrupt a row directly to simulate on-disk damage.
-    // @ts-expect-error reach into private db for the test only
+    // Bracket access reaches the private db for the test only.
     await store['db'].prepare('UPDATE runtime_tools SET config_json = ? WHERE id = ?').run('{not json', 'good__one');
     expect(await store.listRuntimeTools()).toEqual([]);
   });

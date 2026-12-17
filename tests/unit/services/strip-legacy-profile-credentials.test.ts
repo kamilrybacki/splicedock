@@ -21,7 +21,7 @@ function makeLog() {
 }
 
 async function insertRaw(store: SplicedockStore, name: string, manifest: string | null, origin = 'file', revision = 3) {
-  // @ts-expect-error reach into the private db: a pre-4.0 row cannot be written through the public API
+  // Bracket access reaches the private db: a pre-4.0 row cannot be written through the public API.
   await store['db'].prepare(
     `INSERT INTO runtime_profiles (name, tools_json, manifest_yaml, revision, origin, created_at, updated_at, updated_by)
      VALUES (?, ?, ?, ?, ?, 1, 2, 'config-seed')`,

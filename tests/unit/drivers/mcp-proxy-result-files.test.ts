@@ -4,6 +4,7 @@ import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spillResultFiles, safeFileName, base64DecodedSize, RESULT_FILE_KIND } from '../../../src/services/upstreams/adapters/mcp/result-files.js';
+import { textOf } from '../../helpers/content.js';
 
 // Synthetic bytes only: no real artifacts, no network.
 const bytes = Buffer.from('synthetic-artifact-bytes\n'.repeat(20));
@@ -22,7 +23,7 @@ describe('spillResultFiles', () => {
   it('writes the blob, verifies sha256 and returns a small reference', async () => {
     const r = await spillResultFiles({ content: [{ type: 'text', text: 'ok' }, blobBlock({ name: 'metrics.json', sha256: sha })] }, cfg());
     expect(r.isError).toBeUndefined();
-    const ref = JSON.parse((r.content![1] as { text: string }).text);
+    const ref = JSON.parse(textOf(r, 1));
     expect(ref).toMatchObject({ kind: RESULT_FILE_KIND, size_bytes: bytes.length, sha256: sha, sha256_verified: true, mime_type: 'application/json', name: 'metrics.json' });
     expect(await readFile(ref.path)).toEqual(bytes);
     expect((await stat(ref.path)).mode & 0o777).toBe(0o600);
@@ -44,7 +45,7 @@ describe('spillResultFiles', () => {
 
   it('reports sha256_verified false when upstream declares none', async () => {
     const r = await spillResultFiles({ content: [blobBlock()] }, cfg());
-    const ref = JSON.parse((r.content![0] as { text: string }).text);
+    const ref = JSON.parse(textOf(r, 0));
     expect(ref.sha256_verified).toBe(false);
     expect(ref.sha256).toBe(sha);
   });
@@ -52,14 +53,14 @@ describe('spillResultFiles', () => {
   it('rejects a sha256 mismatch and keeps no file', async () => {
     const r = await spillResultFiles({ content: [blobBlock({ sha256: 'a'.repeat(64) })] }, cfg());
     expect(r.isError).toBe(true);
-    expect((r.content![0] as { text: string }).text).toContain('sha256 mismatch');
+    expect(textOf(r, 0)).toContain('sha256 mismatch');
     expect(await readdir(join(dir, 'out'))).toEqual([]);
   });
 
   it('rejects an oversized blob before decoding', async () => {
     const r = await spillResultFiles({ content: [blobBlock()] }, cfg({ max_bytes: 10 }));
     expect(r.isError).toBe(true);
-    expect((r.content![0] as { text: string }).text).toContain('max_bytes');
+    expect(textOf(r, 0)).toContain('max_bytes');
   });
 
   it('enforces the total cap and removes earlier files', async () => {
@@ -75,7 +76,7 @@ describe('spillResultFiles', () => {
 
   it('never lets an upstream name escape the directory', async () => {
     const r = await spillResultFiles({ content: [blobBlock({ name: '../../etc/passwd' })] }, cfg());
-    const ref = JSON.parse((r.content![0] as { text: string }).text);
+    const ref = JSON.parse(textOf(r, 0));
     expect(ref.path.startsWith(join(dir, 'out') + '/')).toBe(true);
     expect(ref.name).toBe('passwd');
   });
@@ -89,7 +90,7 @@ describe('spillResultFiles', () => {
 
   it('spills image blocks too', async () => {
     const r = await spillResultFiles({ content: [{ type: 'image', data: bytes.toString('base64'), mimeType: 'image/png' }] }, cfg());
-    expect(JSON.parse((r.content![0] as { text: string }).text).mime_type).toBe('image/png');
+    expect(JSON.parse(textOf(r, 0)).mime_type).toBe('image/png');
   });
 });
 

@@ -66,7 +66,7 @@ function reachesShadow(entry:string,seen=new Set<string>()):boolean {
  return parsed.importedFiles.some(i=>i.fileName.startsWith('.')&&reachesShadow(resolve(dirname(path),i.fileName.replace(/\.js$/,'.ts')),seen));
 }
 it('policy and approval have no transitive dependency on shadow',()=>{
- const files=readdirSync('src/services/policy', { recursive: true }).filter(f=>f.endsWith('.ts')).map(f=>'src/services/policy/'+f);
+ const files=readdirSync('src/services/policy', { recursive: true }).filter(f=>String(f).endsWith('.ts')).map(f=>'src/services/policy/'+f);
  files.push('src/services/approvals/base.ts');
  for(const file of files)expect(reachesShadow(file),file).toBe(false);
 });

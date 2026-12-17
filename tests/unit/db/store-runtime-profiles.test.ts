@@ -43,7 +43,7 @@ describe('SplicedockStore runtime_profiles', () => {
   it('skips malformed tools JSON instead of throwing', async () => {
     await store.upsertRuntimeProfile('good', ['grafana__*']);
     // Corrupt a row directly to simulate on-disk damage.
-    // @ts-expect-error reach into private db for the test only
+    // Bracket access reaches the private db for the test only.
     await store['db'].prepare('UPDATE runtime_profiles SET tools_json = ? WHERE name = ?').run('{not json', 'good');
     expect(await store.listRuntimeProfiles()).toEqual([]);
   });
@@ -112,7 +112,7 @@ describe('runtime_profiles created_at migration', () => {
   it('adds created_at to a legacy table and backfills it from updated_at', async () => {
     const file = join(dir, 'legacy.db');
     const seed = await SplicedockStore.open(file);
-    // @ts-expect-error reach into private db for the test only
+    // Bracket access reaches the private db for the test only.
     const db = seed['db'];
     await db.exec('DROP TABLE runtime_profiles');
     await db.exec(`CREATE TABLE runtime_profiles (name TEXT PRIMARY KEY, tools_json TEXT NOT NULL, manifest_yaml TEXT,

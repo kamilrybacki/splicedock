@@ -22,11 +22,12 @@ it('rejecting through a consent link revokes and blocks the matching grant', asy
     const approved = await request(name); await svc.finalize(idOf(approved)); await svc.executionResult(idOf(approved), true);
   };
   const pending = await request('x');
-  const link = await svc.consent.bind(idOf(pending));
+  const consentStore = await ConsentStore.open(store.consentDatabase());
+  const link = await consentStore.bind(idOf(pending));
   await execute('one'); await execute('two'); await execute('three');
   expect(await svc.listGrants()).toHaveLength(1);
 
-  const consent = new WebAuthnConsent(await ConsentStore.open(store.consentDatabase()), { enabled: true, rp_id: 'consent.example.test', origin, max_attempts: 3, rate_limit_per_minute: 50 });
+  const consent = new WebAuthnConsent(consentStore, { enabled: true, rp_id: 'consent.example.test', origin, max_attempts: 3, rate_limit_per_minute: 50 });
   const app = Fastify();
   registerConsentRoutes(app, consent, (id, by) => svc.reject(id, by));
   const res = await app.inject({ method: 'POST', url: `/consent/${link}/reject`, headers: { origin } });

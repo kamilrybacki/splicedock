@@ -3,22 +3,24 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { registerMcpUpstreamRoutes } from '../../../src/services/admin/adapters/fastify/routes/mcp/upstreams.js';
 import { McpUpstreamManager } from '../../../src/services/upstreams/base.js';
 import type { McpProxyToolConfig } from '../../../src/config/types.js';
+import type { ToolRegistry } from '../../../src/services/tools/registry.js';
+import { mcpProxyTool } from '../../helpers/config.js';
 
-const fileCfg = { type: 'mcp_proxy', name: 'filed', service_dns: 'f.svc', port: 1 } as unknown as McpProxyToolConfig;
+const fileCfg = mcpProxyTool({ name: 'filed', service_dns: 'f.svc', port: 1 });
 const body = { name: 'my-up', service_dns: 'a.tools.svc', port: 8000 };
 
 describe('mcp-upstreams routes', () => {
   let app: FastifyInstance;
   let configs: McpProxyToolConfig[];
-  let refreshOne: ReturnType<typeof vi.fn>;
-  let removeUpstreamTools: ReturnType<typeof vi.fn>;
+  let refreshOne: ReturnType<typeof vi.fn<(cfg: McpProxyToolConfig) => Promise<void>>>;
+  let removeUpstreamTools: ReturnType<typeof vi.fn<ToolRegistry['removeUpstreamTools']>>;
 
   beforeEach(async () => {
     configs = [fileCfg];
-    refreshOne = vi.fn(async () => undefined);
-    removeUpstreamTools = vi.fn();
+    refreshOne = vi.fn<(cfg: McpProxyToolConfig) => Promise<void>>(async () => undefined);
+    removeUpstreamTools = vi.fn<ToolRegistry['removeUpstreamTools']>();
     const log = { info: vi.fn(), warn: vi.fn() };
-    const mgr = new McpUpstreamManager(configs, { removeUpstreamTools } as never, { refreshOne }, undefined, log);
+    const mgr = new McpUpstreamManager(configs, { removeUpstreamTools }, { refreshOne }, undefined, log);
     app = Fastify({ logger: false });
     registerMcpUpstreamRoutes(app, mgr, ['*.tools.svc']);
     await app.ready();

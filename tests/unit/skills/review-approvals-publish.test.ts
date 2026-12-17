@@ -29,7 +29,7 @@ describe('SkillReviewCoordinator cross-replica publish', () => {
     coord = new SkillReviewCoordinator({ reviews: store });
     service = new ApprovalService({
       store, ttlMs: 600_000, sweepIntervalMs: 0,
-      onDecision: (info) => coord.onDecision(info),
+      onDecision: async (info) => { await coord.onDecision(info); },
     });
     coord.bindApprovals(service);
     await store.upsertPendingSkillReview('alpha', DIGEST, 'suspicious', JSON.stringify(FINDINGS), Date.now());

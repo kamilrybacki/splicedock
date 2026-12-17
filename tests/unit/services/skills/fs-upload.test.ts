@@ -110,7 +110,7 @@ function pauseInstall(target: string): { fs: UploadFs; reached: Promise<void>; r
   const gated: UploadFs = {
     ...fs,
     rename: async (from, to) => {
-      if (to === target && from.includes(`${path.sep}.staging${path.sep}`)) {
+      if (to === target && String(from).includes(`${path.sep}.staging${path.sep}`)) {
         markReached();
         await open;
       }
@@ -185,7 +185,7 @@ describe('createFsBundleWriter', () => {
     const failing: UploadFs = {
       ...fs,
       rename: async (from, to) => {
-        if (to === target && from.includes(`${path.sep}.staging${path.sep}`)) throw errno('EIO');
+        if (to === target && String(from).includes(`${path.sep}.staging${path.sep}`)) throw errno('EIO');
         return fs.rename(from, to);
       },
     };
@@ -258,8 +258,8 @@ describe('createFsBundleWriter', () => {
     const failing: UploadFs = {
       ...fs,
       rename: async (from, to) => {
-        if (to === target && from.includes(`${path.sep}.staging${path.sep}`)) throw errno('EACCES');
-        if (to === target && from.includes(`${path.sep}.trash${path.sep}`)) throw errno('EIO');
+        if (to === target && String(from).includes(`${path.sep}.staging${path.sep}`)) throw errno('EACCES');
+        if (to === target && String(from).includes(`${path.sep}.trash${path.sep}`)) throw errno('EIO');
         return fs.rename(from, to);
       },
     };
@@ -282,8 +282,8 @@ describe('createFsBundleWriter', () => {
       const failing: UploadFs = {
         ...fs,
         rename: async (from, to) => {
-          if (to === target && from.includes(`${path.sep}.staging${path.sep}`)) throw errno('EACCES');
-          if (to === target && from.includes(`${path.sep}.trash${path.sep}`)) throw errno('EIO');
+          if (to === target && String(from).includes(`${path.sep}.staging${path.sep}`)) throw errno('EACCES');
+          if (to === target && String(from).includes(`${path.sep}.trash${path.sep}`)) throw errno('EIO');
           return fs.rename(from, to);
         },
       };
@@ -312,7 +312,7 @@ describe('createFsBundleWriter', () => {
       const failing: UploadFs = {
         ...fs,
         rename: async (from, to) => {
-          if (to === target && from.includes(`${path.sep}.staging${path.sep}`)) throw errno('EIO');
+          if (to === target && String(from).includes(`${path.sep}.staging${path.sep}`)) throw errno('EIO');
           return fs.rename(from, to);
         },
       };

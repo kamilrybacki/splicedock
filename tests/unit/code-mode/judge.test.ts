@@ -55,7 +55,7 @@ describe('loadJudgeConfig', () => {
   });
 
   it('allows a missing key (local endpoints)', () => {
-    const env = { ...base };
+    const env: Partial<typeof base> = { ...base };
     delete env.SPLICEDOCK_CODE_MODE_JUDGE_API_KEY;
     expect(loadJudgeConfig({ ...env, SPLICEDOCK_CODE_MODE_JUDGE_BASE_URL: 'http://127.0.0.1:11434/v1' })?.apiKey).toBeUndefined();
   });
@@ -155,8 +155,8 @@ describe('createScriptJudge', () => {
   });
 
   it('appends the endpoint to the path of the base url', async () => {
-    const fetchImpl = vi.fn(async () => reply({ verdict: 'allow', reason: 'ok' }));
-    await createScriptJudge({ ...config, baseUrl: 'https://llm.example.com/v1/' }, fetchImpl as unknown as typeof fetch)('x');
+    const fetchImpl = vi.fn<typeof fetch>(async () => reply({ verdict: 'allow', reason: 'ok' }));
+    await createScriptJudge({ ...config, baseUrl: 'https://llm.example.com/v1/' }, fetchImpl)('x');
     expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://llm.example.com/v1/chat/completions');
   });
 

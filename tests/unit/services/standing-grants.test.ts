@@ -179,7 +179,7 @@ describe('standing grants lifecycle', () => {
 
   it('never matches an active grant across namespaces',async ()=>{
     const {store,svc,execute}=await setup();await execute('one');await execute('two');await execute('seed');
-    const out=await svc.makeHook('kubectl','/workspace',caller,false,context)({argv:['delete','job','job-third','-n','other'],rule:'approval_subcommands',matched:'delete'});
+    const out=await svc.makeHook('kubectl','/workspace',caller,false,context)({tool:'kubectl',argv:['delete','job','job-third','-n','other'],rule:'approval_subcommands',matched:'delete'});
     expect(out.approved).toBe(false);await store.close();
   });
   it('two failed approved executions never promote',async ()=>{
@@ -189,7 +189,7 @@ describe('standing grants lifecycle', () => {
   });
   it.each([['delete','job','flagged','-n','batch','--force'],['-n','batch','delete','--force','job','flagged']])('flagged rejection blocks base shape and fresh successes promote after seven days (%j)',async (...argv)=>{
     const {store,svc,request,execute,advance}=await setup();await execute('one');await execute('two');await execute('seed');
-    const rejected=await svc.makeHook('kubectl','/workspace',caller,false,context)({argv,rule:'approval_subcommands',matched:'delete'});
+    const rejected=await svc.makeHook('kubectl','/workspace',caller,false,context)({tool:'kubectl',argv,rule:'approval_subcommands',matched:'delete'});
     expect(await store.consentDatabase().prepare('SELECT shape_key FROM pending_approvals WHERE id=?').get(idOf(rejected))).toMatchObject({shape_key:null});
     await svc.reject(idOf(rejected),'operator');expect((await request('blocked')).approved).toBe(false);
     await execute('blocked-one');await execute('blocked-two');await execute('blocked-three');expect((await svc.listGrants()).filter(g=>!g.revoked_at)).toHaveLength(0);
@@ -209,7 +209,7 @@ describe('standing grants lifecycle', () => {
     const {store,svc,request,execute}=await setup();await execute('one');await execute('two');await execute('seed');
     const grants=await svc.listGrants();
     expect(grants).toHaveLength(1);
-    const rejected=await svc.makeHook('kubectl','/workspace',caller,false,context)({argv,rule:'approval_subcommands',matched:'delete'});
+    const rejected=await svc.makeHook('kubectl','/workspace',caller,false,context)({tool:'kubectl',argv,rule:'approval_subcommands',matched:'delete'});
     expect(rejected.approved).toBe(false);
     await svc.reject(idOf(rejected),'operator');
     expect((await svc.listGrants()).filter(g=>g.revoked_at===null)).toHaveLength(0);
@@ -232,7 +232,7 @@ describe('standing grants lifecycle', () => {
     await clone('foreign-profile','other',caller.tokenId,'delete','job','batch');
     await clone('foreign-token',caller.profile,'other','delete','job','batch');
     await clone('other-verb',caller.profile,caller.tokenId,'drain','job','batch');
-    const rejected=await svc.makeHook('kubectl','/workspace',caller,false,context)({argv:['delete','job','flagged',flag],rule:'approval_subcommands',matched:'delete'});
+    const rejected=await svc.makeHook('kubectl','/workspace',caller,false,context)({tool:'kubectl',argv:['delete','job','flagged',flag],rule:'approval_subcommands',matched:'delete'});
     await svc.reject(idOf(rejected),'operator');
     const rows=await svc.listGrants();
     expect(rows.filter(g=>g.revoked_at===null).map(g=>g.id).sort()).toEqual(['foreign-profile','foreign-token','other-verb']);
@@ -251,7 +251,7 @@ describe('standing grants lifecycle', () => {
   it('does not count pre-flag successes after enabling',async ()=>{
     const {store,svc,execute}=await setup(false);await execute('one');await execute('two');await execute('seed');
     const enabled=new ApprovalService({store,grantsEnabled:true,grantNamespaces:['batch'],sweepIntervalMs:0,shapes:builtinShapes,now:()=>1000000});
-    const run=async (name:string)=>{const hook=enabled.makeHook('kubectl','/workspace',caller,false,context);const input={argv:['delete','job','job-'+name,'-n','batch'],rule:'approval_subcommands' as const,matched:'delete'};const out=await hook(input);await enabled.approve(idOf(out),'operator');await enabled.finalize(idOf(await hook(input)));await enabled.executionResult(idOf(out),true);};
+    const run=async (name:string)=>{const hook=enabled.makeHook('kubectl','/workspace',caller,false,context);const input={tool:'kubectl',argv:['delete','job','job-'+name,'-n','batch'],rule:'approval_subcommands' as const,matched:'delete'};const out=await hook(input);await enabled.approve(idOf(out),'operator');await enabled.finalize(idOf(await hook(input)));await enabled.executionResult(idOf(out),true);};
     await run('fresh-one');await run('fresh-two');expect(await enabled.listGrants()).toHaveLength(0);await run('fresh-three');expect(await enabled.listGrants()).toHaveLength(1);expect(await svc.listGrants()).toHaveLength(1);await store.close();
   });
   it('success resets failures and duplicate result reports count only once',async ()=>{

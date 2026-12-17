@@ -18,6 +18,7 @@ import { McpProxyDriver } from '../../src/services/upstreams/adapters/mcp/driver
 import type { AdmissionOutcome, AdmissionService } from '../../src/services/mcp-guard/admission.js';
 import { createStubUpstream, type StubUpstream } from './stub-upstream.js';
 import { unusedBroker } from '../helpers/broker.js';
+import { mcpProxyTool } from '../helpers/config.js';
 
 // Smoke: a CERT.pl-shaped feed served over local HTTP is ingested by the real provider + scheduler,
 // then the real admission gate decides for "bad" (listed) and clean MCP servers.
@@ -54,7 +55,7 @@ describe('OSINT feed smoke: bad MCP servers are denied by Dockwatch indicators',
     const real = guardSvc();
     const spy = { admit: async (i: Parameters<AdmissionService['admit']>[0]) => { const o = await real.admit(i); outcomes.push(o); return o; } } as unknown as AdmissionService;
     const driver = new McpProxyDriver(
-      { type: 'mcp_proxy', name: 'bad', service_dns: stub.host, port: stub.port, refresh_interval_ms: 600_000 },
+      mcpProxyTool({ name: 'bad', service_dns: stub.host, port: stub.port, refresh_interval_ms: 600_000 }),
       unusedBroker(), stub.host, undefined, spy,
     );
     await driver.connect();

@@ -41,6 +41,7 @@ class FakeSource implements SkillSource {
 
 interface Row extends SkillReviewRecord {
   path: string;
+  digest: string;
   verdict: string;
   findingsJson: string;
   status: SkillReviewStatus;
@@ -63,7 +64,7 @@ class FakeReviewStore implements SkillReviewStore {
     const key = keyOf(path, digest);
     const existing = this.rows.get(key);
     if (existing) return existing;
-    const row = { path, digest, verdict, findingsJson, status: 'pending', approvalId: null, createdAt: now } as Row;
+    const row: Row = { path, digest, verdict, findingsJson, status: 'pending', approvalId: null, createdAt: now };
     this.rows.set(key, row);
     return row;
   }

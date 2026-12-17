@@ -32,7 +32,7 @@ describe('source definition schema', () => {
     expect(def.fetch.timeoutMs).toBe(15_000);
     expect(def.fetch.maxBytes).toBe(5_242_880);
     expect(def.defaultLabel).toBe('suspicious');
-    expect(def.mapping.transform).toBe('none');
+    expect(def.mapping?.transform).toBe('none');
     expect(def.fetch.secretRef).toBeUndefined();
     expect(def.classify).toBeUndefined();
   });
@@ -63,7 +63,7 @@ describe('source definition schema', () => {
     expect(def.fetch.secretRef).toBe('my_token-1');
     expect(def.fetch.secretHeader).toBe('X-Api-Key');
     expect(def.parser).toEqual({ type: 'json', path: '$.items' });
-    expect(def.mapping.kind).toBe('package');
+    expect(def.mapping?.kind).toBe('package');
     expect(def.defaultLabel).toBe('malicious');
     expect(def.classify?.language).toBe('ts');
   });

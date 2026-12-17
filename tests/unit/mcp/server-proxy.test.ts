@@ -4,6 +4,7 @@ import { ToolRegistry } from '../../../src/services/tools/registry.js';
 import { ProfileRegistry } from '../../../src/services/profiles/registry.js';
 import type { McpProxyToolConfig } from '../../../src/config/types.js';
 import { unusedBroker } from '../../helpers/broker.js';
+import { mcpProxyTool } from '../../helpers/config.js';
 
 // Capture setRequestHandler callbacks so we can invoke them directly
 const handlers = new Map<string, (req: unknown) => unknown>();
@@ -35,7 +36,7 @@ const { buildMcpServer } = await import('../../../src/services/mcp/adapters/expr
 // ─── helpers ────────────────────────────────────────────────────────────────
 
 function makeProxyConfig(name: string): McpProxyToolConfig {
-  return { type: 'mcp_proxy', name, service_dns: `${name}-headless.default.svc.cluster.local`, port: 8000, refresh_interval_ms: 600_000 };
+  return mcpProxyTool({ name, service_dns: `${name}-headless.default.svc.cluster.local`, port: 8000, refresh_interval_ms: 600_000 });
 }
 
 function makeProxyRegistryEntry(namespacedName: string, driverName: string) {

@@ -1,6 +1,7 @@
 import {describe,it,expect} from 'vitest';
 import Database from 'better-sqlite3';
 import {CircuitBreaker} from '../../src/services/policy/breaker/index.js';
+import {pendingOf} from '../helpers/approval.js';
 describe('durable breaker',()=>{
  it('trips once, persists, isolates tokens and never enforces observe',async ()=>{
  const db=new Database(':memory:');
@@ -73,7 +74,7 @@ it('strengthened tool policy refuses an admin-approved weak row',async ()=>{
  // require_strong in the resolved policy reaches the hook as requireStrong.
  const retry=await weak.makeHook('gh',process.cwd(),caller,true)(input);
  expect(retry.approved).toBe(false);
- if('id' in retry)expect(retry.payload?.level).toBe('strong');
+ expect(pendingOf(retry).payload?.level).toBe('strong');
  await store.close();
 });
 
@@ -102,7 +103,7 @@ it('strengthened policy replaces pending weak consent without changing binding',
  const first=await svc.makeHook('gh',process.cwd(),caller)(input);
  const second=await svc.makeHook('gh',process.cwd(),caller,true)(input);
  if(!('id' in first)||!('id' in second))throw new Error('missing id');
- expect(second.id).not.toBe(first.id);expect((await svc.get(first.id))?.status).toBe('rejected');expect(second.payload?.level).toBe('strong');
+ expect(second.id).not.toBe(first.id);expect((await svc.get(first.id))?.status).toBe('rejected');expect(pendingOf(second).payload?.level).toBe('strong');
  const row=await store.consentDatabase().prepare('SELECT token_id,cwd FROM pending_approvals WHERE id=?').get(second.id) as {token_id:string;cwd:string};expect(row.token_id).toBe(caller.tokenId);expect(row.cwd).toBe(process.cwd());await store.close();
 });
 
@@ -121,7 +122,7 @@ it('disk restart and idempotent migration cannot bless an old weak approval',asy
  const input={tool:'gh',argv:['pr','create'],rule:'approval_subcommands' as const,matched:'pr'};
  const first=await svc.makeHook('gh',process.cwd(),caller)(input);if(!('id' in first))throw new Error('missing id');await svc.approve(first.id,'admin');await store.close();
  store=await SplicedockStore.open(path);svc=new ApprovalService({store,sweepIntervalMs:0});
- const retry=await svc.makeHook('gh',process.cwd(),caller,true)(input);expect(retry.approved).toBe(false);if('id' in retry)expect(retry.payload?.level).toBe('strong');
+ const retry=await svc.makeHook('gh',process.cwd(),caller,true)(input);expect(retry.approved).toBe(false);expect(pendingOf(retry).payload?.level).toBe('strong');
  expect((await svc.get(first.id))?.status).toBe('approved');await store.close();
  }finally{rmSync(dir,{recursive:true,force:true});}
 });

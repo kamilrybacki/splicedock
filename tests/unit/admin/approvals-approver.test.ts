@@ -1,11 +1,11 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import Fastify from 'fastify';
+import Fastify, { type FastifyInstance } from 'fastify';
 import { buildAdminAuthHook, CSRF_HEADER, ADMIN_SESSION_COOKIE } from '../../../src/services/admin/adapters/fastify/auth.js';
 import { registerApprovalRoutes } from '../../../src/services/admin/adapters/fastify/routes/approvals.js';
 import type { ApprovalService } from '../../../src/services/approvals/base.js';
 
 const ID = '11111111-2222-3333-4444-555555555555';
-let app: ReturnType<typeof Fastify> | undefined;
+let app: FastifyInstance | undefined;
 
 async function build(origin?: string) {
   const service = {

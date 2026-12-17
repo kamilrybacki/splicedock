@@ -4,6 +4,8 @@ import type { AddressInfo } from 'node:net';
 import { generateKeyPairSync, sign, createHash } from 'node:crypto';
 import Database from 'better-sqlite3';
 import { sqliteDb } from '../helpers/sqlite.js';
+import { builtFeeds } from '../helpers/feeds.js';
+import type { FeedProvider } from '../../src/contracts/outbound/dockwatch/provider.js';
 import { migrateSqlite } from '../../src/services/database/adapters/sqlite/schema/index.js';
 import { createDockwatchStore } from '../../src/services/database/adapters/dockwatch-store.js';
 import type { DockwatchRepository } from '../../src/contracts/outbound/dockwatch.js';
@@ -141,14 +143,14 @@ describe('extended OSINT feed behaviour', () => {
     vi.useFakeTimers();
     try {
       const onPublished = vi.fn(async () => undefined);
-      const good = { source: 'good', fetchFeed: async () => ({ indicators: [{ kind: 'host', value: 'a.example', severity: 'critical' }], assertions: [], retractedAdvisories: [], nextCursor: null, full: true, urlTemplate: 'u' }) };
-      const stop = startFeedLoop({ repo: dw, built: { providers: [good as never], secrets: [] }, intervalMs: 3_600_000, holder: 'h', onPublished });
+      const good: FeedProvider = { source: 'good', fetchFeed: async () => ({ indicators: [{ kind: 'host', value: 'a.example', severity: 'critical' }], assertions: [], retractedAdvisories: [], nextCursor: null, full: true, urlTemplate: 'u' }) };
+      const stop = startFeedLoop({ repo: dw, built: builtFeeds([good]), intervalMs: 3_600_000, holder: 'h', onPublished });
       await vi.advanceTimersByTimeAsync(0);
       expect(onPublished).toHaveBeenCalledTimes(1);
       stop();
       const onBad = vi.fn(async () => undefined);
-      const boom = { source: 'boom', fetchFeed: async () => { throw new Error('nope'); } };
-      const stop2 = startFeedLoop({ repo: dw, built: { providers: [boom as never], secrets: [] }, intervalMs: 3_600_000, holder: 'h', onPublished: onBad });
+      const boom: FeedProvider = { source: 'boom', fetchFeed: async () => { throw new Error('nope'); } };
+      const stop2 = startFeedLoop({ repo: dw, built: builtFeeds([boom]), intervalMs: 3_600_000, holder: 'h', onPublished: onBad });
       await vi.advanceTimersByTimeAsync(0);
       expect(onBad).not.toHaveBeenCalled();
       stop2();

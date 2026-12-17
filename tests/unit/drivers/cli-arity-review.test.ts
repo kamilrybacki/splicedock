@@ -48,8 +48,15 @@ it.each(['create','new'])('canonical pr %s aliases enforce body-file and draft',
 });
 
 describe('bare requirements on value-taking flags are rejected at compile time',()=>{
-  const compile=({value_flags,...policy}:{require_args?:string[];require_any_of?:string[][];value_flags?:string[]},command?:string)=>
-    compilePolicy({max_args:256,audit:false,...policy},{ profile: cliProfile(command),flags:{value_flags} });
+  const compile=(
+    {value_flags,require_args,require_any_of}:{require_args?:readonly string[];require_any_of?:readonly(readonly string[])[];value_flags?:readonly string[]},
+    command?:string,
+  )=>
+    compilePolicy({
+      max_args:256,audit:false,
+      ...(require_args?{require_args:[...require_args]}:{}),
+      ...(require_any_of?{require_any_of:require_any_of.map(group=>[...group])}:{}),
+    },{ profile: cliProfile(command),flags:{value_flags:value_flags?[...value_flags]:undefined} });
   it.each([
     ['require_args',{require_args:['--namespace']},'--namespace'],
     ['require_args',{require_args:['-n']},'-n'],

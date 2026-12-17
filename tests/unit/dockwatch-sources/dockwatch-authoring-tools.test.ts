@@ -19,6 +19,7 @@ import { builtinTool } from '../../../src/services/mcp/adapters/express/tools/bu
 import { renderDockwatchAuthoringBanner } from '../../../src/services/admin/adapters/fastify/web/pages/dockwatch-authoring-banner.js';
 import { renderCustomSourcesSection } from '../../../src/services/admin/adapters/fastify/web/pages/dockwatch-sources.js';
 import { mergeStarterPackSources } from '../../../src/services/dockwatch-sources/starter-pack.js';
+import { jsonOf } from '../../helpers/content.js';
 
 function validDef(over: Record<string, unknown> = {}) {
   return {
@@ -64,11 +65,6 @@ function makePort(over: Partial<DockwatchAuthoringPort> = {}): DockwatchAuthorin
     })),
     ...over,
   };
-}
-
-function parseJsonResult(res: { content: Array<{ type: string; text?: string }>; isError?: boolean }) {
-  const first = res.content[0];
-  return JSON.parse(first?.text ?? '{}') as Record<string, unknown>;
 }
 
 describe('bundled dockwatch-authoring skill', () => {
@@ -136,14 +132,14 @@ describe('dockwatch__* built-in MCP authoring tools', () => {
 
     const okRes = await validate.call({ definition: validDef() }, {});
     expect(okRes.isError).toBeUndefined();
-    expect(parseJsonResult(okRes)).toMatchObject({ ok: true, id: 'my-osint-api', processorMode: 'process' });
+    expect(jsonOf(okRes)).toMatchObject({ ok: true, id: 'my-osint-api', processorMode: 'process' });
 
     const ssrfRes = await validate.call(
       { definition: validDef({ fetch: { ...validDef().fetch, url: 'https://169.254.169.254/latest/meta-data/' } }) },
       {},
     );
     expect(ssrfRes.isError).toBe(true);
-    expect(JSON.stringify(parseJsonResult(ssrfRes))).toContain('SSRF');
+    expect(JSON.stringify(jsonOf(ssrfRes))).toContain('SSRF');
 
     const secretRes = await validate.call(
       {
@@ -157,7 +153,7 @@ describe('dockwatch__* built-in MCP authoring tools', () => {
       {},
     );
     expect(secretRes.isError).toBe(true);
-    const body = JSON.stringify(parseJsonResult(secretRes));
+    const body = JSON.stringify(jsonOf(secretRes));
     expect(body).toContain('secret refused');
     expect(body).not.toContain('ghp_1234567890');
   });
@@ -176,7 +172,7 @@ describe('dockwatch__* built-in MCP authoring tools', () => {
       {},
     );
     expect(offline.isError).toBeUndefined();
-    expect(parseJsonResult(offline)).toMatchObject({
+    expect(jsonOf(offline)).toMatchObject({
       ok: true,
       mode: 'offline-sample',
       indicators: 2,
@@ -191,7 +187,7 @@ describe('dockwatch__* built-in MCP authoring tools', () => {
     }
     const sixth = await testTool.call({ definition: validDef() }, {});
     expect(sixth.isError).toBe(true);
-    expect(parseJsonResult(sixth)).toMatchObject({ ok: false, error: 'rate_limited' });
+    expect(jsonOf(sixth)).toMatchObject({ ok: false, error: 'rate_limited' });
 
     clock += 61_000;
     const afterWindow = await testTool.call({ definition: validDef() }, {});
@@ -205,7 +201,7 @@ describe('dockwatch__* built-in MCP authoring tools', () => {
     const proposeNew = builtinTool(DOCKWATCH_PROPOSE_TOOL)!;
     const rNew = await proposeNew.call({ definition: validDef() }, {});
     expect(rNew.isError).toBeUndefined();
-    expect(parseJsonResult(rNew)).toMatchObject({ ok: true, id: 'my-osint-api', version: 1, mode: 'audit', activated: true });
+    expect(jsonOf(rNew)).toMatchObject({ ok: true, id: 'my-osint-api', version: 1, mode: 'audit', activated: true });
     expect(newPort.activate).toHaveBeenCalledWith('my-osint-api', 1, expect.stringMatching(/^agent:/));
 
     // 2. Existing BLOCK source -> saved strictly as INACTIVE draft (activate MUST NOT be called)
@@ -226,7 +222,7 @@ describe('dockwatch__* built-in MCP authoring tools', () => {
     const proposeEnforced = builtinTool(DOCKWATCH_PROPOSE_TOOL)!;
     const rEnforced = await proposeEnforced.call({ definition: validDef(), activateInAudit: true }, {});
     expect(rEnforced.isError).toBeUndefined();
-    expect(parseJsonResult(rEnforced)).toMatchObject({
+    expect(jsonOf(rEnforced)).toMatchObject({
       ok: true,
       id: 'my-osint-api',
       version: 2,

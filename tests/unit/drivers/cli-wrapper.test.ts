@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { callCliTool } from '../../../src/services/tools/adapters/cli/static.js';
 import type { CliToolConfig } from '../../../src/config/types.js';
+import { textOf } from '../../helpers/content.js';
 
 function makeConfig(overrides: Partial<CliToolConfig> = {}): CliToolConfig {
   return {
@@ -22,13 +23,13 @@ describe('callCliTool', () => {
   it('runs a whitelisted command and returns stdout', async () => {
     const result = await callCliTool(makeConfig({ args: ['hello world'] }), {}, ['echo']);
     expect(result.isError).toBeUndefined();
-    expect(result.content[0].text.trim()).toBe('hello world');
+    expect(textOf(result).trim()).toBe('hello world');
   });
 
   it('rejects a non-whitelisted command', async () => {
     const result = await callCliTool(makeConfig({ command: 'rm' }), {}, ['echo', 'ls']);
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toContain("not in whitelist");
+    expect(textOf(result)).toContain("not in whitelist");
   });
 
   it('returns isError on non-zero exit code', async () => {
@@ -38,7 +39,7 @@ describe('callCliTool', () => {
       ['sh'],
     );
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toContain('Exit 1');
+    expect(textOf(result)).toContain('Exit 1');
   });
 
   it('substitutes args from input parameters', async () => {
@@ -49,7 +50,7 @@ describe('callCliTool', () => {
     });
     const result = await callCliTool(config, { message: 'hello' }, ['echo']);
     expect(result.isError).toBeUndefined();
-    expect(result.content[0].text.trim()).toBe('hello');
+    expect(textOf(result).trim()).toBe('hello');
   });
 
   it('prevents shell injection — semicolons in args are literal, not executed', async () => {
@@ -62,7 +63,7 @@ describe('callCliTool', () => {
     const result = await callCliTool(config, { input: 'safe; echo INJECTED' }, ['echo']);
     expect(result.isError).toBeUndefined();
     // Since shell=false, the entire string including semicolons is passed as a single arg
-    const text = result.content[0].text;
+    const text = textOf(result);
     // The output should contain the literal string — not execute the injected command
     expect(text).toContain('safe');
     // It should NOT produce a separate 'INJECTED' line from shell execution
@@ -80,7 +81,7 @@ describe('callCliTool', () => {
     });
     const result = await callCliTool(config, {}, ['sh']);
     // ALLOWED_VAR should be available, SECRET_VAR should not
-    expect(result.content[0].text.trim()).toBe('allowed-value:not-set');
+    expect(textOf(result).trim()).toBe('allowed-value:not-set');
 
     delete process.env.ALLOWED_VAR;
     delete process.env.SECRET_VAR;
@@ -94,7 +95,7 @@ describe('callCliTool', () => {
     });
     const result = await callCliTool(config, {}, ['sh']);
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toContain('timed out');
+    expect(textOf(result)).toContain('timed out');
   });
 
   it('uses default param value when arg not provided', async () => {
@@ -104,6 +105,6 @@ describe('callCliTool', () => {
       params: [{ name: 'greeting', in: 'query', required: false, default: 'hi there' }],
     });
     const result = await callCliTool(config, {}, ['echo']);
-    expect(result.content[0].text.trim()).toBe('hi there');
+    expect(textOf(result).trim()).toBe('hi there');
   });
 });

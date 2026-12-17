@@ -61,7 +61,7 @@ beforeAll(async () => {
   process.env['SPLICEDOCK_WEBUI_TOKEN'] = ADMIN_TOKEN;
 
   const toolRegistry = new ToolRegistry();
-  const toolService = new ToolService();
+  const toolService = new ToolService(toolRegistry);
   const profileRegistry = new ProfileRegistry();
   profileRegistry.addFileProfile('default', { tools: ['*'] });
   const profileService = new ProfileService(profileRegistry, toolRegistry);

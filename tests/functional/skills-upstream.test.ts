@@ -15,7 +15,9 @@ import type {
   UpstreamSkillClient,
   UpstreamSkillSummary,
 } from '../../src/contracts/outbound/upstreams/skills.js';
+import type { z } from 'zod';
 import type { SkillsConfig } from '../../src/config/types.js';
+import { skillsConfigSchema } from '../../src/config/schema.js';
 
 const enc = (value: string): Uint8Array => new TextEncoder().encode(value);
 const dec = (value: Uint8Array): string => new TextDecoder().decode(value);
@@ -61,8 +63,8 @@ function skillMd(name: string): string {
 
 let root: string;
 
-function config(overrides: Partial<SkillsConfig> = {}): SkillsConfig {
-  return {
+function config(overrides: z.input<typeof skillsConfigSchema> = {}): SkillsConfig {
+  return skillsConfigSchema.parse({
     enabled: true,
     dirs: [root],
     maxFiles: 512,
@@ -72,7 +74,7 @@ function config(overrides: Partial<SkillsConfig> = {}): SkillsConfig {
     import: {},
     learn: {},
     ...overrides,
-  };
+  });
 }
 
 async function writeLocalSkill(rel: string, name: string): Promise<void> {

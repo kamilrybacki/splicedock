@@ -5,6 +5,7 @@ import {
   createCredentialBroker,
 } from '../../../src/services/secrets/broker.js';
 import { MemoryCredentialStore } from '../../../src/services/secrets/memory/store.js';
+import { commandProvider } from '../../helpers/config.js';
 import type { CredentialAdapters, CredentialBroker, MintContext, MintedCredential } from '../../../src/services/secrets/base.js';
 
 type Outcome = 'fail' | 'ok' | { ok: true; lifetimeMs: number };
@@ -31,7 +32,7 @@ function configure(): void {
     store: () => new MemoryCredentialStore(),
   };
   broker = createCredentialBroker({
-    providers: { test: { type: 'command', command: 'unused', args: [], timeout_ms: 1000, ttl_seconds: 3600, output: { format: 'text', secret_field: 'token' } } },
+    providers: { test: commandProvider({ type: 'command', command: 'unused', args: [], timeout_ms: 1000, ttl_seconds: 3600, output: { format: 'text', secret_field: 'token' } }) },
     storage: { type: 'memory', prefix: '' },
   }, adapters);
 }

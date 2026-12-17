@@ -9,7 +9,7 @@ import type { ToolCallRecord } from '../../../src/services/tools/hooks.js';
 import type { CallGuard } from '../../../src/services/mcp-guard/call-guard.js';
 import type { McpProxyDriver } from '../../../src/services/upstreams/adapters/mcp/driver.js';
 import { unusedBroker } from '../../helpers/broker.js';
-import { cliPassthroughTool } from '../../helpers/config.js';
+import { cliPassthroughTool, mcpProxyTool } from '../../helpers/config.js';
 
 function makeServer(opts: {
   toolReg: ToolRegistry;
@@ -48,7 +48,7 @@ describe('onToolCall observer in MCP dispatch', () => {
   it('records mcp_proxy calls under configName with subtool name and never leaks args', async () => {
     const toolReg = new ToolRegistry();
     toolReg.replaceToolsForUpstream(
-      { type: 'mcp_proxy', name: 'grafana', service_dns: 'grafana.local', port: 8000, transport: 'streamable-http' },
+      mcpProxyTool({ name: 'grafana', service_dns: 'grafana.local', port: 8000, transport: 'streamable_http' }),
       [{ name: 'grafana__query_prometheus', description: 'q', inputSchema: { type: 'object' } }],
     );
     const fakeDriver = { callTool: vi.fn(async () => ({ content: [{ type: 'text', text: 'ok' }] })) };
@@ -78,14 +78,14 @@ describe('onToolCall observer in MCP dispatch', () => {
   it('records MCP Guard call denials as deny under configName', async () => {
     const toolReg = new ToolRegistry();
     toolReg.replaceToolsForUpstream(
-      { type: 'mcp_proxy', name: 'grafana', service_dns: 'grafana.local', port: 8000, transport: 'streamable-http' },
+      mcpProxyTool({ name: 'grafana', service_dns: 'grafana.local', port: 8000, transport: 'streamable_http' }),
       [{ name: 'grafana__query_prometheus', description: 'q', inputSchema: { type: 'object' } }],
     );
     const callGuard: CallGuard = {
       isAdmitted: async () => true,
-      checkCall: async () => ({ allowed: false, reason: 'secret-exfil', ruleIds: ['secret-exfil'] }),
+      checkCall: async () => ({ allowed: false, reason: 'outbound-secret', ruleIds: ['secret-exfil'] }),
       checkResult: async () => null,
-      recordSensitiveRead: async () => undefined,
+      recordSensitiveRead: async () => true,
     };
     const seen: ToolCallRecord[] = [];
     const server = makeServer({ toolReg, callGuard, onToolCall: (r) => seen.push(r) });

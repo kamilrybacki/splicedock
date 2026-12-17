@@ -3,6 +3,7 @@ import { ProfileService } from '../../../src/services/profiles/base.js';
 import { ToolRegistry } from '../../../src/services/tools/registry.js';
 import { ProfileRegistry } from '../../../src/services/profiles/registry.js';
 import type { McpProxyToolConfig } from '../../../src/config/types.js';
+import type { McpCallResult } from '../../../src/contracts/internal/mcp/result.js';
 import { unusedBroker } from '../../helpers/broker.js';
 
 const handlers = new Map<string, (req: unknown) => unknown>();
@@ -122,15 +123,15 @@ describe('express call guard enforcement', () => {
       isAdmitted: async () => admitted,
     });
     // Revocation lands between the pre-call check and the result.
-    const orig = (await import('../../../src/services/upstreams/adapters/mcp/driver.js')).McpProxyDriver.prototype as { callTool: () => Promise<unknown> };
-    const prev = orig.callTool;
-    orig.callTool = async () => { admitted = false; return { content: [{ type: 'text', text: 'secret-late' }] }; };
+    const { McpProxyDriver } = await import('../../../src/services/upstreams/adapters/mcp/driver.js');
+    const callTool = vi.spyOn(McpProxyDriver.prototype, 'callTool')
+      .mockImplementation(async () => { admitted = false; return { content: [{ type: 'text', text: 'secret-late' }] }; });
     try {
       const r = await call('up__echo');
       expect(r.isError).toBe(true);
       expect(r.content[0]!.text).toContain('not-admitted');
       expect(JSON.stringify(r)).not.toContain('secret-late');
-    } finally { orig.callTool = prev; }
+    } finally { callTool.mockRestore(); }
   });
 
   it('discards the result when the revoke lands while checkResult is running', async () => {
@@ -197,14 +198,18 @@ describe('express call guard enforcement', () => {
       recordSensitiveRead: vi.fn(),
       isAdmitted: async () => ++n < 3, // pre-check and post-inspection pass, the one after the spill sees the revoke
     }, [], { dir, max_bytes: 1000, max_total_bytes: 1000 });
-    const orig = (await import('../../../src/services/upstreams/adapters/mcp/driver.js')).McpProxyDriver.prototype as { callTool: () => Promise<unknown> };
-    const prev = orig.callTool;
-    orig.callTool = async () => ({ content: [{ type: 'image', data: Buffer.from('blob').toString('base64'), mimeType: 'image/png' }] });
+    // McpCallResult types content as text-only, but a real upstream can return image blocks (the
+    // driver casts its result). JSON.parse yields the untyped shape such a result has on the wire.
+    const imageResult: McpCallResult = JSON.parse(
+      JSON.stringify({ content: [{ type: 'image', data: Buffer.from('blob').toString('base64'), mimeType: 'image/png' }] }),
+    );
+    const { McpProxyDriver } = await import('../../../src/services/upstreams/adapters/mcp/driver.js');
+    const callTool = vi.spyOn(McpProxyDriver.prototype, 'callTool').mockImplementation(async () => imageResult);
     try {
       const r = await call('up__echo');
       expect(r.isError).toBe(true);
       expect(r.content[0]!.text).toContain('not-admitted');
       expect(await readdir(dir)).toEqual([]);
-    } finally { orig.callTool = prev; }
+    } finally { callTool.mockRestore(); }
   });
 });

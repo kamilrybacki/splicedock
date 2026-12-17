@@ -9,7 +9,7 @@ import { configurePassthrough } from '../../../src/services/tools/adapters/cli/p
 import { cliPolicyHooks } from '../../helpers/cli-profiles.js';
 import { unusedBroker } from '../../helpers/broker.js';
 import type { CliToolConfig } from '../../../src/config/types.js';
-import { cliPassthroughTool } from '../../helpers/config.js';
+import { cliPassthroughTool, mcpProxyTool } from '../../helpers/config.js';
 
 describe('Code Mode driver preflight', () => {
   it.each([false, true])('reviews actual CLI argv and only starts the process in enforce=%s', async allowLive => {
@@ -83,8 +83,8 @@ describe('Code Mode driver preflight', () => {
     await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
     const address = upstream.address();
     if (!address || typeof address === 'string') throw Error('Missing fixture address');
-    const driver = new McpProxyDriver({ type: 'mcp_proxy', name: 'demo', service_dns: '127.0.0.1',
-      port: address.port, refresh_interval_ms: 60_000 }, unusedBroker());
+    const driver = new McpProxyDriver(mcpProxyTool({ name: 'demo', service_dns: '127.0.0.1',
+      port: address.port, refresh_interval_ms: 60_000 }), unusedBroker());
     try {
       await driver.connect();
       const result = await executeWithPreflight({

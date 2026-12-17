@@ -61,7 +61,7 @@ describe('threat.cafe provider', () => {
   const serve = (feedBytes: Buffer, over: { key?: typeof privateKey; keyId?: string; sha?: string; alg?: string } = {}) => {
     const sig = sign(null, feedBytes, over.key ?? privateKey).toString('base64');
     const sigDoc = { algorithm: over.alg ?? 'Ed25519', key_id: over.keyId ?? 'k1', sha256: over.sha ?? createHash('sha256').update(feedBytes).digest('hex'), signature_b64: sig };
-    return routes({ '/feed.json': () => new Response(feedBytes), '/feed.json.sig': () => new Response(JSON.stringify(sigDoc)) });
+    return routes({ '/feed.json': () => new Response(feedBytes.toString('utf8')), '/feed.json.sig': () => new Response(JSON.stringify(sigDoc)) });
   };
   const mk = (fetchFn: ReturnType<typeof routes>) => createThreatCafeProvider({ baseUrl: 'http://x', fetchFn, publicKeyPem: pem, keyId: 'k1' });
   const bytes = (o = feedObj()) => Buffer.from(JSON.stringify(o));

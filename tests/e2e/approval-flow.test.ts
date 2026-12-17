@@ -70,7 +70,7 @@ describe('E2E approval flow — live MCP HTTP path', () => {
   beforeAll(async () => {
     const toolRegistry = new ToolRegistry();
     const profileRegistry = new ProfileRegistry();
-    const toolService = new ToolService();
+    const toolService = new ToolService(toolRegistry);
 
     const defs = toolService.buildMcpDefsForCliPassthroughTool(approvalCfg);
     for (const def of defs) {

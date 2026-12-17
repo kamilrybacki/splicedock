@@ -51,7 +51,7 @@ it.each(['open','half_open'])('real weak consent in %s never advances any recove
  await db.prepare('UPDATE breaker_state SET window_at=window_at-60001').run();
  expect(await b.force(caller,'other',['op'])).toBe(true);
  // A fresh weak approval cannot authorize a non-allowlisted op in either state.
- const input={argv:['get','services'],rule:'approval_subcommands' as const,matched:'get'};
+ const input={tool:'kubectl',argv:['get','services'],rule:'approval_subcommands' as const,matched:'get'};
  const pending=await svc.makeHook('kubectl',process.cwd(),caller)(input);
  if(!('id' in pending))throw new Error('missing pending approval');
  expect(await weak.approve(pending.id,(await weak.issue(caller.tokenId))!)).toBe(true);

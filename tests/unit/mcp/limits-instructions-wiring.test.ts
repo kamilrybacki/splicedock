@@ -7,18 +7,18 @@ import { ProfileService } from '../../../src/services/profiles/base.js';
 import { ProfileRegistry } from '../../../src/services/profiles/registry.js';
 import { ToolRegistry } from '../../../src/services/tools/registry.js';
 import { unusedBroker } from '../../helpers/broker.js';
+import { mcpProxyTool } from '../../helpers/config.js';
 
 const RESULT_FILES = { dir: '/workspace/splicedock-results', max_bytes: 1024, max_total_bytes: 4096 };
 
 function proxyConfig(name: string, withResultFiles: boolean): McpProxyToolConfig {
-  return {
-    type: 'mcp_proxy',
+  return mcpProxyTool({
     name,
     service_dns: `${name}.default.svc.cluster.local`,
     port: 8000,
     refresh_interval_ms: 600_000,
     ...(withResultFiles ? { result_files: RESULT_FILES } : {}),
-  };
+  });
 }
 
 function entry(config: McpProxyToolConfig, tool: string) {

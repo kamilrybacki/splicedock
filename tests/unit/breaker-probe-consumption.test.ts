@@ -54,7 +54,7 @@ async function windowElapsed():Promise<void>{await db.prepare('UPDATE breaker_st
 beforeEach(async ()=>{
   store=await SplicedockStore.open(':memory:');db=store.consentDatabase();
   breaker=await CircuitBreaker.create(db,cfg);
-  const svc=new ApprovalService({store,sweepIntervalMs:0,strongTools:[]});
+  const svc=new ApprovalService({store,sweepIntervalMs:0});
   configurePassthrough({circuitBreaker: breaker, approvalHookFactory: (t,c)=>svc.makeHook(t,c.cwd,undefined,c.requireStrong), approvalSettler: svc});
   tmp=mkdtempSync(join(tmpdir(),'breaker-probe-'));
   delete process.env[UNSET_REF];

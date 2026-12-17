@@ -2,7 +2,7 @@ import { ConsentStore } from '../../../src/services/approvals/consent/store.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { SplicedockStore } from '../../../src/services/database/adapters/store.js';
 import { ApprovalService, argvHash } from '../../../src/services/approvals/base.js';
-import { idOf } from '../../helpers/approval.js';
+import { idOf, pendingOf } from '../../helpers/approval.js';
 
 const CWD = '/srv/placeholder/workspace';
 
@@ -135,7 +135,7 @@ describe('ApprovalService onRequested', () => {
     const hook = svc.makeHook('kubectl', CWD, CALLER);
     const a = await hook({ tool: 'kubectl', argv: ['rollout', 'undo'], rule: 'approval_subcommand_paths', matched: 'rollout undo' });
     await hook({ tool: 'kubectl', argv: ['rollout', 'undo'], rule: 'approval_subcommand_paths', matched: 'rollout undo' });
-    expect(seen).toEqual([{ id: idOf(a), tool: 'kubectl', expires_at: a.expires_at }]);
+    expect(seen).toEqual([{ id: idOf(a), tool: 'kubectl', expires_at: pendingOf(a).expires_at }]);
     await store.close();
   });
 

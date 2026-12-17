@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { splicedockConfigSchema, profileSchema } from '../../../src/config/schema.js';
 import { validateConfig } from '../../../src/config/loader.js';
+import { builtinCliProfiles } from '../../helpers/cli-profiles.js';
 
 describe('top-level skills config', () => {
   it('fills the skills defaults when the section is absent', () => {
@@ -127,12 +128,12 @@ describe('profile skills', () => {
   });
 
   it('gives a profile without skills an explicit empty list through validateConfig', () => {
-    const cfg = validateConfig({ profiles: { ops: { tools: ['*'] } } }, {});
+    const cfg = validateConfig({ profiles: { ops: { tools: ['*'] } } }, {}, builtinCliProfiles);
     expect(cfg.profiles.ops?.skills).toEqual([]);
   });
 
   it('preserves configured profile skills through validateConfig', () => {
-    const cfg = validateConfig({ profiles: { ops: { tools: ['*'], skills: ['acme/**'] } } }, {});
+    const cfg = validateConfig({ profiles: { ops: { tools: ['*'], skills: ['acme/**'] } } }, {}, builtinCliProfiles);
     expect(cfg.profiles.ops?.skills).toEqual(['acme/**']);
   });
 

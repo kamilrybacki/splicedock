@@ -19,6 +19,7 @@ import {
 } from '../../../src/services/mcp/adapters/express/tools/skills-builtin.js';
 import { MemoryReviewStore } from '../skills/helpers/memory-review-store.js';
 import { MutableSource, enc, skillMd } from '../skills/helpers/mutable-source.js';
+import { contentOf } from '../../helpers/content.js';
 
 const DEMO_SKILL_MD = '---\nname: demo\ndescription: Demo\n---\n# demo\n';
 // Computed outside this code base; see tests/unit/skills/bundle-reader.test.ts.
@@ -69,8 +70,8 @@ function wire(source: MutableSource, registry: SkillRegistry, options: Partial<S
       const tool = builtinTool(name);
       if (!tool) throw new Error(`tool not registered: ${name}`);
       const result = await runWithCaller({ profile, tokenId: 'token', authenticated: true }, () => tool.call(args, {}));
-      const first = result.content[0] as { text?: string } | undefined;
-      const body = first?.text ?? '';
+      const first = contentOf(result)[0];
+      const body = typeof first?.text === 'string' ? first.text : '';
       let json: unknown;
       try {
         json = JSON.parse(body);

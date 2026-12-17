@@ -5,7 +5,7 @@ import { ProfileRegistry } from '../../../src/services/profiles/registry.js';
 import { ToolService } from '../../../src/services/tools/base.js';
 import { ProfileService } from '../../../src/services/profiles/base.js';
 import { createPrometheusMetrics } from '../../../src/services/metrics/adapters/prometheus/index.js';
-import type { SplicedockConfig } from '../../../src/config/schema.js';
+import { splicedockConfig } from '../../helpers/config.js';
 
 type Admin = Awaited<ReturnType<typeof createAdminServer>>;
 let app: Admin | undefined;
@@ -16,13 +16,13 @@ async function build(metricsToken?: string): Promise<Admin> {
   else process.env['SPLICEDOCK_METRICS_TOKEN'] = metricsToken;
   const tr = new ToolRegistry();
   const pr = new ProfileRegistry();
-  const config = {
+  const config = splicedockConfig({
     server: {
-      port: 0, admin_port: 0, admin_token_env: 'SPLICEDOCK_ADMIN_TOKEN',
+      admin_token_env: 'SPLICEDOCK_ADMIN_TOKEN',
       metrics_token_env: 'SPLICEDOCK_METRICS_TOKEN', cli_whitelist: [], require_profile_token: false,
     },
     profiles: {}, tools: [],
-  } as SplicedockConfig;
+  });
   app = await createAdminServer(tr, pr, new ToolService(tr), new ProfileService(pr, tr), new Map(), config, createPrometheusMetrics());
   return app;
 }

@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { createServer, request } from 'node:http';
+import { createServer, request, type RequestListener } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { drainHttpServer } from '../../src/common/http/drain.js';
 
-function listen(handler: Parameters<typeof createServer>[0]) {
+function listen(handler: RequestListener) {
   const server = createServer(handler);
   return new Promise<{ server: ReturnType<typeof createServer>; port: number }>(resolve =>
     server.listen(0, '127.0.0.1', () => resolve({ server, port: (server.address() as AddressInfo).port })),

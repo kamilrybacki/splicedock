@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import Database from 'better-sqlite3';
-import Fastify from 'fastify';
+import Fastify, { type FastifyInstance } from 'fastify';
 import { buildAdminAuthHook, CSRF_HEADER, ADMIN_SESSION_COOKIE } from '../../../src/services/admin/adapters/fastify/auth.js';
 import { migratePushSubscriptions } from '../../../src/services/database/adapters/migrations/push/subscriptions.js';
 import { PushSubscriptionStore } from '../../../src/services/database/adapters/push/store.js';
@@ -104,7 +104,7 @@ describe('push notifier', () => {
   });
 });
 
-let app: ReturnType<typeof Fastify> | undefined;
+let app: FastifyInstance | undefined;
 afterEach(async () => { await app?.close(); app = undefined; });
 
 async function build(enabled = true) {

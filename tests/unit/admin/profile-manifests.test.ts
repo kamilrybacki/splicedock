@@ -6,13 +6,14 @@ import { ToolRegistry } from '../../../src/services/tools/registry.js';
 import { ProfileService } from '../../../src/services/profiles/base.js';
 import { seedProfilesFromConfig, loadRuntimeProfiles } from '../../../src/services/profiles/runtime/loader.js';
 import { yamlManifestCodec } from '../../../src/services/profiles/adapters/yaml.js';
+import { profileConfig } from '../../helpers/config.js';
 import { registerProfileRoutes } from '../../../src/services/admin/adapters/fastify/routes/profiles.js';
 
 it('preserves YAML comments, rejects stale revisions, persists flags and deletion across startup', async () => {
  const store = await SplicedockStore.open(':memory:');
  const app = Fastify(); const registry = new ProfileRegistry();
  const log = { info() {}, warn() {} };
- const configured = { workspace: { tools:['*'], enable_code_mode:false } };
+ const configured = { workspace: profileConfig({ tools:['*'], enable_code_mode: false }) };
  try {
   await seedProfilesFromConfig(store, configured, log, yamlManifestCodec);
   await loadRuntimeProfiles(store, registry, log, yamlManifestCodec);
@@ -48,7 +49,7 @@ it('additively merges new config tools into existing file-origin profiles while 
  const app = Fastify(); const registry = new ProfileRegistry();
  const log = { info() {}, warn() {} };
  try {
-  await seedProfilesFromConfig(store, { workspace: { tools: ['ssh__*'], enable_code_mode: false } }, log, yamlManifestCodec);
+  await seedProfilesFromConfig(store, { workspace: profileConfig({ tools: ['ssh__*'], enable_code_mode: false }) }, log, yamlManifestCodec);
   await loadRuntimeProfiles(store, registry, log, yamlManifestCodec);
   registerProfileRoutes(app, registry, new ProfileService(registry, new ToolRegistry()), store);
 
@@ -63,7 +64,7 @@ it('additively merges new config tools into existing file-origin profiles while 
   // Helm chart later adds herdr__* to workspace.
   const res = await seedProfilesFromConfig(
    store,
-   { workspace: { tools: ['ssh__*', 'herdr__*'], enable_code_mode: false } },
+   { workspace: profileConfig({ tools: ['ssh__*', 'herdr__*'], enable_code_mode: false }) },
    log,
    yamlManifestCodec,
   );
@@ -77,7 +78,7 @@ it('additively merges new config tools into existing file-origin profiles while 
   // Second restart with identical config is a no-op.
   const res2 = await seedProfilesFromConfig(
    store,
-   { workspace: { tools: ['ssh__*', 'herdr__*'], enable_code_mode: false } },
+   { workspace: profileConfig({ tools: ['ssh__*', 'herdr__*'], enable_code_mode: false }) },
    log,
    yamlManifestCodec,
   );

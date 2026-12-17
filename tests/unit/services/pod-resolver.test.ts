@@ -6,7 +6,7 @@ vi.mock('node:dns', () => ({ promises: { lookup: (...args: unknown[]) => mockLoo
 const { PodResolver } = await import('../../../src/services/upstreams/adapters/dns/pods.js');
 
 describe('PodResolver', () => {
-  let r: PodResolver;
+  let r: InstanceType<typeof PodResolver>;
 
   beforeEach(() => {
     r = new PodResolver();

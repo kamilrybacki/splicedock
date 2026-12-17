@@ -4,6 +4,7 @@
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { SplicedockStore } from '../../../src/services/database/adapters/store.js';
+import { profileConfig } from '../../helpers/config.js';
 import { ProfileRegistry } from '../../../src/services/profiles/registry.js';
 import {
   loadRuntimeProfiles,
@@ -19,12 +20,11 @@ const log = { info: () => {}, warn: () => {} };
 
 describe('profile skills round-trip', () => {
   it('round-trips skills through the manifest codec', () => {
-    const profile = {
+    const profile = profileConfig({
       tools: ['*'],
       enable_code_mode: false,
-      policy: {},
       skills: ['acme/**', 'refunds'],
-    };
+    });
     const text = dumpProfileManifest(profile);
     expect(text).toContain('skills:');
     expect(parseProfileManifest(text, 'p').profile.skills).toEqual(['acme/**', 'refunds']);

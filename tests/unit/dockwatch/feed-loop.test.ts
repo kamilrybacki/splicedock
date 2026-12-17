@@ -5,6 +5,7 @@ import type { FeedProvider } from '../../../src/contracts/outbound/dockwatch/pro
 
 import Database from 'better-sqlite3';
 import { sqliteDb } from '../../helpers/sqlite.js';
+import { builtFeeds } from '../../helpers/feeds.js';
 import { migrateSqlite } from '../../../src/services/database/adapters/sqlite/schema/index.js';
 import { createDockwatchStore } from '../../../src/services/database/adapters/dockwatch-store.js';
 
@@ -23,7 +24,7 @@ describe('startFeedLoop', () => {
   it('retries after retryAfterMs when rate limited, then stops without rescheduling', async () => {
     let calls = 0;
     const provider = { source: 's', fetchFeed: async () => { calls++; throw new RateLimitedError(5_000); } } as unknown as FeedProvider;
-    const stop = startFeedLoop({ repo, built: { providers: [provider], secrets: [] }, intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined });
+    const stop = startFeedLoop({ repo, built: builtFeeds([provider]), intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined });
     await vi.advanceTimersByTimeAsync(0);
     const first = calls;
     await vi.advanceTimersByTimeAsync(5_000);
@@ -38,7 +39,7 @@ describe('startFeedLoop', () => {
     let calls = 0;
     let enabled = false;
     const provider = { source: 's', fetchFeed: async () => { calls++; throw new Error('nope'); } } as unknown as FeedProvider;
-    const stop = startFeedLoop({ repo, built: { providers: [provider], secrets: [] }, intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined, enabled: async () => enabled });
+    const stop = startFeedLoop({ repo, built: builtFeeds([provider]), intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined, enabled: async () => enabled });
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(30_000);
     expect(calls).toBe(0);
@@ -51,7 +52,7 @@ describe('startFeedLoop', () => {
   it('a throwing enabled() is treated as enabled', async () => {
     let calls = 0;
     const provider = { source: 's', fetchFeed: async () => { calls++; throw new Error('nope'); } } as unknown as FeedProvider;
-    const stop = startFeedLoop({ repo, built: { providers: [provider], secrets: [] }, intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined, enabled: async () => { throw new Error('db'); } });
+    const stop = startFeedLoop({ repo, built: builtFeeds([provider]), intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined, enabled: async () => { throw new Error('db'); } });
     await vi.advanceTimersByTimeAsync(0);
     expect(calls).toBeGreaterThan(0);
     stop();
@@ -60,7 +61,7 @@ describe('startFeedLoop', () => {
   it('a hung fetch does not block the queued re-run forever: it ends at the deadline and the queued run starts', async () => {
     let calls = 0;
     const provider = { source: 's', fetchFeed: () => { calls++; return calls === 1 ? new Promise<never>(() => undefined) : Promise.reject(new Error('second')); } } as unknown as FeedProvider;
-    const stop = startFeedLoop({ repo, built: { providers: [provider], secrets: [] }, intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined, fetchTimeoutMs: 5_000 });
+    const stop = startFeedLoop({ repo, built: builtFeeds([provider]), intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined, fetchTimeoutMs: 5_000 });
     await vi.advanceTimersByTimeAsync(0);
     expect(calls).toBe(1);
     stop.kick('s'); // key changed while the first fetch hangs: queues one re-run
@@ -75,7 +76,7 @@ describe('startFeedLoop', () => {
     let calls = 0;
     await repo.acquireLease('s', 'other-replica', 30_000, Date.now());
     const provider = { source: 's', fetchFeed: async () => { calls++; throw new Error('nope'); } } as unknown as FeedProvider;
-    const stop = startFeedLoop({ repo, built: { providers: [provider], secrets: [] }, intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined });
+    const stop = startFeedLoop({ repo, built: builtFeeds([provider]), intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined });
     await vi.advanceTimersByTimeAsync(0);
     expect(calls).toBe(0);
     await vi.advanceTimersByTimeAsync(61_000);
@@ -85,7 +86,7 @@ describe('startFeedLoop', () => {
   it('kick() runs the feed now (idle timer reset) instead of waiting out the interval', async () => {
     let calls = 0;
     const provider = { source: 's', fetchFeed: async () => { calls++; throw new Error('nope'); } } as unknown as FeedProvider;
-    const loop = startFeedLoop({ repo, built: { providers: [provider], secrets: [] }, intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined });
+    const loop = startFeedLoop({ repo, built: builtFeeds([provider]), intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined });
     await vi.advanceTimersByTimeAsync(0);
     expect(calls).toBe(1);
     loop.kick();
@@ -104,7 +105,7 @@ describe('startFeedLoop', () => {
     let calls = 0;
     let release: () => void = () => undefined;
     const provider = { source: 's', fetchFeed: async () => { calls++; if (calls === 1) await new Promise<void>(r => { release = r; }); throw new Error('nope'); } } as unknown as FeedProvider;
-    const loop = startFeedLoop({ repo, built: { providers: [provider], secrets: [] }, intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined });
+    const loop = startFeedLoop({ repo, built: builtFeeds([provider]), intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined });
     await vi.advanceTimersByTimeAsync(0);
     expect(calls).toBe(1);
     loop.kick(); loop.kick(); loop.kick();
@@ -119,7 +120,7 @@ describe('startFeedLoop', () => {
   it('a run that throws does not wedge later kicks', async () => {
     let calls = 0;
     const provider = { source: 's', fetchFeed: async () => { calls++; throw new Error('boom'); } } as unknown as FeedProvider;
-    const loop = startFeedLoop({ repo, built: { providers: [provider], secrets: [] }, intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined, enabled: async () => { if (calls === 0) throw new Error('db'); return true; } });
+    const loop = startFeedLoop({ repo, built: builtFeeds([provider]), intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined, enabled: async () => { if (calls === 0) throw new Error('db'); return true; } });
     await vi.advanceTimersByTimeAsync(0);
     for (let i = 0; i < 3; i++) { loop.kick(); await vi.advanceTimersByTimeAsync(0); }
     expect(calls).toBeGreaterThanOrEqual(3);

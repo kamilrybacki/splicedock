@@ -50,7 +50,7 @@ let metrics: ReturnType<typeof createPrometheusMetrics>;
 
 beforeEach(async () => {
   const toolReg = new ToolRegistry();
-  for (const def of new ToolService().buildMcpDefsForCliPassthroughTool(cfg)) {
+  for (const def of new ToolService(toolReg).buildMcpDefsForCliPassthroughTool(cfg)) {
     toolReg.addFileTool({ id: def.name, driver: 'cli_passthrough', source: 'file', config: cfg, mcpDef: def });
   }
   const profileReg = new ProfileRegistry();
@@ -210,7 +210,7 @@ describe('approval wait HTTP errors', () => {
   it('reports the wait limit while hiding missing and foreign approvals', async () => {
     setApprovalWaitHandler(async (id, timeout, caller, signal) => await approvals.wait(id, timeout, caller, signal));
     const owner = { profile: 'ops', tokenId: `tok-${hashProfileToken(OPS_TOKEN).slice(0,16)}`, authenticated: true };
-    const input = { argv: ARGV, rule: 'approval_subcommands' as const, matched: 'undo' };
+    const input = { tool: TOOL, argv: ARGV, rule: 'approval_subcommands' as const, matched: 'undo' };
     const id = idOf(await approvals.makeHook(TOOL, '/workspace', owner)(input));
     const wait = async (id: string, timeout_s: number) => {
       const response = await fetch(`${base}/mcp`, {

@@ -17,6 +17,7 @@ import { createBundledSkillSource } from '../../../src/services/skills/adapters/
 import { renderToolsPage } from '../../../src/services/admin/adapters/fastify/web/pages/tools.js';
 import { renderToolNewPage } from '../../../src/services/admin/adapters/fastify/web/pages/tool-new.js';
 import { rowToToolProposalView } from '../../../src/services/tools/adapters/proposals.js';
+import { textOf } from '../../helpers/content.js';
 
 function accessFor(patterns: readonly string[]): BuiltinProfileAccess {
   return {
@@ -37,7 +38,7 @@ describe('tool authoring skill, builtin MCP tools, and proposal review safety', 
   beforeEach(async () => {
     store = await SplicedockStore.open(':memory:');
     toolRegistry = new ToolRegistry();
-    toolService = new ToolService();
+    toolService = new ToolService(toolRegistry);
     profileRegistry = new ProfileRegistry();
     profileRegistry.addFileProfile('workspace', { tools: ['github_public__*', 'tool_authoring__*'], skills: ['splicedock/**'] });
     profileRegistry.addFileProfile('readonly', { tools: ['net__*'] });
@@ -184,7 +185,7 @@ describe('tool authoring skill, builtin MCP tools, and proposal review safety', 
     for (const tc of badCases) {
       const res = await validate.call(tc.args, {});
       expect(res.isError, tc.label).toBe(true);
-      const txt = (res.content[0] as { text: string }).text;
+      const txt = textOf(res);
       expect(txt, tc.label).toMatch(tc.match);
     }
   });
@@ -215,7 +216,7 @@ describe('tool authoring skill, builtin MCP tools, and proposal review safety', 
       {},
     );
     expect(authRes.isError).toBeFalsy();
-    const authPayload = JSON.parse((authRes.content[0] as { text: string }).text) as {
+    const authPayload = JSON.parse(textOf(authRes)) as {
       id: string;
       activated: boolean;
       requiresOperatorCredentials: boolean;
@@ -244,7 +245,7 @@ describe('tool authoring skill, builtin MCP tools, and proposal review safety', 
       {},
     );
     expect(cliRes.isError).toBeFalsy();
-    const cliPayload = JSON.parse((cliRes.content[0] as { text: string }).text) as { id: string; matchingProfiles: string[] };
+    const cliPayload = JSON.parse(textOf(cliRes)) as { id: string; matchingProfiles: string[] };
     expect(cliPayload.matchingProfiles).toEqual(['readonly']);
     expect(toolRegistry.getTool('net__dns_lookup')).toBeUndefined();
 
@@ -265,7 +266,7 @@ describe('tool authoring skill, builtin MCP tools, and proposal review safety', 
 
     // List tool shows pending proposals without exposing secrets
     const listRes = await list.call({}, {});
-    const listData = JSON.parse((listRes.content[0] as { text: string }).text) as {
+    const listData = JSON.parse(textOf(listRes)) as {
       cliWhitelist: string[];
       pendingProposals: Array<{ id: string }>;
     };

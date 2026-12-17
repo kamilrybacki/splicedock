@@ -25,7 +25,7 @@ function makeConfig(env: CliPassthroughToolConfig['env'] = [{ name: 'GH_TOKEN', 
   });
 }
 
-function configure(providers = {
+function configure(providers: Parameters<typeof memoryBroker>[0] = {
   gh: {
     type: 'command' as const,
     command: 'sh',

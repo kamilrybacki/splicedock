@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import Database from 'better-sqlite3';
 import { sqliteDb } from '../../helpers/sqlite.js';
+import { builtFeeds } from '../../helpers/feeds.js';
 import { migrateSqlite } from '../../../src/services/database/adapters/sqlite/schema/index.js';
 import { createDockwatchStore } from '../../../src/services/database/adapters/dockwatch-store.js';
 import { startFeedLoop } from '../../../src/dockwatch-feeds.js';
@@ -24,7 +25,7 @@ describe('startFeedLoop reconcile', () => {
   afterEach(() => { vi.useRealTimers(); raw.close(); });
 
   const start = (providers: readonly FeedProvider[], extra: Partial<Parameters<typeof startFeedLoop>[0]> = {}) =>
-    startFeedLoop({ repo, built: { providers, secrets: [] }, intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined, ...extra });
+    startFeedLoop({ repo, built: builtFeeds(providers), intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined, ...extra });
 
   it('starts a loop for an added source immediately', async () => {
     let calls = 0;

@@ -8,6 +8,7 @@ const status = (o: Partial<SecretStatus> = {}): SecretStatus => ({ state: 'missi
 function fake(over: Partial<SecretStore> = {}): SecretStore {
   return {
     getKey: async () => undefined,
+    hasKey: async () => false,
     status: async () => status(),
     set: async () => ({ ok: true }),
     clear: async () => undefined,

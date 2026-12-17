@@ -64,7 +64,7 @@ describe('bound approval vs narrower deny/require rules', () => {
   /** Create and approve a row bound to CALLER for exactly this argv + cwd,
    *  bypassing the evaluator (as if a broader rule had requested it). */
   const preApprove = async (argv: string[]): Promise<string> => {
-    const v = await svc.makeHook(TOOL, work, CALLER)({ argv, rule: 'approval_subcommands', matched: argv[0]! });
+    const v = await svc.makeHook(TOOL, work, CALLER)({ tool: TOOL, argv, rule: 'approval_subcommands', matched: argv[0]! });
     if (v.approved || !('id' in v)) throw new Error('expected a pending row');
     expect(await svc.approve(v.id, 'op')).toBe(true);
     return v.id;

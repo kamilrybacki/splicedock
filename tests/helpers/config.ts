@@ -7,14 +7,18 @@
 import type { z } from 'zod';
 import {
   cliToolPolicySchema,
+  commandProviderSchema,
   profileSchema,
+  splicedockConfigSchema,
   toolSchema,
 } from '../../src/config/schema.js';
 import type {
   CliPassthroughToolConfig,
   CliToolPolicy,
+  CommandProviderConfig,
   McpProxyToolConfig,
   ProfileConfig,
+  SplicedockConfig,
 } from '../../src/config/schema.js';
 
 type ToolInput = z.input<typeof toolSchema>;
@@ -38,4 +42,14 @@ export function cliPolicy(input: z.input<typeof cliToolPolicySchema>): CliToolPo
 
 export function profileConfig(input: z.input<typeof profileSchema>): ProfileConfig {
   return profileSchema.parse(input);
+}
+
+/** A whole config as the loader would hand it over: defaults filled for everything omitted. */
+export function splicedockConfig(input: z.input<typeof splicedockConfigSchema> = {}): SplicedockConfig {
+  return splicedockConfigSchema.parse(input);
+}
+
+/** A credential command provider as the loader would hand it over: defaults filled. */
+export function commandProvider(input: z.input<typeof commandProviderSchema>): CommandProviderConfig {
+  return commandProviderSchema.parse(input);
 }

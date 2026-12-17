@@ -57,7 +57,7 @@ describe('approval reservation through the wrapper', () => {
 
   /** Create and approve a row for exactly this argv and cwd, bypassing the wrapper. */
   const preApprove = async (argv: string[]): Promise<string> => {
-    const v = await svc.makeHook('reservation_tool', work, CALLER)({ argv, rule: 'approval_subcommands', matched: argv[0]! });
+    const v = await svc.makeHook('reservation_tool', work, CALLER)({ tool: 'reservation_tool', argv, rule: 'approval_subcommands', matched: argv[0]! });
     if (v.approved || !('id' in v)) throw new Error('expected a pending row');
     expect(await svc.approve(v.id, 'op')).toBe(true);
     return v.id;

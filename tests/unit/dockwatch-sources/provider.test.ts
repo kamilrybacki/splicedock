@@ -103,7 +103,7 @@ describe('createCustomSourceProvider', () => {
     const provider = createCustomSourceProvider({
       definition: def(),
       fetchText: async () => 'a.example\n',
-      classify: async () => 'malicious',
+      classify: async () => 'malicious' as const,
     });
     const result = await provider.fetchFeed(noSignal);
     expect(result.indicators).toEqual([{ kind: 'host', value: 'a.example', severity: 'malicious' }]);
