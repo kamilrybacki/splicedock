@@ -1,9 +1,3 @@
-<p align="center">
-  <a href="https://ko-fi.com/kamilrybacki">
-    <img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi" height="36">
-  </a>
-</p>
-
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/web/assets/splicedock-logo-dark.svg">
@@ -11,9 +5,15 @@
   </picture>
 </h1>
 
-<p align="center">Connect MCP servers, HTTP APIs, and command-line tools through one MCP endpoint.</p>
+<p align="center"><strong>One toolbox for every agent.</strong><br>
+A single MCP gateway for tools, profiles, policies, and Code Mode.</p>
 
-<p align="center"><code>v7.0.0</code></p>
+<p align="center">
+  <a href="https://github.com/kamilrybacki/splicedock/releases/tag/v7.0.0"><img src="https://img.shields.io/badge/release-v7.0.0-111111?style=flat-square&amp;labelColor=EDEDED" alt="Release v7.0.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-111111?style=flat-square&amp;labelColor=EDEDED" alt="MIT licence"></a>
+  <img src="https://img.shields.io/badge/node-%E2%89%A522-111111?style=flat-square&amp;labelColor=EDEDED" alt="Node.js 22 or later">
+  <img src="https://img.shields.io/badge/MCP-streamable_HTTP-111111?style=flat-square&amp;labelColor=EDEDED" alt="MCP over streamable HTTP">
+</p>
 
 <p align="center">
   <a href="https://kamilrybacki.github.io/splicedock/start.html"><strong>Quickstart</strong></a> ·
@@ -24,8 +24,18 @@
 </p>
 
 <p align="center">
+  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-overview-tool"><img src="docs/web/assets/demos/demo-01-overview-and-add-tool.jpg" width="720" alt="The Splicedock admin UI: Overview page and adding a tool"></a>
+</p>
+
+<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-overview-tool">Watch: Overview and adding a tool in the web UI</a></sub></p>
+
+<p align="center">
   <img src="docs/assets/cable-divider.svg" width="216" height="18" alt="">
 </p>
+
+| <img src="docs/assets/section-plug.svg" width="30" height="24" alt=""> **Centralize** | <img src="docs/assets/section-shield.svg" width="30" height="24" alt=""> **Guard** | <img src="docs/assets/section-controls.svg" width="30" height="24" alt=""> **Audit** |
+| --- | --- | --- |
+| MCP servers, HTTP APIs, CLI tools and skills behind one `/mcp` endpoint, scoped per profile token. | Policies, phone approvals and Dockwatch threat sources check every call before it runs. | Every call, verdict and approval lands in the audit log, with Prometheus metrics and OTLP traces. |
 
 <details>
 <summary>Contents</summary>
@@ -34,11 +44,15 @@
 - [Quickstart](#quickstart)
 - [Install](#install)
 - [Connect your tools](#connect-your-tools)
+- [Guard every call](#guard-every-call)
 - [Run a Code Mode workflow](#run-a-code-mode-workflow)
+- [Skills over MCP](#skills-over-mcp)
 - [Operate the gateway](#operate-the-gateway)
 - [Develop locally](#develop-locally)
 
 </details>
+
+<p align="center"><sub>Like it? <a href="https://ko-fi.com/kamilrybacki">Support the project on Ko-fi</a>.</sub></p>
 
 ## <img src="docs/assets/section-flow.svg" width="30" height="24" alt="">How it works
 
@@ -48,17 +62,17 @@ discover and call. You manage profiles, credentials, and approvals at the gatewa
 
 ![Request flow from an MCP client through Splicedock to MCP servers, HTTP APIs, and CLI tools](docs/assets/request-flow.svg)
 
-### Watch an agent call a tool
+### Watch an agent hit the policy guard
 
-Ask Codex for the gateway’s Node.js version. It calls `demo__version` through
-Splicedock and answers from the result. This replay comes from a local run.
+Claude Code calls tools through Splicedock. The profile's policy allows one
+call and denies the next, live, before anything reaches the backend.
 
-<picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/agent-demo.png">
-  <img src="docs/assets/agent-demo.gif" width="704" alt="Asked which Node.js version Splicedock is running, Codex calls demo__version through Splicedock and reports v22.23.5.">
-</picture>
+<p align="center">
+  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-policy-guard"><img src="docs/web/assets/demos/demo-10-claude-policy-guard-live.jpg" width="720" alt="Claude Code calls tools through Splicedock; the policy guard allows one call and denies another"></a>
+</p>
 
-[Read the final frame](docs/assets/agent-demo.png) ·
+<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-policy-guard">Watch: Live policy guard, allow vs deny</a></sub></p>
+
 [Connect your own MCP client](https://kamilrybacki.github.io/splicedock/connect.html)
 
 ## <img src="docs/assets/section-terminal.svg" width="30" height="24" alt="">Quickstart
@@ -96,10 +110,11 @@ consent for this local run.
 The example creates a short-lived profile token, lists tools, calls
 `demo__version`, and revokes the token. The result should match `node --version`.
 
-<picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/quickstart-result.svg">
-  <img src="docs/assets/quickstart-demo.gif" width="704" alt="Local Quickstart recording. The first-call script calls demo__version and returns v22.23.5.">
-</picture>
+<p align="center">
+  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-quickstart"><img src="docs/web/assets/demos/demo-09-easy-setup-and-quickstart.jpg" width="720" alt="From an empty machine to a live MCP gateway with the Quickstart"></a>
+</p>
+
+<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-quickstart">Watch: Zero to live MCP gateway in 30 seconds</a></sub></p>
 
 To leave the demo running and connect your own client, follow the
 [Quickstart guide](https://kamilrybacki.github.io/splicedock/start.html) and
@@ -207,6 +222,28 @@ For backends that need credentials, set the
 on the tool definition, separately from the client’s profile token. The full
 [backend authentication guide](docs/authentication.md) covers every tool type.
 
+## <img src="docs/assets/section-shield.svg" width="30" height="24" alt="">Guard every call
+
+Guard sits between the agent and the backend. Profile policies decide whether a
+call runs, is denied, or waits for a human on the
+[approvals queue](https://kamilrybacki.github.io/splicedock/policies.html#approval).
+Dockwatch adds threat sources, prompt-injection patterns, a payload simulator
+and an optional LLM judge for tool manifests. It can run in
+audit-only mode first and be switched per provider from **Config → Features**.
+See [Guard &amp; threat sources](https://kamilrybacki.github.io/splicedock/guard.html).
+
+<p align="center">
+  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-guard-sources"><img src="docs/web/assets/demos/demo-03-guard-sources-policies-settings.jpg" width="720" alt="Guard settings: threat sources, injection patterns and the payload simulator"></a>
+</p>
+
+<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-guard-sources">Watch: Threat sources, payload simulator and LLM judge</a></sub></p>
+
+<p align="center">
+  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-approvals-audit"><img src="docs/web/assets/demos/demo-04-approvals-and-audit.jpg" width="720" alt="The approvals queue and audit activity in the admin UI"></a>
+</p>
+
+<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-approvals-audit">Watch: Mobile approvals queue and audit activity</a></sub></p>
+
 ## <img src="docs/assets/section-code.svg" width="30" height="24" alt="">Run a Code Mode workflow
 
 The Quickstart profile enables Code Mode. In an MCP client connected to that
@@ -282,16 +319,14 @@ Unset the variable (or set `off`) to disable it. See
 
 ### See an agent choose Code Mode
 
-Ask for the gateway’s OS, Node.js version, and Git version over a slow link.
-Codex can call each tool directly. In this local run it chose Code Mode,
-listed the available tools, and then ran the three reads in parallel.
+Claude Code chains several reads into one `code_mode__execute` script and gets
+back a single summary instead of one round trip per tool.
 
-<picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/code-mode-agent-demo.png">
-  <img src="docs/assets/code-mode-agent-demo.gif" width="704" alt="Codex chooses Code Mode, lists the tools, and uses Promise.all to read the OS, Node.js version, and Git version. All three calls succeed.">
-</picture>
+<p align="center">
+  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-code-mode"><img src="docs/web/assets/demos/demo-06-claude-code-mode.jpg" width="720" alt="Claude Code runs a Code Mode script through Splicedock"></a>
+</p>
 
-[Read the final frame](docs/assets/code-mode-agent-demo.png)
+<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-code-mode">Watch: Code Mode live in Claude Code</a></sub></p>
 
 ## <img src="docs/assets/section-code.svg" width="30" height="24" alt="">Skills over MCP
 
@@ -299,6 +334,12 @@ Splicedock can serve skills (directories with a `SKILL.md`) to any MCP client, s
 runbooks and gotchas live in one place instead of per-client files. It implements
 the MCP Skills extension (`io.modelcontextprotocol/skills`); see
 [ADR 0012](docs/adrs/0012-skills-over-mcp.md). It is off by default.
+
+<p align="center">
+  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-skills-mcp"><img src="docs/web/assets/demos/demo-07-claude-mcp-skills.jpg" width="720" alt="Claude Code pulls verified skills from Splicedock over MCP"></a>
+</p>
+
+<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-skills-mcp">Watch: Pulling verified skills over MCP</a></sub></p>
 
 ```yaml
 skills:
