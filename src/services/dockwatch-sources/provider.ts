@@ -70,6 +70,9 @@ export function createCustomSourceProvider(opts: CustomSourceProviderOptions): F
 
   return {
     source: sourceId(definition),
+    ...(definition.fetch.maxVanishFraction !== undefined
+      ? { maxVanishFraction: definition.fetch.maxVanishFraction }
+      : {}),
     async fetchFeed(req: FeedRequest): Promise<FeedResult> {
       const body = await fetchText(toFetchSpec(definition.fetch), req.signal);
       const parsed = parseRows(definition.parser, body);

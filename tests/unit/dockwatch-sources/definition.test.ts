@@ -139,6 +139,17 @@ describe('source definition schema', () => {
     }
   });
 
+  it('accepts optional fetch.maxVanishFraction in [0, 1] and rejects out-of-range values', () => {
+    const valid = ok({
+      ...raw(),
+      fetch: { url: 'https://example.org/f', maxVanishFraction: 0.75 },
+    });
+    expect(valid.fetch.maxVanishFraction).toBe(0.75);
+    expect(parseSourceDefinition({ ...raw(), fetch: { url: 'https://example.org/f', maxVanishFraction: 1 } }).ok).toBe(true);
+    expect(parseSourceDefinition({ ...raw(), fetch: { url: 'https://example.org/f', maxVanishFraction: -0.01 } }).ok).toBe(false);
+    expect(parseSourceDefinition({ ...raw(), fetch: { url: 'https://example.org/f', maxVanishFraction: 1.01 } }).ok).toBe(false);
+  });
+
   it('exposes the label set and source id helper', () => {
     expect(LABELS).toEqual(['ignore', 'informational', 'suspicious', 'malicious', 'unknown']);
     expect(sourceId(ok(raw()))).toBe('custom:my-blocklist');

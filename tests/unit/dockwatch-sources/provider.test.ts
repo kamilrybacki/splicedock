@@ -140,6 +140,20 @@ describe('createCustomSourceProvider', () => {
     await expect(provider.fetchFeed(noSignal)).rejects.toBeInstanceOf(RateLimitedError);
   });
 
+  it('exposes fetch.maxVanishFraction on the provider when configured', () => {
+    const withOverride = createCustomSourceProvider({
+      definition: def({ fetch: { url: 'https://example.org/feed.txt', maxVanishFraction: 1 } }),
+      fetchText: async () => '',
+    });
+    expect(withOverride.maxVanishFraction).toBe(1);
+
+    const withoutOverride = createCustomSourceProvider({
+      definition: def(),
+      fetchText: async () => '',
+    });
+    expect(withoutOverride.maxVanishFraction).toBeUndefined();
+  });
+
   it('propagates other fetch errors unchanged', async () => {
     const err = new Error('network down');
     const provider = createCustomSourceProvider({

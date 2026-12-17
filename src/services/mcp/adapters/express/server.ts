@@ -564,7 +564,9 @@ export function createMcpExpressApp(
   // so it survives pod restarts and scales across replicas. The legacy stateful
   // `/sse` + `/messages` transport was removed (2026-06-17) — its in-memory session
   // Map dropped sessions on any stream cut, and the client never re-initialised.
-  app.post('/mcp', express.json(), async (req: Request, res: Response) => {
+  // Allow up to 2 MiB JSON-RPC payloads on /mcp (accommodates 1 MiB tool arguments + JSON framing)
+  // rather than Express's 100 KiB default, while still bounding request buffering against abuse.
+  app.post('/mcp', express.json({ limit: '2mb' }), async (req: Request, res: Response) => {
     // Bearer profile binding: a valid profile token binds the session to its
     // profile and the ?profile= query is ignored. An unknown bearer is 401 and
     // never falls back to the query — that fallback would be a self-escalation

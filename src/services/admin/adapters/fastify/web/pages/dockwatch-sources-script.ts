@@ -417,6 +417,9 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
       lines.push('  maxAgeMs: ' + String(def.fetch.maxAgeMs || 86400000));
       lines.push('  timeoutMs: ' + String(def.fetch.timeoutMs || 15000));
       lines.push('  maxBytes: ' + String(def.fetch.maxBytes || 5242880));
+      if (typeof def.fetch.maxVanishFraction === 'number') {
+        lines.push('  maxVanishFraction: ' + String(def.fetch.maxVanishFraction));
+      }
     }
     lines.push('parser:');
     if (def.parser) {

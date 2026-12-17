@@ -46,6 +46,7 @@ const fetchSchema = z
     maxAgeMs: z.number().int().default(86_400_000),
     timeoutMs: z.number().int().min(1_000).max(60_000).default(15_000),
     maxBytes: z.number().int().min(1).max(SIXTEEN_MIB).default(5 * 1024 * 1024),
+    maxVanishFraction: z.number().min(0).max(1).optional(),
   });
 
 const parserSchema = z.discriminatedUnion('type', [

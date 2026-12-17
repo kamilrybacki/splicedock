@@ -96,6 +96,7 @@ function safeRunProvider(provider: FeedProvider): FeedProvider {
   if (!provider.source.startsWith('custom:')) return provider;
   return {
     source: provider.source,
+    ...(provider.maxVanishFraction !== undefined ? { maxVanishFraction: provider.maxVanishFraction } : {}),
     async fetchFeed(req) {
       try {
         return await provider.fetchFeed(req);
@@ -121,7 +122,18 @@ export function startFeedLoop(d: FeedLoopDeps): FeedLoopHandle {
     const interval = intervalFor(provider.source);
     try {
       if (d.enabled && !(await d.enabled(provider.source).catch(() => true))) return Math.min(interval, DISABLED_RECHECK_MS);
-      const out = await runFeed({ repo: d.repo, provider: safeRunProvider(provider), holder: d.holder, now, leaseTtlMs: Math.max(interval, 600_000), runId: randomUUID(), secrets: d.built.secrets, signal: ac.signal, ...(d.fetchTimeoutMs !== undefined ? { fetchTimeoutMs: d.fetchTimeoutMs } : {}) });
+      const out = await runFeed({
+        repo: d.repo,
+        provider: safeRunProvider(provider),
+        holder: d.holder,
+        now,
+        leaseTtlMs: Math.max(interval, 600_000),
+        runId: randomUUID(),
+        secrets: d.built.secrets,
+        signal: ac.signal,
+        ...(d.fetchTimeoutMs !== undefined ? { fetchTimeoutMs: d.fetchTimeoutMs } : {}),
+        ...(provider.maxVanishFraction !== undefined ? { maxVanishFraction: provider.maxVanishFraction } : {}),
+      });
       if (out.status === 'published') await d.onPublished().catch(() => undefined);
       if (out.status === 'skipped' && out.reason === 'no-auth-key') {
         logger.warn('dockwatch feed idle: no auth key (set the env var or add it in Config → Features)', { source: provider.source });

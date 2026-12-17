@@ -21,6 +21,8 @@ export interface FeedResult {
 
 export interface FeedProvider {
   readonly source: string;
+  /** Optional override for the scheduler's vanished-indicator abort ratio (0..1; default 0.1). */
+  readonly maxVanishFraction?: number;
   fetchFeed(req: FeedRequest): Promise<FeedResult>;
 }
 
