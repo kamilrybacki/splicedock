@@ -17,7 +17,9 @@
 
 <p align="center">
   <a href="https://kamilrybacki.github.io/splicedock/start.html"><strong>Quickstart</strong></a> ·
+  <a href="https://kamilrybacki.github.io/splicedock/demos.html"><strong>Live demos</strong></a> ·
   <a href="https://kamilrybacki.github.io/splicedock/tools.html#drivers">Integration examples</a> ·
+  <a href="https://kamilrybacki.github.io/splicedock/guard.html">Guard &amp; threat sources</a> ·
   <a href="https://kamilrybacki.github.io/splicedock/">User guide</a>
 </p>
 

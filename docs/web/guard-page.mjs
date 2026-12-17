@@ -1,0 +1,89 @@
+/** Sections of the "Guard & threat sources" page. */
+export function guardSections({ terminal, table, paragraph, demo }) {
+  return [
+    ['overview', 'What Guard protects', paragraph('<strong>Guard</strong> is Splicedock’s active defense layer for MCP tool catalogs, arguments, and skills. It combines deterministic OSINT threat feeds, regex and heuristic MCP Guard rules, skill scanning, and an optional OpenAI-compatible LLM Judge — all managed under <strong>Guard</strong> in the Admin UI.') +
+      demo('guardSources')],
+    ['categories', 'Threat source categories', paragraph('Instead of hardcoding one-off providers, Splicedock models every threat intelligence integration by how it delivers data. You can seed starter sources at deploy time or add your own in <strong>Guard → Threat Sources</strong>.') +
+      table(['Category', 'Transport & format', 'Typical use'], [
+        ['<code>static-dataset</code>', 'HTTPS plain text or CSV snapshots', 'Domain/host blocklists (one indicator per line or tabular CSV).'],
+        ['<code>api</code>', 'Authenticated HTTPS JSON REST endpoints', 'Partner or internal threat intel APIs with optional <code>secretRef</code> headers.'],
+        ['<code>feed</code>', 'Polling HTTPS JSONL / advisory streams', 'Package and supply-chain advisories (e.g. npm/PyPI malware feeds).'],
+      ])],
+    ['pipeline', 'How an OSINT source becomes a decision', paragraph('Every threat source follows the same four-stage pipeline:') +
+      '<div class="lifecycle"><div class="lane"><h3>OSINT pipeline</h3><ol>' +
+      '<li><strong>Fetch + SSRF guard</strong><small>HTTPS-only public host check, byte cap, timeout, secretRef header.</small></li>' +
+      '<li><strong>Parse</strong><small>Text lines, CSV rows, JSONPath array, or JSONL stream.</small></li>' +
+      '<li><strong>QuickJS process(row)</strong><small>Sandboxed transform emits structured OSINT indicators &amp; labels.</small></li>' +
+      '<li class="hit"><strong>Snapshot &amp; Verdict</strong><small>Atomic snapshot activates in AUDIT, REVIEW, or BLOCK mode.</small></li>' +
+      '</ol></div></div>' +
+      paragraph('New sources always start in <code>audit</code> mode (findings are logged and visible without blocking). Promoting a source to <code>review</code> (holds for human approval) or <code>block</code> (fails closed) requires explicit confirmation.')],
+    ['manifest', 'Example: Authenticated REST API threat source', paragraph('Define a source declaratively with <code>apiVersion: dockwatch.splicedock/v1</code>. Secrets are referenced by name via <code>secretRef</code> and resolved from gateway environment variables (<code>SPLICEDOCK_SOURCE_SECRET_*</code>) — never stored in YAML or shown back in the UI.') +
+      terminal('Threat source manifest (YAML)', [
+        'apiVersion: dockwatch.splicedock/v1',
+        'id: rest-threat-api',
+        'title: Authenticated Threat Intel REST API',
+        'category: api',
+        'fetch:',
+        '  url: https://intel.example.org/api/v1/indicators',
+        '  secretRef: threat-api-key',
+        '  secretHeader: Authorization',
+        '  intervalMs: 1800000',
+        '  maxAgeMs: 43200000',
+        '  timeoutMs: 15000',
+        '  maxBytes: 5242880',
+        'parser:',
+        '  type: json',
+        '  path: $.items',
+        'defaultLabel: suspicious',
+        'process:',
+        '  language: ts',
+        '  source: |',
+        '    function process(row) {',
+        '      if (!row || row.status === "inactive") return [];',
+        '      const label = row.severity === "high" ? "malicious" : "suspicious";',
+        '      return [{ kind: "host", value: String(row.domain || ""), label }];',
+        '    }',
+      ].join('\n')) +
+      paragraph('The <code>process(row)</code> function runs inside an isolated QuickJS WebAssembly VM (no filesystem, network, or environment access). Return an array of structured indicators (<code>{ kind, value, label }</code>) or an empty array to ignore a record.')],
+    ['feed-example', 'Example: Polling package advisory feed (JSONL)', paragraph('For supply-chain feeds such as package advisories, parse JSONL lines and emit <code>package</code> indicators normalized as <code>ecosystem:name</code>:') +
+      terminal('Package feed manifest (YAML)', [
+        'apiVersion: dockwatch.splicedock/v1',
+        'id: osint-advisory-feed',
+        'title: Polling OSINT Package Feed',
+        'category: feed',
+        'fetch:',
+        '  url: https://feeds.example.org/v1/advisories.jsonl',
+        '  intervalMs: 3600000',
+        '  maxAgeMs: 86400000',
+        '  timeoutMs: 20000',
+        '  maxBytes: 8388608',
+        'parser:',
+        '  type: jsonl',
+        'defaultLabel: malicious',
+        'process:',
+        '  language: ts',
+        '  source: |',
+        '    function process(row) {',
+        '      if (!row || row.withdrawn) return [];',
+        '      const label = row.verdict === "known_bad" ? "malicious" : "suspicious";',
+        '      return [{ kind: "package", value: `${row.ecosystem}:${row.name}`, label }];',
+        '    }',
+      ].join('\n'))],
+    ['simulator', 'MCP Guard & live Payload Simulator', paragraph('Under <strong>Guard → Protection</strong>, MCP Guard inspects tool descriptions, manifests, and arguments against pattern rules (prompt injection tags, hidden instructions, exfiltration attempts, and credential-leak shapes).') +
+      paragraph('Before promoting a regex or scoring rule, paste a real prompt, tool description, or JSON argument payload into the <strong>Payload Simulator</strong>. It shows the exact matched rule IDs, score contribution, and verdict (<code>ALLOW</code>, <code>REVIEW</code>, or <code>BLOCK</code>) immediately without touching live traffic.')],
+    ['llm-judge', 'OpenAI-compatible LLM Judge', paragraph('Guard can optionally escalate ambiguous manifests, skills, or Code Mode scripts to an external or self-hosted model via any OpenAI-compatible <code>/v1</code> endpoint (Ollama, vLLM, LiteLLM, OpenAI, etc.). Configure the <strong>Base URL</strong>, <strong>Model</strong>, and write-only <strong>API Key</strong> in <strong>Guard → Settings</strong> or via environment variables:') +
+      terminal('LLM Judge settings', [
+        'SPLICEDOCK_CODE_MODE_JUDGE=observe',
+        'SPLICEDOCK_CODE_MODE_JUDGE_BASE_URL=https://llm.example.internal/v1',
+        'SPLICEDOCK_CODE_MODE_JUDGE_MODEL=qwen2.5:7b-instruct',
+        'SPLICEDOCK_CODE_MODE_JUDGE_API_KEY=<optional-key>',
+      ].join('\n')) +
+      paragraph('The LLM Judge is a triage step, never a standalone allowlist: deterministic checks run first, and any timeout, error, or escalation fails closed to human review.')],
+    ['bundled-skills', 'Authoring new sources with an agent', paragraph('Splicedock ships with bundled authoring skills served over MCP (see <a href="skills.html">Skills</a>) and dedicated validation/drafting tools so an agent can help prepare a threat source manifest or regex rule:') +
+      '<ul>' +
+      '<li>The agent validates SSRF safety, parser paths, and QuickJS <code>process(row)</code> behavior against sample payloads before submitting a draft.</li>' +
+      '<li>Agent-created drafts always land inactive or in <code>audit</code> mode — an agent can never promote a source to <code>block</code> or write raw secrets.</li>' +
+      '<li>The operator reviews the diff in the Admin UI, wires up any <code>secretRef</code>, and promotes the source when ready.</li>' +
+      '</ul>'],
+  ];
+}

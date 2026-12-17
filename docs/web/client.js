@@ -1,3 +1,18 @@
+const themeBtn = document.getElementById('theme-toggle');
+if (themeBtn) {
+  const syncThemeLabel = () => {
+    const isDark = document.documentElement.classList.contains('dark');
+    themeBtn.textContent = isDark ? 'Light' : 'Dark';
+    themeBtn.setAttribute('aria-pressed', String(isDark));
+  };
+  syncThemeLabel();
+  themeBtn.addEventListener('click', () => {
+    const isDark = document.documentElement.classList.toggle('dark');
+    try { localStorage.setItem('sd-docs-theme', isDark ? 'dark' : 'light'); } catch {}
+    syncThemeLabel();
+  });
+}
+
 for (const button of document.querySelectorAll('.copy')) {
   button.addEventListener('click', async () => {
     const text = button.closest('figure').querySelector('code').textContent;
@@ -82,4 +97,33 @@ if (examples) {
     const index = panels.findIndex(panel => '#' + panel.id === link.getAttribute('href'));
     if (index >= 0) select(index);
   });
+}
+
+const demoVideos = [...document.querySelectorAll('.demo-card video')];
+const demoRates = [1, 1.25, 1.5, 2];
+for (const card of document.querySelectorAll('.demo-card')) {
+  const video = card.querySelector('video');
+  if (!video) continue;
+  const speedBtn = card.querySelector('[data-demo-speed]');
+  const restartBtn = card.querySelector('[data-demo-restart]');
+  video.addEventListener('play', () => {
+    for (const other of demoVideos) {
+      if (other !== video && !other.paused) other.pause();
+    }
+  });
+  if (speedBtn) {
+    let rateIndex = 0;
+    speedBtn.addEventListener('click', () => {
+      rateIndex = (rateIndex + 1) % demoRates.length;
+      const rate = demoRates[rateIndex];
+      video.playbackRate = rate;
+      speedBtn.textContent = `${rate}x`;
+    });
+  }
+  if (restartBtn) {
+    restartBtn.addEventListener('click', () => {
+      video.currentTime = 0;
+      video.play().catch(() => {});
+    });
+  }
 }

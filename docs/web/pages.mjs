@@ -5,8 +5,11 @@ import { policyMechanismsSections } from './policy-page.mjs';
 import { argsPolicySections } from './args-policy-page.mjs';
 import { accessPolicySections } from './access-policy-page.mjs';
 import { selfHostingSections } from './self-hosting-page.mjs';
+import { demosSections, renderDemo } from './demos-page.mjs';
+import { guardSections } from './guard-page.mjs';
 export const escape = value => String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-export const terminal = (label, value) => `<figure class="terminal"><figcaption><span>${escape(label)}</span><span aria-hidden="true">[ _ ] [ + ] [ x ]</span></figcaption><pre><code>${escape(value)}</code></pre><button class="copy" type="button" aria-label="Copy code">Copy</button></figure>`;
+export const terminal = (label, value) => `<figure class="terminal"><figcaption><span>${escape(label)}</span></figcaption><pre><code>${escape(value)}</code></pre><button class="copy" type="button" aria-label="Copy code">Copy</button></figure>`;
+const demo = (key, opts = {}) => renderDemo(key, { escape, ...opts });
 const section=(id,title,body)=>`<section id="${id}" class="doc-section"><h2><a href="#${id}">${title}</a></h2>${body}</section>`;
 const table=(heads,rows)=>`<div class="table-scroll"><table><thead><tr>${heads.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(x=>`<td>${x}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 const paragraph = text => '<p>' + text + '</p>';
@@ -121,13 +124,18 @@ export function makePages(config, quickstart) {
   return [
     page('index', config.name, 'A single MCP gateway for tools, profiles, policies, and Code Mode.', config.tagline, 'gate-120.svg',
       'Connect your agents to one gateway and manage which tools each agent can use.', [
-      ['flow', 'One path to your tools', paragraph('Agents connect over MCP. Splicedock routes calls to MCP servers, HTTP APIs, and CLI tools.')],
-      ['features', 'Get started', '<ul class="checklist"><li><a href="start.html">Run a local example</a></li><li><a href="connect.html">Connect an MCP client</a></li><li><a href="profiles.html">Configure access profiles</a></li><li><a href="code-mode.html">Run a Code Mode workflow</a></li></ul>'],
+      ['flow', 'One path to your tools', paragraph('Agents connect over MCP. Splicedock routes calls to MCP servers, HTTP APIs, and CLI tools — organized around <strong>Centralize</strong> (tools &amp; skills), <strong>Guard</strong> (policies, OSINT threat sources &amp; approvals), and <strong>Audit</strong> (live logs &amp; metrics).')],
+      ['watch', 'See it live in 30 seconds', paragraph('Every walkthrough in this guide uses real recordings of Splicedock, Claude Code, and the Web UI. Start with the local quickstart below or browse all nine clips on the <a href="demos.html">Live demos</a> page.') + demo('quickstart')],
+      ['features', 'Get started', '<ul class="checklist"><li><a href="start.html">Run a local example</a></li><li><a href="demos.html">Watch all 9 live demos</a></li><li><a href="connect.html">Connect an MCP client</a></li><li><a href="tools.html">Add tools &amp; agent-drafted proposals</a></li><li><a href="guard.html">Configure Guard &amp; OSINT threat sources</a></li><li><a href="code-mode.html">Run a Code Mode workflow</a></li></ul>'],
       ['name', 'What this guide covers', paragraph('This guide describes the current Splicedock release and its MCP, HTTP, and CLI integrations. Backend credentials live on the tool definition; access policy lives on the profile.')],
       ['boundary', 'Where policy applies', paragraph('Gateway policies apply to calls routed through Splicedock. Local files, a client shell, and permissions within backend services need their own controls.')],
     ]),
+    page('demos', 'Live demos', 'Watch real Web UI, bash, and Claude Code recordings of Splicedock end to end.', 'See every workflow live.', 'terminal-80.svg',
+      'Nine unscripted recordings covering quickstart, tool authoring, credential minting, live policy enforcement, Guard OSINT feeds, skills over MCP, mobile approvals, and Code Mode.',
+      demosSections({ escape, paragraph })),
     page('start', 'Quickstart', 'Start Splicedock locally, authenticate, and verify your first tool result.', 'From configuration to your first call.', 'terminal-80.svg',
       'This example exposes the installed Node.js version. It needs no external backend.', [
+      ['watch-quickstart', 'Watch the full local run', paragraph('From a 22-line <code>quickstart.yaml</code> to a live MCP <code>demo__version</code> call in under a minute:') + demo('quickstart')],
       ['requirements', '1. Prepare the environment', paragraph('Install Git, Node.js 22, and npm. Install dependencies under the same Node version that runs the gateway so the native SQLite module is compatible.') +
         terminal('Terminal', 'git clone ' + config.repository + '.git ' + config.slug + '\ncd ' + config.slug + '\nnpm ci\nnpm run build')],
       ['config', '2. Save the configuration', paragraph('Copy the demo configuration from the checkout. The <code>demo</code> profile exposes <code>demo__version</code> and enables Code Mode. The example disables strong consent for this read-only demo.') + terminal('Terminal', 'cp docs/web/examples/quickstart.yaml splicedock.local.yaml') + '<details><summary>View the example configuration</summary>' + terminal('Example configuration', quickstart) + '</details>'],
@@ -166,14 +174,23 @@ export function makePages(config, quickstart) {
     page('profiles', 'Profiles and YAML', 'Configure the tool catalog, Code Mode, and access policy.', 'Give each agent a tool catalog.', 'filter-40.svg',
       'A profile limits the names a client can discover and call. Tool policies still apply to individual calls.', [
       ['manifest', 'Profile manifest', terminal('Existing profile', 'tools:\n  - "demo__version"\nenable_code_mode: true\npolicy: {}') + paragraph('Use exact tool names or globs. A new manifest includes <code>name</code>. Code Mode has an explicit flag and is disabled by default.')],
-      ['editor', 'Edit in the browser', paragraph('Open <code>/admin/profiles</code>, select a profile, edit the YAML, and save. The editor validates the document and retains its comments.')],
+      ['editor', 'Edit in the browser', paragraph('Open <strong>Centralize → Profiles</strong> (<code>/admin/profiles</code>), select a profile, edit the YAML, and save. The editor validates the document and retains its comments.') + demo('credentials')],
       ['conflicts', 'Revisions and conflicts', paragraph('Saves include <code>base_revision</code>. If somebody else has saved since you opened the editor, HTTP 409 asks you to reload and reconcile the changes.')],
       ['storage', 'Storage and restart', paragraph('YAML configuration seeds missing profiles at startup. The catalog keeps committed manifests in the database. A deleted configuration profile stays deleted across restarts.')],
       ['api', 'Manifest API', paragraph('List profiles with <code>GET /api/v1/profiles</code>. Request the YAML catalog with <code>?format=yaml</code>. Use the profile editor for revision-aware updates.')],
     ]),
     page('tools', 'Backends and tools', 'Connect MCP, HTTP and CLI backends.', 'Bring your tools to one endpoint.', 'toolbox-80.svg',
       'Choose a driver for the system you are integrating and add its exposed names to the appropriate profiles.', [
+      ['webui-wizard', 'Add a tool in the Web UI', paragraph('In <strong>Centralize → Tools</strong>, the four-step wizard validates URLs, schemas, and credential references before saving a runtime tool:') + demo('overviewTool')],
       ['drivers', 'Choose a driver', driverExamples()],
+      ['agent-drafting', 'Let an agent draft a tool (with human review)', paragraph('Splicedock bundles a <code>tool-authoring</code> skill and MCP drafting tools so an agent can propose a new HTTP, MCP, or fixed-CLI tool without ever touching live credentials or profiles:') +
+        demo('agentAuthoring') +
+        '<ul>' +
+        '<li><strong>Secret rejection at validation:</strong> if the agent puts a raw token or key in the config, validation fails immediately. The agent must leave <code>auth: { type: none }</code> and describe what is needed in <code>auth_requirement</code>.</li>' +
+        '<li><strong>Inactive draft queue:</strong> <code>propose_tool</code> writes an inactive pending draft — never auto-activated and never attached to any profile.</li>' +
+        '<li><strong>Human finishes the handoff:</strong> the operator opens <em>Review &amp; fill secrets</em> in the Web UI, wires up the real <code>vault:</code> or <code>env:</code> reference, and approves the tool.</li>' +
+        '<li><strong>Strict network &amp; CLI boundaries:</strong> HTTP tools require public <code>https://</code> hosts, MCP upstreams must match <code>server.mcp_upstream_allowlist</code>, and <code>cli_passthrough</code> tools can only be declared in static YAML.</li>' +
+        '</ul>'],
       ['result-files', 'Binary results as files', paragraph('Set ' + c('result_files') + ' on an ' + c('mcp_proxy') + ' tool to write binary results (embedded resource blobs, image, audio) to files instead of returning the bytes. The model receives a JSON reference with the in-pod path, size and SHA-256, so large artifacts such as Compool ' + c('download_artifact') + ' output never enter its context.') +
         terminal('Gateway configuration', 'tools:\n  - type: mcp_proxy\n    name: compool\n    service_dns: compool.example.internal\n    port: 8000\n    result_files:\n      dir: /workspace/splicedock-results   # absolute path\n      max_bytes: 26214400                  # 25 MiB per file (default)\n      max_total_bytes: 104857600           # 100 MiB per result (default)') +
         table(['Property', 'Behavior'], [
@@ -186,9 +203,52 @@ export function makePages(config, quickstart) {
     ]),
     page('policies', 'Policies and approvals', 'Configure CLI rules and request approval for individual operations.', 'Check the operation before it runs.', 'shield-56.svg',
       'CLI passthrough checks the argument array before starting a process.', [
+      ['live-demo', 'Watch policy enforcement live', paragraph('Real Claude Code running two <code>gh__run</code> calls against the same gateway: a read-only <code>repo view</code> succeeds with a minted token while <code>secret list</code> is blocked before the binary ever starts:') + demo('policyGuard')],
       ['order', 'Evaluation order', paragraph('The gateway checks a CLI call in this short order. The first step that refuses the call ends it.') + '<ol><li>Executable whitelist and credential-print denies.</li><li>Argument limit, then the regex and substring deny rules.</li><li>Subcommand deny and allow rules, then required arguments. For kubectl, the namespace confinement is part of this step.</li><li>The circuit breaker, which can force strong approval after many denials.</li><li>Approval rules. A denial always beats an approval rule.</li></ol>' + paragraph('See <a href="policy-mechanisms.html">Every policy mechanism</a> for the exact order and every key.')],
-      ['example', 'Policy example', terminal('kubectl policy', 'policy_defaults:\n  kubectl:\n    cli:\n      max_args: 64\n      deny_args_regex: ["^--token"]\n      deny_subcommands: [delete]\n      approval_subcommands: [apply]\n      require_any_of:\n        - ["--namespace=demo"]\n      audit: true') + paragraph('<code>delete</code> is denied, and so is any argument that starts with <code>--token</code>. An <code>apply</code> request in the <code>demo</code> namespace requests approval. A call without <code>--namespace=demo</code> is denied.')],
-      ['approval', 'Request and consume approval', paragraph('The tool returns <code>approval_id</code> and <code>expires_at</code>. Wait through <code>approvals__wait</code> for up to 120 seconds per call. After approval, submit the same operation with the same token, profile, argument array, and resolved working directory before expiry. Each approval can be used once.') + terminal('Arguments for approvals__wait', '{"id":"<APPROVAL_ID>","timeout_s":120}')],
+      ['example', 'Policy model example (defaults + per-profile override)', paragraph('Put baseline rules in <code>policy_defaults</code> and tighten or relax a specific agent’s profile under <code>profiles.&lt;name&gt;.policy</code>. Remember: a profile entry replaces the default entry whole (nothing is merged).') +
+        terminal('Complete policy model (YAML)', [
+          'policy_defaults:',
+          '  kubectl:',
+          '    cli:',
+          '      max_args: 64',
+          '      deny_args_regex: ["^--token"]',
+          '      deny_subcommands: [delete, exec]',
+          '      approval_subcommands: [apply, rollout]',
+          '      require_any_of:',
+          '        - ["--namespace=demo"]',
+          '      audit: true',
+          '  send:',
+          '    args:',
+          '      rules:',
+          '        - name: approve-large-transfer',
+          '          action: approval',
+          '          when:',
+          '            - path: amount',
+          '              gt: 100',
+          'profiles:',
+          '  reader:',
+          '    tools: ["kubectl__run", "pay__send"]',
+          '    policy:',
+          '      kubectl:',
+          '        cli:',
+          '          allow_subcommands: [get, describe, logs]',
+          '          max_args: 32',
+        ].join('\n')) +
+        paragraph('By default, <code>kubectl delete</code> and any <code>--token</code> flag are denied, <code>apply</code> waits for human approval in namespace <code>demo</code>, and <code>pay__send</code> holds amounts above 100. The <code>reader</code> profile replaces the <code>kubectl</code> entry with a strict read-only allowlist.')],
+      ['approval', 'Request and consume approval (happy vs fail-closed path)', paragraph('When a call hits an approval rule, Splicedock pauses the request, returns <code>approval_id</code> and <code>expires_at</code>, and sends a prompt to the operator’s phone. Wait through <code>approvals__wait</code> for up to 120 seconds per call.') +
+        '<div class="path-split">' +
+          '<div class="path-box happy"><h3>Happy path · Approved with passkey</h3><ul>' +
+            '<li>Operator verifies the exact <code>argv</code> and taps <strong>Approve</strong> (with WebAuthn passkey when strong consent is required).</li>' +
+            '<li>Gateway mints a <strong>one-time pass</strong> bound to the token, profile, arguments, and working directory (<code>approved → reserved → consumed</code>).</li>' +
+            '<li>Agent retries the exact call; command executes in an isolated sandbox and the pass is burned on spawn.</li>' +
+          '</ul></div>' +
+          '<div class="path-box unhappy"><h3>Unhappy path · Rejected or expired (fail-closed)</h3><ul>' +
+            '<li>Operator taps <strong>Reject</strong> — or the TTL expires with no response.</li>' +
+            '<li>The subprocess or upstream call is <strong>never spawned</strong> (zero cluster or API impact).</li>' +
+            '<li>Agent receives <code>approval_denied</code> and the verdict is recorded in the Audit log.</li>' +
+          '</ul></div>' +
+        '</div>' +
+        terminal('Arguments for approvals__wait', '{"id":"<APPROVAL_ID>","timeout_s":120}')],
       ['strong', 'Strong approval with WebAuthn', paragraph('Set <code>server.consent.rp_id</code>, its HTTPS <code>origin</code>, and the trusted hardware attestation roots. Configure the public origin used by the browser.')],
       ['classifier', 'Operation classes', paragraph('For kubectl, Splicedock rates each operation as <code>benign</code>, <code>disruptive</code>, <code>destructive</code> or <code>unknown</code>. Today the rating only limits learned grants: destructive and unrecognised operations always need a person. It never allows anything by itself and does not replace your allow and deny rules.')],
       ['grants', 'Optional learned grants', paragraph('Enable <code>SPLICEDOCK_GRANTS=1</code> to let Splicedock approve a repeated, low-risk operation after you approved the same kind of operation three times successfully. Grants apply only in namespaces listed in <code>SPLICEDOCK_GRANT_NAMESPACES</code> (default none), only to object names sharing the approved name prefix, and never to destructive or unrecognised operations. Free-text context can only send a request back to a human. Read <a href="grants.html">Learned grants</a> for the full algorithm.')],
@@ -199,9 +259,12 @@ export function makePages(config, quickstart) {
     page('grants', 'Learned grants', 'How Splicedock learns, matches, limits and revokes standing grants.', 'Approve once, repeat safely.', 'shield-56.svg',
       'A standing grant is a short-lived, capped permission learned from your own approvals. This page explains exactly when one forms, what it covers and how it ends.',
       grantsSections({ terminal, table, paragraph })),
+    page('guard', 'Guard & threat sources', 'OSINT threat feeds, QuickJS classifiers, MCP Guard payload simulator, and LLM Judge.', 'Inspect every source and payload.', 'shield-56.svg',
+      'Guard evaluates MCP tool manifests, arguments, skills, and OSINT threat indicators before a call or skill reaches an agent.',
+      guardSections({ terminal, table, paragraph, demo })),
     page('skills', 'Skills', 'Serve skills over MCP, how they are scanned and how to review a held one.', 'One place for runbooks.', 'toolbox-80.svg',
       'Skills are runbooks served to any MCP client. This page covers enabling them, the limits, how the scanner decides and how a person reviews a held skill.',
-      skillsSections({ terminal, table, paragraph })),
+      skillsSections({ terminal, table, paragraph, demo })),
     page('args-policy', 'Argument policy', 'Deny or require approval for calls of any tool type based on their arguments.', 'Reads run. Spending waits for you.', 'shield-56.svg',
       'An argument policy checks what a call is about to send. It can deny it or hold it for your approval on your phone. This page shows how to set it up, test it and fix it.',
       argsPolicySections({ terminal, table, paragraph })),
@@ -210,13 +273,67 @@ export function makePages(config, quickstart) {
       accessPolicySections({ terminal, table, paragraph })),
     page('credentials', 'Backend credentials', 'Use stored or short-lived credentials to reach a backend.', 'Keep backend credentials in the gateway.', 'key-56.svg',
       'The agent uses a profile token. Splicedock selects the backend credential for the call.', [
-      ['resolution', 'Credential selection', paragraph('A credential is set once, on the backend’s tool definition: <code>auth</code> for HTTP and MCP backends, <code>env</code> for CLI tools. Profiles do not carry credentials; they only decide which tools a caller may use (see Access policy). A <code>mint</code> credential is issued for the calling profile, so each profile gets its own.')],
+      ['watch-credentials', 'Watch credential binding in the Web UI', paragraph('See how <code>env:</code> and <code>vault:</code> references attach to tools while raw keys stay write-only inside the gateway:') + demo('credentials')],
+      ['resolution', 'Credential selection', paragraph('A credential is set once, on the backend’s tool definition: <code>auth</code> for HTTP and MCP backends, <code>env</code> for CLI tools. Profiles do not carry credentials; they only decide which tools a caller may use (see <a href="access-policy.html">Access policy</a>). A <code>mint</code> credential is issued for the calling profile, so each profile gets its own.') +
+        table(['Mode', 'Syntax', 'Resolved when', 'Best for'], [
+          ['Static env', '<code>from: env:VAR_NAME</code>', 'Every call (not cached)', 'Local dev, Kubernetes Secret env vars, single-identity APIs.'],
+          ['Static Vault KV', '<code>from: vault:path#field</code>', 'Every call (rotation applies immediately)', 'Shared secrets rotated centrally in HashiCorp Vault / OpenBao.'],
+          ['Dynamic mint', '<code>mint: provider-name</code>', 'Per profile on demand, cached until expiry', 'Short-lived tokens (GitHub App, Vault child token, AWS STS, custom OIDC/CLI).'],
+        ])],
       ['isolate', 'CLI tools and private HOME', paragraph('A <code>cli_passthrough</code> tool runs with a private temporary <code>HOME</code> by default, so a local <code>gh auth login</code> or <code>~/.kube/config</code> is invisible to it. Supply the credential with <code>env</code> (<code>GH_TOKEN</code>, an absolute <code>KUBECONFIG</code>, <code>AWS_*</code>) or set <code>isolate_config: false</code>. <code>env</code> and Vault references are read on every call, so a rotated Vault value applies on the next call; changing the configuration needs a restart. The repository guide <code>docs/authentication.md</code> lists every tool type, example and error code.')],
-      ['env', 'Existing secret', terminal('Tool definition', 'tools:\n  - type: cli_passthrough\n    name: gh\n    description: GitHub CLI\n    command: gh\n    env:\n      - name: GH_TOKEN\n        from: env:GH_TOKEN_DEMO') + paragraph('Declare <code>gh</code> first and set the referenced variable on the gateway. Use an environment or Vault reference to keep the raw secret out of the YAML.')],
-      ['mint', 'Issue credentials on demand',
+      ['static-yaml', 'Static credentials (env: and vault:)', paragraph('Never paste a raw secret into gateway YAML. Reference either a gateway environment variable (<code>env:</code>) or a Vault KV v2 field (<code>vault:path#field</code>) across CLI, HTTP, and MCP backends:') +
+        terminal('Static credentials across drivers (YAML)', [
+          'tools:',
+          '  - type: cli_passthrough',
+          '    name: gh',
+          '    description: GitHub CLI',
+          '    command: gh',
+          '    env:',
+          '      - name: GH_TOKEN',
+          '        from: env:GH_TOKEN_DEMO',
+          '  - type: http',
+          '    namespace: billing',
+          '    name: summary',
+          '    description: Read monthly billing summary',
+          '    method: GET',
+          '    url: https://api.example.com/v1/billing/summary',
+          '    auth:',
+          '      type: header',
+          '      name: X-Api-Key',
+          '      value:',
+          '        from: vault:secret/data/billing#api_key',
+          '  - type: mcp_proxy',
+          '    name: catalog',
+          '    service_dns: catalog-mcp.example.internal',
+          '    port: 9100',
+          '    transport: streamable_http',
+          '    auth:',
+          '      type: bearer',
+          '      token:',
+          '        from: vault:secret/data/catalog#bearer_token',
+        ].join('\n')) +
+        paragraph('If an environment variable is unset or a Vault field is missing, Splicedock fails the call closed with <code>secret_missing</code> instead of sending an empty header.')],
+      ['mint', 'Dynamic minting: issue short-lived credentials on demand',
         paragraph('Register a named command under <code>credential_providers</code> in gateway YAML. Reference that name with <code>mint</code> in the backend’s <code>auth</code> or <code>env</code>, inside its <code>tools</code> entry. The examples below show gateway YAML fragments to merge into your configuration.') +
         paragraph('On first use, the broker runs the helper and caches the result for the profile, agent, backend and provider. Concurrent calls for that key share one mint. The broker refreshes before expiry and uses <code>ttl_seconds</code> when the helper supplies no expiry. A minting error fails the call. Scope the issued credential to the permissions the backend needs.') +
         paragraph('The examples use JSON output with a <code>token</code> and an <code>expires_in</code> value in seconds. Entries in <code>env_allowlist</code> pass named gateway environment variables to the helper. For other secret references, use the provider’s <code>env</code> list with <code>from</code>.')],
+      ['custom-minter', 'Writing a custom CLI minter', paragraph('Any executable that prints a single JSON object with <code>token</code> and <code>expires_in</code> to stdout can serve as a credential provider. Splicedock substitutes <code>{profile}</code> in <code>args</code>, passes only variables named in <code>env_allowlist</code>, caches the minted token per profile, and fails closed if the helper exits non-zero:') +
+        terminal('Executable helper (/opt/bin/mint-reports-token)', [
+          '#!/usr/bin/env node',
+          'const profile = process.argv[2] || "default";',
+          'const res = await fetch("https://auth.example.internal/oauth/token", {',
+          '  method: "POST",',
+          '  headers: { "Content-Type": "application/json" },',
+          '  body: JSON.stringify({',
+          '    client_secret: process.env.REPORTS_CLIENT_SECRET,',
+          '    scope: profile === "ops" ? "reports:write" : "reports:read",',
+          '  }),',
+          '});',
+          'if (!res.ok) process.exit(1);',
+          'const { access_token, expires_in } = await res.json();',
+          'process.stdout.write(JSON.stringify({ token: access_token, expires_in }));',
+        ].join('\n')) +
+        paragraph('Wire the script into <code>credential_providers</code> and bind it with <code>mint:</code> — see the three complete provider + tool recipes below.')],
       ...credentialExamples.map(example => [
         example.id, example.title,
         paragraph(example.detail) +
@@ -226,8 +343,27 @@ export function makePages(config, quickstart) {
     ]),
     page('code-mode', 'Code Mode', 'Run several tool calls in one JavaScript workflow.', 'Compose tools in a sandbox.', 'terminal-80.svg',
       'Give the gateway an async JavaScript function body. It runs the workflow and returns the result and a call summary.', [
+      ['watch-code-mode', 'Watch Code Mode live in Claude Code', paragraph('One sandboxed script inspects 246 tools inside the gateway and returns only a 4-line grouped summary instead of pulling raw schemas into the model context:') + demo('codeMode')],
+      ['quickjs', 'Why QuickJS in WebAssembly?', paragraph('Splicedock runs every Code Mode script (and every Guard OSINT classifier) inside a fresh <strong>QuickJS WebAssembly</strong> isolate rather than Node’s host V8 runtime:') +
+        '<ul>' +
+        '<li><strong>Zero host surface:</strong> no filesystem, no network sockets, no <code>process.env</code>, no module loader, and no timers exist inside the VM.</li>' +
+        '<li><strong>Hard deterministic limits:</strong> memory (16 MiB), stack (512 KiB), CPU bursts (1 s / 5 s total), and call counts (50 calls / 4 concurrent) are enforced inside the sandbox.</li>' +
+        '<li><strong>Fresh per invocation:</strong> every script starts clean and is torn down when it returns or times out, so globals cannot leak between calls or profiles.</li>' +
+        '<li><strong>Trusted boundary codec:</strong> tool arguments and responses cross via a captured JSON codec so prototype pollution (<code>__proto__</code>) cannot tamper with gateway calls.</li>' +
+        '</ul>'],
       ['enable', 'Enable the tool', terminal('Profile manifest', 'tools:\n  - "demo__version"\nenable_code_mode: true\npolicy: {}') + paragraph('The Quickstart enables Code Mode on <code>demo</code>. For another profile, set <code>enable_code_mode: true</code>, save, then refresh the client’s MCP catalog.')],
-      ['first-workflow', 'Run a workflow', paragraph('Set the <code>code</code> argument on <code>code_mode__execute</code>. This example uses the <a href="start.html">quickstart</a>.') + terminal('JavaScript', 'const response = await tools.call("demo__version", {});\nreturn { ok: !response.isError, output: response.content };')],
+      ['first-workflow', 'Run a workflow', paragraph('Set the <code>code</code> argument on <code>code_mode__execute</code>. This example uses the <a href="start.html">quickstart</a>.') + terminal('JavaScript', 'const response = await tools.call("demo__version", {});\nreturn { ok: !response.isError, output: response.content };') +
+        paragraph('For multi-tool fan-out, run independent read calls in parallel with <code>Promise.all</code> and return only the small filtered summary your agent actually needs:') +
+        terminal('Parallel fan-out & filter (JavaScript)', [
+          'const catalog = tools.list();',
+          'const byPrefix = {};',
+          'for (const t of catalog) {',
+          '  const prefix = t.name.split("__")[0];',
+          '  byPrefix[prefix] = (byPrefix[prefix] || 0) + 1;',
+          '}',
+          'const top = Object.entries(byPrefix).sort((a, b) => b[1] - a[1]).slice(0, 5);',
+          'return { total: catalog.length, top };',
+        ].join('\n'))],
       ['discovery', 'Discover and call tools', table(['API', 'Returns'], [['<code>tools.list()</code>', 'Names and descriptions.'], ['<code>tools.search(query)</code>', 'Matching tools and schemas.'], ['<code>await tools.call(name, args)</code>', 'An MCP tool result.']]) + paragraph('Use <code>Promise.all</code> to run independent reads concurrently. Check <code>isError</code> and use the backend’s actual response shape.')],
       ['limits', 'Sandbox and limits', table(['Resource', 'Limit'], [['Input and final result', '64 KiB each'], ['VM memory / stack', '16 MiB / 512 KiB'], ['JS execution turn / workflow', '1 s / 30 s'], ['Guest CPU per script (time awaiting tools is not counted)', '5 s total, 1 s per burst'], ['Tool calls / concurrent calls', '50 / 4'], ['Tool name / arguments', '256 bytes / 1 MiB'], ['Tool response', '4 MiB'], ['Error text', '1024 characters'], ['Scripts running at once', '8 per gateway; extra runs are refused as busy']]) + paragraph('The QuickJS runtime has no direct filesystem, network, process, module loader, or timers. Code Mode cannot invoke itself. Arguments and results cross the boundary through a trusted JSON codec captured before your script runs, so patching <code>JSON</code> or sending a <code>__proto__</code> key cannot alter what a tool receives. The signal passed to each tool call aborts on timeout, cancellation and when the script ends, so in-flight calls stop with the script.')],
       ['http-preflight', 'Simulate operations before execution', paragraph('To configure preflight, run a trusted local simulator and a separate reviewer, then select the profiles that should use them. Preflight prepares each HTTP request, MCP call, or CLI command and obtains a fixture from the simulator. The reviewer receives the snippet and trace. In enforcement mode, the gateway checks each live operation against the approved trace before sending or running it.') + terminal('Instance settings', [
@@ -251,8 +387,15 @@ export function makePages(config, quickstart) {
     ]),
     page('webui', 'Admin UI and observability', 'Use the admin panel, audit log, and Prometheus metrics.', 'See what your agents called.', 'toolbox-80.svg',
       'The admin application normally listens on port 8789. Sign in with the administrator token.', [
+      ['watch-approvals', 'Watch Mobile Approvals & Audit live', paragraph('Approve or reject held operations from the thumb-first Approvals Queue and inspect live call traffic, deny rules, and audit logs:') + demo('approvalsAudit')],
       ['login', 'Sign in', paragraph('Open <code>/admin/login</code> on the admin origin. The browser uses a session cookie. API clients can send the administrator bearer token.')],
-      ['views', 'Admin views', table(['View', 'Use'], [['<code>/admin/</code>', 'Tool configuration and status.'], ['<code>/admin/profiles</code>', 'Profile manifests.'], ['<code>/admin/skills</code>', 'Served skills, the profiles that can use them, pending reviews and blocked skills for this pod, with a <strong>Rescan</strong> button.'], ['Audit', 'Recent decisions.'], ['Approvals', 'Pending operations and <a href="grants.html">learned grants</a>.']])],
+      ['views', 'Admin views', table(['Section', 'Use'], [
+        ['<strong>Overview</strong> (<code>/admin/</code>)', 'Gateway health, live call counters, pending approvals, and recent activity.'],
+        ['<strong>Centralize</strong> (<code>/admin/tools</code>, <code>/admin/profiles</code>, <code>/admin/skills</code>)', 'Add and manage tools, pending agent drafts, profile YAML manifests, and served MCP skills.'],
+        ['<strong>Guard</strong> (<code>/admin/dockwatch</code>, <code>/admin/approvals</code>)', 'OSINT threat sources, MCP Guard &amp; Payload Simulator, Skill scanning, LLM Judge settings, Approvals Queue, and <a href="grants.html">learned grants</a>.'],
+        ['<strong>Audit</strong> (<code>/admin/audit</code>)', 'Live activity stream, top deny rules, and gateway metrics.'],
+        ['<strong>Settings</strong> (<code>/admin/settings</code>)', 'Profile tokens, WebAuthn consent configuration, and general gateway settings.'],
+      ])],
       ['metrics', 'Prometheus metrics', paragraph('Scrape <code>/metrics</code> on the admin port. Configure <code>server.metrics_token_env</code> for a separate metrics bearer token if required. Process counters can reset on restart.')],
       ['pwa', 'Phone app (PWA)', paragraph('<code>/admin/swipe</code> is an installable progressive web app. Open it on your phone and use <strong>Add to home screen</strong> (Android: Install app). It then runs full screen as <em>Splicedock approvals</em>: swipe a card right to approve, left to reject.') + table(['Asset', 'Path'], [['Web app manifest', '<code>/admin/manifest.webmanifest</code>'], ['Service worker', '<code>/admin/sw.js</code> (scope <code>/admin/</code>)'], ['Icons', '<code>/admin/icon-180.png</code>, <code>icon-192.png</code>, <code>icon-512.png</code>']]) + paragraph('The service worker is network-only and caches nothing, because approvals are live state. It exists to make the app installable and to show Web Push alerts. These assets carry no user data and are served without a session; the edge proxy still protects the admin host, and signing in and WebAuthn rules apply as usual once you open the app.')],
       ['phone', 'Phone notifications', paragraph('Tap <strong>enable notifications</strong> in the app for a Web Push alert on each new pending approval (on iOS, install the app to the home screen first). Configure Web Push with <code>SPLICEDOCK_VAPID_PUBLIC_KEY</code>, <code>SPLICEDOCK_VAPID_PRIVATE_KEY</code>, and <code>SPLICEDOCK_VAPID_SUBJECT</code>. Strong approvals still follow the WebAuthn policy.')],
