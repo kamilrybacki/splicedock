@@ -14,6 +14,7 @@ import { parseConfig } from '../../../src/config-file.js';
 import { validateConfig } from '../../../src/config/loader.js';
 import { callCliPassthrough } from '../../../src/services/tools/adapters/cli/passthrough.js';
 import type { CliPassthroughToolConfig } from '../../../src/config/types.js';
+import { unusedBroker } from '../../helpers/broker.js';
 
 const VARS = ['KUBECONFIG', 'SPLICEDOCK_TEST_KCFG'] as const;
 let saved: Record<string, string | undefined> = {};
@@ -117,7 +118,7 @@ describe('callCliPassthrough: KUBECONFIG is checked again before spawning', () =
       deny_subcommands: [], env, timeout_ms: 5000, isolate_config: false,
     } as unknown as CliPassthroughToolConfig;
     try {
-      const r = await callCliPassthrough(config, 'run', { args: ['get', 'pods'] }, [cmd]);
+      const r = await callCliPassthrough(config, 'run', { args: ['get', 'pods'] }, [cmd], unusedBroker());
       return { isError: r.isError === true, ran: existsSync(marker), text: r.content[0]?.text ?? '' };
     } finally {
       rmSync(dir, { recursive: true, force: true });

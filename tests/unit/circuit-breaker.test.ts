@@ -50,11 +50,11 @@ it('actual CLI path refuses weak consent, creates strong, preserves hard deny',a
  configurePassthrough({ cliProfiles: builtinCliProfiles, circuitBreaker: b, approvalHookFactory: (t,c)=>svc.makeHook(t,c.cwd,undefined,c.requireStrong), approvalSettler: svc});
  try{
  const config={type:'cli_passthrough' as const,name:'echo',description:'test',command:'echo',deny_subcommands:[],env:[],timeout_ms:5000};
- const out=await runWithCaller(caller,()=>callCliPassthrough(config,'run',{args:['hello']},['echo']));
+ const out=await runWithCaller(caller,()=>callCliPassthrough(config,'run',{args:['hello']},['echo'], unusedBroker()));
  expect(out.isError).toBe(true);expect(out.content[0].text).toContain('strong');
  expect((await svc.get(weak.id))?.status).toBe('approved');
  configurePassthrough({ cliProfiles: builtinCliProfiles, circuitBreaker: b, approvalHookFactory: (t,c)=>svc.makeHook(t,c.cwd,undefined,c.requireStrong), approvalSettler: svc, ...cliPolicyHooks({max_args:64,audit:false,deny_subcommands:['delete']})});
- const denied=await runWithCaller(caller,()=>callCliPassthrough(config,'run',{args:['delete']},['echo']));
+ const denied=await runWithCaller(caller,()=>callCliPassthrough(config,'run',{args:['delete']},['echo'], unusedBroker()));
  expect(denied.content[0].text).toContain('deny_subcommands');
  }finally{configurePassthrough({ cliProfiles: builtinCliProfiles });await store.close();}
 });
@@ -86,7 +86,7 @@ it.each(['observe','enforce'] as const)('storage failure semantics %s',async mod
 // repo delete is covered with a fake gh in tests/unit/drivers/cli-strong-approval-paths.test.ts.
 it.each([['api','/repos']])('counts early gh security refusal %j',async(...argv)=>{
  const db=new Database(':memory:');const b=await CircuitBreaker.create(sqliteDb(db),{...cfg,deny_threshold:1});configurePassthrough({ cliProfiles: builtinCliProfiles, circuitBreaker: b});
- try{await runWithCaller(caller,()=>callCliPassthrough({type:'cli_passthrough',name:'gh',command:'gh',description:'test',env:[],timeout_ms:5000},'run',{args:argv},['gh']));expect((await b.list())[0]?.state).toBe('open');}
+ try{await runWithCaller(caller,()=>callCliPassthrough({type:'cli_passthrough',name:'gh',command:'gh',description:'test',env:[],timeout_ms:5000},'run',{args:argv},['gh'], unusedBroker()));expect((await b.list())[0]?.state).toBe('open');}
  finally{configurePassthrough({ cliProfiles: builtinCliProfiles });db.close();}
 });
 it.each(['observe','enforce'] as const)('full scope storage preserves %s semantics',async mode=>{
@@ -110,6 +110,7 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import { builtinCliProfiles, cliPolicyHooks, useBuiltinCliProfiles } from '../helpers/cli-profiles.js';
+import { unusedBroker } from '../helpers/broker.js';
 
 useBuiltinCliProfiles();
 it('disk restart and idempotent migration cannot bless an old weak approval',async ()=>{

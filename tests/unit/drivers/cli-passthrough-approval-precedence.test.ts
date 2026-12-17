@@ -14,6 +14,7 @@ import { SplicedockStore } from '../../../src/services/database/adapters/store.j
 import { ApprovalService } from '../../../src/services/approvals/base.js';
 import { runWithCaller } from '../../../src/common/request/context.js';
 import { cliPolicyHooks } from '../../helpers/cli-profiles.js';
+import { unusedBroker } from '../../helpers/broker.js';
 
 const TOOL = 'precedence_tool';
 const CALLER = { profile: 'p', tokenId: 'tok-a', authenticated: true };
@@ -58,7 +59,7 @@ describe('bound approval vs narrower deny/require rules', () => {
       approvalHookFactory: (tool, ctx) => svc.makeHook(tool, ctx.cwd), approvalSettler: svc,
       ...cliPolicyHooks({ ...BASE, ...policy } as CliToolPolicy),
     });
-    return runWithCaller(CALLER, () => callCliPassthrough(cfg(), 'run', { args, cwd: work }, [script]));
+    return runWithCaller(CALLER, () => callCliPassthrough(cfg(), 'run', { args, cwd: work }, [script], unusedBroker()));
   };
 
   /** Create and approve a row bound to CALLER for exactly this argv + cwd,

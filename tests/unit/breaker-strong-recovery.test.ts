@@ -13,6 +13,7 @@ import { callCliPassthrough, configurePassthrough } from '../../src/services/too
 import {runWithCaller} from '../../src/common/request/context.js';
 import { sqliteDb } from "../helpers/sqlite.js";
 import { builtinCliProfiles, cliPolicyHooks, useBuiltinCliProfiles } from '../helpers/cli-profiles.js';
+import { unusedBroker } from '../helpers/broker.js';
 
 useBuiltinCliProfiles();
 
@@ -29,7 +30,7 @@ it.each(['open','half_open'])('real weak consent in %s never advances any recove
  configurePassthrough({ cliProfiles: builtinCliProfiles, circuitBreaker: b, approvalHookFactory: (t,c)=>svc.makeHook(t,c.cwd,undefined,c.requireStrong), approvalSettler: svc, ...cliPolicyHooks({approval_subcommands:['get'],audit:false} as never)});
  await b.record(caller,true);
  if(phase==='half_open')await db.prepare('UPDATE breaker_state SET cooldown_until=0').run();
- const run=(args=['get','pods'])=>runWithCaller(caller,()=>callCliPassthrough(config,'run',{args},['echo']));
+ const run=(args=['get','pods'])=>runWithCaller(caller,()=>callCliPassthrough(config,'run',{args},['echo'], unusedBroker()));
  const ids=new Set<string>();const credentials=new Set<string>();
  for(let i=0;i<3;i++){
  const pending=await run();const id=/approval id: ([0-9a-f-]+)/.exec(pending.content[0]!.text)?.[1];
@@ -42,7 +43,7 @@ it.each(['open','half_open'])('real weak consent in %s never advances any recove
  expect(ids.size).toBe(3);expect(credentials.size).toBe(3);
  // A read-allowlisted operation needing no approval also never calls the counter.
  configurePassthrough({ cliProfiles: builtinCliProfiles, circuitBreaker: b, approvalHookFactory: (t,c)=>svc.makeHook(t,c.cwd,undefined,c.requireStrong), approvalSettler: svc});
- expect((await runWithCaller(caller,()=>callCliPassthrough(config,'run',{args:['get','pods']},['echo']))).isError).toBe(false);
+ expect((await runWithCaller(caller,()=>callCliPassthrough(config,'run',{args:['get','pods']},['echo'], unusedBroker()))).isError).toBe(false);
  expect(probes).not.toHaveBeenCalled();
  expect(await b.list()).toHaveLength(3);
  expect((await b.list()).map(r=>r.probes)).toEqual([0,0,0]);

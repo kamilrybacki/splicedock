@@ -7,6 +7,7 @@ import type { ToolConfig } from '../../../src/config/schema.js';
 import { callCliPassthrough, configurePassthrough, type ApprovalHookFactory } from '../../../src/services/tools/adapters/cli/passthrough.js';
 import { runWithCaller } from '../../../src/common/request/context.js';
 import { builtinCliProfiles, cliPolicyHooks } from '../../helpers/cli-profiles.js';
+import { unusedBroker } from '../../helpers/broker.js';
 
 describe('createFilePolicySource', () => {
   const dflt: ToolAccessPolicy = { cli: { deny_subcommands: ['a'] } };
@@ -103,7 +104,7 @@ describe('require_strong in the resolved policy makes CLI approvals strong', () 
     };
     configurePassthrough({ cliProfiles: builtinCliProfiles, ...cliPolicyHooks(policy, extra), approvalHookFactory: factory });
     try {
-      const out = await runWithCaller(caller, () => callCliPassthrough(tool, 'run', { args: ['hello'] }, ['echo']));
+      const out = await runWithCaller(caller, () => callCliPassthrough(tool, 'run', { args: ['hello'] }, ['echo'], unusedBroker()));
       expect(out.content[0]!.text).toContain('p1');
       expect(seen).toEqual([strong]);
     } finally {

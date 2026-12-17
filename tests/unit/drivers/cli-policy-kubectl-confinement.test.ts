@@ -16,6 +16,7 @@ import { callCliPassthrough } from '../../../src/services/tools/adapters/cli/pas
 import { configurePassthrough } from '../../../src/services/tools/adapters/cli/passthrough.js';
 import type { CliPassthroughToolConfig } from '../../../src/config/types.js';
 import { builtinCliProfiles, cliPolicyHooks, cliProfile, useBuiltinCliProfiles } from '../../helpers/cli-profiles.js';
+import { unusedBroker } from '../../helpers/broker.js';
 
 useBuiltinCliProfiles();
 
@@ -176,7 +177,7 @@ describe('callCliPassthrough enforces confinement before spawning', () => {
   it('--raw next to the required namespace is refused and kubectl never runs', async () => {
     const { dir, marker, cmd, config } = setup();
     try {
-      const r = await callCliPassthrough(config, 'run', { args: ['get', '-n', 'isolated', '--raw=/api/v1/pods'] }, [cmd]);
+      const r = await callCliPassthrough(config, 'run', { args: ['get', '-n', 'isolated', '--raw=/api/v1/pods'] }, [cmd], unusedBroker());
       expect(r.isError).toBe(true);
       expect(existsSync(marker)).toBe(false);
     } finally {
@@ -186,7 +187,7 @@ describe('callCliPassthrough enforces confinement before spawning', () => {
   it('the confined call itself still runs', async () => {
     const { dir, marker, cmd, config } = setup();
     try {
-      const r = await callCliPassthrough(config, 'run', { args: ['get', 'pods', '-n', 'isolated'] }, [cmd]);
+      const r = await callCliPassthrough(config, 'run', { args: ['get', 'pods', '-n', 'isolated'] }, [cmd], unusedBroker());
       expect(r.isError, r.content[0]?.text).toBeFalsy();
       expect(existsSync(marker)).toBe(true);
     } finally {

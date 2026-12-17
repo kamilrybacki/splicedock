@@ -11,6 +11,7 @@ import {
 import { callCliPassthrough, configurePassthrough } from '../../../src/services/tools/adapters/cli/passthrough.js';
 import type { CliPassthroughToolConfig } from '../../../src/config/types.js';
 import { builtinCliProfiles } from '../../helpers/cli-profiles.js';
+import { unusedBroker } from '../../helpers/broker.js';
 
 const profile = (name: string): CliProfile =>
   ({ name, flags: { long: new Map(), short: new Map() }, knownCommands: {}, optionAliases: {} }) as unknown as CliProfile;
@@ -58,7 +59,7 @@ describe('passthrough takes CLI rules only from the injected registry', () => {
       const config: CliPassthroughToolConfig = {
         type: 'cli_passthrough', name: 'fake_gh', description: 'fake gh', command, env: [], timeout_ms: 5000,
       };
-      const r = await callCliPassthrough(config, 'run', { args }, [command]);
+      const r = await callCliPassthrough(config, 'run', { args }, [command], unusedBroker());
       return r.isError;
     } finally {
       rmSync(dir, { recursive: true, force: true });

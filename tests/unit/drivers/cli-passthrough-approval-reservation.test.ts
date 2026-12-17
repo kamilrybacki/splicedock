@@ -14,6 +14,7 @@ import { SplicedockStore } from '../../../src/services/database/adapters/store.j
 import { ApprovalService } from '../../../src/services/approvals/base.js';
 import { runWithCaller } from '../../../src/common/request/context.js';
 import { cliPolicyHooks } from '../../helpers/cli-profiles.js';
+import { unusedBroker } from '../../helpers/broker.js';
 
 const CALLER = { profile: 'p', tokenId: 'tok-a', authenticated: true };
 const POLICY = {
@@ -53,7 +54,7 @@ describe('approval reservation through the wrapper', () => {
   });
 
   const run = (command: string, args: string[], timeout_ms?: number) =>
-    runWithCaller(CALLER, () => callCliPassthrough(cfgFor(command, timeout_ms), 'run', { args, cwd: work }, [command]));
+    runWithCaller(CALLER, () => callCliPassthrough(cfgFor(command, timeout_ms), 'run', { args, cwd: work }, [command], unusedBroker()));
 
   /** Create and approve a row for exactly this argv and cwd, bypassing the wrapper. */
   const preApprove = async (argv: string[]): Promise<string> => {

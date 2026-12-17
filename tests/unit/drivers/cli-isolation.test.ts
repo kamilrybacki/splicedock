@@ -10,6 +10,7 @@ import { createIsolatedHome, ISOLATED_ENV_KEYS } from '../../../src/services/too
 import { callCliPassthrough } from '../../../src/services/tools/adapters/cli/passthrough.js';
 import type { CliPassthroughToolConfig } from '../../../src/config/types.js';
 import { cliProfile, useBuiltinCliProfiles } from '../../helpers/cli-profiles.js';
+import { unusedBroker } from '../../helpers/broker.js';
 
 useBuiltinCliProfiles();
 
@@ -105,7 +106,7 @@ function parseEnv(text: string): Record<string, string> {
 
 describe('callCliPassthrough with isolate_config', () => {
   it('runs the tool with a fresh private HOME that is removed afterwards (default on)', async () => {
-    const r = await callCliPassthrough(mkConfig(), 'run', { args: [] }, ['env']);
+    const r = await callCliPassthrough(mkConfig(), 'run', { args: [] }, ['env'], unusedBroker());
     expect(r.isError).toBeFalsy();
     const env = parseEnv(r.content[0]!.text);
     expect(env['HOME']!.startsWith(root + '/')).toBe(true);
@@ -117,7 +118,7 @@ describe('callCliPassthrough with isolate_config', () => {
     const saved = process.env['XDG_CONFIG_HOME'];
     process.env['XDG_CONFIG_HOME'] = '/placeholder/declared';
     try {
-      const r = await callCliPassthrough(mkConfig({ env: ['XDG_CONFIG_HOME'] }), 'run', { args: [] }, ['env']);
+      const r = await callCliPassthrough(mkConfig({ env: ['XDG_CONFIG_HOME'] }), 'run', { args: [] }, ['env'], unusedBroker());
       const env = parseEnv(r.content[0]!.text);
       expect(env['XDG_CONFIG_HOME']).not.toBe('/placeholder/declared');
       expect(env['XDG_CONFIG_HOME']!.startsWith(root + '/')).toBe(true);
@@ -128,14 +129,14 @@ describe('callCliPassthrough with isolate_config', () => {
   });
 
   it('isolate_config: false keeps the process HOME and sets no XDG dirs', async () => {
-    const r = await callCliPassthrough(mkConfig({ isolate_config: false }), 'run', { args: [] }, ['env']);
+    const r = await callCliPassthrough(mkConfig({ isolate_config: false }), 'run', { args: [] }, ['env'], unusedBroker());
     const env = parseEnv(r.content[0]!.text);
     expect(env['HOME']).toBe(process.env['HOME'] ?? '/tmp');
     expect(env['XDG_CONFIG_HOME']).toBeUndefined();
   });
 
   it('the help path is isolated too and leaves nothing behind', async () => {
-    const r = await callCliPassthrough(mkConfig(), 'help', { subcommand: '' }, ['env']);
+    const r = await callCliPassthrough(mkConfig(), 'help', { subcommand: '' }, ['env'], unusedBroker());
     expect(r.content[0]!.text.length).toBeGreaterThan(0);
     expect(readdirSync(root)).toEqual([]);
   });
@@ -154,7 +155,7 @@ describe('callCliPassthrough with isolate_config', () => {
     };
     it.each([[true], [false]])('isolate_config=%s pins KUBERC=off and KUBECTL_KUBERC=false', async isolate => {
       const cmd = fakeKubectl();
-      const r = await callCliPassthrough(mkConfig({ command: cmd, isolate_config: isolate }), 'run', { args: [] }, [cmd]);
+      const r = await callCliPassthrough(mkConfig({ command: cmd, isolate_config: isolate }), 'run', { args: [] }, [cmd], unusedBroker());
       expect(r.isError, r.content[0]?.text).toBeFalsy();
       const env = parseEnv(r.content[0]!.text);
       expect(env['KUBERC']).toBe('off');
@@ -165,7 +166,7 @@ describe('callCliPassthrough with isolate_config', () => {
       process.env['KUBERC'] = '/placeholder/kuberc';
       try {
         const cmd = fakeKubectl();
-        const r = await callCliPassthrough(mkConfig({ command: cmd, env: ['KUBERC'] }), 'run', { args: [] }, [cmd]);
+        const r = await callCliPassthrough(mkConfig({ command: cmd, env: ['KUBERC'] }), 'run', { args: [] }, [cmd], unusedBroker());
         expect(parseEnv(r.content[0]!.text)['KUBERC']).toBe('off');
       } finally {
         if (saved === undefined) delete process.env['KUBERC'];
@@ -173,14 +174,14 @@ describe('callCliPassthrough with isolate_config', () => {
       }
     });
     it('other tools are not pinned', async () => {
-      const r = await callCliPassthrough(mkConfig(), 'run', { args: [] }, ['env']);
+      const r = await callCliPassthrough(mkConfig(), 'run', { args: [] }, ['env'], unusedBroker());
       expect(parseEnv(r.content[0]!.text)['KUBERC']).toBeUndefined();
     });
   });
 
   it('a failure to create the isolated home refuses the call without leaking the path', async () => {
     process.env['SPLICEDOCK_TOOL_HOME'] = join(root, 'does-not-exist');
-    const r = await callCliPassthrough(mkConfig(), 'run', { args: [] }, ['env']);
+    const r = await callCliPassthrough(mkConfig(), 'run', { args: [] }, ['env'], unusedBroker());
     expect(r.isError).toBe(true);
     expect(r.content[0]!.text).toMatch(/isolated config dir/);
     expect(r.content[0]!.text).not.toContain(root);

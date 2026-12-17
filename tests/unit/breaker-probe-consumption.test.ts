@@ -14,6 +14,7 @@ import {CircuitBreaker} from '../../src/services/policy/breaker/index.js';
 import { callCliPassthrough, configurePassthrough } from '../../src/services/tools/adapters/cli/passthrough.js';
 import {runWithCaller} from '../../src/common/request/context.js';
 import type {CliPassthroughToolConfig} from '../../src/config/types.js';
+import { unusedBroker } from '../helpers/broker.js';
 
 const PROBES=3;
 const WINDOW_MS=60_000;
@@ -28,7 +29,7 @@ let breaker:CircuitBreaker;
 let tmp:string;
 
 const tool=(over:Partial<CliPassthroughToolConfig>={}):CliPassthroughToolConfig=>({type:'cli_passthrough',name:'echo',description:'test',command:'echo',deny_subcommands:[],env:[],timeout_ms:5000,...over} as CliPassthroughToolConfig);
-const run=(config:CliPassthroughToolConfig,args:string[])=>runWithCaller(caller,()=>callCliPassthrough(config,'run',{args},[config.command]));
+const run=(config:CliPassthroughToolConfig,args:string[])=>runWithCaller(caller,()=>callCliPassthrough(config,'run',{args},[config.command], unusedBroker()));
 const state=async ()=>(await breaker.list()).find(r=>r.family==='token')!;
 const statusOf=async (id:string)=>(await db.prepare('SELECT status FROM pending_approvals WHERE id=?').get(id) as {status:string}).status;
 const text=(out:{content:{text:string}[]})=>out.content[0]!.text;

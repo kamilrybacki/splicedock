@@ -6,6 +6,7 @@ import {
   type CompiledCliPolicy,
 } from '../../../src/services/policy/cli/rules.js';
 import type { CliToolPolicy } from '../../../src/config/types.js';
+import { unusedBroker } from '../../helpers/broker.js';
 
 function mkPolicy(overrides: Partial<CliToolPolicy> = {}): CliToolPolicy {
   return {
@@ -268,6 +269,7 @@ describe('wrapper takes rules only from the injected resolver', () => {
       'run',
       { args: ['get'] },
       ['echo'],
+      unusedBroker(),
     );
     expect(result.isError).toBeFalsy();
   });
@@ -280,6 +282,7 @@ describe('wrapper takes rules only from the injected resolver', () => {
         'run',
         { args: ['get'] },
         ['echo'],
+        unusedBroker(),
       );
       expect(result.isError).toBe(true);
       expect(result.content[0].text).toContain('deny_subcommands');

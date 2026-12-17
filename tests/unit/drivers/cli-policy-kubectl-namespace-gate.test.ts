@@ -17,6 +17,7 @@ import { callCliPassthrough } from '../../../src/services/tools/adapters/cli/pas
 import { configurePassthrough } from '../../../src/services/tools/adapters/cli/passthrough.js';
 import type { CliPassthroughToolConfig } from '../../../src/config/types.js';
 import { builtinCliProfiles, cliPolicyHooks, cliProfile, useBuiltinCliProfiles } from '../../helpers/cli-profiles.js';
+import { unusedBroker } from '../../helpers/broker.js';
 
 useBuiltinCliProfiles();
 
@@ -220,7 +221,7 @@ describe('callCliPassthrough enforces the namespace gate before spawning', () =>
       value_flags, boolean_flags,
     } as CliPassthroughToolConfig;
     try {
-      const r = await callCliPassthrough(config, 'run', { args }, [cmd]);
+      const r = await callCliPassthrough(config, 'run', { args }, [cmd], unusedBroker());
       return { isError: r.isError === true, ran: existsSync(marker), text: r.content[0]?.text };
     } finally {
       rmSync(dir, { recursive: true, force: true });

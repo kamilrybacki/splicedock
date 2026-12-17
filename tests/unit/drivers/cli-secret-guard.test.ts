@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { callCliPassthrough } from '../../../src/services/tools/adapters/cli/passthrough.js';
 import type { CliPassthroughToolConfig } from '../../../src/config/types.js';
+import { unusedBroker } from '../../helpers/broker.js';
 it('refuses spawn rather than using a previously injected credential', async () => {
   vi.stubEnv('T8_STALE', 'stale-test-fixture');
   const config: CliPassthroughToolConfig = {
@@ -9,7 +10,7 @@ it('refuses spawn rather than using a previously injected credential', async () 
     policy: { max_args: 64, audit: false },
   };
   try {
-    const result = await callCliPassthrough(config, 'run', { args: ['must-not-execute'] }, ['/bin/echo']);
+    const result = await callCliPassthrough(config, 'run', { args: ['must-not-execute'] }, ['/bin/echo'], unusedBroker());
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result)).toContain('vault_unavailable');
     expect(JSON.stringify(result)).not.toContain('stale-test-fixture');

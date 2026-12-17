@@ -25,6 +25,7 @@ import { PolicyStore } from '../../src/services/policy/base.js';
 import { configurePassthrough, invalidatePolicyForTool, callCliPassthrough } from '../../src/services/tools/adapters/cli/passthrough.js';
 import type { CliPassthroughToolConfig, SplicedockConfig } from '../../src/config/types.js';
 import { builtinCliProfiles } from '../helpers/cli-profiles.js';
+import { unusedBroker } from '../helpers/broker.js';
 
 const ADMIN_TOKEN = 'webui-e2e-token';
 
@@ -181,6 +182,7 @@ describe('WebUI E2E — API + policy round-trip', () => {
     // without restarting the daemon.
     const result = await callCliPassthrough(
       echoTool, 'run', { args: ['hello'] }, ['echo'],
+      unusedBroker(),
     );
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain('Denied by policy.allow_subcommands');
@@ -195,6 +197,7 @@ describe('WebUI E2E — API + policy round-trip', () => {
     expect(delRes.status).toBe(200);
     const result = await callCliPassthrough(
       echoTool, 'run', { args: ['hello'] }, ['echo'],
+      unusedBroker(),
     );
     expect(result.isError).toBeFalsy();
   });
@@ -221,6 +224,7 @@ describe('WebUI E2E — audit + metrics', () => {
     // Make a deny that we know is observable from the wrapper sink.
     await callCliPassthrough(
       echoTool, 'run', { args: ['definitely-not-allowed'] }, ['echo'],
+      unusedBroker(),
     );
     const cookie = await loginAndGetCookie();
     const res = await fetch(`${baseUrl}/api/v1/audit?limit=50&decision=deny`, {
