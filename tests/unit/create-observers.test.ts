@@ -59,7 +59,7 @@ describe('create-observers', () => {
       const shadow = await createShadow(store, shadowOn, metrics, {});
       submit(shadow, 'deny');
       await vi.waitFor(async () => expect(await logRows()).toHaveLength(1));
-      // No model is wired in, so the observation is logged as unavailable.
+      // No endpoint is configured, so the observation is logged as unavailable.
       expect(await logRows()).toEqual([{ tool: 'gh_cli', profile: 'ops', deterministic_decision: 'deny', outcome: 'unavailable' }]);
       expect(await samples(metrics.shadowTotal)).toEqual([{ outcome: 'unavailable', value: 1 }]);
       expect(await samples(metrics.shadowDepth)).toEqual([{ value: 0 }]);
@@ -67,6 +67,27 @@ describe('create-observers', () => {
       expect(latency?.value).toBe(1);
       // Without a prediction there is no agreement to report.
       expect(await samples(metrics.shadowAgreement)).toEqual([]);
+    });
+
+    it('asks the configured endpoint and reports agreement, and follows a reload that removes it', async () => {
+      const fetch = vi.fn(async () => new Response(JSON.stringify({ label: 'escalate', confidence: 0.9 }), { status: 200 }));
+      vi.stubGlobal('fetch', fetch);
+      try {
+        const withEndpoint = configWith('  shadow:\n    enabled: true\n    sample_rate: 1\n    endpoint: http://shadow.internal:9000/predict\n');
+        const shadow = await createShadow(store, withEndpoint, metrics, {});
+        submit(shadow, 'allow');
+        await vi.waitFor(async () => expect(await logRows()).toHaveLength(1));
+        expect(fetch).toHaveBeenCalledExactlyOnceWith('http://shadow.internal:9000/predict', expect.objectContaining({ method: 'POST', redirect: 'error' }));
+        const sent = JSON.parse(String((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body)) as Record<string, unknown>;
+        expect(Object.keys(sent)).toEqual(['features']);
+        expect(await samples(metrics.shadowAgreement)).toEqual([{ result: 's1_would_escalate', value: 1 }]);
+
+        shadow.reconfigure(shadowOn.server.shadow);
+        expect(shadow.config.endpoint).toBeUndefined();
+        submit(shadow, 'allow');
+        await vi.waitFor(async () => expect(await logRows()).toHaveLength(2));
+        expect(fetch).toHaveBeenCalledTimes(1);
+      } finally { vi.unstubAllGlobals(); }
     });
 
     it('does nothing for a disabled shadow section', async () => {

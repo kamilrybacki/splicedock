@@ -674,7 +674,7 @@ export const splicedockConfigSchema = z.object({
         .array(adminTokenSchema)
         .default([])
         .refine(a => new Set(a.map(t => t.name)).size === a.length, { message: 'admin_tokens names must be unique' }),
-      shadow:z.object({enabled:z.boolean().default(false),queue_max:z.number().int().positive().max(10000).default(1000),timeout_ms:z.number().int().positive().max(5000).default(300),retention_days:z.number().int().positive().max(365).default(30),sample_rate:z.number().min(0).max(1).default(1)}).strict().prefault({}),
+      shadow:z.object({enabled:z.boolean().default(false),queue_max:z.number().int().positive().max(10000).default(1000),timeout_ms:z.number().int().positive().max(5000).default(300),retention_days:z.number().int().positive().max(365).default(30),sample_rate:z.number().min(0).max(1).default(1),endpoint:z.url({protocol:/^https?$/}).optional()}).strict().prefault({}),
       breaker: z.object({
         enabled:z.boolean().default(true), mode:z.enum(['observe','enforce']).default('observe'),
         window_seconds:z.number().int().positive().max(3600).default(60),
