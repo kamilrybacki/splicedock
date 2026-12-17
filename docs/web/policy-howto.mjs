@@ -162,7 +162,7 @@ export const HOWTO = {
   },
   overrides: {
     when: 'Use it to change the access policy of a tool without a restart, for one profile or for all. Good for a quick tighten during an incident.',
-    yaml: ['admin API', 'PUT /api/v1/policies/kubectl?profile=reader\n{\n  "policy": {\n    "cli": {\n      "allow_subcommands": ["get"],\n      "require_args": ["--namespace=dev"]\n    }\n  },\n  "updated_by": "ops"\n}'],
+    yaml: ['admin API', 'PUT /api/v1/policies/kubectl?profile=reader\n{\n  "policy": {\n    "cli": {\n      "allow_subcommands": ["get"],\n      "require_args": ["--namespace=dev"]\n    }\n  }\n}'],
     sees: '<p>Agents see the new policy with the same denial texts as before. The API answers 400 ' + c('invalid_policy') + ' for a bad body, 404 ' + c('not_found') + ' for an unknown tool and 404 ' + c('unknown_profile') + ' for an unknown profile.</p>',
     verify: '<p>Send the draft to ' + c('POST /api/v1/policies/kubectl/dry-run') + ' with ' + c('{"argv": ["get","pods","-n","dev"], "policy": {"cli": {...}}}') + ' before you save. Add ' + c('?profile=reader') + ' to test a profile.</p>',
     mistakes: [
