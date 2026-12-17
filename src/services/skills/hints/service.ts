@@ -32,14 +32,33 @@ export interface SkillHintsDeps {
   readonly usage?: { stats(): Promise<ReadonlyMap<string, { readonly reads24h: number }>> };
   readonly metrics?: Partial<Pick<MetricsPort, 'skillHints'>>;
   readonly now?: () => number;
+  /** Longest a request waits for the index build before answering without hints. */
+  readonly buildWaitMs?: number;
 }
 
 const USAGE_TTL_MS = 60_000;
 /** After a failed usage read, wait this long before asking again. */
 const USAGE_RETRY_MS = 10_000;
+/** A request never waits longer than this for the first build; the build keeps running. */
+export const BUILD_WAIT_MS = 2_000;
+
+/** True when the index finished building within `ms`; false lets the request go out without hints. */
+async function builtWithin(index: SkillHintIndex, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([index.ensureBuilt().then(() => true as const), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export function createSkillHints(deps: SkillHintsDeps): SkillHintsPort {
   const now = deps.now ?? Date.now;
+  const buildWaitMs = deps.buildWaitMs ?? BUILD_WAIT_MS;
   let usageCache: { readonly at: number; readonly reads: ReadonlyMap<string, number> } | undefined;
 
   const enabled = async (): Promise<boolean> => {
@@ -77,7 +96,7 @@ export function createSkillHints(deps: SkillHintsDeps): SkillHintsPort {
     async instructions(globs, profileTools) {
       try {
         if (globs.length === 0 || !(await enabled())) return undefined;
-        await deps.index.ensureBuilt();
+        if (!(await builtWithin(deps.index, buildWaitMs))) return undefined;
         const snapshot = deps.index.snapshot();
         if (snapshot.byUri.size === 0) return undefined;
         const ranked = buildRankedInstructions({
@@ -100,7 +119,7 @@ export function createSkillHints(deps: SkillHintsDeps): SkillHintsPort {
       const none = new Map<string, string>();
       try {
         if (globs.length === 0 || toolNames.length === 0 || !(await enabled())) return none;
-        await deps.index.ensureBuilt();
+        if (!(await builtWithin(deps.index, buildWaitMs))) return none;
         const snapshot = deps.index.snapshot();
         if (snapshot.candidatesByTool.size === 0) return none;
         const linkedTools = toolNames.filter((tool) => (snapshot.candidatesByTool.get(tool)?.length ?? 0) > 0);

@@ -38,6 +38,29 @@ describe('buildSnapshot', () => {
     expect(snap.byUri.get('skill://ops/a/SKILL.md')?.tools).toEqual(['gh__run', 'grafana__query']);
   });
 
+  it('keeps every override link even past maxToolsPerSkill, references fill only free slots', () => {
+    const many = Array.from({ length: 30 }, (_, i) => `ns__t${String(i).padStart(2, '0')}`);
+    const settings = hintSettings({ maxToolsPerSkill: 12, overrides: [{ skill: 'ops/a', attach: ['ns__*'] }] });
+    const snap = buildSnapshot([link('ops/a', ['vault__read'])], { toolNames: [...many, 'vault__read'], settings });
+    const tools = snap.byUri.get('skill://ops/a/SKILL.md')?.tools ?? [];
+    expect(tools).toHaveLength(30);
+    expect(tools).not.toContain('vault__read');
+
+    const roomy = buildSnapshot([link('ops/a', ['vault__read', 'gh__run'])], {
+      toolNames: TOOLS, settings: hintSettings({ maxToolsPerSkill: 2, overrides: [{ skill: 'ops/a', attach: ['grafana__query'] }] }),
+    });
+    expect(roomy.byUri.get('skill://ops/a/SKILL.md')?.tools).toHaveLength(2);
+    expect(roomy.byUri.get('skill://ops/a/SKILL.md')?.tools).toContain('grafana__query');
+  });
+
+  it('an attached tool the skill also references is not counted twice', () => {
+    const onOverCap = vi.fn();
+    const settings = hintSettings({ maxToolsPerSkill: 1, overrides: [{ skill: 'ops/a', attach: ['vault__read'] }] });
+    const snap = buildSnapshot([link('ops/a', ['vault__read'])], { toolNames: TOOLS, settings, onOverCap });
+    expect(snap.byUri.get('skill://ops/a/SKILL.md')?.tools).toEqual(['vault__read']);
+    expect(onOverCap).not.toHaveBeenCalled();
+  });
+
   it('an override attaches even when the skill references nothing or is over the cap', () => {
     const settings = hintSettings({ maxToolsPerSkill: 1, overrides: [{ skill: 'ops/a', attach: ['gh__run'] }] });
     const snap = buildSnapshot([link('ops/a', [], ['grafana__*'])], { toolNames: TOOLS, settings });

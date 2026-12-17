@@ -77,8 +77,16 @@ function caller<T>(profile: string, fn: () => Promise<T>): Promise<T> {
   return runWithCaller({ profile, tokenId: 'token', authenticated: true }, fn);
 }
 
-const parse = (result: { content: Array<{ type: string; text?: string }> }): unknown =>
-  JSON.parse(result.content[0]?.text ?? 'null');
+type ToolResult = Awaited<ReturnType<NonNullable<ReturnType<typeof builtinTool>>['call']>>;
+
+/** The first text block of a tool result, or '' when there is none. */
+function textOf(result: ToolResult): string {
+  const content: unknown = 'content' in result ? result.content : undefined;
+  const first: unknown = Array.isArray(content) ? content[0] : undefined;
+  return typeof first === 'object' && first !== null && 'text' in first && typeof first.text === 'string' ? first.text : '';
+}
+
+const parse = (result: ToolResult): unknown => JSON.parse(textOf(result) || 'null');
 
 afterEach(() => {
   unregisterBuiltinTool(SKILLS_LIST_TOOL);
@@ -185,7 +193,7 @@ describe('skills builtin tools', () => {
     ]) {
       const result = await caller('coding', () => tool.call({ uri }, {}));
       expect(result.isError).toBe(true);
-      expect(result.content[0]?.text).not.toContain('support');
+      expect(textOf(result)).not.toContain('support');
     }
   });
 
@@ -194,9 +202,55 @@ describe('skills builtin tools', () => {
     const tool = builtinTool(SKILLS_GET_TOOL);
     if (!tool) throw new Error('tool not registered');
 
-    const result = await caller('coding', () => tool.call({}, {}));
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{}, 'invalid input: pass exactly one of uri or name'],
+      [{ uri: 'skill://acme/billing/refunds/SKILL.md', name: 'refunds' }, 'invalid input: pass exactly one of uri or name'],
+      [{ uri: '' }, 'invalid input: uri must be a non-empty string'],
+      [{ name: 42 }, 'invalid input: name must be a non-empty string'],
+    ];
+    for (const [args, message] of cases) {
+      const result = await caller('coding', () => tool.call(args, {}));
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toBe(message);
+    }
+  });
+
+  it('gets a skill by its frontmatter name', async () => {
+    registerSkillsBuiltinTools({ registry: await registry(), profileGlobs: () => ['**'] });
+    const tool = builtinTool(SKILLS_GET_TOOL);
+    if (!tool) throw new Error('tool not registered');
+
+    const result = await caller('coding', () => tool.call({ name: 'refunds' }, {}));
+    expect(result.isError).toBeFalsy();
+    expect((parse(result) as { uri: string }).uri).toBe('skill://acme/billing/refunds/SKILL.md');
+  });
+
+  it('answers an unknown name and a name outside the profile the same way', async () => {
+    registerSkillsBuiltinTools({ registry: await registry(), profileGlobs: () => ['acme/billing/**'] });
+    const tool = builtinTool(SKILLS_GET_TOOL);
+    if (!tool) throw new Error('tool not registered');
+
+    const unknown = await caller('coding', () => tool.call({ name: 'nope' }, {}));
+    const hidden = await caller('coding', () => tool.call({ name: 'triage' }, {}));
+    expect(unknown.isError).toBe(true);
+    expect(hidden.isError).toBe(true);
+    expect(textOf(hidden)).toBe(textOf(unknown));
+    expect(textOf(hidden)).not.toContain('support');
+  });
+
+  it('lists the candidate uris when a name is ambiguous', async () => {
+    const source = new FakeSource();
+    seed(source, 'acme/billing/refunds', 'Process refunds');
+    seed(source, 'other/refunds', 'Other refunds');
+    registerSkillsBuiltinTools({ registry: await SkillRegistry.create({ source }), profileGlobs: () => ['**'] });
+    const tool = builtinTool(SKILLS_GET_TOOL);
+    if (!tool) throw new Error('tool not registered');
+
+    const result = await caller('coding', () => tool.call({ name: 'refunds' }, {}));
     expect(result.isError).toBe(true);
-    expect(result.content[0]?.text).toBe('invalid input: uri is required');
+    expect(textOf(result)).toContain('ambiguous skill name');
+    expect(textOf(result)).toContain('skill://acme/billing/refunds/SKILL.md');
+    expect(textOf(result)).toContain('skill://other/refunds/SKILL.md');
   });
 
   it('removes both tools when the registry is withdrawn', async () => {
@@ -282,7 +336,7 @@ describe('skills builtin tools: scanner-blocked skills', () => {
     ]) {
       const result = await caller('coding', () => getTool.call({ uri }, {}));
       expect(result.isError).toBe(true);
-      expect(result.content[0]?.text).toBe('unknown skill or resource');
+      expect(textOf(result)).toBe('unknown skill or resource');
     }
 
     const safe = await caller('coding', () => getTool.call({ uri: 'skill://safe/SKILL.md' }, {}));

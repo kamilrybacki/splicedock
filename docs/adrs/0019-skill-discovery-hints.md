@@ -89,7 +89,8 @@ Caps:
 - at most `maxToolsPerSkill` tools per skill (default 12; a skill over the cap
   links to none and is logged, because it is probably a generic reference). A
   body too large to scan in full (over 512 distinct tokens or 262,144 characters) counts as
-  over the cap. Override links always stay;
+  over the cap. Override links (`attach`) always stay, even past the cap;
+  references only fill the slots the overrides leave;
 - at most `maxSkillsPerTool` skills per tool (default 3). The choice is made per
   profile, at request time: skills that cover more of the profile's visible
   tools come first, then recent reads, then name.
@@ -104,7 +105,8 @@ definition:
 Related skills: <name>, <name>. Read one with skills__get before using this tool for that work.
 ```
 
-- Only skill names appear, after `printable()` and a 64-character cap. The skill
+- Only skill names appear, reduced to printable ASCII and capped at 64
+  characters. The skill
   description never goes into a tool description.
 - The template text belongs to Splicedock, not to a skill author.
 - The pointer is added only when the profile also has the `skills__*` fallback
@@ -132,8 +134,11 @@ The instructions line becomes a short ranked block within a fixed budget
   Pins count against the budget. If the pinned skills alone go over the budget,
   the extra pins drop to name-only, and a warning is logged at load time.
 - **Top skills** get `name: description`. The description is taken from
-  eligible (operator-origin) skills only. It is reduced to printable ASCII, cut
-  at 120 characters on a word boundary, and has newlines removed.
+  eligible (operator-origin) skills only. Line breaks become spaces and every
+  invisible character (Unicode category C: controls, bidi overrides,
+  zero-width and tag characters) is dropped; letters of any script stay, so a
+  Polish or Japanese description is kept. It is cut at 120 characters on a word
+  boundary, never inside a surrogate pair.
 - **Other skills** are listed by name only, as today, until the budget runs
   out. The remainder is counted (`+N more`). The budget is strict: room for the
   `+N more` tail is reserved, so the block never exceeds it.

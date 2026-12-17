@@ -15,6 +15,15 @@ export type FileMap = Readonly<Record<string, string | Uint8Array>>;
 export const skillMd = (name: string, body = `# ${name}\n`): string =>
   `---\nname: ${name}\ndescription: ${name} skill\n---\n${body}`;
 
+/** An entry's frontmatter as a record; tests only ever store objects there. */
+export function frontmatterOf(entry: SkillSourceEntry): Record<string, unknown> {
+  const { frontmatter } = entry;
+  if (typeof frontmatter !== 'object' || frontmatter === null || Array.isArray(frontmatter)) {
+    throw new Error(`test skill ${entry.path} has no frontmatter object`);
+  }
+  return { ...frontmatter };
+}
+
 export class MutableSource implements SkillSource {
   entries: SkillSourceEntry[] = [];
   files = new Map<string, Uint8Array>();

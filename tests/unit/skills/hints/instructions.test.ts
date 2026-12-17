@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildRankedInstructions, pinsOverflow, MAX_DESCRIBED } from '../../../../src/services/skills/hints/instructions.js';
+import { buildRankedInstructions, fitNames, pinsOverflow, MAX_DESCRIBED } from '../../../../src/services/skills/hints/instructions.js';
 import { buildSnapshot } from '../../../../src/services/skills/hints/mapping.js';
 import { hintSettings, type SkillHintsSettings } from '../../../../src/services/skills/hints/types.js';
 import { served } from './helpers.js';
@@ -72,6 +72,15 @@ describe('buildRankedInstructions ranking', () => {
     const line = (run(s)?.text ?? '').split('\n').find((l) => l.startsWith('- a:')) ?? '';
     expect(line.slice('- a: '.length).length).toBeLessThanOrEqual(120);
     expect(line).not.toContain('\n');
+  });
+
+  it('fitNames uses the whole room when every name fits, and a tail only when one is cut', () => {
+    expect(fitNames(['ab', 'cd'], 6)).toBe('ab, cd');
+    expect(fitNames(['ab', 'cd', 'ef'], 10)).toBe('ab, cd, ef');
+    expect(fitNames(['ab', 'cd', 'ef'], 9)).toBe('(+3 more)');
+    expect(fitNames(['ab', 'cd', 'ef', 'gh'], 12)).toBe('ab (+3 more)');
+    expect(fitNames(['ab', 'cd', 'ef'], 8)).toBeUndefined();
+    expect(fitNames([], 100)).toBeUndefined();
   });
 
   it('describes at most MAX_DESCRIBED skills and lists the rest by name', () => {

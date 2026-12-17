@@ -60,13 +60,36 @@ function sanitizeForLog(value: string): string {
 }
 
 /**
+ * Withdraw the tools of any remote mcp_proxy upstream the MCP Guard has not
+ * admitted. Without a guard every profile tool stays. One admission check per
+ * upstream; a failing check counts as not admitted.
+ */
+async function admittedTools<T extends { name: string }>(
+  profileTools: readonly T[],
+  toolRegistry: ToolRegistry | undefined,
+  callGuard: CallGuard | undefined,
+): Promise<readonly T[]> {
+  if (!callGuard) return profileTools;
+  const verdicts = new Map<string, boolean>();
+  const keep: T[] = [];
+  for (const tool of profileTools) {
+    if (toolRegistry?.getTool(tool.name)?.driver !== 'mcp_proxy') { keep.push(tool); continue; }
+    const key = `mcp_proxy:${tool.name.split('__')[0] ?? ''}`;
+    if (!verdicts.has(key)) verdicts.set(key, await callGuard.isAdmitted(key).catch(() => false));
+    if (verdicts.get(key)) keep.push(tool);
+  }
+  return keep;
+}
+
+/**
  * ADR 0019: the ranked instructions block, computed only for an `initialize`
  * request (the only one whose result carries instructions). Any failure or an
  * off toggle yields undefined, which keeps today's plain name list.
  */
 async function rankedInstructionsFor(
-  options: Pick<McpExpressAppOptions, 'skills' | 'skillHints'>,
+  options: Pick<McpExpressAppOptions, 'skills' | 'skillHints' | 'callGuard'>,
   profileService: ProfileAccess,
+  toolRegistry: ToolRegistry,
   profile: string,
   body: unknown,
 ): Promise<string | undefined> {
@@ -74,8 +97,9 @@ async function rankedInstructionsFor(
   if ((body as { method?: unknown } | null | undefined)?.method !== 'initialize') return undefined;
   try {
     const globs = profileService.getSkillsForProfile?.(profile) ?? [];
-    const tools = profileService.getToolsForProfile(profile).map((tool) => tool.name);
-    return await options.skillHints.instructions(globs, tools);
+    // The same tools tools/list will show: never name a withdrawn upstream's tool.
+    const visible = await admittedTools(profileService.getToolsForProfile(profile), toolRegistry, options.callGuard);
+    return await options.skillHints.instructions(globs, visible.map((tool) => tool.name));
   } catch (error) {
     logger.warn('skill hints: initialize instructions failed, serving the plain list', {
       profile,
@@ -176,20 +200,7 @@ export function buildMcpServer(
     skillLearn: profileService.isSkillLearnEnabled?.(profile) === true,
   };
   server.setRequestHandler(ListToolsRequestSchema, async () => {
-    const profileTools = profileService.getToolsForProfile(profile);
-    let visible = profileTools;
-    if (callGuard) {
-      // Withdraw tools of any remote upstream that is not currently admitted.
-      const verdicts = new Map<string, boolean>();
-      const keep: typeof profileTools = [];
-      for (const tool of profileTools) {
-        if (toolRegistry?.getTool(tool.name)?.driver !== 'mcp_proxy') { keep.push(tool); continue; }
-        const key = `mcp_proxy:${tool.name.split('__')[0] ?? ''}`;
-        if (!verdicts.has(key)) verdicts.set(key, await callGuard.isAdmitted(key).catch(() => false));
-        if (verdicts.get(key)) keep.push(tool);
-      }
-      visible = keep;
-    }
+    const visible = await admittedTools(profileService.getToolsForProfile(profile), toolRegistry, callGuard);
     // ADR 0019: pointers go on copies of registry tools only, and only when the
     // profile has the skills fallback tools and the toggle is on.
     const pointers = skills && skillHints && builtinAccess.hasSkills
@@ -655,7 +666,7 @@ export function createMcpExpressApp(
     }
 
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-    const rankedSkillInstructions = await rankedInstructionsFor(options, profileService, profile, req.body);
+    const rankedSkillInstructions = await rankedInstructionsFor(options, profileService, toolRegistry, profile, req.body);
     const server = buildMcpServer(
       profile,
       profileService,

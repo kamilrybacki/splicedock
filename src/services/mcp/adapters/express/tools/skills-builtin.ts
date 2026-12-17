@@ -46,6 +46,7 @@ export const DEFAULT_MAX_RESPONSE_BYTES = 1024 * 1024;
  */
 export const JSON_RPC_RESERVE_BYTES = 512;
 const MAX_URI_LENGTH = 4096;
+const MAX_NAME_LENGTH = 256;
 
 /** Globs matched against a skill path, name and URI for one caller profile. */
 export type SkillProfileGlobs = (profile: string | undefined) => readonly string[] | undefined;
@@ -132,11 +133,16 @@ function skillsListTool(access: SkillsBuiltinAccess): BuiltinTool {
 function skillsGetTool(access: SkillsBuiltinAccess): BuiltinTool {
   const def: Tool = {
     name: SKILLS_GET_TOOL,
-    description: 'Read one skill: its SKILL.md text, frontmatter and complete file manifest.',
+    description:
+      'Read one skill: its SKILL.md text, frontmatter and complete file manifest. Pass its SKILL.md uri, or its name as skills__list and tool hints show it.',
+    // Flat on purpose: some clients reject a top-level anyOf/oneOf, so "exactly
+    // one of uri or name" is checked in the handler.
     inputSchema: {
       type: 'object',
-      properties: { uri: { type: 'string', minLength: 1 } },
-      required: ['uri'],
+      properties: {
+        uri: { type: 'string', minLength: 1, maxLength: MAX_URI_LENGTH },
+        name: { type: 'string', minLength: 1, maxLength: MAX_NAME_LENGTH },
+      },
       additionalProperties: false,
     },
   };
@@ -145,9 +151,11 @@ function skillsGetTool(access: SkillsBuiltinAccess): BuiltinTool {
     listPosition: 'tail',
     availableFor: (access) => skillsToolAvailable(SKILLS_GET_TOOL, access),
     async call(args) {
-      const uri = uriArg(args);
-      if (uri === undefined) return errorText('invalid input: uri is required');
+      const target = getTarget(args);
+      if ('error' in target) return errorText(target.error);
       try {
+        const uri = target.uri ?? uriForName(access, target.name);
+        if (typeof uri !== 'string') return uri;
         // SKILL.md and bundleDigest come from one snapshot of the manifest.
         const { skill, bundleDigest, bytes } = await access.registry.bundles().readDocument(uri, globsFor(access));
         return text(
@@ -166,6 +174,37 @@ function skillsGetTool(access: SkillsBuiltinAccess): BuiltinTool {
       }
     },
   };
+}
+
+/** Exactly one of `uri` or `name`, each a non-empty bounded string. */
+function getTarget(args: Record<string, unknown>): { uri: string; name?: undefined } | { uri?: undefined; name: string } | { error: string } {
+  const hasUri = args.uri !== undefined;
+  const hasName = args.name !== undefined;
+  if (hasUri === hasName) return { error: 'invalid input: pass exactly one of uri or name' };
+  if (hasUri) {
+    const uri = uriArg(args);
+    return uri === undefined ? { error: 'invalid input: uri must be a non-empty string' } : { uri };
+  }
+  const name = args.name;
+  return typeof name === 'string' && name.length > 0 && name.length <= MAX_NAME_LENGTH
+    ? { name }
+    : { error: 'invalid input: name must be a non-empty string' };
+}
+
+/**
+ * The SKILL.md uri of the one skill with this name that the profile may read,
+ * or an error result. A name the profile cannot see gets the same answer as a
+ * name that does not exist; a name shared by several visible skills lists their
+ * uris so the caller can choose.
+ */
+function uriForName(access: SkillsBuiltinAccess, name: string): string | CompatibilityCallToolResult {
+  const matches = listAll(access).filter((skill) => skill.frontmatter.name === name);
+  const [only, ...others] = matches;
+  if (only === undefined) return errorText('unknown skill or resource');
+  if (others.length > 0) {
+    return errorText(`ambiguous skill name; pass one of these uris: ${matches.map((skill) => skill.uri).join(', ')}`);
+  }
+  return only.uri;
 }
 
 function uriArg(args: Record<string, unknown>): string | undefined {

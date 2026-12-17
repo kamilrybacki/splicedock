@@ -53,6 +53,8 @@ export class SkillHintIndex {
   /** Extracted references by skill URI, reused while SKILL.md's digest is unchanged. */
   private refCache = new Map<string, { readonly digest: string; readonly refs: SkillRefs }>();
   private warnedPins = false;
+  /** `path\0count` already reported as over the cap, so a tool-set change does not repeat the line. */
+  private reportedOverCap = new Set<string>();
 
   constructor(private readonly options: SkillHintIndexOptions) {}
 
@@ -71,6 +73,9 @@ export class SkillHintIndex {
     this.unsubscribe?.();
     this.unsubscribe = undefined;
     this.generation += 1;
+    // A stopped index reads nothing again until a request wants hints after a restart.
+    this.wanted = false;
+    this.stale = true;
   }
 
   /** Marks hints as wanted and builds if the index is stale; resolves when the current build finished. */
@@ -157,6 +162,13 @@ export class SkillHintIndex {
     }
   }
 
+  private reportOverCap(path: string, count: number): void {
+    const key = `${path}\0${count}`;
+    if (this.reportedOverCap.has(key)) return;
+    this.reportedOverCap = new Set([...this.reportedOverCap, key]);
+    logger.info('skill hints: skill references too many tools, linking none', { skill_path: path, references: count });
+  }
+
   /** The current mapping, re-resolved only when the tool set changed. Never throws. */
   snapshot(): HintSnapshot {
     if (this.inputs.length === 0) return EMPTY_SNAPSHOT;
@@ -168,7 +180,7 @@ export class SkillHintIndex {
       const snapshot = buildSnapshot(this.inputs, {
         toolNames: toolNames ?? this.options.toolNames(),
         settings: this.options.settings,
-        onOverCap: (path, count) => logger.info('skill hints: skill references too many tools, linking none', { skill_path: path, references: count }),
+        onOverCap: (path, count) => this.reportOverCap(path, count),
       });
       this.cached = { key, snapshot };
       return snapshot;

@@ -393,7 +393,8 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   // Per-skill read counts: persisted hourly buckets shared by every replica.
   const skillUsage = skills === undefined ? undefined : new SkillUsageRecorder({ store, metrics: reg.metrics });
   skillUsage?.start();
-  // Discovery hints (ADR 0019): the index always builds; the runtime toggle is read per request.
+  // Discovery hints (ADR 0019): the index builds lazily, on the first request that wants
+  // hints, and only then; the runtime toggle is read per request.
   const skillHints = skills === undefined ? undefined : createDiscoveryHints({
     skills,
     toolNames: () => toolRegistry.getAllTools().map((entry) => entry.mcpDef.name),

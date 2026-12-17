@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { SkillRegistry } from '../../../../src/services/skills/registry.js';
 import { createCompositeSkillSource } from '../../../../src/services/skills/composite.js';
 import { ToolRegistry } from '../../../../src/services/tools/registry.js';
-import { MutableSource, skillMd } from '../helpers/mutable-source.js';
+import { MutableSource, frontmatterOf, skillMd } from '../helpers/mutable-source.js';
 
 async function registry() {
   const source = new MutableSource();
@@ -46,7 +46,7 @@ describe('SkillRegistry hint hooks', () => {
   it('servedSkills deep-copies nested frontmatter', async () => {
     const source = new MutableSource();
     source.put('ops/alpha', { 'SKILL.md': skillMd('alpha') });
-    source.entries = source.entries.map((e) => ({ ...e, frontmatter: { ...e.frontmatter, metadata: { tags: ['a'] } } }));
+    source.entries = source.entries.map((e) => ({ ...e, frontmatter: { ...frontmatterOf(e), metadata: { tags: ['a'] } } }));
     const reg = await SkillRegistry.create({ source });
     const copy = reg.servedSkills()[0]?.frontmatter as { metadata: { tags: string[] } };
     copy.metadata.tags.push('hacked');

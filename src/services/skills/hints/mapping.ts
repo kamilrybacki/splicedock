@@ -32,9 +32,9 @@ function expand(patterns: readonly string[], toolNames: readonly string[]): stri
 /**
  * Precedence: `detach` is applied first, so a tool the operator detached never
  * counts toward the cap; the remaining references are then capped (a skill over
- * `maxToolsPerSkill` references, or whose scan was truncated, links to none);
- * every matching override's `attach` is added and ranks ahead of references,
- * and the per-skill cap applies to the result.
+ * `maxToolsPerSkill` references, or whose scan was truncated, links to none).
+ * Every matching override's `attach` always stays, even past the cap, and ranks
+ * ahead of references; references only fill the slots the overrides leave.
  */
 function linksFor(input: MappingInput, options: MappingOptions): { tools: string[]; sources: HintLinkSource[] } {
   const { skill, refs } = input;
@@ -42,15 +42,16 @@ function linksFor(input: MappingInput, options: MappingOptions): { tools: string
   const matching = settings.overrides.filter((o) => matchesPath(skill.path, o.skill));
   const detached = new Set(expand(matching.flatMap((o) => o.detach), toolNames));
   const attached = expand(matching.flatMap((o) => o.attach), toolNames).filter((tool) => !detached.has(tool));
-  let referenced = resolveRefs(refs, toolNames).filter((tool) => !detached.has(tool));
+  let referenced = resolveRefs(refs, toolNames).filter((tool) => !detached.has(tool) && !attached.includes(tool));
   if (refs.truncated === true || referenced.length > settings.maxToolsPerSkill) {
     options.onOverCap?.(skill.path, referenced.length);
     referenced = [];
   }
+  const free = Math.max(0, settings.maxToolsPerSkill - attached.length);
   const linked: [string, HintLinkSource][] = [
     ...attached.map((tool) => [tool, 'override'] as [string, HintLinkSource]),
-    ...referenced.filter((tool) => !attached.includes(tool)).map((tool) => [tool, 'reference'] as [string, HintLinkSource]),
-  ].slice(0, settings.maxToolsPerSkill);
+    ...referenced.slice(0, free).map((tool) => [tool, 'reference'] as [string, HintLinkSource]),
+  ];
   return { tools: linked.map(([tool]) => tool), sources: linked.map(([, source]) => source) };
 }
 

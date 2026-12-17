@@ -110,14 +110,18 @@ export function buildRankedInstructions(input: InstructionsInput): RankedInstruc
 }
 
 /** Comma-joined names that fit in `room`, with a `(+N more)` tail for the rest. */
-function fitNames(names: readonly string[], room: number): string | undefined {
+export function fitNames(names: readonly string[], room: number): string | undefined {
   if (names.length === 0) return undefined;
+  // Everything fits: no tail, so none is reserved.
+  const all = names.join(', ');
+  if (all.length <= room) return all;
   const tailFor = (left: number): string => (left > 0 ? ` (+${left} more)` : '');
-  const reserve = tailFor(names.length).length;
   const kept: string[] = [];
   let used = 0;
   for (const name of names) {
     const cost = name.length + (kept.length > 0 ? 2 : 0);
+    // Room for the tail the names left after this one would need; the last name needs none.
+    const reserve = tailFor(names.length - kept.length - 1).length;
     if (used + cost + reserve > room) break;
     kept.push(name);
     used += cost;
