@@ -11,6 +11,9 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['text', 'lcov'],
       include: ['src/**/*.ts'],
+      // A browser IIFE bundle served to the admin UI, not Node code: v8
+      // coverage of the gateway process can never reach it.
+      exclude: ['src/services/admin/adapters/fastify/web/profiles/editor/main.ts'],
       thresholds: { lines: 80, functions: 80, branches: 80 },
     },
   },

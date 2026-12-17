@@ -78,16 +78,24 @@ jobs:
           echo "$bin_dir" >> "$GITHUB_PATH"
       - run: npm ci
       - run: npx tsc --noEmit
+      # Tests were outside every tsconfig, so stale fixtures typed against
+      # removed config keys went unnoticed. tsconfig.test.json covers them.
+      - name: Typecheck tests
+        run: npm run typecheck:tests
       - name: Build and validate user documentation
         run: npm run docs:build && npm run docs:check
       - run: npm run lint
       - name: Layer rules
         run: npm run lint:layers
-      - run: npm test
+      # Enforces the 80% lines/functions/branches thresholds in vitest.config.ts.
+      - name: Tests with coverage
+        run: npm run test:coverage
         env:
           SPLICEDOCK_TEST_PG_DSN: postgres://postgres:splicedock-ci-throwaway@localhost:5432/postgres
           # Fail, rather than skip, the real-Postgres suites if the DSN is missing.
           SPLICEDOCK_REQUIRE_PG_TESTS: '1'
+      - name: End-to-end tests
+        run: npm run test:e2e
       # Packs the checkout, installs the tarball in a fresh node:22-slim
       # container and runs the Quickstart against it.
       - name: Smoke-test the npm package
