@@ -35,6 +35,15 @@ function err(
   return reply.code(code).send({ error: { code: c, message } });
 }
 
+async function alreadyDecided(
+  reply: { code(n: number): { send(b: unknown): unknown } },
+  deps: ToolProposalRoutesDeps,
+  id: string,
+) {
+  const now = await deps.store.getToolProposal(id);
+  return err(reply, 409, 'already_decided', `Proposal '${id}' is already ${now?.status ?? 'decided'}`);
+}
+
 export function registerToolProposalRoutes(app: FastifyInstance, deps: ToolProposalRoutesDeps): void {
   app.get('/api/v1/tool-proposals', async (req, reply) => {
     const rawStatus = (req.query as Record<string, string>)['status'];
@@ -114,7 +123,11 @@ export function registerToolProposalRoutes(app: FastifyInstance, deps: ToolPropo
       return err(reply, 400, 'bad_request', 'cli_passthrough proposals are not supported');
     }
 
-    await deps.store.resolveToolProposal(row.id, 'approved', actor, Date.now(), 'Approved via Admin UI');
+    // The UPDATE only matches a still-pending row: if a concurrent request
+    // decided it first, report that instead of a success that wrote nothing.
+    if (!await deps.store.resolveToolProposal(row.id, 'approved', actor, Date.now(), 'Approved via Admin UI')) {
+      return alreadyDecided(reply, deps, row.id);
+    }
     return reply.send({ ok: true, id: row.id, toolId: view.toolId, status: 'approved' });
   });
 
@@ -125,7 +138,11 @@ export function registerToolProposalRoutes(app: FastifyInstance, deps: ToolPropo
       return reply.send({ ok: true, id: row.id, status: row.status });
     }
     const actor = req.adminIdentity ?? 'admin-ui';
-    await deps.store.resolveToolProposal(row.id, 'approved', actor, Date.now(), 'Saved via Add Tool wizard');
+    if (!await deps.store.resolveToolProposal(row.id, 'approved', actor, Date.now(), 'Saved via Add Tool wizard')) {
+      // Idempotent like the non-pending branch above: echo the decided status.
+      const now = await deps.store.getToolProposal(row.id);
+      return reply.send({ ok: true, id: row.id, status: now?.status ?? 'approved' });
+    }
     return reply.send({ ok: true, id: row.id, status: 'approved' });
   });
 
@@ -137,7 +154,9 @@ export function registerToolProposalRoutes(app: FastifyInstance, deps: ToolPropo
     }
     const rawNote = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 400) : null;
     const actor = req.adminIdentity ?? 'admin-ui';
-    await deps.store.resolveToolProposal(row.id, 'rejected', actor, Date.now(), rawNote || null);
+    if (!await deps.store.resolveToolProposal(row.id, 'rejected', actor, Date.now(), rawNote || null)) {
+      return alreadyDecided(reply, deps, row.id);
+    }
     return reply.send({ ok: true, id: row.id, status: 'rejected' });
   });
 }
