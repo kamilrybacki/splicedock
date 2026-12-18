@@ -10,7 +10,7 @@ import { mappingSchema, parserSchema, type Label } from './definition.js';
 import { mapRow, normalizeHost, normalizePackage, type MappedRecord } from './map.js';
 import { parseRows } from './parse.js';
 import { MAX_SOURCE_CHARS } from './source-rules.js';
-import type { ProcessInspection, ProcessedDropReason, ProcessOutcome } from './adapters/sandbox.js';
+import type { ProcessInspection, ProcessedDropReason, ProcessOutcome } from './processor-results.js';
 
 export const DRY_RUN_MAX_SAMPLE_CHARS = 48 * 1024;
 export const DRY_RUN_MAX_ROWS = 50;
