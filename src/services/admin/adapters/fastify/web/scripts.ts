@@ -118,15 +118,25 @@ export const SHARED_SCRIPTS: string = `
     var ctx = canvas.getContext('2d');
     if (!ctx) return;
     var reduced = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-    var glyphs = ['.', ':', '-', '~', '+'];
-    var stepX = 28;
-    var stepY = 26;
+    // Rare flickering "signal" glyphs, drawn in the accent colour.
+    var sparks = ['0', '1', '<', '>', '/', '\\\\', '{', '}', '[', ']', '$', '&', '?', '!', '^', '~'];
+    var stepX = 16;
+    var stepY = 18;
+    var pointerRadius = 170;
     var width = 0;
     var height = 0;
     var dpr = 1;
     var rafId = 0;
     var lastFrame = 0;
     var startTime = performance.now();
+    var pointerX = -9999;
+    var pointerY = -9999;
+    var pointerEnergy = 0;
+
+    function hash(a, b) {
+      var s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
+      return s - Math.floor(s);
+    }
 
     function resize() {
       var rect = canvas.getBoundingClientRect();
@@ -136,32 +146,93 @@ export const SHARED_SCRIPTS: string = `
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.font = '11px "Space Mono", ui-monospace, monospace';
+      ctx.font = '12px "Space Mono", ui-monospace, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       draw((performance.now() - startTime) * 0.001);
     }
 
+    function field(x, y, t, blobs) {
+      var xp = x * 0.0085, yp = y * 0.0065;
+      var v = Math.sin(xp + yp * 0.75 - t * 0.23) * 0.45 +
+        Math.cos(xp * 0.62 - yp * 1.12 + t * 0.15) * 0.33 +
+        Math.sin((xp + yp) * 0.37 + t * 0.09) * 0.22;
+      for (var i = 0; i < blobs.length; i += 3) {
+        var dx = (x - blobs[i]) / blobs[i + 2], dy = (y - blobs[i + 1]) / blobs[i + 2];
+        v += 0.9 * Math.exp(-(dx * dx + dy * dy));
+      }
+      return v;
+    }
+
     function draw(t) {
       ctx.clearRect(0, 0, width, height);
       var dark = document.documentElement.classList.contains('dark');
-      var rgb = dark ? '224,230,206' : '24,24,24';
+      var base = dark ? [224, 230, 206] : [24, 24, 24];
+      var accent = dark ? [240, 232, 150] : [92, 78, 178];
       var cols = Math.ceil(width / stepX) + 1;
       var rows = Math.ceil(height / stepY) + 1;
       var offsetX = (width - (cols - 1) * stepX) * 0.5;
       var offsetY = (height - (rows - 1) * stepY) * 0.5;
+      var blobR = Math.max(width, height) * 0.22;
+      // Two slow drifting swells raise "hills" the contour lines wrap around.
+      var blobs = [
+        width * (0.5 + 0.38 * Math.sin(t * 0.07)), height * (0.5 + 0.32 * Math.cos(t * 0.09)), blobR,
+        width * (0.5 + 0.34 * Math.cos(t * 0.05 + 2.1)), height * (0.5 + 0.36 * Math.sin(t * 0.06 + 1.3)), blobR * 0.8
+      ];
+      var levels = 5;
+      var sparkTick = Math.floor(t * 0.8);
       for (var r = 0; r < rows; r++) {
-        var yBase = offsetY + r * stepY;
-        var yPhase = r * 0.17;
+        var y = offsetY + r * stepY;
         for (var c = 0; c < cols; c++) {
-          var xPhase = c * 0.21;
-          var w1 = Math.sin(xPhase + yPhase * 0.75 - t * 0.46);
-          var w2 = Math.cos(xPhase * 0.62 - yPhase * 1.12 + t * 0.29);
-          var v = (w1 * 0.62 + w2 * 0.38) * 0.5 + 0.5;
-          var idx = v < 0.36 ? 0 : v < 0.56 ? 1 : v < 0.72 ? 2 : v < 0.86 ? 3 : 4;
-          var alpha = (dark ? 0.055 : 0.05) + v * v * (dark ? 0.165 : 0.155);
-          ctx.fillStyle = 'rgba(' + rgb + ',' + alpha.toFixed(3) + ')';
-          ctx.fillText(glyphs[idx], offsetX + c * stepX, yBase + (v - 0.5) * 5.2);
+          var x = offsetX + c * stepX;
+          var v = field(x, y, t, blobs);
+          var gx = field(x + 4, y, t, blobs) - v;
+          var gy = field(x, y + 4, t, blobs) - v;
+          var lift = 0;
+          if (pointerEnergy > 0.01) {
+            var px = x - pointerX, py = y - pointerY;
+            var dist = Math.sqrt(px * px + py * py);
+            if (dist < pointerRadius) {
+              var fall = 1 - dist / pointerRadius;
+              // Expanding ripple around the cursor.
+              lift = fall * fall * (0.4 + 0.6 * (0.5 + 0.5 * Math.sin(dist * 0.09 - t * 6))) * pointerEnergy;
+            }
+          }
+          var h = (v + 1) * 0.5;
+          var band = h * levels - t * 0.06;
+          band -= Math.floor(band);
+          var onLine = Math.min(band, 1 - band) < 0.1;
+          var height01 = Math.max(0, Math.min(1, h / 1.4));
+          var glyph, alpha, mix;
+          if (onLine) {
+            // Contour runs perpendicular to the gradient.
+            var ang = Math.atan2(gy, gx) + Math.PI * 0.5;
+            var k = Math.round(((ang % Math.PI) + Math.PI) % Math.PI / (Math.PI / 4)) % 4;
+            glyph = k === 0 ? '-' : k === 1 ? '\\\\' : k === 2 ? '|' : '/';
+            alpha = (dark ? 0.12 : 0.13) + height01 * (dark ? 0.22 : 0.24);
+            mix = Math.max(0, (height01 - 0.6) / 0.4);
+          } else {
+            glyph = height01 > 0.66 ? ':' : height01 > 0.33 ? '.' : (hash(c, r) > 0.5 ? '.' : ' ');
+            alpha = (dark ? 0.05 : 0.045) + height01 * 0.07;
+            mix = 0;
+          }
+          if (lift > 0.05) {
+            glyph = lift > 0.55 ? '#' : lift > 0.3 ? '+' : glyph === ' ' ? '.' : glyph;
+            alpha += lift * 0.35;
+            mix = Math.min(1, mix + lift);
+          }
+          if (hash(c + sparkTick * 13.7, r - sparkTick * 7.3) > 0.9955) {
+            glyph = sparks[Math.floor(hash(r * 3.1 + sparkTick, c * 1.7) * sparks.length) % sparks.length];
+            alpha = dark ? 0.42 : 0.36;
+            mix = 1;
+          }
+          if (glyph === ' ') continue;
+          ctx.fillStyle = 'rgba(' +
+            Math.round(base[0] + (accent[0] - base[0]) * mix) + ',' +
+            Math.round(base[1] + (accent[1] - base[1]) * mix) + ',' +
+            Math.round(base[2] + (accent[2] - base[2]) * mix) + ',' +
+            Math.min(0.6, alpha).toFixed(3) + ')';
+          ctx.fillText(glyph, x, y);
         }
       }
     }
@@ -171,6 +242,7 @@ export const SHARED_SCRIPTS: string = `
       if (document.hidden) return;
       if (now - lastFrame >= 42) {
         lastFrame = now;
+        pointerEnergy *= 0.985;
         draw((now - startTime) * 0.001);
       }
       rafId = requestAnimationFrame(tick);
@@ -187,6 +259,16 @@ export const SHARED_SCRIPTS: string = `
       ro.observe(canvas);
     } else {
       window.addEventListener('resize', resize);
+    }
+    if (!reduced) {
+      window.addEventListener('pointermove', function (e) {
+        if (e.pointerType && e.pointerType !== 'mouse') return;
+        var rect = canvas.getBoundingClientRect();
+        pointerX = e.clientX - rect.left;
+        pointerY = e.clientY - rect.top;
+        pointerEnergy = 1;
+      }, { passive: true });
+      document.addEventListener('pointerleave', function () { pointerEnergy = 0; });
     }
     window.addEventListener('sd-theme-change', function () {
       draw((performance.now() - startTime) * 0.001);
