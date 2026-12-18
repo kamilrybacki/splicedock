@@ -5,6 +5,7 @@
 import {
   SANDBOX_ADDITIONS,
   SANDBOX_BUILTINS,
+  SANDBOX_HELPERS,
   SANDBOX_LIMITS,
   SANDBOX_MISSING,
   SANDBOX_NONDETERMINISTIC,
@@ -36,11 +37,12 @@ export function renderSandboxHelp(): string {
       <p class="${HEADING}">Available</p>
       <p>Standard JavaScript (ES2020+): ${codeList(builtins, 'text-primary')}, the typed arrays and every <code>*Error</code> class.</p>
       <p class="mt-1">Added by the sandbox: ${codeList(SANDBOX_ADDITIONS, 'text-primary')}
-        (read-only properties; hosts must be ASCII, no punycode; invalid input throws <code>TypeError</code>).</p>
+        (<code>URL</code> properties are read-only and hosts must be ASCII; <code>TextEncoder</code>/<code>TextDecoder</code>
+        are UTF-8 only; <code>console</code> is accepted but its output goes nowhere).</p>
     </div>
     <div>
       <p class="${HEADING}">Not available</p>
-      <p>${codeList(SANDBOX_MISSING, 'text-destructive')} — no network, files, timers or console.
+      <p>${codeList(SANDBOX_MISSING, 'text-destructive')} — no network, files or timers.
         <code>import</code> and <code>require</code> are rejected on save.</p>
       <p class="mt-1"><code>async</code>/<code>await</code> and Promises do not work: the job queue never runs,
         so return the value directly.</p>
@@ -51,6 +53,15 @@ export function renderSandboxHelp(): string {
         feed can map differently between refreshes. Take times and ids from the row.</p>
       <p class="mt-1">Top-level variables survive between rows until the sandbox is rebuilt (after a throw or a
         timeout). Do not keep state in them.</p>
+    </div>
+    <div class="lg:col-span-2">
+      <p class="${HEADING}">Helpers</p>
+      <p>The global <code>dw</code> covers what processors keep rewriting. Results match the gateway's own
+        host and package checks, and no helper throws on bad input.</p>
+      <ul class="mt-1 grid gap-x-4 gap-y-0.5 sm:grid-cols-2">
+        ${SANDBOX_HELPERS.map(h => `<li><code class="text-primary">${escapeHtml(h.signature)}</code> — ${escapeHtml(h.description)}</li>`).join('\n        ')}
+      </ul>
+      <p class="mt-1">For example: <code>const h = dw.host(row.url); return h ? [{ kind: 'host', value: h, label: 'malicious' }] : [];</code></p>
     </div>
     <div>
       <p class="${HEADING}">Limits</p>

@@ -5,7 +5,7 @@
 // untrusted: keys are quoted when they are not identifiers, examples are clipped, and the
 // walk is bounded in depth, rows and keys.
 
-import { SANDBOX_DECLARATIONS } from '../../../../../../dockwatch-sources/sandbox-prelude.js';
+import { SANDBOX_DECLARATIONS } from '../../../../../../dockwatch-sources/sandbox-declarations.js';
 
 export type Primitive = 'string' | 'number' | 'boolean' | 'null';
 

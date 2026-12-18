@@ -8,13 +8,13 @@ function rules(source: string): Array<[SandboxHintRule, string]> {
 describe('sandboxHints', () => {
   it('flags globals the sandbox does not have', () => {
     expect(rules('function process(row) { console.log(row); fetch(row.url); return []; }')).toEqual([
-      ['missing-global', 'console'],
       ['missing-global', 'fetch'],
     ]);
-    expect(rules('const t = setTimeout(() => 1, 5); const b = atob(x);')).toEqual([
+    expect(rules('const t = setTimeout(() => 1, 5); const b = atob(x); const c = Buffer.from(x);')).toEqual([
       ['missing-global', 'setTimeout'],
-      ['missing-global', 'atob'],
+      ['missing-global', 'Buffer'],
     ]);
+    expect(rules('const e = new TextEncoder(); const h = dw.host(row.url); const u = new URL(h);')).toEqual([]);
   });
 
   it('does not flag properties, object keys, strings, comments or declared names', () => {

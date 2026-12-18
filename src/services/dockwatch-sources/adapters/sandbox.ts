@@ -137,7 +137,7 @@ function disposeInstance(instance: Instance | null): void {
   }
 }
 
-// Adds URL and URLSearchParams (sandbox-prelude.ts) before the untrusted code runs. It is
+// Adds the sandbox library (sandbox-prelude.ts) before the untrusted code runs. It is
 // evaluated under the same interrupt handler and memory limit as the code itself.
 function loadPrelude(vm: QuickJSContext): void {
   const result = vm.evalCode(SANDBOX_PRELUDE);

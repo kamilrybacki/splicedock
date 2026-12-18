@@ -30,14 +30,31 @@ export const SANDBOX_BUILTINS: readonly string[] = [
   'eval', 'globalThis', 'isFinite', 'isNaN', 'parseFloat', 'parseInt', 'undefined', 'unescape',
 ];
 
-/** Globals the sandbox adds itself (sandbox-prelude.ts). */
-export const SANDBOX_ADDITIONS: readonly string[] = ['URL', 'URLSearchParams'];
+/** Globals the sandbox adds itself (sandbox-prelude.ts). `console` does nothing. */
+export const SANDBOX_ADDITIONS: readonly string[] = [
+  'URL', 'URLSearchParams', 'TextEncoder', 'TextDecoder', 'atob', 'btoa', 'console', 'dw',
+];
+
+export interface SandboxHelper {
+  readonly signature: string;
+  readonly description: string;
+}
+
+/** The `dw` helpers (sandbox-prelude-dw.ts), for the editor panel. None of them throws. */
+export const SANDBOX_HELPERS: readonly SandboxHelper[] = [
+  { signature: 'dw.host(x)', description: 'host of a URL, email or bare host, defanged or not; null for IPv6, non-ASCII or junk' },
+  { signature: 'dw.pkg(ecosystem, name, version?)', description: "'ecosystem:name@version' (ecosystem lowercased), or null" },
+  { signature: 'dw.refang(s)', description: 'undoes hxxp(s), [.], (.), {.}, [dot], [:], [://], [@], [at]' },
+  { signature: 'dw.isIP(x)', description: '4, 6 or 0, as node:net isIP' },
+  { signature: 'dw.str(x)', description: 'trimmed non-empty string or finite number as a string, else null' },
+  { signature: 'dw.list(x)', description: 'an array as is; null/undefined as []; anything else as [x]' },
+];
 
 /** Browser/Node globals people reach for that do not exist in the sandbox. */
 export const SANDBOX_MISSING: readonly string[] = [
-  'console', 'fetch', 'XMLHttpRequest', 'WebSocket', 'setTimeout', 'setInterval',
+  'fetch', 'XMLHttpRequest', 'WebSocket', 'setTimeout', 'setInterval',
   'clearTimeout', 'clearInterval', 'setImmediate', 'queueMicrotask', 'structuredClone',
-  'atob', 'btoa', 'TextEncoder', 'TextDecoder', 'crypto', 'performance', 'Buffer',
+  'crypto', 'performance', 'Buffer',
   'process', 'window', 'document', 'self', 'navigator', 'localStorage', 'Intl', 'Blob',
   'AbortController',
 ];

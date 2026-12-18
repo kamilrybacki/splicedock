@@ -59,7 +59,7 @@ describe('custom sources section', () => {
     const help = html.indexOf('id="dw-wiz-sandbox-help"');
     expect(help).toBeGreaterThan(-1);
     expect(help).toBeLessThan(html.indexOf('dockwatch-source-editor'));
-    for (const text of ['What runs in the sandbox', 'URLSearchParams', 'console', 'fetch', 'Math.random()', '50 ms']) {
+    for (const text of ['What runs in the sandbox', 'URLSearchParams', 'TextDecoder', 'console', 'dw.host', 'dw.pkg', 'fetch', 'Math.random()', '50 ms']) {
       expect(html).toContain(text);
     }
   });
