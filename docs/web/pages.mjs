@@ -7,6 +7,7 @@ import { accessPolicySections } from './access-policy-page.mjs';
 import { selfHostingSections } from './self-hosting-page.mjs';
 import { demosSections, renderDemo } from './demos-page.mjs';
 import { guardSections } from './guard-page.mjs';
+import { agentInstallPrompt } from './agent-install-prompt.mjs';
 export const escape = value => String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 export const terminal = (label, value) => `<figure class="terminal"><figcaption><span>${escape(label)}</span></figcaption><pre><code>${escape(value)}</code></pre><button class="copy" type="button" aria-label="Copy code">Copy</button></figure>`;
 const demo = (key, opts = {}) => renderDemo(key, { escape, ...opts });
@@ -136,6 +137,7 @@ export function makePages(config, quickstart) {
     page('start', 'Quickstart', 'Start Splicedock locally, authenticate, and verify your first tool result.', 'From configuration to your first call.', 'terminal-80.svg',
       'This example exposes the installed Node.js version. It needs no external backend.', [
       ['watch-quickstart', 'Watch the full local run', paragraph('From a 22-line <code>quickstart.yaml</code> to a live MCP <code>demo__version</code> call in under a minute:') + demo('quickstart')],
+      ['agent-install', 'Or let your agent install it', paragraph('Paste this prompt into a coding agent such as Claude Code or Codex. It follows the steps below, checks the result with a real tool call, and adds Splicedock to its own MCP configuration. It keeps both tokens out of the chat.') + terminal('Prompt for your agent', agentInstallPrompt)],
       ['requirements', '1. Prepare the environment', paragraph('Install Git, Node.js 22, and npm. Install dependencies under the same Node version that runs the gateway so the native SQLite module is compatible.') +
         terminal('Terminal', 'git clone ' + config.repository + '.git ' + config.slug + '\ncd ' + config.slug + '\nnpm ci\nnpm run build')],
       ['config', '2. Save the configuration', paragraph('Copy the demo configuration from the checkout. The <code>demo</code> profile exposes <code>demo__version</code> and enables Code Mode. The example disables strong consent for this read-only demo.') + terminal('Terminal', 'cp docs/web/examples/quickstart.yaml splicedock.local.yaml') + '<details><summary>View the example configuration</summary>' + terminal('Example configuration', quickstart) + '</details>'],

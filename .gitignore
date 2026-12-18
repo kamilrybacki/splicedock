@@ -16,3 +16,4 @@ _site/
 /graft/
 node_modules
 .vitest/
+.data/
