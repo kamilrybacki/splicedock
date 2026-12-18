@@ -1,7 +1,8 @@
 // Type-strip a custom source classifier with esbuild (ADR 0018, "Processors: sandboxed
-// TypeScript"). `typescript` is a dev dependency and is not shipped in the image, so this
-// only strips syntax: type errors are NOT detected here, only syntax errors and forbidden
-// constructs. Every error string is fixed text — the source is untrusted and never echoed.
+// TypeScript"). This only strips syntax: type errors are NOT detected here, only syntax
+// errors and forbidden constructs (the admin editor offers an opt-in, in-browser type check).
+// The rules live in source-rules.ts, shared with that editor's live lint. Every error string
+// is fixed text — the source is untrusted and never echoed.
 
 import { transformSync } from 'esbuild';
 import {
@@ -11,24 +12,13 @@ import {
   type ProcessorSandbox,
   type SandboxLimits,
 } from './sandbox.js';
+import { CLASSIFY_DECL, MAX_SOURCE_CHARS, PROCESS_DECL, hasForbiddenConstruct } from '../source-rules.js';
 
 export type TranspileResult = { readonly ok: true; readonly js: string } | { readonly ok: false; readonly error: string };
 
 export type CompileResult = { readonly ok: true; readonly sandbox: ClassifierSandbox } | { readonly ok: false; readonly error: string };
 
 export type CompileProcessorResult = { readonly ok: true; readonly sandbox: ProcessorSandbox } | { readonly ok: false; readonly error: string };
-
-const MAX_SOURCE_CHARS = 20_000;
-
-// `import`, dynamic `import(`, `require(` and any `from '...'` (which is how an ES import or
-// re-export is written) are all refused before esbuild runs.
-const FORBIDDEN = [/\bimport\b/, /\brequire\s*\(/, /\bfrom\s*['"]/];
-const CLASSIFY_DECL = /\bfunction\s+classify\s*\(/;
-const PROCESS_DECL = /\bfunction\s+process\s*\(/;
-
-function hasForbiddenConstruct(source: string): boolean {
-  return FORBIDDEN.some((pattern) => pattern.test(source));
-}
 
 /** Removes the `export { classify };` trailer esbuild emits for ESM output. */
 function stripExports(js: string): string {

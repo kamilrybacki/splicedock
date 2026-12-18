@@ -83,7 +83,9 @@ describe('custom sources section', () => {
     expect(html).not.toContain('<img onerror=1>');
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
     expect(html.match(/<script>/g) ?? []).toHaveLength(1);
-    expect(html.match(/<\/script>/g) ?? []).toHaveLength(1);
+    // The inline wizard script plus the editor bundle tag; nothing from the data.
+    expect(html.match(/<script src="\/admin\/sources-editor\.js"[^>]*><\/script>/g) ?? []).toHaveLength(1);
+    expect(html.match(/<\/script>/g) ?? []).toHaveLength(2);
   });
 
   it('ships an executable script that never builds markup from data', () => {
@@ -120,6 +122,7 @@ describe('dockwatch page wiring', () => {
       deactivate: vi.fn(async () => undefined),
       setMode: vi.fn(async () => true),
       test: vi.fn(async () => ({ ok: false as const, error: 'nope' })),
+      dryRun: vi.fn(async () => ({ ok: false as const, error: 'nope' })),
       template: vi.fn(() => ({ id: 'starter' })),
     };
     const good = Fastify();

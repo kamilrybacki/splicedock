@@ -19,6 +19,7 @@ import { buildSessionCtx, verifyBypassSecret, setSessionCookie, clearSessionCook
 import { ADMIN_SESSION_COOKIE, AUTHELIA_HEADER, CSRF_HEADER } from './auth.js';
 import { logger } from '../../../../common/logger.js';
 import { renderPage } from './web/layout.js';
+import { registerSourcesEditorRoutes } from './web/sources/editor-routes.js';
 import { renderLoginPage } from './web/pages/login.js';
 import { renderToolsPage } from './web/pages/tools.js';
 import { renderOverviewPage } from './web/pages/overview.js';
@@ -84,6 +85,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     editorBundle ??= build({ entryPoints: [fileURLToPath(new URL('./web/profiles/editor/main.' + (import.meta.url.endsWith('.ts') ? 'ts' : 'js'), import.meta.url))], bundle: true, write: false, platform: 'browser', format: 'iife', minify: true }).then(result => result.outputFiles[0].text).catch(error => { editorBundle = undefined; throw error; });
     return reply.type('application/javascript').send(await editorBundle);
   });
+  registerSourcesEditorRoutes(app, authCtx);
 
   app.get('/admin/login', async (req, reply) => {
     if (opts.autheliaBypassSecret) {
@@ -217,7 +219,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     if (!requireSession(req, reply, authCtx)) return;
     const [d, count, heldCount] = await Promise.all([opts.detail(req.params.name, req.query.profile || undefined), pendingCount(), heldReviewCount()]);
     if (!d) { reply.code(404).type('text/html').send(renderPage({ title: '404', navKey: 'centralize', subKey: 'tools', body: notice('Tool not found', `No tool named ${escapeHtml(req.params.name)} is registered.`, '/admin/tools', 'All tools'), pendingCount: count, dockwatchHeldCount: heldCount })); return; }
-    reply.type('text/html').send(renderPage({ title: d.view.tool as string, navKey: 'centralize', subKey: 'tools', body: renderToolDetail({ tool: req.params.name, view: d.view, profiles: d.profiles, profile: d.profile, profile_override: d.profile_override, metric: d.metric, recent: d.recent }), pendingCount: count, dockwatchHeldCount: heldCount }));
+    reply.type('text/html').send(renderPage({ title: d.view.tool as string, navKey: 'centralize', subKey: 'tools', body: renderToolDetail({ tool: req.params.name, ...(d.description ? { description: d.description } : {}), view: d.view, profiles: d.profiles, profile: d.profile, profile_override: d.profile_override, metric: d.metric, recent: d.recent }), pendingCount: count, dockwatchHeldCount: heldCount }));
   });
 
   app.get<{ Querystring: { decision?: string } }>('/admin/audit', async (req, reply) => {

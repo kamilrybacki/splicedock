@@ -372,8 +372,26 @@ export interface CustomSourcesPort {
     | { ok: true; indicators: number; labels: Record<string, number>; sample: { kind: string; label: string }[] }
     | { ok: false; error: string }
   >;
+  /** Runs the processor/classifier over a pasted sample; no network. Never throws. */
+  dryRun(input: unknown): Promise<DryRunResultView>;
   template(): unknown;
 }
+
+/** Mirrors dockwatch-sources/dry-run.ts DryRunResult (admin layer keeps its own view types). */
+export type DryRunResultView =
+  | {
+      readonly ok: true;
+      readonly rows: ReadonlyArray<{
+        readonly index: number;
+        readonly outcome: string;
+        readonly emitted: ReadonlyArray<{ readonly kind: string; readonly value: string; readonly label: string }>;
+        readonly drops: readonly string[];
+        readonly coerced: number;
+      }>;
+      readonly totals: { readonly rows: number; readonly emitted: number; readonly dropped: number; readonly failed: number };
+      readonly truncated: boolean;
+    }
+  | { readonly ok: false; readonly error: string };
 
 /** Structural MCP-guard review port (admin layer must not import mcp-guard). */
 export interface McpReviewWebPort {
@@ -435,6 +453,8 @@ export interface WebUiOptions {
     }>;
   }>;
   detail: (tool: string, profile?: string) => Promise<{
+    /** What the tool does, from its config `description`. */
+    description?: string;
     profiles: string[];
     profile: string | null;
     profile_override: unknown;

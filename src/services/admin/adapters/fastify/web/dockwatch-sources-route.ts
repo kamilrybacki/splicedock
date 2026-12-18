@@ -3,6 +3,7 @@
 // GET /admin/dockwatch/sources/:id                   -> CustomSourceDetail | 404 not_found
 // POST /admin/dockwatch/sources                      -> {ok,id,version} | 422 invalid_definition | 500 sources_failed
 // POST /admin/dockwatch/sources/test                 -> the port's test result (200 even for ok:false), 5/min
+// POST /admin/dockwatch/sources/dry-run              -> processor/classifier over a pasted sample, 20/min
 // POST /admin/dockwatch/sources/:id/activate         -> {version} -> {ok} | 404 not_found
 // POST /admin/dockwatch/sources/:id/deactivate       -> {ok}
 // PUT  /admin/dockwatch/sources/:id/mode             -> {mode,confirm?} | 400 bad_request/confirm_required
@@ -90,6 +91,19 @@ export function registerDockwatchSourcesRoutes(
       } catch {
         logger.error('Dockwatch source test failed', { actor });
         return failPolicyRequest(reply, 500, 'sources_failed', 'Could not test the definition');
+      }
+    },
+  );
+
+  app.post(
+    '/admin/dockwatch/sources/dry-run',
+    { ...base, config: { rateLimit: { max: 20, timeWindow: '1 minute' } }, bodyLimit: SOURCE_BODY_LIMIT },
+    async (req, reply) => {
+      try {
+        return reply.send(await port.dryRun(req.body));
+      } catch {
+        logger.error('Dockwatch source dry run failed', { actor: policyActor(req, auth) });
+        return failPolicyRequest(reply, 500, 'sources_failed', 'Could not run the sample');
       }
     },
   );

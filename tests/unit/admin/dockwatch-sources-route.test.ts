@@ -38,6 +38,12 @@ function makePort(over: Partial<CustomSourcesPort> = {}): CustomSourcesPort {
     deactivate: vi.fn(async () => undefined),
     setMode: vi.fn(async () => true),
     test: vi.fn(async () => ({ ok: true as const, indicators: 2, labels: { host: 2 }, sample: [] })),
+    dryRun: vi.fn(async () => ({
+      ok: true as const,
+      rows: [{ index: 0, outcome: 'emitted', emitted: [{ kind: 'host', value: 'evil.example', label: 'malicious' }], drops: [], coerced: 0 }],
+      totals: { rows: 1, emitted: 1, dropped: 0, failed: 0 },
+      truncated: false,
+    })),
     template: vi.fn(() => ({ apiVersion: 'dockwatch.splicedock/v1' })),
     ...over,
   };
@@ -193,5 +199,41 @@ describe('Custom Dockwatch sources API', () => {
     expect(res.statusCode).toBe(500);
     expect(res.json()).toMatchObject({ ok: false, error: { code: 'sources_failed' } });
     expect(res.body).not.toContain('db detail');
+  });
+
+  it('dry run needs a session and CSRF, passes the port result through and rate limits to 20/min', async () => {
+    const port = makePort();
+    const a = await build(port, true);
+    const body = { mode: 'process', source: 'function process(row) { return null; }', sample: '[]' };
+    expect((await a.inject({ method: 'POST', url: '/admin/dockwatch/sources/dry-run', payload: body })).statusCode).not.toBe(200);
+    const noCsrf = await a.inject({ method: 'POST', url: '/admin/dockwatch/sources/dry-run', headers: { cookie }, payload: body });
+    expect(noCsrf.statusCode).toBe(403);
+    expect(port.dryRun).not.toHaveBeenCalled();
+    const ok = await a.inject({ method: 'POST', url: '/admin/dockwatch/sources/dry-run', headers: csrf, payload: body });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toMatchObject({ ok: true, totals: { rows: 1, emitted: 1 } });
+    expect(port.dryRun).toHaveBeenCalledWith(body);
+    const codes = [];
+    for (let i = 0; i < 19; i += 1) {
+      codes.push((await a.inject({ method: 'POST', url: '/admin/dockwatch/sources/dry-run', headers: csrf, payload: body })).statusCode);
+    }
+    expect(codes).not.toContain(429);
+    const limited = await a.inject({ method: 'POST', url: '/admin/dockwatch/sources/dry-run', headers: csrf, payload: body });
+    expect(limited.statusCode).toBe(429);
+  });
+
+  it('dry run maps a throwing port to a fixed 500 without echoing the source', async () => {
+    const marker = 'SOURCE-MARKER-DO-NOT-ECHO';
+    const port = makePort({ dryRun: vi.fn(async () => { throw new Error(marker); }) });
+    const a = await build(port);
+    const res = await a.inject({
+      method: 'POST',
+      url: '/admin/dockwatch/sources/dry-run',
+      headers: csrf,
+      payload: { mode: 'process', source: marker, sample: '[]' },
+    });
+    expect(res.statusCode).toBe(500);
+    expect(res.json()).toMatchObject({ ok: false, error: { code: 'sources_failed', message: 'Could not run the sample' } });
+    expect(res.body).not.toContain(marker);
   });
 });

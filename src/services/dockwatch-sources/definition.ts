@@ -9,8 +9,7 @@ export const API_VERSION = 'dockwatch.splicedock/v1';
 export const SOURCE_CATEGORIES = ['static-dataset', 'api', 'feed'] as const;
 export type SourceCategory = (typeof SOURCE_CATEGORIES)[number];
 
-export const LABELS = ['ignore', 'informational', 'suspicious', 'malicious', 'unknown'] as const;
-export type Label = (typeof LABELS)[number];
+export { LABELS, type Label } from './source-rules.js';
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const SECRET_REF_RE = /^[a-z0-9][a-z0-9_-]{0,39}$/;
@@ -49,14 +48,14 @@ const fetchSchema = z
     maxVanishFraction: z.number().min(0).max(1).optional(),
   });
 
-const parserSchema = z.discriminatedUnion('type', [
+export const parserSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('json'), path: z.string().min(1).max(500).default('$') }),
   z.strictObject({ type: z.literal('jsonl') }),
   z.strictObject({ type: z.literal('csv'), delimiter: z.string().length(1).default(',') }),
   z.strictObject({ type: z.literal('text') }),
 ]);
 
-const mappingSchema = z.strictObject({
+export const mappingSchema = z.strictObject({
   kind: z.enum(['host', 'package']),
   value: z.string().min(1).max(500),
   transform: z.enum(['none', 'lowercase', 'url-host']).default('none'),
