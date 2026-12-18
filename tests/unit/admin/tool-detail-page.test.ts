@@ -291,4 +291,18 @@ describe('renderToolDetail', () => {
       expect(html).toContain('&lt;script&gt;x&lt;/script&gt;');
     });
   });
+
+  describe('description', () => {
+    it('shows the config description under the title, escaped', () => {
+      const html = renderToolDetail(base({ description: 'Herdr (hc) — terminals <b>x</b>' }));
+      expect(html).toContain('data-tool-description');
+      expect(html).toContain('Herdr (hc) — terminals &lt;b&gt;x&lt;/b&gt;');
+      expect(html).not.toContain('<b>x</b>');
+    });
+
+    it('renders nothing when the tool has no description', () => {
+      expect(renderToolDetail(base())).not.toContain('data-tool-description');
+      expect(renderToolDetail(base({ description: '   ' }))).not.toContain('data-tool-description');
+    });
+  });
 });

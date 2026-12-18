@@ -15,6 +15,8 @@ import { TOOL_DETAIL_ALPINE } from './assets.js';
 
 export interface ToolDetailViewInput {
   tool: string;
+  /** What the tool does, from its config `description` (escaped on render). */
+  description?: string;
   view: {
     tool: string;
     file_policy: unknown;
@@ -64,10 +66,12 @@ function renderStatusStrip(view: ToolDetailViewInput): string {
     ? (view.profile_override ? 'profile override' : (v.override ? 'inherited: all-profiles override' : (v.file_policy ? 'inherited: file policy' : 'none')))
     : (v.override ? 'override' : (v.file_policy ? 'file' : 'none'));
   const auditHref = `/admin/monitor?tool=${encodeURIComponent(view.tool)}`;
+  const description = view.description?.trim();
   return `<a href="/admin/tools" class="mb-3 inline-flex items-center gap-1 font-mono text-xs uppercase text-muted-foreground hover:text-foreground">${icon('chevronLeft')}Tools</a>
 <div class="mb-6 flex flex-wrap items-end justify-between gap-3">
   <div class="min-w-0">
     <h1 class="break-all font-mono text-2xl font-bold tracking-tight sm:text-3xl">${escapeHtml(view.tool)}</h1>
+    ${description ? `<p data-tool-description class="mt-2 max-w-3xl whitespace-pre-line break-words text-sm text-muted-foreground">${escapeHtml(description)}</p>` : ''}
     <p class="mt-2 flex items-center gap-2 text-xs text-muted-foreground">source ${sourceTag(source)}</p>
   </div>
   <a href="${escapeHtml(auditHref)}" class="${btnCls('outline')}">${icon('activity')}Audit log</a>

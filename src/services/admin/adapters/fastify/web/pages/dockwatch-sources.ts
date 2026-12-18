@@ -469,5 +469,5 @@ export function renderCustomSourcesSection(
     body: `${renderDockwatchAuthoringBanner('sources')}${NOTE}<p id="dw-sources-table-msg" class="mb-2.5 empty:hidden font-mono text-xs text-muted-foreground" role="status" aria-live="polite"></p>${tableHtml}`,
   });
 
-  return `${registryPanel}${wizardPanel(view.template)}<script>${DOCKWATCH_SOURCES_SCRIPT}</script>`;
+  return `${registryPanel}${wizardPanel(view.template)}<script>${DOCKWATCH_SOURCES_SCRIPT}</script><script src="/admin/sources-editor.js" defer></script>`;
 }

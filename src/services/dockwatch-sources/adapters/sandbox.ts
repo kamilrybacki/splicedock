@@ -11,7 +11,7 @@ import {
   type QuickJSRuntime,
   type QuickJSWASMModule,
 } from 'quickjs-emscripten';
-import { LABELS, type Label } from '../definition.js';
+import { LABELS, MAX_INDICATORS_PER_ROW, type Label } from '../source-rules.js';
 
 export interface SandboxLimits {
   readonly memoryBytes?: number;
@@ -27,14 +27,24 @@ export interface ClassifierStats {
   readonly timeouts: number;
 }
 
-export interface ProcessedIndicator {
-  readonly kind: 'host' | 'package';
-  readonly value: string;
-  readonly label: Label;
-}
+import type {
+  ProcessedDropReason,
+  ProcessedExplanation,
+  ProcessedIndicator,
+  ProcessInspection,
+} from '../processor-results.js';
+export type {
+  ProcessedDropReason,
+  ProcessedExplanation,
+  ProcessedIndicator,
+  ProcessInspection,
+  ProcessOutcome,
+} from '../processor-results.js';
 
 export interface ProcessorSandbox {
   process(row: unknown): readonly ProcessedIndicator[];
+  /** Same as `process`, plus why output was dropped (for the admin dry run). */
+  inspect(row: unknown): ProcessInspection;
   stats(): ClassifierStats;
   dispose(): void;
 }
@@ -319,7 +329,6 @@ interface ProcessorInstance {
   readonly jsonStringify: QuickJSHandle;
 }
 
-const MAX_INDICATORS_PER_ROW = 256;
 const MAX_PROCESSOR_RESULT_BYTES = 64 * 1024;
 
 function disposeProcessorInstance(inst: ProcessorInstance | null): void {
@@ -371,28 +380,53 @@ function buildProcessorInstance(
   }
 }
 
-function parseProcessedOutput(jsonText: string): readonly ProcessedIndicator[] {
-  if (Buffer.byteLength(jsonText, 'utf8') > MAX_PROCESSOR_RESULT_BYTES) return [];
+const EMPTY_EXPLANATION: ProcessedExplanation = { indicators: [], drops: [], coerced: 0 };
+
+/** Validates a `process(row)` JSON result; every discarded item is reported with a fixed reason. */
+export function explainProcessedOutput(jsonText: string): ProcessedExplanation {
+  if (Buffer.byteLength(jsonText, 'utf8') > MAX_PROCESSOR_RESULT_BYTES) {
+    return { ...EMPTY_EXPLANATION, drops: ['result_too_large'] };
+  }
   let raw: unknown;
   try {
     raw = JSON.parse(jsonText);
   } catch {
-    return [];
+    return { ...EMPTY_EXPLANATION, drops: ['not_json'] };
   }
-  const items = Array.isArray(raw) ? raw : raw !== null && typeof raw === 'object' ? [raw] : [];
+  if (raw === null || raw === undefined) return EMPTY_EXPLANATION;
+  if (!Array.isArray(raw) && typeof raw !== 'object') {
+    return { ...EMPTY_EXPLANATION, drops: ['not_object'] };
+  }
+  const items: readonly unknown[] = Array.isArray(raw) ? raw : [raw];
   const out: ProcessedIndicator[] = [];
+  const drops: ProcessedDropReason[] = [];
+  let coerced = 0;
   for (const item of items) {
-    if (out.length >= MAX_INDICATORS_PER_ROW) break;
-    if (item === null || typeof item !== 'object') continue;
+    if (out.length >= MAX_INDICATORS_PER_ROW) {
+      drops.push('cap_256');
+      break;
+    }
+    if (item === null || typeof item !== 'object') {
+      drops.push('not_object');
+      continue;
+    }
     const obj = item as Record<string, unknown>;
     const kind = obj['kind'];
     const value = obj['value'];
     const label = obj['label'];
-    if ((kind !== 'host' && kind !== 'package') || typeof value !== 'string') continue;
-    const resolved: Label = typeof label === 'string' && LABEL_SET.has(label) ? (label as Label) : 'unknown';
-    out.push({ kind, value, label: resolved });
+    if (kind !== 'host' && kind !== 'package') {
+      drops.push('bad_kind');
+      continue;
+    }
+    if (typeof value !== 'string') {
+      drops.push('value_not_string');
+      continue;
+    }
+    const valid = typeof label === 'string' && LABEL_SET.has(label);
+    if (!valid) coerced += 1;
+    out.push({ kind, value, label: valid ? (label as Label) : 'unknown' });
   }
-  return out;
+  return { indicators: out, drops, coerced };
 }
 
 export async function createProcessorSandbox(
@@ -436,7 +470,7 @@ export async function createProcessorSandbox(
     }
   };
 
-  const invoke = (text: string): readonly ProcessedIndicator[] => {
+  const invoke = (text: string): ProcessedExplanation => {
     const inst = instance;
     if (inst === null) throw new Error('no instance');
     const argument = inst.vm.newString(text);
@@ -475,35 +509,38 @@ export async function createProcessorSandbox(
       resultHandle.dispose();
     }
     try {
-      if (inst.vm.typeof(strHandle) !== 'string') return [];
-      return parseProcessedOutput(inst.vm.getString(strHandle));
+      // `undefined` (and functions) stringify to undefined: nothing emitted, not an error.
+      if (inst.vm.typeof(strHandle) !== 'string') return EMPTY_EXPLANATION;
+      return explainProcessedOutput(inst.vm.getString(strHandle));
     } finally {
       strHandle.dispose();
     }
   };
 
-  const process = (row: unknown): readonly ProcessedIndicator[] => {
-    if (disposed) return [];
+  const limited = (): ProcessInspection => ({ ...EMPTY_EXPLANATION, outcome: 'limit' });
+
+  const inspect = (row: unknown): ProcessInspection => {
+    if (disposed) return limited();
     calls += 1;
     if (calls > limits.maxRecords) {
       errors += 1;
-      return [];
+      return limited();
     }
     const remaining = limits.totalMs - usedMs;
     if (remaining <= 0) {
       errors += 1;
-      return [];
+      return limited();
     }
     const text = serializeRecord(row);
     if (text === undefined) {
       errors += 1;
-      return [];
+      return limited();
     }
     const started = Date.now();
     interrupted = false;
     inCall = true;
     deadline = started + Math.min(limits.perRecordMs, remaining);
-    let result: readonly ProcessedIndicator[] = [];
+    let result: ProcessedExplanation = EMPTY_EXPLANATION;
     let failed = false;
     try {
       result = invoke(text);
@@ -516,15 +553,17 @@ export async function createProcessorSandbox(
     if (interrupted) {
       timeouts += 1;
       rebuild();
-      return [];
+      return { ...EMPTY_EXPLANATION, outcome: 'timeout' };
     }
     if (failed) {
       errors += 1;
       rebuild();
-      return [];
+      return { ...EMPTY_EXPLANATION, outcome: 'threw' };
     }
-    return result;
+    return { ...result, outcome: 'ok' };
   };
+
+  const process = (row: unknown): readonly ProcessedIndicator[] => inspect(row).indicators;
 
   inCall = true;
   deadline = Date.now() + limits.loadMs;
@@ -536,6 +575,7 @@ export async function createProcessorSandbox(
 
   return {
     process,
+    inspect,
     stats: () => ({ calls, errors, timeouts }),
     dispose: () => {
       if (disposed) return;

@@ -522,6 +522,7 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
     var def = buildDefFromWizard();
     editor.value = JSON.stringify(def, null, 2);
     if (wizYaml) wizYaml.textContent = toYamlPreview(def);
+    announce('dw-wiz-context');
   }
 
   function populateWizardFromDef(def) {
@@ -560,6 +561,8 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
     renderSsrfStatus();
     renderSamplePreview();
     if (wizYaml) wizYaml.textContent = toYamlPreview(def);
+    announce('dw-wiz-code-set');
+    announce('dw-wiz-context');
   }
 
   // Stepper navigation
@@ -669,83 +672,116 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
     wizInputs[wi].addEventListener('input', function () { stopRefresh(); syncFromWizard(); });
     wizInputs[wi].addEventListener('change', function () { stopRefresh(); syncFromWizard(); });
   }
-  if (wizSample) wizSample.addEventListener('input', function () { stopRefresh(); renderSamplePreview(); });
+  if (wizSample) wizSample.addEventListener('input', function () { stopRefresh(); renderSamplePreview(); announce('dw-wiz-context'); });
 
-  // Sample OSINT processor / classifier preview
+  // Sample OSINT processor / classifier preview. The code runs on the SERVER, in the same
+  // sandbox a live source uses (POST /admin/dockwatch/sources/dry-run); the browser never
+  // evaluates it. The editor bundle (/admin/sources-editor.js) reads wizardContext() through
+  // window.__dwWiz and listens for dw-wiz-context / dw-wiz-code-set.
+  function wizardContext() {
+    var def = buildDefFromWizard();
+    var pMode = wizProcMode ? wizProcMode.value : 'none';
+    return {
+      mode: pMode === 'process' ? 'process' : pMode === 'classify' ? 'classify' : 'map',
+      source: wizClassify ? String(wizClassify.value || '') : '',
+      parser: def.parser,
+      sample: wizSample ? String(wizSample.value || '') : '',
+      mapping: def.mapping,
+      defaultLabel: def.defaultLabel
+    };
+  }
+  function announce(name) {
+    try { document.dispatchEvent(new CustomEvent(name)); } catch (e) {}
+  }
+  window.__dwWiz = { context: wizardContext, records: parseSampleRecords };
+
+  var DROP_TEXT = {
+    result_too_large: 'result too large',
+    not_json: 'result not JSON-serialisable',
+    not_object: 'returned a primitive, not an object/array',
+    bad_kind: 'kind must be "host" or "package"',
+    value_not_string: 'value must be a non-empty string',
+    cap_256: 'more than 256 indicators in one row',
+    host_invalid: 'value is not a valid host',
+    package_invalid: 'value is not a valid package',
+    mapping_empty: 'mapping found no value in this row'
+  };
+  var OUTCOME_TEXT = { threw: 'threw an exception', timeout: 'timed out', limit: 'hit the memory/stack limit' };
+
+  function labelClass(label) {
+    return label === 'malicious' ? 'uppercase text-destructive' : label === 'suspicious' ? 'uppercase text-warning' : label === 'informational' ? 'uppercase text-info' : 'uppercase text-faint';
+  }
+  function renderDryRunRow(row) {
+    var box = document.createElement('div');
+    box.className = 'border-b border-border py-1.5 last:border-b-0';
+    var head = document.createElement('div');
+    head.className = 'text-[11.5px] text-muted-foreground';
+    var headText = 'row ' + String(row.index + 1);
+    if (row.outcome !== 'ok') headText += ' · ' + (OUTCOME_TEXT[row.outcome] || row.outcome);
+    if (row.coerced > 0) headText += ' · ' + String(row.coerced) + ' label(s) coerced to unknown';
+    head.textContent = headText;
+    if (row.outcome !== 'ok') head.className = 'text-[11.5px] text-destructive';
+    box.appendChild(head);
+    for (var e = 0; e < row.emitted.length; e += 1) {
+      var it = row.emitted[e];
+      var line = document.createElement('div');
+      line.className = 'flex items-center justify-between gap-2';
+      var left = document.createElement('span');
+      left.className = 'break-all';
+      left.textContent = it.kind + ':' + it.value;
+      var right = document.createElement('span');
+      right.className = labelClass(it.label);
+      right.textContent = it.label;
+      line.appendChild(left);
+      line.appendChild(right);
+      box.appendChild(line);
+    }
+    for (var d = 0; d < row.drops.length; d += 1) {
+      var drop = document.createElement('div');
+      drop.className = 'text-[11.5px] text-warning';
+      drop.textContent = 'dropped: ' + (DROP_TEXT[row.drops[d]] || row.drops[d]);
+      box.appendChild(drop);
+    }
+    if (row.emitted.length === 0 && row.drops.length === 0 && row.outcome === 'ok') {
+      var none = document.createElement('div');
+      none.className = 'text-[11.5px] text-faint';
+      none.textContent = 'no indicators';
+      box.appendChild(none);
+    }
+    return box;
+  }
+  function renderDryRun(j) {
+    clearNode(wizClassifyOut);
+    if (!j || j.ok !== true) {
+      wizClassifyOut.textContent = 'Sample run failed: ' + String((j && (j.error || j.message)) || 'unknown error');
+      if (wizClassifySummary) wizClassifySummary.textContent = '';
+      return;
+    }
+    var counts = { malicious: 0, suspicious: 0, informational: 0, ignore: 0, unknown: 0 };
+    for (var r = 0; r < j.rows.length; r += 1) {
+      for (var e = 0; e < j.rows[r].emitted.length; e += 1) {
+        var lbl = j.rows[r].emitted[e].label;
+        counts[lbl] = (counts[lbl] || 0) + 1;
+      }
+      wizClassifyOut.appendChild(renderDryRunRow(j.rows[r]));
+    }
+    if (j.rows.length === 0) wizClassifyOut.textContent = 'The sample has no rows.';
+    if (wizClassifySummary) {
+      wizClassifySummary.textContent = 'rows ' + j.totals.rows + ' · malicious ' + counts.malicious + ' · suspicious ' + counts.suspicious + ' · info ' + counts.informational + ' · ignored/unknown ' + (counts.ignore + counts.unknown) + ' · dropped ' + j.totals.dropped + ' · failed ' + j.totals.failed + (j.truncated ? ' · first ' + j.totals.rows + ' rows only' : '');
+    }
+  }
   var runSampleBtn = document.getElementById('dw-wiz-run-sample');
   if (runSampleBtn) runSampleBtn.addEventListener('click', function () {
     if (!wizClassifyOut) return;
     clearNode(wizClassifyOut);
-    var recs = parseSampleRecords();
-    var pMode = wizProcMode ? wizProcMode.value : 'none';
-    var validLabels = { ignore: 1, informational: 1, suspicious: 1, malicious: 1, unknown: 1 };
-    var fn = null;
-    if ((pMode === 'process' || pMode === 'classify') && wizClassify && wizClassify.value.trim()) {
-      var src = wizClassify.value.replace(/\\bexport\\s+/g, '');
-      if (/\\b(import\\s+|require\\s*\\()/.test(src)) {
-        wizClassifyOut.textContent = 'Sandbox error: imports and require() are forbidden.';
-        return;
-      }
-      var expectedFn = pMode === 'process' ? 'process' : 'classify';
-      try {
-        var factory = new Function('fetch', 'window', 'document', 'globalThis', 'self', 'XMLHttpRequest', 'WebSocket', '"use strict";\\n' + src + '\\nreturn typeof ' + expectedFn + ' === "function" ? ' + expectedFn + ' : null;');
-        fn = factory(undefined, undefined, undefined, undefined, undefined, undefined, undefined);
-        if (!fn) {
-          wizClassifyOut.textContent = 'Compile error: function ' + expectedFn + '(...) is missing.';
-          return;
-        }
-      } catch (err) {
-        wizClassifyOut.textContent = 'Compile error: ' + String(err && err.message ? err.message : err);
-        return;
-      }
-    }
-    var emitted = [];
-    var defLbl = wizDefaultLabel ? wizDefaultLabel.value : 'suspicious';
-    for (var i = 0; i < recs.length; i += 1) {
-      if (pMode === 'process' && fn) {
-        try {
-          var items = fn(recs[i].raw);
-          var arr = Array.isArray(items) ? items : (items && typeof items === 'object' ? [items] : []);
-          for (var k = 0; k < arr.length; k += 1) {
-            var it = arr[k] || {};
-            if ((it.kind === 'host' || it.kind === 'package') && typeof it.value === 'string' && it.value.trim()) {
-              var lbl = typeof it.label === 'string' && validLabels[it.label] ? it.label : 'unknown';
-              emitted.push({ kind: it.kind, value: it.value.trim(), label: lbl });
-            }
-          }
-        } catch (ex) {}
-      } else {
-        var label = defLbl;
-        if (pMode === 'classify' && fn) {
-          try {
-            var ret = fn({ kind: recs[i].kind, value: recs[i].value, attributes: recs[i].raw && typeof recs[i].raw === 'object' ? recs[i].raw : {} });
-            label = typeof ret === 'string' && validLabels[ret] ? ret : 'unknown';
-          } catch (ex) { label = 'unknown'; }
-        }
-        if (isValidIndicator(recs[i].kind, recs[i].value)) {
-          emitted.push({ kind: recs[i].kind, value: recs[i].value, label: label });
-        }
-      }
-    }
-    var counts = { malicious: 0, suspicious: 0, informational: 0, ignore: 0, unknown: 0 };
-    for (var m = 0; m < emitted.length; m += 1) {
-      var rowOut = emitted[m];
-      counts[rowOut.label] = (counts[rowOut.label] || 0) + 1;
-      var line = document.createElement('div');
-      line.className = 'flex items-center justify-between gap-2 border-b border-border py-1 last:border-b-0';
-      var left = document.createElement('span');
-      left.textContent = rowOut.kind + ':' + rowOut.value;
-      var right = document.createElement('span');
-      right.className = rowOut.label === 'malicious' ? 'uppercase text-destructive' : rowOut.label === 'suspicious' ? 'uppercase text-warning' : rowOut.label === 'informational' ? 'uppercase text-info' : 'uppercase text-faint';
-      right.textContent = rowOut.label;
-      line.appendChild(left);
-      line.appendChild(right);
-      wizClassifyOut.appendChild(line);
-    }
-    if (emitted.length === 0) wizClassifyOut.textContent = 'No OSINT indicators emitted from the sample.';
-    if (wizClassifySummary) {
-      wizClassifySummary.textContent = 'malicious ' + counts.malicious + ' · suspicious ' + counts.suspicious + ' · info ' + counts.informational + ' · dropped ' + (counts.ignore + counts.unknown);
-    }
+    wizClassifyOut.textContent = 'Running the sample in the server sandbox…';
+    runSampleBtn.disabled = true;
+    send('/admin/dockwatch/sources/dry-run', 'POST', wizardContext())
+      .then(function (r) {
+        return handle(r, function (_r, j) { renderDryRun(j); });
+      })
+      .catch(function () { wizClassifyOut.textContent = 'Could not reach the gateway.'; })
+      .then(function () { runSampleBtn.disabled = false; });
   });
 
   var copyYamlBtn = document.getElementById('dw-wiz-copy-yaml');

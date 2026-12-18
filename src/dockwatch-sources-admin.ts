@@ -5,6 +5,7 @@ import type { CustomSourceSummary, CustomSourcesPort } from './services/admin/ad
 import { API_VERSION, parseSourceDefinition, type SourceDefinition } from './services/dockwatch-sources/definition.js';
 import type { GuardedFetchText } from './services/dockwatch-sources/adapters/fetcher.js';
 import { createCustomSourceProvider } from './services/dockwatch-sources/provider.js';
+import { runDryRun, type DryRunDeps } from './services/dockwatch-sources/dry-run.js';
 import type { CustomSourceRegistry, CustomSourceRegistryDeps } from './dockwatch-custom-sources.js';
 
 interface CustomSourcesAdminDeps {
@@ -12,7 +13,8 @@ interface CustomSourcesAdminDeps {
   readonly dockwatch?: Pick<DockwatchRepository, 'currentSnapshot' | 'listIndicators' | 'countIndicatorsByKind'>;
   readonly fetchText: GuardedFetchText;
   readonly compile: CustomSourceRegistryDeps['compile'];
-  readonly compileProcessor?: CustomSourceRegistryDeps['compileProcessor'];
+  /** Also offers `inspect(row)` (dry-run diagnostics); the real one in transpile.ts does. */
+  readonly compileProcessor?: CustomSourceRegistryDeps['compileProcessor'] & DryRunDeps['compileProcessor'];
   readonly maxAgeMs: number;
   readonly now?: () => number;
   readonly onChanged: () => Promise<void>;
@@ -153,6 +155,10 @@ export function createCustomSourcesPort(d: CustomSourcesAdminDeps): CustomSource
         return { ok: false, error: 'Source test failed' };
       }
     },
+    dryRun: input => runDryRun(input, {
+      compile: d.compile,
+      ...(d.compileProcessor ? { compileProcessor: d.compileProcessor } : {}),
+    }),
     template: sourceTemplate,
   };
 }
