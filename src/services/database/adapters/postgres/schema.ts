@@ -170,6 +170,8 @@ CREATE TABLE IF NOT EXISTS audit_events (
 CREATE INDEX IF NOT EXISTS audit_events_ts ON audit_events (ts DESC, id DESC);
 CREATE INDEX IF NOT EXISTS audit_events_tool_ts ON audit_events (tool, ts DESC, id DESC);
 CREATE INDEX IF NOT EXISTS audit_events_decision_ts ON audit_events (decision, ts DESC, id DESC);
+-- System 1 shadow mode was removed in 7.2.0; drop its log table.
+DROP TABLE IF EXISTS s1_shadow_log;
 `;
 
 /**
