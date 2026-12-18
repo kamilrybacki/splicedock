@@ -14,6 +14,17 @@ export const DEMOS = {
     guideHref: 'start.html',
     guideLabel: 'Quickstart guide',
   },
+  agentInstall: {
+    id: 'demo-agent-install',
+    file: 'demo-12-agent-installs-from-zero.mp4',
+    poster: 'demo-12-agent-installs-from-zero.jpg',
+    title: 'A fresh agent installs Splicedock from zero',
+    kind: 'Codex',
+    duration: '64s',
+    summary: 'An isolated container with nothing installed and no route to a private network. Codex gets one prompt pointing at the install-splicedock skill, interviews you, installs Splicedock with npm and SQLite, checks it with demo__version and adds itself as an MCP client. A fresh Codex session then calls the tool, and the gateway log shows the call. Played at 2× speed with idle frames cut.',
+    guideHref: 'start.html#agent-install',
+    guideLabel: 'Let your agent install it',
+  },
   overviewTool: {
     id: 'demo-overview-tool',
     file: 'demo-01-overview-and-add-tool.mp4',
@@ -141,7 +152,7 @@ export function renderDemo(key, { escape, showGuideLink = false, id } = {}) {
 
 export function demosSections({ escape, paragraph }) {
   const order = [
-    'quickstart', 'overviewTool', 'agentAuthoring',
+    'quickstart', 'agentInstall', 'overviewTool', 'agentAuthoring',
     'credentials', 'policyGuard', 'skillsMcp',
     'guardSources', 'customSource', 'approvalsAudit', 'codeMode',
   ];
@@ -160,7 +171,7 @@ export function demosSections({ escape, paragraph }) {
 
   return [
     ['browse', 'Jump to a recording', paragraph('Every video below is a real capture — raw bash, raw Claude Code sessions, and the live Splicedock Web UI. Click a thumbnail to jump straight to that player, or use the <code>1x</code> button on any player to speed up playback.') + indexGrid],
-    ['setup', 'Quickstart & local boot', paragraph('Start from a 22-line YAML config and run a real MCP tool call end to end.') + player('quickstart')],
+    ['setup', 'Quickstart & local boot', paragraph('Start from a 22-line YAML config and run a real MCP tool call end to end, or let a coding agent install Splicedock on an empty machine with the install skill.') + player('quickstart') + player('agentInstall')],
     ['centralize', 'Centralize: tools, agent drafting & credentials', paragraph('Register tools through the Web UI wizard, let an agent propose a new tool safely behind secret rejection, and wire up vault/env references with live profile YAML.') + player('overviewTool') + player('agentAuthoring') + player('credentials')],
     ['guard', 'Guard: live policy enforcement, threat sources & skills', paragraph('Watch CLI policy block disallowed subcommands live, inspect OSINT threat sources and the Payload Simulator, build a custom source from scratch, and pull scanned skills over MCP.') + player('policyGuard') + player('guardSources') + player('customSource') + player('skillsMcp')],
     ['audit-code', 'Audit & Code Mode', paragraph('Approve gated calls on mobile, inspect live audit metrics, and fan out tool calls inside a QuickJS WebAssembly sandbox.') + player('approvalsAudit') + player('codeMode')],
