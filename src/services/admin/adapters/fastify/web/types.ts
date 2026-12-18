@@ -418,6 +418,7 @@ export interface WebUiOptions {
       tool: string;
       driver?: 'mcp_proxy' | 'http' | 'cli' | 'cli_passthrough';
       source?: 'file' | 'runtime';
+      description?: string;
       file_policy: unknown;
       override: unknown;
       effective: unknown;

@@ -79,10 +79,11 @@ describe('renderToolsPage', () => {
       expect(html).not.toContain('<b>d</b>');
     });
 
-    it('wires the client-side filter to the data-tool attribute only', () => {
-      const html = render({ policies: [row('t')] });
+    it('wires the client-side filter to the data-tool and data-desc attributes only', () => {
+      const html = render({ policies: [row('t', { description: 'needle' })] });
       expect(html).toContain('x-data="{ q: \'\' }"');
-      expect(html).toContain('$el.dataset.tool.toLowerCase().includes(q.toLowerCase())');
+      expect(html).toContain("($el.dataset.tool + ' ' + ($el.dataset.desc || '')).toLowerCase().includes(q.toLowerCase())");
+      expect(html.match(/x-show="[^"]*"/)?.[0]).not.toContain('needle');
     });
   });
 
@@ -227,6 +228,38 @@ describe('renderToolsPage', () => {
     it('escapes proposal text coming from an agent', () => {
       const html = render({ proposals: [proposal({ rationale: '<img src=x onerror=alert(1)>' })] });
       expect(html).not.toContain('<img src=x');
+    });
+  });
+  describe('descriptions', () => {
+    it('shows the config description under the tool name', () => {
+      const html = render({ policies: [row('vault', { description: 'Vault secrets lookup' })] });
+      expect(cellsOf(html, 'vault')[0]).toContain('Vault secrets lookup');
+    });
+
+    it('escapes the description in text, tooltip and search attribute', () => {
+      const html = render({ policies: [row('x', { description: '<img src=x onerror=1>"' })] });
+      expect(html).not.toContain('<img src=x');
+      expect(html).toContain('&lt;img src=x onerror=1&gt;');
+    });
+
+    it('shows only the first line, truncated, with the full text in the tooltip', () => {
+      const long = `${'a'.repeat(300)}\nsecond line`;
+      const html = render({ policies: [row('x', { description: long })] });
+      const cell = cellsOf(html, 'x')[0] ?? '';
+      expect(cell).not.toContain('second line');
+      expect(cell).toContain('…');
+      expect(html).toContain(`title="${'a'.repeat(300)}`);
+    });
+
+    it('prompts to add a description when the tool has none', () => {
+      const html = render({ policies: [row('bare')] });
+      expect(cellsOf(html, 'bare')[0]).toContain('No description');
+    });
+
+    it('makes the description searchable', () => {
+      const html = render({ policies: [row('vault', { description: 'Secrets' })] });
+      expect(html).toContain('data-desc="Secrets"');
+      expect(html).toContain('$el.dataset.desc');
     });
   });
 });

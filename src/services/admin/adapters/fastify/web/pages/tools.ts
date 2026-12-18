@@ -19,6 +19,8 @@ interface ToolRow {
   tool: string;
   driver?: string;
   source?: string;
+  /** What the tool does, from its config `description` (optional for mcp_proxy). */
+  description?: string;
   file_policy: unknown;
   override: unknown;
   effective: unknown;
@@ -49,7 +51,24 @@ export interface ToolsViewInput {
   proposals?: readonly ToolProposalView[];
 }
 
-const FILTER_EXPR = '!q || $el.dataset.tool.toLowerCase().includes(q.toLowerCase())';
+const FILTER_EXPR =
+  "!q || ($el.dataset.tool + ' ' + ($el.dataset.desc || '')).toLowerCase().includes(q.toLowerCase())";
+
+/** Descriptions are often long; the table shows the first line, the full text sits in the tooltip. */
+const DESC_MAX = 160;
+
+function firstLine(text: string): string {
+  const line = text.trim().split(/\r?\n/, 1)[0] ?? '';
+  return line.length > DESC_MAX ? `${line.slice(0, DESC_MAX - 1).trimEnd()}…` : line;
+}
+
+function descriptionCell(description: string | undefined): string {
+  const full = description?.trim();
+  if (!full) {
+    return '<p class="mt-0.5 text-[11px] italic text-faint">No description — add <code>description</code> to the tool config.</p>';
+  }
+  return `<p class="mt-0.5 max-w-xl text-[11px] leading-snug text-muted-foreground" title="${escapeHtml(full)}">${escapeHtml(firstLine(full))}</p>`;
+}
 
 /** Fallback driver label when an older test fixture omits `driver`. */
 const DEFAULT_DRIVER = 'cli_passthrough';
@@ -89,8 +108,8 @@ function renderToolRow(p: ToolRow, m: Metric | undefined): string {
   const href = `/admin/tools/${encodeURIComponent(p.tool)}`;
   const driverLabel = escapeHtml(p.driver ?? DEFAULT_DRIVER);
   const sourceLabel = p.override ? 'override' : escapeHtml(p.source ?? 'file');
-  return `<tr data-tool="${toolEsc}" x-show="${FILTER_EXPR}" class="border-b border-border hover:bg-secondary">
-<td class="px-3 py-2.5"><a href="${escapeHtml(href)}" class="font-mono text-sm text-foreground hover:text-primary">${toolEsc}</a></td>
+  return `<tr data-tool="${toolEsc}" data-desc="${escapeHtml(p.description?.trim() ?? '')}" x-show="${FILTER_EXPR}" class="border-b border-border hover:bg-secondary">
+<td class="px-3 py-2.5"><a href="${escapeHtml(href)}" class="font-mono text-sm text-foreground hover:text-primary">${toolEsc}</a>${descriptionCell(p.description)}</td>
 <td class="px-3 py-2.5 font-mono">${driverLabel}</td>
 <td class="px-3 py-2.5">${policyTag(policyMode(p.effective))}</td>
 <td class="px-3 py-2.5 text-right font-mono tabular-nums">${calls24h(m)}</td>
