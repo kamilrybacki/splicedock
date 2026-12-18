@@ -6,6 +6,15 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [7.2.0] - 2026-12-18
+
+### Removed
+
+- **System 1 shadow mode** (#66). It never changed a decision and nothing used its agreement data.
+  - Removed: `ShadowObserver`, the `splicedock_shadow_*` metrics, `/api/v1/shadow/summary` and the `SPLICEDOCK_SHADOW` kill switch.
+  - New databases no longer get the `s1_shadow_log` table. An existing table is left in place.
+  - `server.shadow` is still accepted and ignored for one release, so old configs boot. Remove it from your config.
+
 ## [7.1.0] - 2026-12-17
 
 ### Added
