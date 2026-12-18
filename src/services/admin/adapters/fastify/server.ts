@@ -277,6 +277,7 @@ export async function createAdminServer(
         const recent = await extras.auditBuffer.recentCluster(20, { tool });
         return {
           view, profiles, profile, profile_override,
+          ...(cfg.description ? { description: cfg.description } : {}),
           metric: m ? {
             total: m.total, allow: m.allow, deny: m.deny,
             rule_denies: m.rule_denies, buckets_1h: m.buckets_1h,
