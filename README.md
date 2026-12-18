@@ -80,7 +80,7 @@ rows, runs your TypeScript `process()` in the sandbox, and saves the source
 in Audit mode until you activate it.
 
 <p align="center">
-  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-custom-source"><img src="docs/web/assets/demos/demo-11-custom-osint-source.jpg" width="720" alt="The Dockwatch source wizard with a TypeScript process function and live test output"></a>
+  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-custom-source"><img src="docs/web/assets/demos/demo-11-custom-osint-source.jpg" width="720" alt="The Dockwatch source wizard: TypeScript editor with a type hover on dw.host"></a>
 </p>
 
 <p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-custom-source">Watch: Add a custom OSINT source from scratch</a></sub></p>
