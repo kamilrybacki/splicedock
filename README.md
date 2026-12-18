@@ -9,7 +9,7 @@
 A single MCP gateway for tools, profiles, policies, and Code Mode.</p>
 
 <p align="center">
-  <a href="https://github.com/kamilrybacki/splicedock/releases/tag/v7.4.0"><img src="https://img.shields.io/badge/release-v7.4.0-111111?style=flat-square&amp;labelColor=EDEDED" alt="Release v7.4.0"></a>
+  <a href="https://github.com/kamilrybacki/splicedock/releases/tag/v7.4.1"><img src="https://img.shields.io/badge/release-v7.4.1-111111?style=flat-square&amp;labelColor=EDEDED" alt="Release v7.4.1"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-111111?style=flat-square&amp;labelColor=EDEDED" alt="MIT licence"></a>
   <img src="https://img.shields.io/badge/node-%E2%89%A522-111111?style=flat-square&amp;labelColor=EDEDED" alt="Node.js 22 or later">
   <img src="https://img.shields.io/badge/MCP-streamable_HTTP-111111?style=flat-square&amp;labelColor=EDEDED" alt="MCP over streamable HTTP">
@@ -186,7 +186,7 @@ docker run --rm \
   -e SPLICEDOCK_ADMIN_TOKEN \
   -v "$PWD/splicedock.yaml:/etc/splicedock/splicedock.yaml:ro" \
   -v splicedock-data:/var/splicedock/data \
-  ghcr.io/kamilrybacki/splicedock:v7.4.0
+  ghcr.io/kamilrybacki/splicedock:v7.4.1
 ```
 
 Each tagged release publishes a multi-architecture image with an SBOM and

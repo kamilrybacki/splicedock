@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [7.4.1] - 2026-12-18
+
+### Fixed
+
+- **Quieter admin background** (#74). The contour lines and fill dots are much fainter, and the pointer ripple is softer. The signal glyphs are unchanged.
+
 ## [7.4.0] - 2026-12-18
 
 ### Added
