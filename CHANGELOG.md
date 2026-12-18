@@ -6,6 +6,19 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [7.5.0] - 2026-12-18
+
+### Added
+
+- **TypeScript editor for Dockwatch source processors** (#76). The wizard edits processors in a CodeMirror editor with TypeScript types and checks, and the tool detail page shows the tool's description.
+- **A small library in the processor sandbox** (#79). `URL` and `URLSearchParams`, `atob`/`btoa`, UTF-8 `TextEncoder`/`TextDecoder`, a `console` whose output goes nowhere, and `dw` helpers (`dw.host`, `dw.pkg`, `dw.refang`, `dw.isIP`, `dw.str`, `dw.list`). `dw.host` and `dw.pkg` return values in the gateway's normalized form, or `null`.
+- **"What runs in the sandbox" panel and editor hints** (#79). The wizard lists what is and is not available, and the editor flags missing globals, `async`/`await` and non-deterministic calls. The hints are advice only.
+
+### Fixed
+
+- **Readable syntax highlighting in dark mode** in the processor editor (#78, shipped in #79).
+- **The dry run no longer imports the sandbox adapter** (#78, shipped in #79).
+
 ## [7.4.1] - 2026-12-18
 
 ### Fixed
