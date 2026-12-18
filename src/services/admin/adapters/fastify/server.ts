@@ -254,6 +254,7 @@ export async function createAdminServer(
             ...(await extras.policyStore.view(e.config.name)),
             driver: e.driver,
             source: e.source,
+            ...(e.config.description ? { description: e.config.description } : {}),
           })),
         );
         const recent_denies = await extras.auditBuffer.recentCluster(50, { decision: 'deny' });
