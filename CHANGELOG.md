@@ -6,6 +6,17 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [7.4.0] - 2026-12-18
+
+### Added
+
+- **Tool descriptions in the admin Tools table** (#71). Each row shows the tool's description, so you can tell tools apart without opening them.
+- **Topographic ASCII background in the admin UI** (#70).
+
+### Documentation
+
+- **Demo: adding a custom OSINT source from scratch** (#72). The recording is in the demos gallery, a new "Add a custom source" section on the Guard page and the README.
+
 ## [7.3.0] - 2026-12-18
 
 ### Removed
