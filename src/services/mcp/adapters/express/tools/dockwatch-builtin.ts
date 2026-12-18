@@ -19,6 +19,7 @@ import { createClassifierSandbox, createProcessorSandbox } from '../../../../doc
 import { transpileClassifier, transpileProcessor } from '../../../../dockwatch-sources/adapters/transpile.js';
 import { parseSourceDefinition, type SourceDefinition } from '../../../../dockwatch-sources/definition.js';
 import { createCustomSourceProvider } from '../../../../dockwatch-sources/provider.js';
+import { sandboxHints, type SandboxHintRule } from '../../../../dockwatch-sources/sandbox-catalog.js';
 import { scanLearnSecrets } from '../../../../skills/learn-secrets.js';
 import { registerBuiltinTool, unregisterBuiltinTool, type BuiltinProfileAccess, type BuiltinTool } from './builtin.js';
 
@@ -197,6 +198,34 @@ async function runOfflineSampleTest(def: SourceDefinition, sample: string) {
   }
 }
 
+interface SandboxWarning {
+  readonly field: 'process.source' | 'classify.source';
+  readonly line: number;
+  readonly rule: SandboxHintRule;
+  readonly message: string;
+}
+
+const MAX_WARNINGS = 20;
+
+/** Advisory hints from the editor's sandbox catalog; fixed messages and line numbers only, never source text. */
+function sandboxWarnings(def: SourceDefinition): SandboxWarning[] {
+  const out: SandboxWarning[] = [];
+  const scan = (field: SandboxWarning['field'], source: string): void => {
+    for (const h of sandboxHints(source)) {
+      const line = source.slice(0, h.from).split('\n').length;
+      out.push({ field, line, rule: h.rule, message: h.message });
+    }
+  };
+  if (def.process) scan('process.source', def.process.source);
+  if (def.classify) scan('classify.source', def.classify.source);
+  return out.slice(0, MAX_WARNINGS);
+}
+
+const SANDBOX_NOTE =
+  ' process()/classify() run synchronously in QuickJS with ECMAScript plus URL, TextEncoder/TextDecoder, atob/btoa and dw.* helpers'
+  + ' (dw.host, dw.pkg, dw.refang, dw.isIP, dw.str, dw.list); no fetch, timers, Buffer, import or async.'
+  + ' Full list: skill splicedock/dockwatch-authoring, sandbox.md.';
+
 function allowedFor(name: string): (access: BuiltinProfileAccess) => boolean {
   return (access) => access.isToolAllowed(name);
 }
@@ -225,7 +254,7 @@ const GET_DEF: Tool = {
 const VALIDATE_DEF: Tool = {
   name: DOCKWATCH_VALIDATE_TOOL,
   description:
-    'Statically validate a dockwatch.splicedock/v1 custom threat source definition (Zod schema, SSRF URL rules, hardcoded-secret refusal, and TS process()/classify() compilation). Makes no network requests.',
+    'Statically validate a dockwatch.splicedock/v1 custom threat source definition (Zod schema, SSRF URL rules, hardcoded-secret refusal, and TS process()/classify() compilation). Makes no network requests. Also returns advisory `warnings` (missing globals, non-deterministic calls, async) with line numbers.' + SANDBOX_NOTE,
   inputSchema: {
     type: 'object',
     additionalProperties: false,
@@ -239,7 +268,7 @@ const VALIDATE_DEF: Tool = {
 const TEST_DEF: Tool = {
   name: DOCKWATCH_TEST_TOOL,
   description:
-    'Dry-run a dockwatch.splicedock/v1 custom threat source through the parser and QuickJS sandbox. Provide `sample` for an offline dry-run, or omit `sample` for a rate-limited (5/min) live SSRF-guarded fetch (returns indicator counts and label summaries only).',
+    'Dry-run a dockwatch.splicedock/v1 custom threat source through the parser and QuickJS sandbox. Provide `sample` for an offline dry-run, or omit `sample` for a rate-limited (5/min) live SSRF-guarded fetch (returns indicator counts and label summaries only).' + SANDBOX_NOTE,
   inputSchema: {
     type: 'object',
     additionalProperties: false,
@@ -321,6 +350,7 @@ export function registerDockwatchBuiltinTools(
         category: check.definition.category ?? null,
         parser: check.definition.parser.type,
         processorMode: check.definition.process ? 'process' : check.definition.classify ? 'classify' : 'mapping',
+        warnings: sandboxWarnings(check.definition),
       });
     },
   };
