@@ -73,6 +73,18 @@ call and denies the next, live, before anything reaches the backend.
 
 <p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-policy-guard">Watch: Live policy guard, allow vs deny</a></sub></p>
 
+### Add your own OSINT source from the UI
+
+No manifest needed: the Dockwatch wizard takes a URL, previews the parsed
+rows, runs your TypeScript `process()` in the sandbox, and saves the source
+in Audit mode until you activate it.
+
+<p align="center">
+  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-custom-source"><img src="docs/web/assets/demos/demo-11-custom-osint-source.jpg" width="720" alt="The Dockwatch source wizard with a TypeScript process function and live test output"></a>
+</p>
+
+<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-custom-source">Watch: Add a custom OSINT source from scratch</a></sub></p>
+
 [Connect your own MCP client](https://kamilrybacki.github.io/splicedock/connect.html)
 
 ## <img src="docs/assets/section-terminal.svg" width="30" height="24" alt="">Quickstart

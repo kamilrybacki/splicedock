@@ -102,6 +102,17 @@ export const DEMOS = {
     guideHref: 'code-mode.html',
     guideLabel: 'Code Mode',
   },
+  customSource: {
+    id: 'demo-custom-source',
+    file: 'demo-11-custom-osint-source.mp4',
+    poster: 'demo-11-custom-osint-source.jpg',
+    title: 'Add a custom OSINT source from scratch',
+    kind: 'Web UI',
+    duration: '70s',
+    summary: 'Build a threat source in the Dockwatch wizard: HTTPS URL with SSRF check, JSON parser preview, a sandboxed TypeScript process() function, live Validate/Test, Save in Audit mode, then Activate and watch the first indicators arrive.',
+    guideHref: 'guard.html#custom-source',
+    guideLabel: 'Add a custom source',
+  },
 };
 
 export function renderDemo(key, { escape, showGuideLink = false, id } = {}) {
@@ -132,7 +143,7 @@ export function demosSections({ escape, paragraph }) {
   const order = [
     'quickstart', 'overviewTool', 'agentAuthoring',
     'credentials', 'policyGuard', 'skillsMcp',
-    'guardSources', 'approvalsAudit', 'codeMode',
+    'guardSources', 'customSource', 'approvalsAudit', 'codeMode',
   ];
   const indexGrid = '<div class="demo-index">' + order.map((key, idx) => {
     const d = DEMOS[key];
@@ -151,7 +162,7 @@ export function demosSections({ escape, paragraph }) {
     ['browse', 'Jump to a recording', paragraph('Every video below is a real capture — raw bash, raw Claude Code sessions, and the live Splicedock Web UI. Click a thumbnail to jump straight to that player, or use the <code>1x</code> button on any player to speed up playback.') + indexGrid],
     ['setup', 'Quickstart & local boot', paragraph('Start from a 22-line YAML config and run a real MCP tool call end to end.') + player('quickstart')],
     ['centralize', 'Centralize: tools, agent drafting & credentials', paragraph('Register tools through the Web UI wizard, let an agent propose a new tool safely behind secret rejection, and wire up vault/env references with live profile YAML.') + player('overviewTool') + player('agentAuthoring') + player('credentials')],
-    ['guard', 'Guard: live policy enforcement, threat sources & skills', paragraph('Watch CLI policy block disallowed subcommands live, inspect OSINT threat sources and the Payload Simulator, and pull scanned skills over MCP.') + player('policyGuard') + player('guardSources') + player('skillsMcp')],
+    ['guard', 'Guard: live policy enforcement, threat sources & skills', paragraph('Watch CLI policy block disallowed subcommands live, inspect OSINT threat sources and the Payload Simulator, build a custom source from scratch, and pull scanned skills over MCP.') + player('policyGuard') + player('guardSources') + player('customSource') + player('skillsMcp')],
     ['audit-code', 'Audit & Code Mode', paragraph('Approve gated calls on mobile, inspect live audit metrics, and fan out tool calls inside a QuickJS WebAssembly sandbox.') + player('approvalsAudit') + player('codeMode')],
   ];
 }

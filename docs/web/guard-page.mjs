@@ -17,6 +17,9 @@ export function guardSections({ terminal, table, paragraph, demo }) {
       '<li class="hit"><strong>Snapshot &amp; Verdict</strong><small>Atomic snapshot activates in AUDIT, REVIEW, or BLOCK mode.</small></li>' +
       '</ol></div></div>' +
       paragraph('New sources always start in <code>audit</code> mode (findings are logged and visible without blocking). Promoting a source to <code>review</code> (holds for human approval) or <code>block</code> (fails closed) requires explicit confirmation.')],
+    ['custom-source', 'Add a custom source', paragraph('You do not need a manifest to add a source. In <strong>Dockwatch → Sources</strong>, open the wizard and walk through its steps: give the source an id and category, enter the HTTPS URL (the SSRF guard checks it before any fetch), pick a parser and preview the parsed rows, then write the <code>process(row)</code> function in TypeScript and run <strong>Validate</strong> and <strong>Test</strong> against live data inside the QuickJS sandbox.') +
+      paragraph('<strong>Save</strong> stores the source as an inactive version in <code>audit</code> mode. Click <strong>Activate</strong> to start polling; once the first snapshot lands the row shows it as fresh with its indicator count. Promote it to <code>review</code> or <code>block</code> when you trust it.') +
+      demo('customSource')],
     ['manifest', 'Example: Authenticated REST API threat source', paragraph('Define a source declaratively with <code>apiVersion: dockwatch.splicedock/v1</code>. Secrets are referenced by name via <code>secretRef</code> and resolved from gateway environment variables (<code>SPLICEDOCK_SOURCE_SECRET_*</code>) — never stored in YAML or shown back in the UI.') +
       terminal('Threat source manifest (YAML)', [
         'apiVersion: dockwatch.splicedock/v1',
