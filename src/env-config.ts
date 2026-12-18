@@ -31,11 +31,6 @@ export function grantNamespacesFromEnv(env: Env): string[] {
   return valid;
 }
 
-/** SPLICEDOCK_SHADOW=off disables the shadow observer regardless of config. Read live. */
-export function shadowKillSwitchFromEnv(env: Env): boolean {
-  return env['SPLICEDOCK_SHADOW'] === 'off';
-}
-
 /** SPLICEDOCK_LOG_LEVEL (debug|info|warn|error). Overrides observability.logging.level; invalid values are ignored. */
 export function logLevelFromEnv(env: Env): Level | undefined {
   const raw = env['SPLICEDOCK_LOG_LEVEL']?.trim().toLowerCase();

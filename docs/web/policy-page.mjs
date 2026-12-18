@@ -26,7 +26,6 @@ export function policyMechanismsSections({ terminal, table, paragraph }) {
         ['Fixed template', 'Template and parameters', c('cli') + ' tools', 'Tool YAML', 'Fixed command only'],
         ['Profile token requirement', 'Bearer token', 'All MCP calls', c('server.require_profile_token'), 'Deny'],
         ['Token lifetime', 'Token age and last use', 'Profile tokens', c('server.token_policy'), 'Expire or revoke'],
-        ['Shadow observer', 'Feature summary of a decision', 'CLI', c('server.shadow'), 'Log only'],
         ['Learned grants', 'Shape of an approved call', 'kubectl', 'Environment variables', 'Skips a human'],
         ['MCP upstream allowlist', 'Host name', 'Runtime MCP upstreams', c('server.mcp_upstream_allowlist'), 'Deny'],
         ['Policy overrides', 'Whole policy entry (cli, args, require_strong)', 'Any tool type', 'Admin API and WebUI', 'Replaces the file policy for that tool'],
@@ -102,9 +101,6 @@ export function policyMechanismsSections({ terminal, table, paragraph }) {
       terminal('server YAML', 'server:\n  require_profile_token: true')],
     ['token-policy', 'Token lifetime and inactivity', paragraph(c('server.token_policy') + ' sets how long profile tokens live. A new token gets ' + c('default_ttl_seconds') + ' and an admin cannot ask for more than ' + c('max_ttl_seconds') + '. Both are at most 30 days (2592000 seconds), and the default may not exceed the maximum. A background sweep, every ' + c('sweep_interval_seconds') + ', looks for tokens not used for ' + c('inactivity_days') + ' days. In ' + c('observe') + ' mode (the default) it only counts them. In ' + c('enforce') + ' mode it revokes them. ' + c('touch_interval_seconds') + ' limits how often the last-used time is written.') +
       terminal('server YAML', 'server:\n  token_policy:\n    max_ttl_seconds: 2592000\n    default_ttl_seconds: 604800\n    inactivity_days: 30\n    inactivity_mode: enforce\n    touch_interval_seconds: 60\n    sweep_interval_seconds: 3600')],
-    ['shadow', 'Shadow observer', paragraph(c('server.shadow') + ' is off by default. When on, it passes a small feature summary of each CLI decision to an observer model and logs whether the model would have agreed. It never changes a decision and nothing waits for it. It sees tool and profile names, the argument count and a read, write or other class of the first word. It does not see argument values. A full queue drops new items, and a slow model is cut off after ' + c('timeout_ms') + '. Rows older than ' + c('retention_days') + ' are deleted. Set ' + c('SPLICEDOCK_SHADOW=off') + ' in the environment to stop it at once, whatever the YAML says.') +
-      paragraph('The model is a self-hosted HTTP service named by ' + c('endpoint') + '. Splicedock POSTs ' + c('{"features": {...}}') + ' to it, with no credentials and no redirects, and expects ' + c('{"label": "allow" | "escalate", "confidence": 0..1}') + ' back, at most 4 KiB. Without an endpoint every observation is logged as ' + c('unavailable') + ' and ' + c('splicedock_shadow_agreement_total') + ' stays empty. A config reload picks up a new or removed endpoint.') +
-      terminal('server YAML', 'server:\n  shadow:\n    enabled: true\n    sample_rate: 0.5\n    queue_max: 1000\n    timeout_ms: 300\n    retention_days: 30\n    endpoint: http://shadow-model.internal:9000/predict')],
     ['fixed-cli', 'Fixed-template cli tools', paragraph('A tool of type ' + c('cli') + ' is not a passthrough. It runs one command with a fixed argument template, and the caller only fills the named parameters. There are no argument rules for it: the template is the control. The command must be in ' + c('server.cli_whitelist') + ' and must be a bare executable name. The process starts with no shell, a reduced environment (only ' + c('PATH') + ', ' + c('HOME') + ' and the variables listed in ' + c('env') + '), a timeout and a 10 MiB output cap per stream. A parameter value replaces its ' + c('{name}') + ' placeholder as one single argument, so it cannot add flags by containing spaces. It can still start with a dash, so do not use a parameter as the only content of an argument when that matters.') +
       terminal('tool YAML', 'tools:\n  - type: cli\n    namespace: demo\n    name: version\n    description: Read the Node.js version\n    command: node\n    args: ["--version"]') +
       paragraph('Need caller-chosen arguments with rules? Use ' + c('cli_passthrough') + ' with a policy.')],
@@ -114,7 +110,6 @@ export function policyMechanismsSections({ terminal, table, paragraph }) {
       '<li>Deny always beats approval. Approval is always the last step.</li>' +
       '<li>Profile globs limit visibility, not arguments.</li>' +
       '<li>An override replaces the file policy. Copy the rules you want to keep.</li>' +
-      '<li>The shadow observer never changes a decision.</li>' +
       '<li>An allow list is a safer base than a deny list.</li>' +
       '</ul>'],
   ];

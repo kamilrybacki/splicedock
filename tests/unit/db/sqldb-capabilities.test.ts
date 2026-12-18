@@ -27,7 +27,7 @@ describe('SqliteDb capabilities', () => {
     await db.ensureSchema();
     expect(tables(raw)).toEqual(expect.arrayContaining([
       'breaker_state', 'breaker_buckets', 'breaker_audit', 'breaker_probe_ids', 'breaker_migrations',
-      's1_shadow_log', 'webauthn_credentials', 'consent_challenges', 'consent_credentials',
+      'webauthn_credentials', 'consent_challenges', 'consent_credentials',
       'pending_approvals', 'policy_overrides', 'profile_tokens', 'standing_grants',
     ]));
     const cols = (raw.prepare('PRAGMA table_info(pending_approvals)').all() as { name: string }[]).map(c => c.name);

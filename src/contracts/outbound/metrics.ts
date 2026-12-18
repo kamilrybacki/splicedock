@@ -17,7 +17,6 @@ export interface HistogramPort<L extends string = never> {
 }
 
 export type NumberCollector = () => number | Promise<number>;
-export type NumberMapCollector = () => Record<string, number> | Promise<Record<string, number>>;
 
 export interface MetricsPort {
   sessionsActive: GaugePort;
@@ -55,18 +54,12 @@ export interface MetricsPort {
   consent: CounterPort<'level' | 'event'>;
   consentLatency: HistogramPort<'level'>;
   approvalsPending: GaugePort;
-  shadowPSI: GaugePort<'feature'>;
-  shadowTotal: CounterPort<'outcome'>;
-  shadowLatency: HistogramPort;
-  shadowDepth: GaugePort;
-  shadowAgreement: CounterPort<'result'>;
   breakerTransitions: CounterPort<'scope' | 'to'>;
   breakerWouldTrip: CounterPort<'scope'>;
   breakerForced: CounterPort<'scope'>;
   breakerEscalations: CounterPort;
   breakerEvents: CounterPort<'event' | 'scope'>;
   breakerState: GaugePort<'scope'>;
-  setShadowPSICollector(collector: NumberMapCollector): void;
   setPendingApprovalCollector(collector: NumberCollector): void;
   setActiveTokenCollector(collector: NumberCollector): void;
 }

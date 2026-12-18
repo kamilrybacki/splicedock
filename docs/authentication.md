@@ -39,7 +39,7 @@ Credentials are never set on a profile; a profile only carries `tools`, `enable_
 
 ### Reload (SIGHUP)
 
-SIGHUP reloads only the circuit breaker, shadow mode and `policy_defaults`. `server.consent` needs a restart. Tool definitions and `credential_providers` need a restart (or, for runtime tools and profiles, the admin API). A config that fails validation is refused and nothing changes.
+SIGHUP reloads only the circuit breaker and `policy_defaults`. `server.consent` needs a restart. Tool definitions and `credential_providers` need a restart (or, for runtime tools and profiles, the admin API). A config that fails validation is refused and nothing changes.
 
 ### Fail closed
 

@@ -25,7 +25,7 @@ async function seedSqlite(): Promise<{ path: string; tables: Map<string, number>
   const path = join(dir, 'src.db');
   const store = await SplicedockStore.open(path);
   await ConsentStore.open(store.consentDatabase());
-  // Created lazily by the breaker / shadow observer in production.
+  // Created lazily by the breaker in production.
   await store.consentDatabase().ensureSchema();
   await store.insertProfileToken('tok-1', 'prof', hash('secret-token'));
   await store.close();

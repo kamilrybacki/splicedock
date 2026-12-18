@@ -131,19 +131,13 @@ export function createPrometheusMetrics() {
   const consentLatency = new Histogram({name:'splicedock_consent_latency_seconds',help:'Consent latency',labelNames:['level'],buckets:[1,2,5,10,30,60,300,600],registers:[registry]});
   let pendingCount:()=>number|Promise<number>=()=>0;
   const approvalsPending = new Gauge({name:'splicedock_approvals_pending',help:'Pending approvals',registers:[registry],async collect(){this.set(await pendingCount());}});
-  let shadowPSICollector:()=>Record<string,number>|Promise<Record<string,number>>=()=>({});
-  const shadowPSI=new Gauge({name:'splicedock_shadow_feature_psi',help:'Feature PSI: previous retention window versus last day; absent until both have data',labelNames:['feature'],registers:[registry],async collect(){this.reset();try{for(const [feature,value] of Object.entries(await shadowPSICollector()))this.set({feature},value);}catch{/* observation only */}}});
-  const shadowTotal=new Counter({name:'splicedock_shadow_total',help:'Shadow observations',labelNames:['outcome'],registers:[registry]});
-  const shadowLatency=new Histogram({name:'splicedock_shadow_latency_seconds',help:'Shadow latency',registers:[registry]});
-  const shadowDepth=new Gauge({name:'splicedock_shadow_queue_depth',help:'Shadow queue depth',registers:[registry]});
-  const shadowAgreement=new Counter({name:'splicedock_shadow_agreement_total',help:'Shadow agreement',labelNames:['result'],registers:[registry]});
   const breakerTransitions=new Counter({name:'splicedock_breaker_transitions_total',help:'Breaker transitions',labelNames:['scope','to'],registers:[registry]});
   const breakerWouldTrip=new Counter({name:'splicedock_breaker_would_trip_total',help:'Observed trips',labelNames:['scope'],registers:[registry]});
   const breakerForced=new Counter({name:'splicedock_breaker_forced_approvals_total',help:'Forced approvals',labelNames:['scope'],registers:[registry]});
   const breakerEscalations=new Counter({name:'splicedock_breaker_escalations_total',help:'Forced approvals',registers:[registry]});
   const breakerEvents=new Counter({name:'splicedock_breaker_events_total',help:'Breaker events',labelNames:['event','scope'],registers:[registry]});
   const breakerState=new Gauge({name:'splicedock_breaker_state',help:'Breaker state',labelNames:['scope'],registers:[registry]});
-  return {shadowPSI,setShadowPSICollector:(f:()=>Record<string,number>|Promise<Record<string,number>>)=>{shadowPSICollector=f;},shadowTotal,shadowLatency,shadowDepth,shadowAgreement,breakerTransitions,breakerWouldTrip,breakerForced,breakerEscalations,breakerEvents,breakerState,
+  return {breakerTransitions,breakerWouldTrip,breakerForced,breakerEscalations,breakerEvents,breakerState,
     consent,consentLatency,approvalsPending,setPendingApprovalCollector:(f:()=>number|Promise<number>)=>{pendingCount=f;},
     setActiveTokenCollector: (collect: () => number | Promise<number>) => { countActiveTokens = collect; },
     auth, tokenLifecycle, secretRequests, failclosedActive, tokensActive,
