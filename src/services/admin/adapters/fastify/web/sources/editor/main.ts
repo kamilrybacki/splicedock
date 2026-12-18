@@ -43,6 +43,7 @@ import {
   type CompletionContext,
   type CompletionResult,
 } from '@codemirror/autocomplete';
+import { sandboxHints } from '../../../../../../dockwatch-sources/sandbox-catalog.js';
 import { LABELS, checkSourceRules } from '../../../../../../dockwatch-sources/source-rules.js';
 import { contractDeclarations, fieldsAt, inferShape, listFields, type Shape } from './infer-row.js';
 import type { EditorMode, WorkerCompletion, WorkerDiagnostic, WorkerRequest, WorkerResponse } from './virtual-source.js';
@@ -211,6 +212,9 @@ function mount(textarea: HTMLTextAreaElement, bridge: WizardBridge): void {
     const out: Diagnostic[] = checkSourceRules(source, editorMode()).map(r => ({
       from: r.from, to: Math.max(r.from, r.to), severity: 'error', message: r.message, source: 'gateway rules',
     }));
+    for (const h of sandboxHints(source).slice(0, 50)) {
+      out.push({ from: h.from, to: Math.max(h.from, h.to), severity: h.severity, message: h.message, source: 'sandbox' });
+    }
     syntaxTree(v.state).iterate({
       enter: node => {
         if (!node.type.isError || out.length > 50) return;

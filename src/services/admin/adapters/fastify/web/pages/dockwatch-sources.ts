@@ -9,6 +9,7 @@ import type { CustomSourceSummary, SourceModeView } from '../types.js';
 import { FIELD, btn, icon, panel, tag } from '../ui.js';
 import type { DockwatchPageSource } from './dockwatch.js';
 import { renderDockwatchAuthoringBanner } from './dockwatch-authoring-banner.js';
+import { renderSandboxHelp } from './dockwatch-sandbox-help.js';
 import { DOCKWATCH_SOURCES_SCRIPT } from './dockwatch-sources-script.js';
 
 const TH = 'px-3 py-2.5 text-left text-[13px] font-medium text-faint whitespace-nowrap';
@@ -368,6 +369,7 @@ ${pipelineStrip}
       </div>
     </div>
   </div>
+  ${renderSandboxHelp()}
   <div class="grid gap-4 lg:grid-cols-2">
     <div class="min-w-0">
       <div class="mb-1.5 flex flex-wrap items-center justify-between gap-2">

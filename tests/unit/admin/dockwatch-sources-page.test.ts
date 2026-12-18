@@ -54,6 +54,16 @@ describe('custom sources section', () => {
     expect(html).toContain('starter');
   });
 
+  it('explains what runs in the sandbox next to the editor', () => {
+    const html = renderCustomSourcesSection({ sources: [], template: { id: 'starter' } });
+    const help = html.indexOf('id="dw-wiz-sandbox-help"');
+    expect(help).toBeGreaterThan(-1);
+    expect(help).toBeLessThan(html.indexOf('dockwatch-source-editor'));
+    for (const text of ['What runs in the sandbox', 'URLSearchParams', 'console', 'fetch', 'Math.random()', '50 ms']) {
+      expect(html).toContain(text);
+    }
+  });
+
   it('renders rows with versions, modes and snapshot freshness', () => {
     const html = renderCustomSourcesSection({
       sources: [

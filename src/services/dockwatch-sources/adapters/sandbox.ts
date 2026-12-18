@@ -11,6 +11,8 @@ import {
   type QuickJSRuntime,
   type QuickJSWASMModule,
 } from 'quickjs-emscripten';
+import { SANDBOX_LIMITS } from '../sandbox-catalog.js';
+import { SANDBOX_PRELUDE } from '../sandbox-prelude.js';
 import { LABELS, MAX_INDICATORS_PER_ROW, type Label } from '../source-rules.js';
 
 export interface SandboxLimits {
@@ -71,18 +73,19 @@ interface Instance {
   readonly jsonParse: QuickJSHandle;
 }
 
+// The values live in sandbox-catalog.ts so the wizard's help panel shows the real limits.
 const DEFAULTS = {
-  memoryBytes: 16 * 1024 * 1024,
-  stackBytes: 512 * 1024,
-  perRecordMs: 50,
-  totalMs: 5_000,
+  memoryBytes: SANDBOX_LIMITS.memoryBytes,
+  stackBytes: SANDBOX_LIMITS.stackBytes,
+  perRecordMs: SANDBOX_LIMITS.perRecordMs,
+  totalMs: SANDBOX_LIMITS.totalMs,
   // Loading runs the source's top-level code once; it is not a per-record budget, and a
   // CPU-starved host must not turn a valid load into a failure.
-  loadMs: 1_000,
-  maxRecords: 200_000,
+  loadMs: SANDBOX_LIMITS.loadMs,
+  maxRecords: SANDBOX_LIMITS.maxRecords,
 } as const;
 
-const MAX_RECORD_BYTES = 16 * 1024;
+const MAX_RECORD_BYTES = SANDBOX_LIMITS.maxRecordBytes;
 const LABEL_SET: ReadonlySet<string> = new Set(LABELS);
 
 function resolveLimits(overrides: SandboxLimits): ResolvedLimits {
@@ -134,6 +137,17 @@ function disposeInstance(instance: Instance | null): void {
   }
 }
 
+// Adds URL and URLSearchParams (sandbox-prelude.ts) before the untrusted code runs. It is
+// evaluated under the same interrupt handler and memory limit as the code itself.
+function loadPrelude(vm: QuickJSContext): void {
+  const result = vm.evalCode(SANDBOX_PRELUDE);
+  if (result.error !== undefined) {
+    result.error.dispose();
+    throw new Error('sandbox prelude failed to load');
+  }
+  result.value.dispose();
+}
+
 function buildInstance(
   module: QuickJSWASMModule,
   js: string,
@@ -147,6 +161,7 @@ function buildInstance(
   let vm: QuickJSContext | undefined;
   try {
     vm = runtime.newContext();
+    loadPrelude(vm);
     const globalJson = vm.getProp(vm.global, 'JSON');
     const jsonParse = vm.getProp(globalJson, 'parse');
     globalJson.dispose();
@@ -329,7 +344,7 @@ interface ProcessorInstance {
   readonly jsonStringify: QuickJSHandle;
 }
 
-const MAX_PROCESSOR_RESULT_BYTES = 64 * 1024;
+const MAX_PROCESSOR_RESULT_BYTES = SANDBOX_LIMITS.maxResultBytes;
 
 function disposeProcessorInstance(inst: ProcessorInstance | null): void {
   if (inst === null) return;
@@ -353,6 +368,7 @@ function buildProcessorInstance(
   let vm: QuickJSContext | undefined;
   try {
     vm = runtime.newContext();
+    loadPrelude(vm);
     const globalJson = vm.getProp(vm.global, 'JSON');
     const jsonParse = vm.getProp(globalJson, 'parse');
     const jsonStringify = vm.getProp(globalJson, 'stringify');

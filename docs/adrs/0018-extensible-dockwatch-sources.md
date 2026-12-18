@@ -110,6 +110,16 @@ budget per run. The result is validated against the label enum at runtime. A thr
 invalid value yields `unknown` for that record, never a crash. The input record is untrusted data
 and the code is untrusted code; neither is ever logged, only ids, counts and labels.
 
+QuickJS provides only ECMAScript built-ins; there is no `console`, timer, `fetch`, `atob`,
+`TextEncoder`, `crypto` or `Buffer`. One host-free addition is loaded into every context before the
+user code: a pure-JS `URL` and `URLSearchParams` (WHATWG parsing for ASCII hosts; a non-ASCII host
+throws `TypeError` instead of being punycoded). The full list of what is and is not available lives
+in `sandbox-catalog.ts`. A test pins that list against a real QuickJS context, so it cannot drift.
+The editor uses the list for advisory lint (a missing global, `async`/`await`, and non-deterministic
+calls such as `Math.random()`, `Date.now()` and `new Date()`), and the wizard shows it in a "What
+runs in the sandbox" panel. The hints are advice only; the gateway still rejects only the forbidden
+constructs (`import`, `require`).
+
 **Limitation, stated plainly:** `typescript` is a dev dependency and is not in the production
 image. At save time the code is only **type-stripped** with esbuild (a runtime dependency). Syntax
 errors are caught, type errors are not. Full typechecking would need the compiler shipped in the

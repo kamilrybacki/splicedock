@@ -5,6 +5,8 @@
 // untrusted: keys are quoted when they are not identifiers, examples are clipped, and the
 // walk is bounded in depth, rows and keys.
 
+import { SANDBOX_DECLARATIONS } from '../../../../../../dockwatch-sources/sandbox-prelude.js';
+
 export type Primitive = 'string' | 'number' | 'boolean' | 'null';
 
 export interface ObjectShape {
@@ -176,7 +178,7 @@ export const LABEL_TYPE = "'ignore' | 'informational' | 'suspicious' | 'maliciou
 /**
  * Ambient declarations for the opt-in TypeScript check: `Row` from the sample, the
  * `SourceRecord` a classifier receives (attribute keys from the mapping), and the
- * `Indicator` a processor returns.
+ * `Indicator` a processor returns, plus the globals the sandbox adds (URL, URLSearchParams).
  */
 export function contractDeclarations(rowShape: Shape, attributeKeys: readonly string[]): string {
   const attributes = attributeKeys.length === 0
@@ -201,6 +203,6 @@ export function contractDeclarations(rowShape: Shape, attributeKeys: readonly st
     '  readonly externalId?: string;',
     `  readonly attributes: ${attributes};`,
     '}',
-    '',
+    SANDBOX_DECLARATIONS,
   ].join('\n');
 }

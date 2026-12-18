@@ -47,7 +47,8 @@ export function guardSections({ terminal, table, paragraph, demo }) {
         '      return [{ kind: "host", value: String(row.domain || ""), label }];',
         '    }',
       ].join('\n')) +
-      paragraph('The <code>process(row)</code> function runs inside an isolated QuickJS WebAssembly VM (no filesystem, network, or environment access). Return an array of structured indicators (<code>{ kind, value, label }</code>) or an empty array to ignore a record.')],
+      paragraph('The <code>process(row)</code> function runs inside an isolated QuickJS WebAssembly VM (no filesystem, network, or environment access). Return an array of structured indicators (<code>{ kind, value, label }</code>) or an empty array to ignore a record.') +
+      paragraph('Only ECMAScript built-ins are available, plus <code>URL</code> and <code>URLSearchParams</code> (for example <code>new URL(row.url).hostname</code>). There is no <code>console</code>, <code>fetch</code>, timers, <code>atob</code>, <code>TextEncoder</code>, <code>crypto</code> or <code>Buffer</code>, and no <code>import</code>/<code>require</code> or <code>async</code>. Keep <code>process</code> deterministic: avoid <code>Math.random()</code>, <code>Date.now()</code> and <code>new Date()</code> without an argument. The wizard editor flags all of these and lists them under <em>What runs in the sandbox</em>.')],
     ['feed-example', 'Example: Polling package advisory feed (JSONL)', paragraph('For supply-chain feeds such as package advisories, parse JSONL lines and emit <code>package</code> indicators normalized as <code>ecosystem:name</code>:') +
       terminal('Package feed manifest (YAML)', [
         'apiVersion: dockwatch.splicedock/v1',
