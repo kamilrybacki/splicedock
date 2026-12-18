@@ -24,7 +24,6 @@ import { Compartment, EditorState } from '@codemirror/state';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import {
   bracketMatching,
-  defaultHighlightStyle,
   foldGutter,
   foldKeymap,
   indentOnInput,
@@ -44,6 +43,7 @@ import {
   type CompletionResult,
 } from '@codemirror/autocomplete';
 import { LABELS, checkSourceRules } from '../../../../../../dockwatch-sources/source-rules.js';
+import { EDITOR_HIGHLIGHT } from './highlight-style.js';
 import { contractDeclarations, fieldsAt, inferShape, listFields, type Shape } from './infer-row.js';
 import type { EditorMode, WorkerCompletion, WorkerDiagnostic, WorkerRequest, WorkerResponse } from './virtual-source.js';
 
@@ -304,7 +304,7 @@ function mount(textarea: HTMLTextAreaElement, bridge: WizardBridge): void {
       extensions: [
         lineNumbers(), foldGutter(), lintGutter(), highlightSpecialChars(), history(), drawSelection(),
         indentOnInput(), bracketMatching(), closeBrackets(), highlightActiveLine(), highlightActiveLineGutter(),
-        highlightSelectionMatches(), syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+        highlightSelectionMatches(), syntaxHighlighting(EDITOR_HIGHLIGHT),
         javascript({ typescript: true }), lint, hover,
         autocompletion({ override: [complete], activateOnTyping: true }),
         keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...foldKeymap, ...searchKeymap, ...completionKeymap, indentWithTab]),
