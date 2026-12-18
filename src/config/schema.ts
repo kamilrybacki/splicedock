@@ -674,9 +674,7 @@ export const splicedockConfigSchema = z.object({
         .array(adminTokenSchema)
         .default([])
         .refine(a => new Set(a.map(t => t.name)).size === a.length, { message: 'admin_tokens names must be unique' }),
-      // Removed after 7.1.0 (the System 1 shadow observer). Still accepted and ignored for one
-      // release, so an old config does not stop the gateway; delete it from your config.
-      shadow: z.unknown().optional(),
+      shadow: removedKey('server.shadow', 'nothing: System 1 shadow mode was removed; delete the key', 'removed', '7.2.0'),
       breaker: z.object({
         enabled:z.boolean().default(true), mode:z.enum(['observe','enforce']).default('observe'),
         window_seconds:z.number().int().positive().max(3600).default(60),

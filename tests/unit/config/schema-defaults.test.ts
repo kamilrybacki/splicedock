@@ -36,9 +36,10 @@ describe('splicedockConfigSchema nested defaults', () => {
     expect(cfg.server.vault.fail_closed_destructive).toBe(true);
   });
 
-  it('still accepts and ignores the removed server.shadow section', () => {
-    const c = splicedockConfigSchema.parse({ server: { shadow: { enabled: true, endpoint: 'http://basal-s1:8000/v1/s1' } } });
-    expect(c.server.breaker.enabled).toBe(true);
+  it('rejects the removed server.shadow section', () => {
+    const r = splicedockConfigSchema.safeParse({ server: { shadow: { enabled: true } } });
+    expect(r.success).toBe(false);
+    expect(JSON.stringify(r.error?.issues)).toContain("'server.shadow' removed in 7.2.0");
   });
 
   it('rejects the removed strong_default_tools key, pointing at require_strong', () => {

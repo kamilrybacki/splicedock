@@ -43,4 +43,6 @@ export async function migrateSqlite(db: SqlDb): Promise<void> {
   await migrateRuntimeSettings(db);
   await migrateAuditEvents(db);
   await db.exec(MCP_JUDGE_CACHE_SCHEMA);
+  // System 1 shadow mode was removed in 7.2.0; drop its log table.
+  await db.exec('DROP TABLE IF EXISTS s1_shadow_log');
 }
