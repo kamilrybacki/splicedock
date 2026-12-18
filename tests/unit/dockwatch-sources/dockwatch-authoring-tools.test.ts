@@ -20,6 +20,12 @@ import { renderDockwatchAuthoringBanner } from '../../../src/services/admin/adap
 import { renderCustomSourcesSection } from '../../../src/services/admin/adapters/fastify/web/pages/dockwatch-sources.js';
 import { mergeStarterPackSources } from '../../../src/services/dockwatch-sources/starter-pack.js';
 import { jsonOf } from '../../helpers/content.js';
+import {
+  SANDBOX_ADDITIONS,
+  SANDBOX_HELPERS,
+  SANDBOX_LIMITS,
+  SANDBOX_MISSING,
+} from '../../../src/services/dockwatch-sources/sandbox-catalog.js';
 
 function validDef(over: Record<string, unknown> = {}) {
   return {
@@ -97,6 +103,25 @@ describe('bundled dockwatch-authoring skill', () => {
     );
     expect(policiesMd).toContain('MCP Guard');
   });
+
+  it('documents the sandbox library from the same catalog the editor uses (sandbox.md)', async () => {
+    const source = createBundledSkillSource();
+    const read = async (file: string) =>
+      new TextDecoder().decode(await source.readFile('dockwatch-authoring', file));
+    const sandboxMd = await read('sandbox.md');
+    for (const h of SANDBOX_HELPERS) expect(sandboxMd).toContain(h.signature);
+    for (const g of SANDBOX_ADDITIONS) expect(sandboxMd).toContain(`\`${g}\``);
+    for (const g of SANDBOX_MISSING) expect(sandboxMd).toContain(`\`${g}\``);
+    expect(sandboxMd).toContain(String(SANDBOX_LIMITS.perRecordMs));
+    expect(sandboxMd).toMatch(/async/);
+    expect(sandboxMd).toContain('Date.now()');
+
+    const skillMd = await read('SKILL.md');
+    expect(skillMd).toContain('sandbox.md');
+    const sourcesMd = await read('sources.md');
+    expect(sourcesMd).not.toContain('or globals');
+    expect(sourcesMd).toContain('dw.host');
+  });
 });
 
 describe('dockwatch__* built-in MCP authoring tools', () => {
@@ -156,6 +181,65 @@ describe('dockwatch__* built-in MCP authoring tools', () => {
     const body = JSON.stringify(jsonOf(secretRes));
     expect(body).toContain('secret refused');
     expect(body).not.toContain('ghp_1234567890');
+  });
+
+  it('returns advisory sandbox warnings (fixed text, line numbers, no source echo)', async () => {
+    registerDockwatchBuiltinTools(makePort());
+    const validate = builtinTool(DOCKWATCH_VALIDATE_TOOL)!;
+
+    const clean = await validate.call({ definition: validDef() }, {});
+    expect(jsonOf(clean)).toMatchObject({ ok: true, warnings: [] });
+
+    const risky = await validate.call(
+      {
+        definition: validDef({
+          process: {
+            language: 'ts',
+            source: [
+              'export function process(row: any) {',
+              '  const t = Date.now();',
+              '  const b = Buffer.from(String(row.host));',
+              '  return [{ kind: "host", value: String(row.host), label: "malicious" }];',
+              '}',
+            ].join('\n'),
+          },
+        }),
+      },
+      {},
+    );
+    expect(risky.isError).toBeUndefined();
+    const body = jsonOf(risky) as { ok: boolean; warnings: Array<{ field: string; line: number; rule: string; message: string }> };
+    expect(body.ok).toBe(true);
+    expect(body.warnings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ field: 'process.source', line: 2, rule: 'nondeterministic' }),
+        expect.objectContaining({ field: 'process.source', line: 3, rule: 'missing-global' }),
+      ]),
+    );
+    expect(JSON.stringify(body)).not.toContain('row.host');
+  });
+
+  it('runs dw.* helpers in the offline dry-run and names them in the tool descriptions', async () => {
+    registerDockwatchBuiltinTools(makePort());
+    const testTool = builtinTool(DOCKWATCH_TEST_TOOL)!;
+    const res = await testTool.call(
+      {
+        definition: validDef({
+          process: {
+            language: 'ts',
+            source:
+              "export function process(row: any) { const h = dw.host(row.url); return h ? [{ kind: 'host', value: h, label: 'malicious' }] : []; }",
+          },
+        }),
+        sample: JSON.stringify({ items: [{ url: 'hxxps://evil[.]example/payload' }, { url: 'junk' }] }),
+      },
+      {},
+    );
+    expect(jsonOf(res)).toMatchObject({ ok: true, indicators: 1, sample: [{ kind: 'host', value: 'evil.example' }] });
+
+    for (const name of [DOCKWATCH_VALIDATE_TOOL, DOCKWATCH_TEST_TOOL]) {
+      expect(builtinTool(name)!.def.description).toContain('dw.host');
+    }
   });
 
   it('runs offline sample dry-run in QuickJS sandbox and rate-limits live fetches', async () => {

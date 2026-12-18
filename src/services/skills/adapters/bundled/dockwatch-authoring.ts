@@ -9,6 +9,13 @@ import {
   type SkillSourceDirEntry,
   type SkillSourceEntry,
 } from '../../types.js';
+import {
+  SANDBOX_ADDITIONS,
+  SANDBOX_HELPERS,
+  SANDBOX_LIMITS,
+  SANDBOX_MISSING,
+  SANDBOX_NONDETERMINISTIC,
+} from '../../../dockwatch-sources/sandbox-catalog.js';
 import { TOOL_AUTHORING_SKILL_SPEC } from './tool-authoring.js';
 
 export const DOCKWATCH_AUTHORING_SKILL_NAME = 'dockwatch-authoring';
@@ -34,6 +41,7 @@ When your profile grants \`dockwatch__*\`, always follow this exact sequence:
 2. **Design & validate statically** — call \`dockwatch__validate_source\` to verify the \`dockwatch.splicedock/v1\` schema, SSRF compliance, TS compilation, and secret hygiene before making any network request.
 3. **Dry-run** — call \`dockwatch__test_source\`:
    - Pass \`sample\` first for fast offline testing of your parser + TS \`process(row)\` / \`classify(record)\`.
+   - \`dockwatch__validate_source\` also returns advisory \`warnings\` (a global the sandbox lacks, \`Date.now()\`, \`async\`); fix them before proposing.
    - Omit \`sample\` to run a live SSRF-guarded fetch through the QuickJS sandbox (rate-limited to 5/min; returns counts and labels only).
 4. **Propose safely** — call \`dockwatch__propose_source\`:
    - **Never** hardcode secrets, tokens, or passwords. Reference credentials exclusively by env name via \`fetch.secretRef\` (resolved from \`SPLICEDOCK_SOURCE_SECRET_<NAME>\`).
@@ -44,6 +52,7 @@ When your profile grants \`dockwatch__*\`, always follow this exact sequence:
 ## Reference Guides
 
 - Read \`sources.md\` for the complete \`dockwatch.splicedock/v1\` schema, OSINT \`process(row)\` contract, Ed25519 signature pinning, and examples for Static Datasets, APIs, and Feeds.
+- Read \`sandbox.md\` before writing \`process\` / \`classify\` code: what the QuickJS sandbox provides (URL, TextEncoder/TextDecoder, atob/btoa and the \`dw.*\` helpers such as \`dw.host\` and \`dw.pkg\`), which globals are missing, and the limits.
 - Read \`policies.md\` for authoring MCP Guard rules, Skill Scan regex rules, and Code Mode Judge criteria.
 `;
 
@@ -99,10 +108,53 @@ Source (Static Dataset / API / Feed)
 - \`fetch.signature\` (optional, Ed25519): \`{ algorithm: "ed25519", url: "https://.../feed.json.sig", keyId: "...", publicKeyPem: "-----BEGIN PUBLIC KEY-----..." }\`.
 - \`process\` vs \`mapping\`/\`classify\`:
   - Provide \`process\` **OR** \`mapping\` (optionally with \`classify\`). Do **not** combine \`process\` with \`classify\`.
-  - \`process(row)\` runs inside QuickJS (no \`fetch\`, \`import\`, \`require\`, or globals) and returns an array of \`{ kind: "host" | "package", value: string, label: "ignore" | "informational" | "suspicious" | "malicious" | "unknown" }\`.
+  - \`process(row)\` runs inside QuickJS: synchronous, no network, no \`import\` / \`require\`. Beyond ECMAScript it gets \`URL\`, \`TextEncoder\` / \`TextDecoder\`, \`atob\` / \`btoa\` and the \`dw.*\` helpers (\`dw.host\`, \`dw.pkg\`, \`dw.refang\`, ...); see \`sandbox.md\`. It returns one indicator, an array of them, or null; each is \`{ kind: "host" | "package", value: string, label: "ignore" | "informational" | "suspicious" | "malicious" | "unknown" }\`.
   - Valid \`host\` values: lowercase hostname or IPv4 (no scheme, port, or path).
   - Valid \`package\` values: \`ecosystem:name\` or \`ecosystem:name@version\` (e.g. \`npm:evil-pkg@1.0.2\`, \`pypi:bad-lib\`).
 `;
+
+const code = (s: string): string => `\`${s}\``;
+
+/** Rendered from sandbox-catalog.ts, the list the editor panel and its anti-drift test use. */
+const SANDBOX_MD = [
+  '# What runs in the Dockwatch sandbox',
+  '',
+  '`process(row)` and `classify(record)` run in a fresh QuickJS context per source. The same list drives the',
+  'Admin UI panel "What runs in the sandbox" (wizard step 3), the editor lint and `dockwatch__validate_source` warnings.',
+  '',
+  '## Added by SpliceDock',
+  '',
+  `Besides the ECMAScript built-ins (Array, Map, RegExp, JSON, Date, ...): ${SANDBOX_ADDITIONS.map(code).join(', ')}. \`console\` does nothing.`,
+  '',
+  '## `dw` helpers (none of them throws)',
+  '',
+  ...SANDBOX_HELPERS.map((h) => `- ${code(h.signature)}: ${h.description}`),
+  '',
+  'Example processor:',
+  '',
+  '```ts',
+  'export function process(row: { url?: string }) {',
+  '  const h = dw.host(row.url);',
+  "  return h ? [{ kind: 'host', value: h, label: 'malicious' }] : [];",
+  '}',
+  '```',
+  '',
+  '## Not available',
+  '',
+  `${SANDBOX_MISSING.map(code).join(', ')}. Using one throws ReferenceError. No \`import\` / \`require\`.`,
+  '`async` / `await` and Promises do not work: the job queue never runs, so return values directly.',
+  '',
+  '## Not deterministic',
+  '',
+  `${SANDBOX_NONDETERMINISTIC.map(code).join(', ')} run, but give a different answer each time, so the same feed can classify differently. Use values from the row.`,
+  '',
+  '## Limits (per source)',
+  '',
+  `- ${SANDBOX_LIMITS.perRecordMs} ms per row, ${SANDBOX_LIMITS.totalMs} ms per run, at most ${SANDBOX_LIMITS.maxRecords} rows`,
+  `- ${SANDBOX_LIMITS.memoryBytes / (1024 * 1024)} MiB memory, ${SANDBOX_LIMITS.stackBytes / 1024} KiB stack`,
+  `- one row at most ${SANDBOX_LIMITS.maxRecordBytes / 1024} KiB as JSON; one result at most ${SANDBOX_LIMITS.maxResultBytes / 1024} KiB`,
+  '',
+].join('\n');
 
 const POLICIES_MD = `# Dockwatch Defense Policies Authoring Guide
 
@@ -145,6 +197,7 @@ const BUNDLED_SKILLS: readonly BundledSkillSpec[] = [
     files: {
       'SKILL.md': SKILL_MD,
       'sources.md': SOURCES_MD,
+      'sandbox.md': SANDBOX_MD,
       'policies.md': POLICIES_MD,
     },
   },
