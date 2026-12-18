@@ -6,6 +6,14 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [7.3.0] - 2026-12-18
+
+### Removed
+
+- **System 1 shadow leftovers** (#68).
+  - Migrations drop the `s1_shadow_log` table on Postgres and SQLite.
+  - `server.shadow` is now rejected at startup with a message saying to delete the key. Remove it from your config before upgrading.
+
 ## [7.2.0] - 2026-12-18
 
 ### Removed
