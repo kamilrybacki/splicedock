@@ -24,7 +24,6 @@ import { Compartment, EditorState } from '@codemirror/state';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import {
   bracketMatching,
-  defaultHighlightStyle,
   foldGutter,
   foldKeymap,
   indentOnInput,
@@ -43,7 +42,9 @@ import {
   type CompletionContext,
   type CompletionResult,
 } from '@codemirror/autocomplete';
+import { sandboxHints } from '../../../../../../dockwatch-sources/sandbox-catalog.js';
 import { LABELS, checkSourceRules } from '../../../../../../dockwatch-sources/source-rules.js';
+import { EDITOR_HIGHLIGHT } from './highlight-style.js';
 import { contractDeclarations, fieldsAt, inferShape, listFields, type Shape } from './infer-row.js';
 import type { EditorMode, WorkerCompletion, WorkerDiagnostic, WorkerRequest, WorkerResponse } from './virtual-source.js';
 
@@ -211,6 +212,9 @@ function mount(textarea: HTMLTextAreaElement, bridge: WizardBridge): void {
     const out: Diagnostic[] = checkSourceRules(source, editorMode()).map(r => ({
       from: r.from, to: Math.max(r.from, r.to), severity: 'error', message: r.message, source: 'gateway rules',
     }));
+    for (const h of sandboxHints(source).slice(0, 50)) {
+      out.push({ from: h.from, to: Math.max(h.from, h.to), severity: h.severity, message: h.message, source: 'sandbox' });
+    }
     syntaxTree(v.state).iterate({
       enter: node => {
         if (!node.type.isError || out.length > 50) return;
@@ -304,7 +308,7 @@ function mount(textarea: HTMLTextAreaElement, bridge: WizardBridge): void {
       extensions: [
         lineNumbers(), foldGutter(), lintGutter(), highlightSpecialChars(), history(), drawSelection(),
         indentOnInput(), bracketMatching(), closeBrackets(), highlightActiveLine(), highlightActiveLineGutter(),
-        highlightSelectionMatches(), syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+        highlightSelectionMatches(), syntaxHighlighting(EDITOR_HIGHLIGHT),
         javascript({ typescript: true }), lint, hover,
         autocompletion({ override: [complete], activateOnTyping: true }),
         keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...foldKeymap, ...searchKeymap, ...completionKeymap, indentWithTab]),
