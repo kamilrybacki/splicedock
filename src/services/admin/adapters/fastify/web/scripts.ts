@@ -209,16 +209,16 @@ export const SHARED_SCRIPTS: string = `
             var ang = Math.atan2(gy, gx) + Math.PI * 0.5;
             var k = Math.round(((ang % Math.PI) + Math.PI) % Math.PI / (Math.PI / 4)) % 4;
             glyph = k === 0 ? '-' : k === 1 ? '\\\\' : k === 2 ? '|' : '/';
-            alpha = (dark ? 0.12 : 0.13) + height01 * (dark ? 0.22 : 0.24);
+            alpha = (dark ? 0.05 : 0.05) + height01 * (dark ? 0.09 : 0.1);
             mix = Math.max(0, (height01 - 0.6) / 0.4);
           } else {
             glyph = height01 > 0.66 ? ':' : height01 > 0.33 ? '.' : (hash(c, r) > 0.5 ? '.' : ' ');
-            alpha = (dark ? 0.05 : 0.045) + height01 * 0.07;
+            alpha = (dark ? 0.025 : 0.022) + height01 * 0.035;
             mix = 0;
           }
           if (lift > 0.05) {
             glyph = lift > 0.55 ? '#' : lift > 0.3 ? '+' : glyph === ' ' ? '.' : glyph;
-            alpha += lift * 0.35;
+            alpha += lift * 0.2;
             mix = Math.min(1, mix + lift);
           }
           if (hash(c + sparkTick * 13.7, r - sparkTick * 7.3) > 0.9955) {
