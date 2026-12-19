@@ -6,6 +6,19 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [7.6.0] - 2026-12-19
+
+### Added
+
+- **MCP protocol 2026-07-28** (#88, shipped in #90). The gateway serves the new protocol era (SDK v2) alongside the legacy one on the same endpoint. Clients that negotiate 2026-07-28 get the `io.modelcontextprotocol/skills` extension and can call `skills/list`.
+- **Splicedock skills as slash commands in Claude Code** (#90). Over the new protocol, Claude Code lists profile skills as `/splicedock:<name>` commands. Claude Code shows at most 100 skills per server.
+- **Dockwatch authoring skill and tools know the sandbox library** (#81). The bundled `dockwatch-authoring` skill documents the sandbox additions and `dw` helpers, and `dockwatch__validate_source` returns advisory `warnings`.
+- **Demos 11 to 14 and an agent install prompt** (#82 to #85, #90). These add an interactive `install-splicedock` skill, an agent install from zero, a skill picked up from a discovery hint, and skill slash-command suggestions in Claude Code.
+
+### Fixed
+
+- **The skills extension is advertised under `capabilities.extensions`** as SEP-2640 requires (#87, shipped in #90).
+
 ## [7.5.0] - 2026-12-18
 
 ### Added
