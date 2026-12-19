@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import type { Server } from '@modelcontextprotocol/server';
 import { buildMcpServer } from '../../../src/services/mcp/adapters/express/server.js';
 import { unregisterBuiltinTool } from '../../../src/services/mcp/adapters/express/tools/builtin.js';
 import {

@@ -9,11 +9,11 @@ import { unusedBroker } from '../../helpers/broker.js';
 const handlers = new Map<string, (req: unknown) => unknown>();
 const built = vi.hoisted(() => ({ configs: [] as Array<{ name: string; auth?: unknown }>, connectError: null as Error | null }));
 
-vi.mock('@modelcontextprotocol/sdk/server/index.js', () => ({
+vi.mock('@modelcontextprotocol/server', () => ({
   Server: vi.fn().mockImplementation(function () {
     return {
       setRequestHandler: vi.fn((schema: string, handler: (req: unknown) => unknown) => {
-        handlers.set(schema, handler);
+        handlers.set(schema, (req: unknown, ctx?: unknown) => (handler as (r: unknown, c: unknown) => unknown)(req, ctx ?? { mcpReq: { signal: new AbortController().signal } }));
       }),
       connect: vi.fn(),
       getClientVersion: vi.fn(() => undefined),
@@ -21,14 +21,7 @@ vi.mock('@modelcontextprotocol/sdk/server/index.js', () => ({
   }),
 }));
 
-vi.mock('@modelcontextprotocol/sdk/types.js', () => ({
-  ListToolsRequestSchema: 'ListToolsRequestSchema',
-  CallToolRequestSchema: 'CallToolRequestSchema',
-}));
 
-vi.mock('@modelcontextprotocol/sdk/server/sse.js', () => ({
-  SSEServerTransport: vi.fn(),
-}));
 
 vi.mock('../../../src/services/upstreams/adapters/mcp/driver.js', () => ({
   proxyDriverKey: (namespace: string, identity?: { profile: string; agent: string | null }) =>
@@ -85,11 +78,11 @@ function makeRegistry(auth: unknown = BASE_AUTH): { profileService: ProfileServi
 }
 
 function callHandler(): Promise<{ content: Array<{ text: string }>; isError?: boolean }> {
-  const handler = handlers.get('CallToolRequestSchema') as (
+  const handler = handlers.get('tools/call') as (
     req: unknown,
     extra: unknown,
   ) => Promise<{ content: Array<{ text: string }>; isError?: boolean }>;
-  return handler({ params: { name: 'vault__read_secret', arguments: {} } }, { signal: undefined });
+  return handler({ params: { name: 'vault__read_secret', arguments: {} } }, { mcpReq: { signal: new AbortController().signal } });
 }
 
 const resolver = { resolve: async () => ['10.0.0.1'] } as never;

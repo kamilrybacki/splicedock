@@ -8,9 +8,10 @@ import {
   unregisterBuiltinTool, type ApprovalWaitHandler,
 } from './tools/builtin.js';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import {
+  Server, createMcpHandler, type AuthInfo, type CallToolResult, type ListToolsResult, type McpRequestContext,
+} from '@modelcontextprotocol/server';
+import { toNodeHandler } from '@modelcontextprotocol/node';
 import type { ToolResult } from '../../../../contracts/outbound/tool-result.js';
 import type { ProfileAccess } from '../../../profiles/base.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
@@ -94,7 +95,9 @@ async function rankedInstructionsFor(
   body: unknown,
 ): Promise<string | undefined> {
   if (!options.skills || !options.skillHints) return undefined;
-  if ((body as { method?: unknown } | null | undefined)?.method !== 'initialize') return undefined;
+  // Instructions ride on `initialize` (2025 era) and `server/discover` (2026-07-28).
+  const method = (body as { method?: unknown } | null | undefined)?.method;
+  if (method !== 'initialize' && method !== 'server/discover') return undefined;
   try {
     const globs = profileService.getSkillsForProfile?.(profile) ?? [];
     // The same tools tools/list will show: never name a withdrawn upstream's tool.
@@ -203,7 +206,7 @@ export function buildMcpServer(
     skillImport: profileService.isSkillImportEnabled?.(profile) === true,
     skillLearn: profileService.isSkillLearnEnabled?.(profile) === true,
   };
-  server.setRequestHandler(ListToolsRequestSchema, async () => {
+  server.setRequestHandler('tools/list', async () => {
     const visible = await admittedTools(profileService.getToolsForProfile(profile), toolRegistry, callGuard);
     // ADR 0019: pointers go on copies of registry tools only, and only when the
     // profile has the skills fallback tools and the toggle is on.
@@ -226,7 +229,7 @@ export function buildMcpServer(
         ...listed,
         ...listedBuiltinTools('tail', builtinAccess),
       ],
-    };
+    } as ListToolsResult;
   });
 
   const dispatch = async (toolName: string, rawArgs: Record<string, unknown>, signal?: AbortSignal, exchange?: HttpExchange, operation?: OperationExchange): Promise<ToolResult> => {
@@ -487,7 +490,9 @@ export function buildMcpServer(
     }
   };
 
-  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+  server.setRequestHandler('tools/call', async (request, ctx) => toWireResult(await callTool(request, ctx)));
+
+  async function callTool(request: { params: { name: string; arguments?: Record<string, unknown> } }, ctx: { mcpReq: { signal: AbortSignal } }): Promise<ToolResult> {
     const name = request.params.name;
     const args = request.params.arguments ?? {};
     if (name === codeModeDef.name) {
@@ -502,7 +507,7 @@ export function buildMcpServer(
       if (settle) {
         await settle.dispatched();
         try {
-          const result = await runCodeMode(code, extra?.signal);
+          const result = await runCodeMode(code, ctx.mcpReq.signal);
           await settle.result(!result.isError);
           return result;
         } catch (err) {
@@ -510,10 +515,10 @@ export function buildMcpServer(
           throw err;
         }
       }
-      return runCodeMode(code, extra?.signal);
+      return runCodeMode(code, ctx.mcpReq.signal);
     }
-    return dispatch(name, args, extra?.signal);
-  });
+    return dispatch(name, args, ctx.mcpReq.signal);
+  }
 
   async function runCodeMode(code: string, signal: AbortSignal | undefined): Promise<ToolResult> {
     const mode = process.env.SPLICEDOCK_CODE_MODE_PREFLIGHT;
@@ -621,6 +626,45 @@ export function createMcpExpressApp(
   const app = express();
   app.disable('x-powered-by');
 
+  // One handler serves both protocol eras from the same server definition:
+  // 2026-07-28 (per-request envelope, `server/discover`) and the 2025-era
+  // stateless leg. Every request gets a fresh Server built for its caller, so
+  // nothing is retained between requests and the gateway stays stateless.
+  const factory = (ctx: McpRequestContext): Server => {
+    const binding = ctx.authInfo?.extra?.[BINDING_KEY] as RequestBinding | undefined;
+    if (!binding) throw new Error('mcp request reached the server factory without a caller binding');
+    return buildMcpServer(
+      binding.profile,
+      profileService,
+      proxyDrivers,
+      toolRegistry,
+      cliWhitelist,
+      proxyConfigs,
+      resolver,
+      binding.agent,
+      binding.userAgent,
+      credentials,
+      options.argsGuard,
+      options.metrics,
+      options.codeModeGate,
+      options.traceReview,
+      options.skills,
+      options.skillUsage,
+      options.guard,
+      options.callGuard,
+      options.sensitiveNamespaces,
+      options.replayProjections,
+      options.onToolCall,
+      binding.rankedSkillInstructions,
+      options.skillHints,
+    );
+  };
+  const mcpHandler = createMcpHandler(factory, {
+    legacy: 'stateless',
+    onerror: (error) => logger.warn('mcp handler error', { error_type: errorType(error) }),
+  });
+  const serveMcp = toNodeHandler(mcpHandler);
+
   // Stateless Streamable HTTP endpoint — one server per request, no session to lose.
   // `sessionIdGenerator: undefined` disables session validation entirely, so this
   // route can never emit `session_not_found`; nothing is retained between requests,
@@ -669,43 +713,27 @@ export function createMcpExpressApp(
       return;
     }
 
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     const rankedSkillInstructions = await rankedInstructionsFor(options, profileService, toolRegistry, profile, req.body);
-    const server = buildMcpServer(
+    const binding: RequestBinding = {
       profile,
-      profileService,
-      proxyDrivers,
-      toolRegistry,
-      cliWhitelist,
-      proxyConfigs,
-      resolver,
+      tokenId,
       agent,
-      req.headers['user-agent'],
-      credentials,
-      options.argsGuard,
-      options.metrics,
-      options.codeModeGate,
-      options.traceReview,
-      options.skills,
-      options.skillUsage,
-      options.guard,
-      options.callGuard,
-      options.sensitiveNamespaces,
-      options.replayProjections,
-      options.onToolCall,
+      userAgent: req.headers['user-agent'],
+      authenticated: boundProfile !== null && tokenId !== LEGACY_QUERY_TOKEN_ID,
       rankedSkillInstructions,
-      options.skillHints,
+    };
+    // The SDK passes `req.auth` through to the server factory as `authInfo`;
+    // it never reads the bearer itself. The binding was resolved above.
+    (req as Request & { auth?: AuthInfo }).auth = {
+      token: '',
+      clientId: tokenId,
+      scopes: [],
+      extra: { [BINDING_KEY]: binding },
+    };
+    await runWithCaller(
+      { profile, tokenId, authenticated: binding.authenticated, agent },
+      () => serveMcp(req, res, req.body),
     );
-    // Closing the HTTP response must abort SDK request handlers, including waits.
-    const onDisconnect = () => { void server.close().catch(logCloseFailure); };
-    res.once('close', onDisconnect);
-    try {
-      await server.connect(transport);
-      const authenticated = boundProfile !== null && tokenId !== LEGACY_QUERY_TOKEN_ID;
-      await runWithCaller({ profile, tokenId, authenticated, agent }, () => transport.handleRequest(req, res, req.body));
-    } finally {
-      server.close().catch(logCloseFailure);
-    }
   });
 
   // The gateway is stateless: it offers no SSE stream on GET and no session to
@@ -736,8 +764,22 @@ export function createMcpExpressApp(
   return app;
 }
 
-function logCloseFailure(err: unknown): void {
-  logger.debug('mcp server close failed', { error: err instanceof Error ? err.message : String(err) });
+/** A driver result on the wire: MCP requires `content`, drivers may leave it out. */
+function toWireResult(result: ToolResult): CallToolResult {
+  return { ...result, content: result.content ?? [] } as CallToolResult;
+}
+
+/** `AuthInfo.extra` key carrying the caller binding from the route to the server factory. */
+const BINDING_KEY = 'splicedock.binding';
+
+/** Who is calling, resolved by the POST /mcp route before the SDK sees the request. */
+interface RequestBinding {
+  profile: string;
+  tokenId: string;
+  agent: string | null;
+  userAgent: string | undefined;
+  authenticated: boolean;
+  rankedSkillInstructions: string | undefined;
 }
 
 /** HTTP status carried by an Express/body-parser error, or 500. */
