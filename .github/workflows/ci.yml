@@ -84,6 +84,10 @@ jobs:
         run: npm run typecheck:tests
       - name: Build and validate user documentation
         run: npm run docs:build && npm run docs:check
+      # The admin UI ships a committed Tailwind bundle; fail if it drifted
+      # from the sources (it went stale unnoticed before).
+      - name: Admin CSS is up to date
+        run: npm run css:check
       - run: npm run lint
       - name: Layer rules
         run: npm run lint:layers
