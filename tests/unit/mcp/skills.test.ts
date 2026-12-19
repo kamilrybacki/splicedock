@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import type { Server } from '@modelcontextprotocol/server';
 import { buildMcpServer } from '../../../src/services/mcp/adapters/express/server.js';
 import { ProfileRegistry } from '../../../src/services/profiles/registry.js';
 import { ProfileService } from '../../../src/services/profiles/base.js';
@@ -151,6 +151,10 @@ describe('MCP skills extension: resources', () => {
     try {
       const capabilities = client.getServerCapabilities();
       expect(capabilities?.resources).toEqual({});
+      // SEP-2640 (Final) declares the extension under `extensions`; hosts such as
+      // Claude Code only surface served skills from there. `experimental` stays for
+      // clients built against the earlier draft.
+      expect(capabilities?.extensions?.['io.modelcontextprotocol/skills']).toEqual({ directoryRead: true });
       expect(capabilities?.experimental?.['io.modelcontextprotocol/skills']).toEqual({ directoryRead: true });
 
       const listed = await client.listResources();
@@ -352,6 +356,7 @@ describe('MCP skills extension: absent registry', () => {
       const capabilities = client.getServerCapabilities();
       expect(capabilities?.resources).toBeUndefined();
       expect(capabilities?.experimental).toBeUndefined();
+      expect(capabilities?.extensions).toBeUndefined();
       await expect(client.listResources()).rejects.toMatchObject({ code: -32601 });
     } finally {
       await client.close();

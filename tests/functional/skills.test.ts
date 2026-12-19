@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import type { Server } from '@modelcontextprotocol/server';
 import { buildSkillRegistry, installSkillsBuiltinTools } from '../../src/create-mcp.js';
 import { buildMcpServer } from '../../src/services/mcp/adapters/express/server.js';
 import { builtinTool, unregisterBuiltinTool } from '../../src/services/mcp/adapters/express/tools/builtin.js';
@@ -367,6 +367,7 @@ describe('skills over MCP from a real skills directory', () => {
       const capabilities = client.getServerCapabilities();
       expect(capabilities?.resources).toBeUndefined();
       expect(capabilities?.experimental).toBeUndefined();
+      expect(capabilities?.extensions).toBeUndefined();
       expect(client.getInstructions()).toBeUndefined();
       await expect(client.listResources()).rejects.toMatchObject({ code: -32601 });
     } finally {

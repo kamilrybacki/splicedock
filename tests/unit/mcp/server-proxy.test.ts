@@ -9,11 +9,11 @@ import { mcpProxyTool } from '../../helpers/config.js';
 // Capture setRequestHandler callbacks so we can invoke them directly
 const handlers = new Map<string, (req: unknown) => unknown>();
 
-vi.mock('@modelcontextprotocol/sdk/server/index.js', () => ({
+vi.mock('@modelcontextprotocol/server', () => ({
   Server: vi.fn().mockImplementation(function () {
     return {
       setRequestHandler: vi.fn((schema: string, handler: (req: unknown) => unknown) => {
-        handlers.set(schema, handler);
+        handlers.set(schema, (req: unknown, ctx?: unknown) => (handler as (r: unknown, c: unknown) => unknown)(req, ctx ?? { mcpReq: { signal: new AbortController().signal } }));
       }),
       connect: vi.fn(),
       getClientVersion: vi.fn(() => undefined),
@@ -21,14 +21,7 @@ vi.mock('@modelcontextprotocol/sdk/server/index.js', () => ({
   }),
 }));
 
-vi.mock('@modelcontextprotocol/sdk/types.js', () => ({
-  ListToolsRequestSchema: 'ListToolsRequestSchema',
-  CallToolRequestSchema: 'CallToolRequestSchema',
-}));
 
-vi.mock('@modelcontextprotocol/sdk/server/sse.js', () => ({
-  SSEServerTransport: vi.fn(),
-}));
 
 // Import after mocking
 const { buildMcpServer } = await import('../../../src/services/mcp/adapters/express/server.js');
@@ -88,7 +81,7 @@ describe('buildMcpServer — multi-proxy tool listing', () => {
 
     buildMcpServer('multi', profileService, proxyDrivers as never, toolReg, undefined, undefined, undefined, undefined, undefined, unusedBroker());
 
-    const listHandler = handlers.get('ListToolsRequestSchema') as () => Promise<{ tools: unknown[] }>;
+    const listHandler = handlers.get('tools/list') as () => Promise<{ tools: unknown[] }>;
     expect(listHandler).toBeDefined();
 
     return listHandler().then(({ tools }) => {
@@ -108,7 +101,7 @@ describe('buildMcpServer — multi-proxy tool listing', () => {
 
     buildMcpServer('multi', profileService, proxyDrivers as never, toolReg, undefined, undefined, undefined, undefined, undefined, unusedBroker());
 
-    const listHandler = handlers.get('ListToolsRequestSchema') as () => Promise<{ tools: unknown[] }>;
+    const listHandler = handlers.get('tools/list') as () => Promise<{ tools: unknown[] }>;
 
     return listHandler().then(({ tools }) => {
       const names = (tools as Array<{ name: string }>).map(t => t.name);
@@ -132,7 +125,7 @@ describe('buildMcpServer — multi-proxy tool listing', () => {
 
     buildMcpServer('alpha-only', alphaOnlyService, proxyDrivers as never, toolReg, undefined, undefined, undefined, undefined, undefined, unusedBroker());
 
-    const listHandler = handlers.get('ListToolsRequestSchema') as () => Promise<{ tools: unknown[] }>;
+    const listHandler = handlers.get('tools/list') as () => Promise<{ tools: unknown[] }>;
 
     return listHandler().then(({ tools }) => {
       const names = (tools as Array<{ name: string }>).map(t => t.name);
@@ -176,7 +169,7 @@ describe('buildMcpServer — call routing', () => {
 
     buildMcpServer('routing', profileService, proxyDrivers as never, toolReg, undefined, undefined, undefined, undefined, undefined, unusedBroker());
 
-    const callHandler = handlers.get('CallToolRequestSchema') as (req: unknown) => Promise<{ content: Array<{ type: string; text: string }>; isError?: boolean }>;
+    const callHandler = handlers.get('tools/call') as (req: unknown) => Promise<{ content: Array<{ type: string; text: string }>; isError?: boolean }>;
 
     // Call alpha tool
     const alphaResult = await callHandler({ params: { name: 'alpha__search', arguments: { q: 'test' } } });
@@ -202,7 +195,7 @@ describe('buildMcpServer — call routing', () => {
 
     buildMcpServer('routing', profileService, proxyDrivers as never, toolReg, undefined, undefined, undefined, undefined, undefined, unusedBroker());
 
-    const callHandler = handlers.get('CallToolRequestSchema') as (req: unknown) => Promise<{ content: Array<{ type: string; text: string }>; isError?: boolean }>;
+    const callHandler = handlers.get('tools/call') as (req: unknown) => Promise<{ content: Array<{ type: string; text: string }>; isError?: boolean }>;
 
     // Tool name not matching any profile glob → rejected before registry lookup
     const result = await callHandler({ params: { name: 'unknown__tool', arguments: {} } });
@@ -214,7 +207,7 @@ describe('buildMcpServer — call routing', () => {
     // proxyDrivers map is empty — alpha__search is in registry and profile allows it,
     // but there is no driver for the 'alpha' namespace
     buildMcpServer('routing', profileService, new Map(), toolReg, undefined, undefined, undefined, undefined, undefined, unusedBroker());
-    const callHandler = handlers.get('CallToolRequestSchema') as (req: unknown) => Promise<{ isError?: boolean; content: { text: string }[] }>;
+    const callHandler = handlers.get('tools/call') as (req: unknown) => Promise<{ isError?: boolean; content: { text: string }[] }>;
     await expect(callHandler({ params: { name: 'alpha__search', arguments: {} } })).rejects.toThrow(/alpha/i);
   });
 
@@ -222,7 +215,7 @@ describe('buildMcpServer — call routing', () => {
     // alpha__purge matches the profile glob alpha__* but was never registered in toolReg
     const driverAlpha = { callTool: vi.fn() };
     buildMcpServer('routing', profileService, new Map([['alpha', driverAlpha]]) as never, toolReg, undefined, undefined, undefined, undefined, undefined, unusedBroker());
-    const callHandler = handlers.get('CallToolRequestSchema') as (req: unknown) => Promise<{ isError?: boolean; content: { text: string }[] }>;
+    const callHandler = handlers.get('tools/call') as (req: unknown) => Promise<{ isError?: boolean; content: { text: string }[] }>;
     const result = await callHandler({ params: { name: 'alpha__purge', arguments: {} } });
     expect(result.isError).toBe(true);
   });

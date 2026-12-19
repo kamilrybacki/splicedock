@@ -1,23 +1,22 @@
 // Spec-native handlers for the MCP Skills extension (SEP-2640 / ADR 0012).
 //
 // Skills are ordinary resources under `skill://`, so `resources/list` and
-// `resources/read` are served through the standard SDK schemas. The extension
-// methods (`skills/list`, `skills/get`, `resources/directory/read`) are not
-// typed by the SDK yet, so they are registered on the low-level Server with
-// local zod schemas and the ADR's capability declaration.
+// `resources/read` are served as spec methods. The extension methods
+// (`skills/list`, `skills/get`, `resources/directory/read`) are custom methods
+// on the low-level v2 Server, registered with local zod params schemas. One
+// Server serves both protocol eras (2025-era legacy and 2026-07-28 modern);
+// Claude Code only sends `skills/list` on a 2026-07-28 connection.
 //
 // Every surface reads through the same SkillRegistry, passing the profile's
 // skill globs, so gating and integrity checks cannot drift between them.
 
 import { z } from 'zod';
-import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import {
-  ErrorCode,
-  ListResourcesRequestSchema,
-  McpError,
-  ReadResourceRequestSchema,
+  ProtocolError,
+  ProtocolErrorCode,
   type Resource,
-} from '@modelcontextprotocol/sdk/types.js';
+  type Server,
+} from '@modelcontextprotocol/server';
 import {
   SKILL_FILE_NAME,
   SkillIntegrityError,
@@ -36,7 +35,7 @@ import {
 import type { SkillReadOutcome } from '../../../skills/usage.js';
 import { logger } from '../../../../common/logger.js';
 
-/** The extension id, advertised under `capabilities.experimental`. */
+/** The extension id, advertised under `capabilities.extensions` (SEP-2640) and `capabilities.experimental` (earlier draft). */
 export const SKILLS_EXTENSION_ID = 'io.modelcontextprotocol/skills';
 
 /** `directoryRead: true` because this adapter always registers the handler. */
@@ -51,20 +50,11 @@ export type SkillCatalog = Pick<
   'ttlMs' | 'list' | 'get' | 'readFile' | 'listDirectory'
 >;
 
-const listSkillsRequestSchema = z.object({
-  method: z.literal('skills/list'),
-  params: z.object({ cursor: z.string().optional() }).optional(),
-});
-
-const getSkillRequestSchema = z.object({
-  method: z.literal('skills/get'),
-  params: z.object({ uri: z.string() }),
-});
-
-const readDirectoryRequestSchema = z.object({
-  method: z.literal('resources/directory/read'),
-  params: z.object({ uri: z.string(), cursor: z.string().optional() }),
-});
+// Params schemas for the custom methods. `_meta` and other envelope keys the
+// 2026-07-28 era adds must pass through, so the objects are loose.
+const listSkillsParamsSchema = z.looseObject({ cursor: z.string().optional() }).optional();
+const getSkillParamsSchema = z.looseObject({ uri: z.string() });
+const readDirectoryParamsSchema = z.looseObject({ uri: z.string(), cursor: z.string().optional() });
 
 /** Non-`text/*` MIME types that are still safe to return as UTF-8 text. */
 const TEXT_MIME_TYPES = new Set([
@@ -80,16 +70,16 @@ function isTextMimeType(mimeType: string): boolean {
   return mimeType.startsWith('text/') || TEXT_MIME_TYPES.has(mimeType);
 }
 
-function invalidParams(message: string): McpError {
-  return new McpError(ErrorCode.InvalidParams, message);
+function invalidParams(message: string): ProtocolError {
+  return new ProtocolError(ProtocolErrorCode.InvalidParams, message);
 }
 
 /** Map a skills-core error to JSON-RPC. Unknown/ungated is always -32602. */
 function toMcpError(error: unknown, uri: string): unknown {
   if (error instanceof SkillNotFoundError) return invalidParams(`unknown skill or resource: ${uri}`);
   if (error instanceof SkillInvalidCursorError) return invalidParams(error.message);
-  if (error instanceof SkillIntegrityError) return new McpError(ErrorCode.InternalError, error.message);
-  if (error instanceof SkillRegistryNotReadyError) return new McpError(ErrorCode.InternalError, error.message);
+  if (error instanceof SkillIntegrityError) return new ProtocolError(ProtocolErrorCode.InternalError, error.message);
+  if (error instanceof SkillRegistryNotReadyError) return new ProtocolError(ProtocolErrorCode.InternalError, error.message);
   return error;
 }
 
@@ -183,7 +173,7 @@ export function registerSkillHandlers(
   };
   const cache = { ttlMs: catalog.ttlMs, cacheScope: 'private' as const };
 
-  server.setRequestHandler(ListResourcesRequestSchema, async (request) => {
+  server.setRequestHandler('resources/list', async (request) => {
     try {
       const page: SkillListPage = catalog.list(profileGlobs, request.params?.cursor);
       const resources = page.skills.flatMap((skill) => skill.resources.map((entry) => resourceFor(skill, entry)));
@@ -193,7 +183,7 @@ export function registerSkillHandlers(
     }
   });
 
-  server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+  server.setRequestHandler('resources/read', async (request) => {
     const uri = request.params.uri;
     let skill: string | undefined;
     try {
@@ -213,9 +203,9 @@ export function registerSkillHandlers(
     }
   });
 
-  server.setRequestHandler(listSkillsRequestSchema, async (request) => {
+  server.setRequestHandler('skills/list', { params: listSkillsParamsSchema }, async (params) => {
     try {
-      const page = catalog.list(profileGlobs, request.params?.cursor);
+      const page = catalog.list(profileGlobs, params?.cursor);
       return {
         resultType: 'complete' as const,
         skills: page.skills,
@@ -223,12 +213,12 @@ export function registerSkillHandlers(
         ...cache,
       };
     } catch (error) {
-      throw toMcpError(error, request.params?.cursor ?? '');
+      throw toMcpError(error, params?.cursor ?? '');
     }
   });
 
-  server.setRequestHandler(getSkillRequestSchema, async (request) => {
-    const uri = request.params.uri;
+  server.setRequestHandler('skills/get', { params: getSkillParamsSchema }, async (params) => {
+    const uri = params.uri;
     try {
       return { resultType: 'complete' as const, skill: catalog.get(uri, profileGlobs), ...cache };
     } catch (error) {
@@ -236,10 +226,10 @@ export function registerSkillHandlers(
     }
   });
 
-  server.setRequestHandler(readDirectoryRequestSchema, async (request) => {
-    const uri = request.params.uri;
+  server.setRequestHandler('resources/directory/read', { params: readDirectoryParamsSchema }, async (params) => {
+    const uri = params.uri;
     try {
-      const page: SkillDirectoryPage = await catalog.listDirectory(uri, profileGlobs, request.params.cursor);
+      const page: SkillDirectoryPage = await catalog.listDirectory(uri, profileGlobs, params.cursor);
       return {
         resultType: 'complete' as const,
         resources: page.resources,

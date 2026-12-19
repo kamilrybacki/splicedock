@@ -9,11 +9,11 @@ import { unusedBroker } from '../../helpers/broker.js';
 const handlers = new Map<string, (req: unknown) => unknown>();
 const built = vi.hoisted(() => ({ configs: [] as Array<{ name: string; auth?: unknown }>, connectError: null as Error | null }));
 
-vi.mock('@modelcontextprotocol/sdk/server/index.js', () => ({
+vi.mock('@modelcontextprotocol/server', () => ({
   Server: vi.fn().mockImplementation(function () {
     return {
       setRequestHandler: vi.fn((schema: string, handler: (req: unknown) => unknown) => {
-        handlers.set(schema, handler);
+        handlers.set(schema, (req: unknown, ctx?: unknown) => (handler as (r: unknown, c: unknown) => unknown)(req, ctx ?? { mcpReq: { signal: new AbortController().signal } }));
       }),
       connect: vi.fn(),
       getClientVersion: vi.fn(() => undefined),
@@ -21,14 +21,7 @@ vi.mock('@modelcontextprotocol/sdk/server/index.js', () => ({
   }),
 }));
 
-vi.mock('@modelcontextprotocol/sdk/types.js', () => ({
-  ListToolsRequestSchema: 'ListToolsRequestSchema',
-  CallToolRequestSchema: 'CallToolRequestSchema',
-}));
 
-vi.mock('@modelcontextprotocol/sdk/server/sse.js', () => ({
-  SSEServerTransport: vi.fn(),
-}));
 
 vi.mock('../../../src/services/upstreams/adapters/mcp/driver.js', () => ({
   proxyDriverKey: (namespace: string, identity?: { profile: string; agent: string | null }) =>
@@ -83,8 +76,8 @@ function setup(guard: unknown, sensitive: string[] = [], resultFiles?: unknown) 
 }
 const call = (name: string, args: unknown = {}) =>
   runWithCaller({ profile: 'p', tokenId: 't1', authenticated: true } as never, () =>
-    (handlers.get('CallToolRequestSchema') as (r: unknown, e: unknown) => Promise<{ content: Array<{ text: string }>; isError?: boolean }>)(
-      { params: { name, arguments: args } }, { signal: undefined }));
+    (handlers.get('tools/call') as (r: unknown, e: unknown) => Promise<{ content: Array<{ text: string }>; isError?: boolean }>)(
+      { params: { name, arguments: args } }, { mcpReq: { signal: new AbortController().signal } }));
 
 describe('express call guard enforcement', () => {
   beforeEach(() => { calls.length = 0; });
@@ -168,7 +161,7 @@ describe('express call guard enforcement', () => {
 
   it('withdraws tools of unadmitted upstreams from tools/list, keeps the rest', async () => {
     setup({ checkCall: async () => ({ allowed: true }), recordSensitiveRead: async () => true, isAdmitted: async (k: string) => k === 'mcp_proxy:up' });
-    const res = (await (handlers.get('ListToolsRequestSchema') as () => Promise<{ tools: Array<{ name: string }> }>)()).tools.map((t) => t.name);
+    const res = (await (handlers.get('tools/list') as () => Promise<{ tools: Array<{ name: string }> }>)()).tools.map((t) => t.name);
     expect(res).toContain('up__echo');
     expect(res).not.toContain('down__echo');
     expect(res).toContain('vault__read');
@@ -176,13 +169,13 @@ describe('express call guard enforcement', () => {
 
   it('fails closed on tools/list when admission lookup throws', async () => {
     setup({ checkCall: async () => ({ allowed: true }), recordSensitiveRead: async () => true, isAdmitted: async () => { throw new Error('db'); } });
-    const res = (await (handlers.get('ListToolsRequestSchema') as () => Promise<{ tools: Array<{ name: string }> }>)()).tools.map((t) => t.name);
+    const res = (await (handlers.get('tools/list') as () => Promise<{ tools: Array<{ name: string }> }>)()).tools.map((t) => t.name);
     expect(res).not.toContain('up__echo');
   });
 
   it('lists every tool when no guard is configured', async () => {
     setup(undefined);
-    const res = (await (handlers.get('ListToolsRequestSchema') as () => Promise<{ tools: Array<{ name: string }> }>)()).tools.map((t) => t.name);
+    const res = (await (handlers.get('tools/list') as () => Promise<{ tools: Array<{ name: string }> }>)()).tools.map((t) => t.name);
     expect(res).toEqual(expect.arrayContaining(['up__echo', 'down__echo', 'vault__read']));
   });
 

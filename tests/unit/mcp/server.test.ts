@@ -4,7 +4,7 @@ import { ToolRegistry } from '../../../src/services/tools/registry.js';
 import { ProfileRegistry } from '../../../src/services/profiles/registry.js';
 import { unusedBroker } from '../../helpers/broker.js';
 
-vi.mock('@modelcontextprotocol/sdk/server/index.js', () => ({
+vi.mock('@modelcontextprotocol/server', () => ({
   Server: vi.fn().mockImplementation(function () {
     return {
       setRequestHandler: vi.fn(),
@@ -13,18 +13,11 @@ vi.mock('@modelcontextprotocol/sdk/server/index.js', () => ({
   }),
 }));
 
-vi.mock('@modelcontextprotocol/sdk/types.js', () => ({
-  ListToolsRequestSchema: 'ListToolsRequestSchema',
-  CallToolRequestSchema: 'CallToolRequestSchema',
-}));
 
-vi.mock('@modelcontextprotocol/sdk/server/sse.js', () => ({
-  SSEServerTransport: vi.fn(),
-}));
 
 // Import after mocking
 const { buildMcpServer } = await import('../../../src/services/mcp/adapters/express/server.js');
-const { Server } = await import('@modelcontextprotocol/sdk/server/index.js');
+const { Server } = await import('@modelcontextprotocol/server');
 
 describe('buildMcpServer', () => {
   let profileService: ProfileService;

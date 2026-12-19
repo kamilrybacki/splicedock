@@ -46,6 +46,7 @@ export function skillsSections({ terminal, table, paragraph, demo }) {
       '<li>A name already served from a <code>skills.dirs</code> root other than <code>skills.upload.dir</code> is refused with <code>409 exists-elsewhere</code>, whether or not <em>Replace existing</em> is ticked. Paths that collide after case and Unicode folding are refused with <code>422</code>.</li>' +
       '<li>Uploads need the admin session and CSRF header, are rate limited and audit-logged (never with the token).</li></ul>'],
     ['hints', 'Discovery hints', paragraph('Clients that never read the skill list miss skills that would help. With the runtime toggle <code>skills.discoveryHints</code> on (<strong>Config → Features</strong>, off by default) Splicedock points at them in two places. Off, both outputs are exactly what they were before.') +
+      demo('skillHints') +
       '<ul>' +
       '<li><strong>Tool descriptions.</strong> A tool linked to a skill gets one extra line in <code>tools/list</code>: <code>Related skills: &lt;name&gt;, &lt;name&gt;. Read one with skills__get before using this tool for that work.</code> Only names, never skill text, and only for profiles that have the <code>skills__*</code> tools and can see the skill.</li>' +
       '<li><strong>Initialize instructions.</strong> A ranked block replaces the plain name list: pinned skills first, then skills covering the most tools the profile can see, then recent reads, then name. The top skills show <code>name: description</code>; the rest are names until the budget runs out, then <code>+N more</code>.</li></ul>' +
@@ -60,9 +61,10 @@ export function skillsSections({ terminal, table, paragraph, demo }) {
         '        detach: ["vault__delete"]',
       ].join('\n'))],
     ['review', 'Reviewing a held skill', paragraph('A suspicious skill creates an approval of kind <code>skill_review</code>. Approve it to serve the skill, reject it to keep it blocked. The decision is stored against a digest of all of the skill’s files, so unchanged content keeps its decision and any changed byte needs a fresh review.')],
-    ['client', 'Client usage', '<ul>' +
+    ['client', 'Client usage', demo('skillSlash') + '<ul>' +
       '<li>Read skills with <code>resources/list</code> and <code>resources/read</code> at <code>skill://&lt;path&gt;/SKILL.md</code>.</li>' +
       '<li><code>skills/list</code> returns the catalog; <code>skills/get</code> returns frontmatter and a manifest of uri, digest and size.</li>' +
+      '<li>Clients that negotiate MCP <code>2026-07-28</code> see the <code>io.modelcontextprotocol/skills</code> extension in the server capabilities and call <code>skills/list</code> themselves. Claude Code then offers every skill as a <code>/splicedock:&lt;name&gt;</code> slash command with its description.</li>' +
       '<li>Tool-only clients call <code>skills__list</code> and <code>skills__get</code>; <code>skills__read</code> and <code>skills__bundle</code> return file contents as base64, with a <code>bundleDigest</code> of the whole manifest.</li></ul>'],
     ['observe', 'Metrics and audit', paragraph('Every hold-back and every review decision increments <code>splicedock_skill_events_total{event}</code> with <code>event</code> one of <code>scan_blocked</code>, <code>scan_pending_review</code>, <code>review_approved</code>, <code>review_rejected</code>. Each also writes a log line, <code>skill scan outcome</code> or <code>skill review decision</code>, with the skill path, digest and rule ids. Findings content never appears in either.') +
       paragraph('With discovery hints on, <code>splicedock_skill_hints_total{surface,skill}</code> counts the skills named in the initialize instructions (<code>surface="instructions"</code>) and in tool descriptions (<code>surface="tool"</code>, once per skill per <code>tools/list</code>).')],

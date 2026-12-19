@@ -8,20 +8,15 @@ import type { Projection } from '../../../src/contracts/outbound/replay-projecti
 const handlers = new Map<string, (req: unknown) => unknown>();
 const preflight = vi.hoisted(() => ({ run: null as null | ((o: { capture?: (r: unknown) => void }) => Promise<unknown>) }));
 
-vi.mock('@modelcontextprotocol/sdk/server/index.js', () => ({
+vi.mock('@modelcontextprotocol/server', () => ({
   Server: vi.fn().mockImplementation(function () {
     return {
-      setRequestHandler: vi.fn((schema: string, handler: (req: unknown) => unknown) => { handlers.set(schema, handler); }),
+      setRequestHandler: vi.fn((schema: string, handler: (req: unknown) => unknown) => { handlers.set(schema, (req: unknown, ctx?: unknown) => (handler as (r: unknown, c: unknown) => unknown)(req, ctx ?? { mcpReq: { signal: new AbortController().signal } })); }),
       connect: vi.fn(),
       getClientVersion: vi.fn(() => undefined),
     };
   }),
 }));
-vi.mock('@modelcontextprotocol/sdk/types.js', () => ({
-  ListToolsRequestSchema: 'ListToolsRequestSchema',
-  CallToolRequestSchema: 'CallToolRequestSchema',
-}));
-vi.mock('@modelcontextprotocol/sdk/server/sse.js', () => ({ SSEServerTransport: vi.fn() }));
 vi.mock('../../../src/services/code-mode/preflight.js', () => ({
   executeWithPreflight: (o: { capture?: (r: unknown) => void }) => preflight.run!(o),
 }));
@@ -40,8 +35,8 @@ function setup(record: ReturnType<typeof vi.fn>) {
 }
 const run = () =>
   runWithCaller({ profile: 'p', tokenId: 't1', authenticated: true } as never, () =>
-    (handlers.get('CallToolRequestSchema') as (r: unknown, e: unknown) => Promise<{ content: Array<{ text: string }>; isError?: boolean }>)(
-      { params: { name: codeModeDef.name, arguments: { code: 'noop' } } }, { signal: undefined }));
+    (handlers.get('tools/call') as (r: unknown, e: unknown) => Promise<{ content: Array<{ text: string }>; isError?: boolean }>)(
+      { params: { name: codeModeDef.name, arguments: { code: 'noop' } } }, { mcpReq: { signal: new AbortController().signal } }));
 
 describe('code-mode replay projection capture', () => {
   beforeEach(() => {

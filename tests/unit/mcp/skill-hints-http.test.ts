@@ -1,8 +1,9 @@
 // The express /mcp handler pre-resolves the ranked instructions for `initialize`
-// only. These tests go through real HTTP so that hand-off is covered.
+// and for `server/discover` (MCP 2026-07-28) only. These tests go through real HTTP so that hand-off is covered.
 
 import { createServer } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
+import { Client as ModernClient, StreamableHTTPClientTransport as ModernTransport } from '@modelcontextprotocol/client';
 import { createMcpExpressApp } from '../../../src/services/mcp/adapters/express/server.js';
 import { skillsInstructions } from '../../../src/services/mcp/adapters/express/skills-instructions.js';
 import { unregisterBuiltinTool } from '../../../src/services/mcp/adapters/express/tools/builtin.js';
@@ -80,6 +81,18 @@ describe('POST /mcp with discovery hints', () => {
     const list = await rpc(port, 'tools/list', {});
     const desc = (list.tools as { name: string; description: string }[]).find((t) => t.name === 'vault__read')?.description;
     expect(desc).toContain('Related skills: vault-help.');
+  });
+
+  it('toggle on: a 2026-07-28 client gets the ranked block from server/discover', async () => {
+    const { port } = await start(true);
+    const client = new ModernClient({ name: 'modern', version: '1' }, { versionNegotiation: { mode: 'auto' } } as never);
+    await client.connect(new ModernTransport(new URL(`http://127.0.0.1:${port}/mcp?profile=default`)));
+    try {
+      expect(client.getNegotiatedProtocolVersion()).toBe('2026-07-28');
+      expect(String(client.getInstructions())).toContain('- vault-help: vault-help skill');
+    } finally {
+      await client.close();
+    }
   });
 
   it('toggle off: initialize is exactly the plain skills line', async () => {

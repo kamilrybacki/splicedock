@@ -8,20 +8,15 @@ import { mcpProxyTool } from '../../helpers/config.js';
 
 const handlers = new Map<string, (req: unknown) => unknown>();
 
-vi.mock('@modelcontextprotocol/sdk/server/index.js', () => ({
+vi.mock('@modelcontextprotocol/server', () => ({
   Server: vi.fn().mockImplementation(function () {
     return {
-      setRequestHandler: vi.fn((schema: string, handler: (req: unknown) => unknown) => { handlers.set(schema, handler); }),
+      setRequestHandler: vi.fn((schema: string, handler: (req: unknown) => unknown) => { handlers.set(schema, (req: unknown, ctx?: unknown) => (handler as (r: unknown, c: unknown) => unknown)(req, ctx ?? { mcpReq: { signal: new AbortController().signal } })); }),
       connect: vi.fn(),
       getClientVersion: vi.fn(() => undefined),
     };
   }),
 }));
-vi.mock('@modelcontextprotocol/sdk/types.js', () => ({
-  ListToolsRequestSchema: 'ListToolsRequestSchema',
-  CallToolRequestSchema: 'CallToolRequestSchema',
-}));
-vi.mock('@modelcontextprotocol/sdk/server/sse.js', () => ({ SSEServerTransport: vi.fn() }));
 
 const { buildMcpServer } = await import('../../../src/services/mcp/adapters/express/server.js');
 
@@ -45,7 +40,7 @@ describe('tool call metrics', () => {
     metrics = createPrometheusMetrics();
     buildMcpServer('p', new ProfileService(profiles, tools), new Map([['alpha', driver]]) as never, tools,
       undefined, undefined, undefined, undefined, undefined, unusedBroker(), undefined, metrics);
-    call = handlers.get('CallToolRequestSchema') as typeof call;
+    call = handlers.get('tools/call') as typeof call;
   });
 
   it('records duration on success and no error', async () => {

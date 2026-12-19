@@ -69,6 +69,28 @@ export const DEMOS = {
     guideHref: 'policies.html',
     guideLabel: 'Policies & approvals',
   },
+  skillHints: {
+    id: 'demo-skill-hints',
+    file: 'demo-13-skill-discovery-hints.mp4',
+    poster: 'demo-13-skill-discovery-hints.jpg',
+    title: 'Codex picks up a skill without being told',
+    kind: 'Codex',
+    duration: '62s',
+    summary: 'The disk-report skill links itself to demo__disk in its frontmatter. Turning on skills.discoveryHints adds a Related skills line to that tool in tools/list. Codex is asked about the disk without naming the skill, reads disk-report with skills__get, calls demo__disk and answers in the runbook format. The hint metric and the gateway log prove it.',
+    guideHref: 'skills.html#hints',
+    guideLabel: 'Discovery hints',
+  },
+  skillSlash: {
+    id: 'demo-skill-slash',
+    file: 'demo-14-claude-skill-slash-suggestions.mp4',
+    poster: 'demo-14-claude-skill-slash-suggestions.jpg',
+    title: 'Splicedock skills as /splicedock: commands in Claude Code',
+    kind: 'Claude Code',
+    duration: '17s',
+    summary: 'Claude Code connects over MCP 2026-07-28, sees the skills extension in the server capabilities and calls skills/list. Typing /sp suggests every Splicedock skill with its description; Tab completes /splicedock:review-checklist. Long idle pauses are shortened.',
+    guideHref: 'skills.html#client',
+    guideLabel: 'Client usage',
+  },
   skillsMcp: {
     id: 'demo-skills-mcp',
     file: 'demo-07-claude-mcp-skills.mp4',
@@ -153,7 +175,7 @@ export function renderDemo(key, { escape, showGuideLink = false, id } = {}) {
 export function demosSections({ escape, paragraph }) {
   const order = [
     'quickstart', 'agentInstall', 'overviewTool', 'agentAuthoring',
-    'credentials', 'policyGuard', 'skillsMcp',
+    'credentials', 'policyGuard', 'skillsMcp', 'skillHints', 'skillSlash',
     'guardSources', 'customSource', 'approvalsAudit', 'codeMode',
   ];
   const indexGrid = '<div class="demo-index">' + order.map((key, idx) => {
@@ -173,7 +195,7 @@ export function demosSections({ escape, paragraph }) {
     ['browse', 'Jump to a recording', paragraph('Every video below is a real capture — raw bash, raw Claude Code sessions, and the live Splicedock Web UI. Click a thumbnail to jump straight to that player, or use the <code>1x</code> button on any player to speed up playback.') + indexGrid],
     ['setup', 'Quickstart & local boot', paragraph('Start from a 22-line YAML config and run a real MCP tool call end to end, or let a coding agent install Splicedock on an empty machine with the install skill.') + player('quickstart') + player('agentInstall')],
     ['centralize', 'Centralize: tools, agent drafting & credentials', paragraph('Register tools through the Web UI wizard, let an agent propose a new tool safely behind secret rejection, and wire up vault/env references with live profile YAML.') + player('overviewTool') + player('agentAuthoring') + player('credentials')],
-    ['guard', 'Guard: live policy enforcement, threat sources & skills', paragraph('Watch CLI policy block disallowed subcommands live, inspect OSINT threat sources and the Payload Simulator, build a custom source from scratch, and pull scanned skills over MCP.') + player('policyGuard') + player('guardSources') + player('customSource') + player('skillsMcp')],
+    ['guard', 'Guard: live policy enforcement, threat sources & skills', paragraph('Watch CLI policy block disallowed subcommands live, inspect OSINT threat sources and the Payload Simulator, build a custom source from scratch, and pull scanned skills over MCP, watch an agent pick up the right skill from a discovery hint, and get skills suggested as slash commands in Claude Code.') + player('policyGuard') + player('guardSources') + player('customSource') + player('skillsMcp') + player('skillHints') + player('skillSlash')],
     ['audit-code', 'Audit & Code Mode', paragraph('Approve gated calls on mobile, inspect live audit metrics, and fan out tool calls inside a QuickJS WebAssembly sandbox.') + player('approvalsAudit') + player('codeMode')],
   ];
 }
