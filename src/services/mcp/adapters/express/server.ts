@@ -172,6 +172,10 @@ export function buildMcpServer(
         ? {
             tools: {},
             resources: {},
+            // SEP-2640 (Final) declares the extension under `extensions`; hosts
+            // like Claude Code read it only there. `experimental` is kept for
+            // clients built against the earlier draft.
+            extensions: { [SKILLS_EXTENSION_ID]: SKILLS_CAPABILITY },
             experimental: { [SKILLS_EXTENSION_ID]: SKILLS_CAPABILITY },
           }
         : { tools: {} },

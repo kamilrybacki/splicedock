@@ -151,6 +151,10 @@ describe('MCP skills extension: resources', () => {
     try {
       const capabilities = client.getServerCapabilities();
       expect(capabilities?.resources).toEqual({});
+      // SEP-2640 (Final) declares the extension under `extensions`; hosts such as
+      // Claude Code only surface served skills from there. `experimental` stays for
+      // clients built against the earlier draft.
+      expect(capabilities?.extensions?.['io.modelcontextprotocol/skills']).toEqual({ directoryRead: true });
       expect(capabilities?.experimental?.['io.modelcontextprotocol/skills']).toEqual({ directoryRead: true });
 
       const listed = await client.listResources();
@@ -352,6 +356,7 @@ describe('MCP skills extension: absent registry', () => {
       const capabilities = client.getServerCapabilities();
       expect(capabilities?.resources).toBeUndefined();
       expect(capabilities?.experimental).toBeUndefined();
+      expect(capabilities?.extensions).toBeUndefined();
       await expect(client.listResources()).rejects.toMatchObject({ code: -32601 });
     } finally {
       await client.close();

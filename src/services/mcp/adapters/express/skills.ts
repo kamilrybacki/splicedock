@@ -36,7 +36,7 @@ import {
 import type { SkillReadOutcome } from '../../../skills/usage.js';
 import { logger } from '../../../../common/logger.js';
 
-/** The extension id, advertised under `capabilities.experimental`. */
+/** The extension id, advertised under `capabilities.extensions` (SEP-2640) and `capabilities.experimental` (earlier draft). */
 export const SKILLS_EXTENSION_ID = 'io.modelcontextprotocol/skills';
 
 /** `directoryRead: true` because this adapter always registers the handler. */

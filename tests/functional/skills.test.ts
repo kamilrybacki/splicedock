@@ -367,6 +367,7 @@ describe('skills over MCP from a real skills directory', () => {
       const capabilities = client.getServerCapabilities();
       expect(capabilities?.resources).toBeUndefined();
       expect(capabilities?.experimental).toBeUndefined();
+      expect(capabilities?.extensions).toBeUndefined();
       expect(client.getInstructions()).toBeUndefined();
       await expect(client.listResources()).rejects.toMatchObject({ code: -32601 });
     } finally {
