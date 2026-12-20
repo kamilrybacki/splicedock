@@ -343,3 +343,55 @@ describe('skills builtin tools: scanner-blocked skills', () => {
     expect(safe.isError).toBeFalsy();
   });
 });
+
+describe('skills builtin tools: usage accounting', () => {
+  type Event = { skill: string | undefined; profile: string; outcome: string; via?: string };
+
+  async function setup(): Promise<Event[]> {
+    const events: Event[] = [];
+    registerSkillsBuiltinTools({ registry: await registry(), usage: { record: (event) => events.push(event) } });
+    return events;
+  }
+
+  const call = async (name: string, args: Record<string, unknown>): Promise<ToolResult> => {
+    const tool = builtinTool(name);
+    if (!tool) throw new Error(`${name} not registered`);
+    return caller('coding', () => tool.call(args, {}));
+  };
+
+  it('counts skills__get, skills__read of SKILL.md and skills__bundle as tool reads of the caller profile', async () => {
+    const events = await setup();
+    await call(SKILLS_GET_TOOL, { name: 'refunds' });
+    await call(SKILLS_READ_TOOL, { uri: 'skill://acme/billing/refunds/SKILL.md' });
+    await call(SKILLS_BUNDLE_TOOL, { uri: 'skill://acme/support/triage/SKILL.md' });
+    expect(events).toEqual([
+      { skill: 'acme/billing/refunds', profile: 'coding', outcome: 'ok', via: 'tool' },
+      { skill: 'acme/billing/refunds', profile: 'coding', outcome: 'ok', via: 'tool' },
+      { skill: 'acme/support/triage', profile: 'coding', outcome: 'ok', via: 'tool' },
+    ]);
+  });
+
+  it('does not count supporting files, and counts a failed read with no skill label', async () => {
+    const events = await setup();
+    await call(SKILLS_READ_TOOL, { uri: 'skill://acme/billing/refunds/references/a.md' });
+    await call(SKILLS_READ_TOOL, { uri: 'skill://acme/billing/refunds/nope.md' });
+    expect(events).toEqual([]);
+
+    const missing = await call(SKILLS_GET_TOOL, { uri: 'skill://nowhere/SKILL.md' });
+    expect(missing.isError).toBe(true);
+    expect(events).toEqual([{ skill: undefined, profile: 'coding', outcome: 'not_found', via: 'tool' }]);
+  });
+
+  it('keeps serving the skill when the usage sink throws', async () => {
+    registerSkillsBuiltinTools({
+      registry: await registry(),
+      usage: {
+        record: () => {
+          throw new Error('sink down');
+        },
+      },
+    });
+    const result = await call(SKILLS_GET_TOOL, { name: 'refunds' });
+    expect(result.isError).toBeFalsy();
+  });
+});

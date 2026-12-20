@@ -32,6 +32,11 @@ Serve the admin port over HTTPS before you open it to anything other than `local
 Publish only the proxy. Bind the container ports to loopback (`-p 127.0.0.1:8789:8789`) or keep them
 inside the cluster, and let the proxy terminate TLS.
 
+`POST /mcp` accepts JSON-RPC bodies up to `server.max_request_bytes` (default 8 MiB, allowed 64 KiB to 64 MiB).
+A larger body gets a 413 and a `mcp request failed` warning with `declared_bytes` and `limit_bytes`. If you raise
+the limit, raise the proxy's limit too (Caddy `request_body max_size`, nginx `client_max_body_size`), or the proxy
+refuses the request first.
+
 ### Caddy
 
 Caddy obtains and renews certificates by itself.

@@ -668,6 +668,14 @@ export const splicedockConfigSchema = z.object({
       // Default true: POST /mcp requires a valid profile-token bearer and ?profile=
       // is ignored. Set false to opt back in to the legacy, unauthenticated ?profile= path.
       require_profile_token: z.boolean().default(true),
+      // Largest JSON-RPC request body POST /mcp accepts, in bytes. Larger bodies get
+      // 413 and a warn log with the declared size. Default 8 MiB, at most 64 MiB.
+      max_request_bytes: z
+        .number()
+        .int()
+        .min(64 * 1024)
+        .max(64 * 1024 * 1024)
+        .default(8 * 1024 * 1024),
       // Optional named admin tokens. The legacy admin_token_env keeps working
       // and maps to the fixed identity "admin".
       admin_tokens: z

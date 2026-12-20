@@ -6,7 +6,7 @@
 // errored one is skipped, and only the ones that HAVE a snapshot enter the evidence token.
 
 import type { DockwatchRepository } from './contracts/outbound/dockwatch.js';
-import { indicatorEvidenceToken, indicatorSnapshotFacts } from './services/mcp-guard/snapshot-facts.js';
+import { indicatorEvidenceToken, indicatorSnapshotFacts, staleSnapshotSources } from './services/mcp-guard/snapshot-facts.js';
 import type { AdmissionDeps } from './services/mcp-guard/admission.js';
 import {
   enforcementOf, indicatorMatchFacts, subjectFromFacts, type IndicatorMatch, type IndicatorMode,
@@ -48,6 +48,8 @@ export interface GatedHooks {
   readonly evidence: () => Promise<string | null>;
   readonly extraFacts: NonNullable<AdmissionDeps['extraFacts']>;
   readonly evidenceFresh: () => Promise<boolean>;
+  /** Required sources whose snapshot is missing or aged (enforce mode only); for deny diagnostics. */
+  readonly staleSources: () => Promise<readonly string[]>;
 }
 
 const CLEAN = { indicatorMatches: { complete: true, matches: [] }, indicatorSnapshot: { current: true } } as const;
@@ -157,6 +159,10 @@ export function gateIndicatorHooks(d: GateDeps): GatedHooks {
       // Nothing required can be stale; with required sources a missing/stale one is not fresh.
       if (required.length === 0) return true;
       return (await indicatorSnapshotFacts(d.repo, required, d.maxAgeMs, now())).current;
+    },
+    staleSources: async () => {
+      if ((await mode()) !== 'enforce') return [];
+      return staleSnapshotSources(d.repo, await sources(), d.maxAgeMs, now());
     },
   };
 }

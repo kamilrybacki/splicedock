@@ -104,11 +104,23 @@ function resourceFor(skill: Skill, entry: SkillResource): Resource {
 }
 
 /** Skill directory path encoded in a SKILL.md URI, or undefined for a bad URI. */
-function skillPathOf(uri: string): string | undefined {
+export function skillPathOf(uri: string): string | undefined {
   const decoded = parseSkillUri(uri);
   if (decoded === undefined) return undefined;
   const suffix = `/${SKILL_FILE_NAME}`;
   return decoded.endsWith(suffix) ? decoded.slice(0, -suffix.length) : decoded;
+}
+
+/** Where `resources/read` outcomes are counted; the caller binds the profile. */
+export interface SkillUsageSink {
+  record(read: { skill: string | undefined; outcome: SkillReadOutcome }): void;
+}
+
+/** Usage outcome for a failed skill read (shared with the skills__* tools). */
+export function outcomeOf(error: unknown): SkillReadOutcome {
+  if (error instanceof SkillIntegrityError) return 'integrity';
+  if (error instanceof SkillRegistryNotReadyError) return 'not_ready';
+  return 'not_found';
 }
 
 /**
@@ -116,17 +128,6 @@ function skillPathOf(uri: string): string | undefined {
  * SKILL.md and every supporting file resolve this way; a URI matching no
  * visible skill is not found.
  */
-/** Where `resources/read` outcomes are counted; the caller binds the profile. */
-export interface SkillUsageSink {
-  record(read: { skill: string | undefined; outcome: SkillReadOutcome }): void;
-}
-
-function outcomeOf(error: unknown): SkillReadOutcome {
-  if (error instanceof SkillIntegrityError) return 'integrity';
-  if (error instanceof SkillRegistryNotReadyError) return 'not_ready';
-  return 'not_found';
-}
-
 function findOwningSkill(
   catalog: SkillCatalog,
   profileGlobs: readonly string[],

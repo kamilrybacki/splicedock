@@ -1,4 +1,4 @@
-// Skill usage: counts SKILL.md reads, persists them as additive hourly
+// Skill usage: counts SKILL.md reads (resources/read or the skills__* tools), persists them as additive hourly
 // buckets shared by every replica, and serves the 24h read model the admin
 // UI shows. Prometheus gets a process-local counter (the scraper sums pods).
 //
@@ -14,11 +14,16 @@ import { HOURS, hourOf } from '../metrics/hourly.js';
 
 export type SkillReadOutcome = 'ok' | 'not_found' | 'integrity' | 'not_ready';
 
+/** How the skill was read: MCP `resources/read`, or a `skills__*` fallback tool. */
+export type SkillReadVia = 'resource' | 'tool';
+
 export interface SkillReadEvent {
   /** Registry path of the skill; undefined when the URI matched no visible skill. */
   skill: string | undefined;
   profile: string;
   outcome: SkillReadOutcome;
+  /** Defaults to `resource`. */
+  via?: SkillReadVia;
 }
 
 export interface SkillUsageStat {
@@ -66,6 +71,7 @@ export class SkillUsageRecorder {
       skill: event.skill ?? UNKNOWN,
       profile: event.profile,
       outcome: event.outcome,
+      via: event.via ?? 'resource',
     });
     if (event.outcome !== 'ok' || event.skill === undefined) return;
     const ts = this.now();

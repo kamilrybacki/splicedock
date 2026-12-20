@@ -13,12 +13,12 @@ const pkg = JSON.parse(readFileSync(new URL('../../../package.json', import.meta
 let server: ReturnType<typeof createServer> | undefined;
 let port = 0;
 
-async function start() {
+async function start(maxBodyBytes?: number) {
   const toolReg = new ToolRegistry();
   const profileReg = new ProfileRegistry();
   profileReg.addFileProfile('default', { tools: ['*'] });
   const svc = new ProfileService(profileReg, toolReg);
-  const app = createMcpExpressApp(svc, toolReg, new Map(), [], { credentials: unusedBroker(), requireProfileToken: false });
+  const app = createMcpExpressApp(svc, toolReg, new Map(), [], { credentials: unusedBroker(), requireProfileToken: false, ...(maxBodyBytes ? { maxBodyBytes } : {}) });
   server = createServer(app);
   await new Promise<void>(r => server!.listen(0, '127.0.0.1', r));
   port = (server.address() as { port: number }).port;
@@ -68,15 +68,29 @@ describe('MCP endpoint error responses', () => {
     expect(res.status).not.toBe(413);
   });
 
-  it('answers a body over the 2 MiB JSON limit with a 413 JSON error', async () => {
-    vi.spyOn(logger, 'warn').mockImplementation(() => {});
+  it('accepts a 3 MiB body under the default 8 MiB limit', async () => {
     await start();
-    const res = await postRaw(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: { pad: 'x'.repeat(2.2 * 1024 * 1024) } }));
+    const res = await postRaw(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: { pad: 'x'.repeat(3 * 1024 * 1024) } }));
+    expect(res.status).not.toBe(413);
+  });
+
+  it('answers a body over the configured limit with a 413 JSON error and logs its size', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    await start(1024 * 1024);
+    const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: { pad: 'secret-marker'.padEnd(1.2 * 1024 * 1024, 'x') } });
+    const res = await postRaw(body);
     expect(res.status).toBe(413);
     expect(res.headers.get('content-type')).toMatch(/^application\/json/);
     const text = await res.text();
     expect(JSON.parse(text)).toEqual({ jsonrpc: '2.0', error: { code: -32600, message: 'Request body too large' }, id: null });
     expectNoLeak(text);
+    expect(warn).toHaveBeenCalledWith('mcp request failed', {
+      status: 413,
+      error_type: 'entity.too.large',
+      declared_bytes: Buffer.byteLength(body),
+      limit_bytes: 1024 * 1024,
+    });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('secret-marker');
   });
 
   it('answers GET on an unknown path with a 404 JSON body', async () => {

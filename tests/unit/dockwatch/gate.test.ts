@@ -32,12 +32,14 @@ describe('gateIndicatorHooks', () => {
     expect(f['indicatorSnapshot']).toEqual({ current: true });
     expect(await g.evidence()).toMatch(/^s@/);
     expect(await g.evidenceFresh()).toBe(true);
+    expect(await g.staleSources()).toEqual([]);
   });
 
   it('enforcing with a stale snapshot is not current and not fresh', async () => {
     const g = mk(T0 + 61_000);
     expect((await g.extraFacts(bad))['indicatorSnapshot']).toEqual({ current: false });
     expect(await g.evidenceFresh()).toBe(false);
+    expect(await g.staleSources()).toEqual(['s']);
   });
 
   it('off: fail-open facts, constant token, always fresh, even when stale', async () => {
@@ -46,6 +48,7 @@ describe('gateIndicatorHooks', () => {
     expect(await g.extraFacts(bad)).toEqual({ indicatorMatches: { complete: true, matches: [] }, indicatorSnapshot: { current: true } });
     expect(await g.evidence()).toBe(DISABLED_EVIDENCE);
     expect(await g.evidenceFresh()).toBe(true);
+    expect(await g.staleSources()).toEqual([]);
   });
 
   it('off then on again: known-bad is denied again and the token changes back', async () => {

@@ -392,7 +392,13 @@ export function buildMcpServer(
           const verdict = await callGuard.checkCall({ caller: guardCaller, subjectKey: `mcp_proxy:${ns}`, args: rawArgs });
           if (!verdict.allowed) {
             guardDeniedRule = verdict.ruleIds?.length ? `mcp_guard.${verdict.ruleIds[0]}` : `mcp_guard.${verdict.reason}`;
-            logger.warn('mcp guard denied call', { tool: safeName, reason: verdict.reason, rule_ids: verdict.ruleIds });
+            logger.warn('mcp guard denied call', {
+              tool: safeName,
+              reason: verdict.reason,
+              rule_ids: verdict.ruleIds,
+              ...(verdict.cause ? { cause: verdict.cause } : {}),
+              ...(verdict.staleSources ? { stale_sources: verdict.staleSources } : {}),
+            });
             const rules = verdict.ruleIds?.length ? ` (${verdict.ruleIds.join(', ')})` : '';
             return { content: [{ type: 'text', text: `Call blocked by MCP Guard: ${verdict.reason}${rules}` }], isError: true } as ToolResult;
           }
@@ -601,7 +607,12 @@ export interface McpExpressAppOptions {
   onToolCall?: ToolCallObserver;
   /** ADR 0019 skill discovery hints; absent means none. */
   skillHints?: SkillHintsPort;
+  /** Largest JSON-RPC body POST /mcp accepts, in bytes (`server.max_request_bytes`). */
+  maxBodyBytes?: number;
 }
+
+/** Default POST /mcp body limit: room for large tool arguments, still bounded against abuse. */
+export const DEFAULT_MCP_MAX_BODY_BYTES = 8 * 1024 * 1024;
 
 /**
  * `Deprecation` header value (RFC 9745) for the ?profile= path: the date from
@@ -619,7 +630,7 @@ export function createMcpExpressApp(
   cliWhitelist: string[],
   options: McpExpressAppOptions,
 ): express.Application {
-  const { proxyConfigs, resolver, lookupProfileByToken, requireProfileToken = true, credentials } = options;
+  const { proxyConfigs, resolver, lookupProfileByToken, requireProfileToken = true, credentials, maxBodyBytes = DEFAULT_MCP_MAX_BODY_BYTES } = options;
   const warnQueryFallback = createQueryFallbackWarner(profile =>
     logger.warn('profile selected via ?profile= query (server.require_profile_token is false); use a profile token', { profile }),
   );
@@ -671,9 +682,9 @@ export function createMcpExpressApp(
   // so it survives pod restarts and scales across replicas. The legacy stateful
   // `/sse` + `/messages` transport was removed (2026-06-17) — its in-memory session
   // Map dropped sessions on any stream cut, and the client never re-initialised.
-  // Allow up to 2 MiB JSON-RPC payloads on /mcp (accommodates 1 MiB tool arguments + JSON framing)
-  // rather than Express's 100 KiB default, while still bounding request buffering against abuse.
-  app.post('/mcp', express.json({ limit: '2mb' }), async (req: Request, res: Response) => {
+  // The JSON-RPC body limit comes from `server.max_request_bytes` (default 8 MiB)
+  // rather than Express's 100 KiB default, still bounding request buffering against abuse.
+  app.post('/mcp', express.json({ limit: maxBodyBytes }), async (req: Request, res: Response) => {
     // Bearer profile binding: a valid profile token binds the session to its
     // profile and the ?profile= query is ignored. An unknown bearer is 401 and
     // never falls back to the query — that fallback would be a self-escalation
@@ -757,7 +768,7 @@ export function createMcpExpressApp(
       return;
     }
     const status = errorStatus(err);
-    logger.warn('mcp request failed', { status, error_type: errorType(err) });
+    logger.warn('mcp request failed', { status, error_type: errorType(err), ...bodySizeFields(err) });
     res.status(status).json({ jsonrpc: '2.0', error: jsonRpcError(status), id: null });
   });
 
@@ -789,6 +800,16 @@ function errorStatus(err: unknown): number {
     if (typeof candidate === 'number' && Number.isInteger(candidate) && candidate >= 400 && candidate <= 599) return candidate;
   }
   return 500;
+}
+
+/** body-parser's declared length and limit on a 413, so oversize requests can be sized. */
+function bodySizeFields(err: unknown): { declared_bytes?: number; limit_bytes?: number } {
+  const e = (typeof err === 'object' && err !== null ? err : {}) as { type?: unknown; length?: unknown; limit?: unknown };
+  if (e.type !== 'entity.too.large') return {};
+  const fields: { declared_bytes?: number; limit_bytes?: number } = {};
+  if (typeof e.length === 'number' && Number.isFinite(e.length)) fields.declared_bytes = e.length;
+  if (typeof e.limit === 'number' && Number.isFinite(e.limit)) fields.limit_bytes = e.limit;
+  return fields;
 }
 
 /** The error's `type` (body-parser) or class name — safe to log, unlike its message. */
