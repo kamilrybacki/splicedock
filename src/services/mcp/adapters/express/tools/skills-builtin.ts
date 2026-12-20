@@ -10,11 +10,13 @@
 import type { CompatibilityCallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { currentCaller } from '../../../../../common/request/context.js';
 import {
+  SKILL_FILE_NAME,
   SkillChangedError,
   SkillError,
   SkillNotFoundError,
   SkillRegistry,
   SkillResponseTooLargeError,
+  parseSkillUri,
   type Skill,
   type SkillManifest,
   type SkillManifestFile,
@@ -25,6 +27,9 @@ import {
   type BuiltinProfileAccess,
   type BuiltinTool,
 } from './builtin.js';
+import { logger } from '../../../../../common/logger.js';
+import type { SkillReadEvent, SkillReadOutcome } from '../../../../skills/usage.js';
+import { outcomeOf, skillPathOf } from '../skills.js';
 
 export const SKILLS_LIST_TOOL = 'skills__list';
 export const SKILLS_GET_TOOL = 'skills__get';
@@ -63,6 +68,27 @@ export interface SkillsBuiltinAccess {
    * wire (see {@link DEFAULT_MAX_RESPONSE_BYTES}); `skills.maxResponseBytes`.
    */
   readonly maxResponseBytes?: number;
+  /**
+   * Where skill uses are counted (`splicedock_skill_reads_total`, via="tool").
+   * A use is a read of a skill's SKILL.md: `skills__get`, `skills__read` of
+   * SKILL.md, or `skills__bundle`; supporting files alone do not count.
+   */
+  readonly usage?: { record(event: SkillReadEvent): void };
+}
+
+/** Count one skill read; accounting failures never break the tool call. */
+function recordRead(access: SkillsBuiltinAccess, skillUri: string | undefined, outcome: SkillReadOutcome): void {
+  if (!access.usage) return;
+  try {
+    access.usage.record({
+      skill: skillUri === undefined ? undefined : skillPathOf(skillUri),
+      profile: currentCaller()?.profile ?? 'unknown',
+      outcome,
+      via: 'tool',
+    });
+  } catch (error) {
+    logger.warn('skill usage record failed', { error: error instanceof Error ? error.message : String(error) });
+  }
 }
 
 /**
@@ -158,6 +184,7 @@ function skillsGetTool(access: SkillsBuiltinAccess): BuiltinTool {
         if (typeof uri !== 'string') return uri;
         // SKILL.md and bundleDigest come from one snapshot of the manifest.
         const { skill, bundleDigest, bytes } = await access.registry.bundles().readDocument(uri, globsFor(access));
+        recordRead(access, skill.uri, 'ok');
         return text(
           JSON.stringify({
             uri: skill.uri,
@@ -170,6 +197,7 @@ function skillsGetTool(access: SkillsBuiltinAccess): BuiltinTool {
           }),
         );
       } catch (error) {
+        recordRead(access, undefined, outcomeOf(error));
         return errorFor(error);
       }
     },
@@ -205,6 +233,12 @@ function uriForName(access: SkillsBuiltinAccess, name: string): string | Compati
     return errorText(`ambiguous skill name; pass one of these uris: ${matches.map((skill) => skill.uri).join(', ')}`);
   }
   return only.uri;
+}
+
+/** True when `uri` names a SKILL.md (a skill use), not a supporting file. */
+function isSkillDocumentUri(uri: string): boolean {
+  const path = parseSkillUri(uri);
+  return path !== undefined && (path === SKILL_FILE_NAME || path.endsWith(`/${SKILL_FILE_NAME}`));
 }
 
 function uriArg(args: Record<string, unknown>): string | undefined {
@@ -290,8 +324,11 @@ function skillsReadTool(access: SkillsBuiltinAccess): BuiltinTool {
         });
         const size = wireSize(body);
         if (size > limit) throw tooLarge(file.uri, size, limit, advice);
+        // Only a skill's own SKILL.md counts as a use; supporting files do not.
+        if (file.uri === skill.uri) recordRead(access, skill.uri, 'ok');
         return text(body);
       } catch (error) {
+        if (isSkillDocumentUri(uri)) recordRead(access, undefined, outcomeOf(error));
         return errorFor(error);
       }
     },
@@ -334,8 +371,10 @@ function skillsBundleTool(access: SkillsBuiltinAccess): BuiltinTool {
         });
         const size = wireSize(body);
         if (size > limit) throw tooLarge(bundle.skill.uri, size, limit, advice);
+        recordRead(access, bundle.skill.uri, 'ok');
         return text(body);
       } catch (error) {
+        recordRead(access, undefined, outcomeOf(error));
         return errorFor(error);
       }
     },

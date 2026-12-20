@@ -37,7 +37,7 @@ export interface MetricsPort {
    * SKILL.md reads. `skill` is the registry path ("unknown" when the URI maps to
    * no visible skill), `outcome` a fixed enum; neither carries a raw URI.
    */
-  skillReads: CounterPort<'skill' | 'profile' | 'outcome'>;
+  skillReads: CounterPort<'skill' | 'profile' | 'outcome' | 'via'>;
   /**
    * Skill discovery hints emitted (ADR 0019). `surface` is `instructions` or `tool`;
    * `skill` is the registry path of an eligible operator skill.

@@ -43,3 +43,46 @@ export async function indicatorEvidenceToken(
     return null;
   }
 }
+
+/**
+ * Required sources whose snapshot is missing or older than `maxAgeMs`, for a deny log.
+ * Source names are configuration, never feed content. A store failure lists every source.
+ */
+export async function staleSnapshotSources(
+  repo: Pick<DockwatchRepository, 'currentSnapshot'>,
+  sources: readonly string[],
+  maxAgeMs: number,
+  now: number,
+): Promise<readonly string[]> {
+  const stale: string[] = [];
+  try {
+    for (const source of sources) {
+      const row = await repo.currentSnapshot(source);
+      if (row === null || now - row.publishedAt > maxAgeMs) stale.push(source);
+    }
+    return stale;
+  } catch {
+    return [...sources];
+  }
+}
+
+/**
+ * Sources whose revision differs between two {@link indicatorEvidenceToken} values (a source present in
+ * only one of them counts as changed). A null admitted token (an admission bound to no revision) changes
+ * every current source.
+ */
+export function changedEvidenceSources(admitted: string | null, current: string | null): readonly string[] {
+  const parse = (token: string | null): Map<string, string> => {
+    const out = new Map<string, string>();
+    if (token === null || token.length === 0) return out;
+    for (const part of token.split(',')) {
+      const at = part.lastIndexOf('@');
+      if (at > 0) out.set(part.slice(0, at), part.slice(at + 1));
+    }
+    return out;
+  };
+  const before = parse(admitted);
+  const after = parse(current);
+  const names = new Set([...before.keys(), ...after.keys()]);
+  return [...names].filter((name) => before.get(name) !== after.get(name)).sort();
+}

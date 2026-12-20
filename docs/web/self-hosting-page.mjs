@@ -178,6 +178,7 @@ export function selfHostingSections({ terminal, table, paragraph }) {
     ['https', 'HTTPS and a reverse proxy',
       paragraph('Serve the admin port over HTTPS before you open it to anything other than <code>localhost</code>. The admin session cookie is always <code>Secure</code>, so a browser does not send it back over plain HTTP and logging in to a remote admin UI over <code>http://</code> does not work. WebAuthn (strong approval, key enrolment) also needs an HTTPS origin, and <code>server.consent.origin</code> must be exactly that origin.') +
       paragraph('Publish only the proxy. Bind the container ports to loopback (<code>-p 127.0.0.1:8789:8789</code>) or keep them inside the cluster, and let the proxy terminate TLS.') +
+      paragraph('<code>POST /mcp</code> accepts JSON-RPC bodies up to <code>server.max_request_bytes</code> (default 8 MiB, allowed 64 KiB to 64 MiB). A larger body gets a 413 and a <code>mcp request failed</code> warning with <code>declared_bytes</code> and <code>limit_bytes</code>. If you raise the limit, raise the proxy\'s limit too (Caddy <code>request_body max_size</code>, nginx <code>client_max_body_size</code>), or the proxy refuses the request first.') +
       terminal('Caddy (obtains and renews certificates itself)', CADDY) +
       terminal('nginx', NGINX) +
       terminal('Check it', 'curl -fsS https://splicedock.example.com/api/v1/health\n# {"data":{"status":"ok"}}') +

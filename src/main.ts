@@ -328,6 +328,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     onEvent: event => metrics.mcpGuardEvents.inc({ event }),
     evidenceFresh: gate?.evidenceFresh,
     currentEvidence: gate?.evidence,
+    staleSources: gate?.staleSources,
     // A newer snapshot denies until re-assessed: re-probe (debounced) so the admission is re-bound.
     onEvidenceStale: () => {
       const t = Date.now();
@@ -377,7 +378,10 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     semanticReview: createSkillSemanticReview(judgeResolver),
   }, { bundled: true });
   if (skills !== undefined) skillReviews.bindRegistry(skills);
-  installSkillsBuiltinTools(skills, profileService, config.skills.maxResponseBytes);
+  // Per-skill read counts: persisted hourly buckets shared by every replica.
+  const skillUsage = skills === undefined ? undefined : new SkillUsageRecorder({ store, metrics: reg.metrics });
+  skillUsage?.start();
+  installSkillsBuiltinTools(skills, profileService, config.skills.maxResponseBytes, skillUsage);
   // skill__learn (ADR 0015): registered only when a learn root is configured;
   // each profile still needs `skill_learn: true` for the tool to be offered.
   registerSkillLearnTool(
@@ -390,9 +394,6 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
       audit: (event) => logger.info('Skills learn requested', { ...event }),
     }),
   );
-  // Per-skill read counts: persisted hourly buckets shared by every replica.
-  const skillUsage = skills === undefined ? undefined : new SkillUsageRecorder({ store, metrics: reg.metrics });
-  skillUsage?.start();
   // Discovery hints (ADR 0019): the index builds lazily, on the first request that wants
   // hints, and only then; the runtime toggle is read per request.
   const skillHints = skills === undefined ? undefined : createDiscoveryHints({

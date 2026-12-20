@@ -20,7 +20,7 @@ import type { SkillsConfig } from './config/types.js';
 import { createFsSkillSource } from './services/skills/adapters/fs/index.js';
 import { createBundledSkillSource } from './services/skills/adapters/bundled/dockwatch-authoring.js';
 import type { SkillScanOutcome } from './services/skills/base.js';
-import type { SkillUsageRecorder } from './services/skills/usage.js';
+import type { SkillReadEvent, SkillUsageRecorder } from './services/skills/usage.js';
 import type { SkillHintsPort } from './services/skills/hints/service.js';
 import { createUpstreamSkillSource } from './services/skills/adapters/upstream/index.js';
 import {
@@ -216,6 +216,7 @@ export function installSkillsBuiltinTools(
   registry: SkillRegistry | undefined,
   profileAccess: ProfileAccess,
   maxResponseBytes?: number,
+  usage?: { record(event: SkillReadEvent): void },
 ): void {
   registerSkillsBuiltinTools(
     registry === undefined
@@ -223,6 +224,7 @@ export function installSkillsBuiltinTools(
       : {
           registry,
           ...(maxResponseBytes === undefined ? {} : { maxResponseBytes }),
+          ...(usage === undefined ? {} : { usage }),
           profileGlobs: (profile) =>
             profile === undefined ? undefined : profileAccess.getSkillsForProfile?.(profile),
         },
@@ -243,6 +245,7 @@ export function createMcpServer(deps: McpDeps): Server {
       resolver: deps.podResolver,
       metrics: deps.metrics,
       requireProfileToken: config.server.require_profile_token,
+      maxBodyBytes: config.server.max_request_bytes,
       // A `Authorization: Bearer <profile-token>` binds the session to that
       // token's profile; `?profile=` is then ignored. Unknown bearer -> 401.
       lookupProfileByToken: rawToken => store.findProfileByToken(hashProfileToken(rawToken), Date.now()),

@@ -138,6 +138,24 @@ describe('call guard evidence freshness (dispatch and release)', () => {
   });
 });
 
+describe('call guard evidence-stale cause and sources', () => {
+  const base = { enabled: true, now: () => 1000, ttlMs: 500, secrets: createPatternSecretMatcher() };
+  it('names the changed sources for a revision mismatch', async () => {
+    const g = createCallGuard({ ...base, repo: fakeRepo({ evidence: 'a@1,b@2' }).repo, currentEvidence: async () => 'a@1,b@3' });
+    expect(await g.checkCall({ caller, subjectKey: KEY, args: {} })).toEqual({ allowed: false, reason: 'evidence-stale', cause: 'revision', staleSources: ['b'] });
+  });
+  it('names the stale snapshot sources reported by the hook', async () => {
+    const g = createCallGuard({ ...base, repo: fakeRepo().repo, evidenceFresh: async () => false, staleSources: async () => ['urlhaus'] });
+    expect(await g.checkCall({ caller, subjectKey: KEY, args: {} })).toEqual({ allowed: false, reason: 'evidence-stale', cause: 'snapshot', staleSources: ['urlhaus'] });
+  });
+  it('keeps the cause but omits the sources when the hook is absent or throws', async () => {
+    const noHook = createCallGuard({ ...base, repo: fakeRepo().repo, evidenceFresh: async () => false });
+    expect(await noHook.checkCall({ caller, subjectKey: KEY, args: {} })).toEqual({ allowed: false, reason: 'evidence-stale', cause: 'snapshot' });
+    const throwing = createCallGuard({ ...base, repo: fakeRepo().repo, evidenceFresh: async () => false, staleSources: async () => { throw new Error('x'); } });
+    expect(await throwing.checkCall({ caller, subjectKey: KEY, args: {} })).toEqual({ allowed: false, reason: 'evidence-stale', cause: 'snapshot' });
+  });
+});
+
 describe('call guard revision binding', () => {
   const mkB = (admittedEvidence: string | null, currentEvidence: () => Promise<string | null>, onEvidenceStale = vi.fn()) => ({
     onEvidenceStale,

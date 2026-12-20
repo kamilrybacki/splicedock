@@ -32,7 +32,7 @@ describe('SkillUsageRecorder', () => {
     rec.record({ skill: 'alpha', profile: 'dev', outcome: 'not_found' });
     expect((await rec.stats()).size).toBe(0);
     expect(await metrics.registry.metrics()).toMatch(
-      /splicedock_skill_reads_total\{skill="alpha",profile="dev",outcome="not_found",service="splicedock"\} 1/,
+      /splicedock_skill_reads_total\{skill="alpha",profile="dev",outcome="not_found",via="resource",service="splicedock"\} 1/,
     );
   });
 

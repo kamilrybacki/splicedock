@@ -1,6 +1,7 @@
 import { guardOn } from './guard-switch.js';
 import type { McpGuardRepository } from '../../contracts/outbound/mcp-guard.js';
 import { inspectResult } from './inbound.js';
+import { changedEvidenceSources } from './snapshot-facts.js';
 import type { SecretMatcher } from '../../contracts/outbound/secret-matcher.js';
 
 export interface GuardCaller {
@@ -12,7 +13,17 @@ export interface GuardCaller {
 
 export type CallVerdict =
   | { readonly allowed: true; readonly generation?: number }
-  | { readonly allowed: false; readonly reason: 'anonymous-caller' | 'guard-unavailable' | 'not-admitted' | 'sensitive-session' | 'sensitivity-unavailable' | 'outbound-secret' | 'outbound-uninspectable' | 'evidence-stale'; readonly ruleIds?: readonly string[] };
+  | {
+      readonly allowed: false;
+      readonly reason: 'anonymous-caller' | 'guard-unavailable' | 'not-admitted' | 'sensitive-session' | 'sensitivity-unavailable' | 'outbound-secret' | 'outbound-uninspectable' | 'evidence-stale';
+      readonly ruleIds?: readonly string[];
+      /** evidence-stale only: a newer snapshot revision than the admission's ('revision') or a missing/aged snapshot ('snapshot'). */
+      readonly cause?: EvidenceStaleCause;
+      /** evidence-stale only: source names behind the cause (configuration, never feed content); absent when unknown. */
+      readonly staleSources?: readonly string[];
+    };
+
+export type EvidenceStaleCause = 'revision' | 'snapshot';
 
 /** Fixed enum of operational signals: safe as a metric label (never carries caller or subject data). */
 export type GuardEvent =
@@ -45,6 +56,8 @@ export interface CallGuardDeps {
   readonly currentEvidence?: () => Promise<string | null>;
   /** Fired (observation only) when a call is denied for a revision mismatch, so a re-probe can be nudged. */
   readonly onEvidenceStale?: () => void;
+  /** Opt-in, diagnostics only: required sources whose snapshot is missing or aged; read on a 'snapshot' deny, a throw is ignored. */
+  readonly staleSources?: () => Promise<readonly string[]>;
   /** Upper bound for one upstream result; defaults to 1 MiB. */
   readonly maxResultBytes?: number;
 }
@@ -157,6 +170,26 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
       return true;
     },
   };
+  /** Deny for a revision mismatch, naming the sources whose revision moved (diagnostics; never throws). */
+  async function revisionStale(admittedEvidence: string | null): Promise<CallVerdict> {
+    let staleSources: readonly string[] | undefined;
+    try {
+      staleSources = changedEvidenceSources(admittedEvidence, (await deps.currentEvidence?.()) ?? null);
+    } catch {
+      staleSources = undefined;
+    }
+    return { allowed: false, reason: 'evidence-stale', cause: 'revision', ...(staleSources ? { staleSources } : {}) };
+  }
+  /** Deny for a missing or aged snapshot, naming the sources when the hook can tell (never throws). */
+  async function snapshotStale(): Promise<CallVerdict> {
+    let staleSources: readonly string[] | undefined;
+    try {
+      staleSources = deps.staleSources ? await deps.staleSources() : undefined;
+    } catch {
+      staleSources = undefined;
+    }
+    return { allowed: false, reason: 'evidence-stale', cause: 'snapshot', ...(staleSources ? { staleSources } : {}) };
+  }
   async function decide({ caller, subjectKey, args }: { caller: GuardCaller; subjectKey: string; args: unknown }): Promise<CallVerdict> {
     if (!caller.authenticated || !caller.tokenId) return { allowed: false, reason: 'anonymous-caller' };
     let generation: number;
@@ -164,13 +197,13 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
       const admitted = await admittedGeneration(subjectKey);
       if (admitted === null) return { allowed: false, reason: 'not-admitted' };
       generation = admitted.generation;
-      if (!(await revisionCurrent(admitted.evidence))) return { allowed: false, reason: 'evidence-stale' };
+      if (!(await revisionCurrent(admitted.evidence))) return await revisionStale(admitted.evidence);
     } catch {
       return { allowed: false, reason: 'guard-unavailable' };
     }
     if (deps.evidenceFresh) {
       try {
-        if (!(await deps.evidenceFresh())) return { allowed: false, reason: 'evidence-stale' };
+        if (!(await deps.evidenceFresh())) return await snapshotStale();
       } catch {
         return { allowed: false, reason: 'guard-unavailable' };
       }

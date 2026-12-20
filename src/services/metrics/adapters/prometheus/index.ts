@@ -101,8 +101,8 @@ export function createPrometheusMetrics() {
 
   const skillReads = new Counter({
     name: 'splicedock_skill_reads_total',
-    help: 'SKILL.md reads by skill registry path, profile and outcome',
-    labelNames: ['skill', 'profile', 'outcome'] as const,
+    help: 'SKILL.md reads by skill registry path, profile, outcome and via (resource or tool)',
+    labelNames: ['skill', 'profile', 'outcome', 'via'] as const,
     registers: [registry],
   });
 

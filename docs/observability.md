@@ -103,7 +103,7 @@ Label values are bounded. `tool` is a registered tool name and `upstream` is the
 | `splicedock_approvals_total` | counter | `tool`, `event` |
 | `splicedock_approvals_pending` | gauge | none |
 | `splicedock_skill_events_total` | counter | `event` |
-| `splicedock_skill_reads_total` | counter | `skill`, `profile`, `outcome` |
+| `splicedock_skill_reads_total` | counter | `skill`, `profile`, `outcome`, `via` |
 | `splicedock_approval_grant_used_total` | counter | `tool`, `verb` |
 | `splicedock_consent_total` | counter | `level`, `event` |
 | `splicedock_consent_latency_seconds` | histogram | `level` |
@@ -129,8 +129,9 @@ Counters reset on restart, so use `rate()` or `increase()`, never raw values.
 per skill content digest, not once per refresh. The deduplication set lives in memory and is bounded
 (it resets after 10,000 entries), so the guarantee is per process and best effort. This metric's label never carries a skill name.
 
-`splicedock_skill_reads_total` counts reads of a skill's `SKILL.md` over MCP `resources/read`. Reading a supporting
-file, listing a skill directory, or calling `skills/get` does not count. `skill` is the skill's registry path
+`splicedock_skill_reads_total` counts reads of a skill's `SKILL.md`. `via="resource"` is MCP `resources/read`;
+`via="tool"` is the built-in `skills__get`, `skills__bundle`, or `skills__read` on the `SKILL.md` itself. Reading a
+supporting file, listing a skill directory, or calling `skills/get` does not count. `skill` is the skill's registry path
 (for example `acme/refunds`), so cardinality is bounded by the catalog size. A URI that names no known skill is counted
 under `skill="unknown"`, so a client cannot create new series by guessing paths. `outcome` is one of `ok`, `not_found`,
 `integrity`, `not_ready`. The counter is per pod, so sum it across replicas in the query, for example
@@ -171,6 +172,13 @@ Skills write an audit trail as two lines. Retention is your log pipeline's job.
 | `skill review decision` | `skill_path`, `digest`, `decision` (`approved` or `rejected`), `decided_by`. |
 
 Neither carries file content or finding excerpts.
+
+Two warning lines help explain refused MCP requests:
+
+| Message | Fields |
+|---------|--------|
+| `mcp guard denied call` | `tool`, `reason`, `rule_ids`. For `reason="evidence-stale"` also `cause` (`revision`: a required Dockwatch source moved to a new revision since admission; `snapshot`: a source snapshot is missing or older than `indicator_max_age_ms`) and `stale_sources`, the source names involved, when known. |
+| `mcp request failed` | `status`, `error_type`. For a 413 (`entity.too.large`) also `declared_bytes` (the request's `Content-Length`) and `limit_bytes` (`server.max_request_bytes`). |
 
 The time key is `timestamp` and the text key is `message`, not `ts` and `msg`. Map them in your collector (see below) if your pipeline expects other names.
 
