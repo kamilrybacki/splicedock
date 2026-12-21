@@ -47,6 +47,9 @@ import { skillsInstructions } from './skills-instructions.js';
 import { withPointer } from '../../../skills/hints/pointer.js';
 import type { SkillHintsPort } from '../../../skills/hints/service.js';
 
+/** Points the agent at where an operator admits a held upstream (ADR 0017); names no subject or digest. */
+const NOT_ADMITTED_HINT = ' — this upstream is held for operator review; an admin approves it in the admin UI under Guard → Protections (/admin/dockwatch).';
+
 /** Install (or, with undefined, remove) the approvals__wait built-in. */
 export function setApprovalWaitHandler(handler: ApprovalWaitHandler | undefined): void {
   if (handler) registerBuiltinTool(approvalWaitTool(handler));
@@ -400,7 +403,8 @@ export function buildMcpServer(
               ...(verdict.staleSources ? { stale_sources: verdict.staleSources } : {}),
             });
             const rules = verdict.ruleIds?.length ? ` (${verdict.ruleIds.join(', ')})` : '';
-            return { content: [{ type: 'text', text: `Call blocked by MCP Guard: ${verdict.reason}${rules}` }], isError: true } as ToolResult;
+            const hint = verdict.reason === 'not-admitted' ? NOT_ADMITTED_HINT : '';
+            return { content: [{ type: 'text', text: `Call blocked by MCP Guard: ${verdict.reason}${rules}${hint}` }], isError: true } as ToolResult;
           }
           callGeneration = verdict.generation;
         }
