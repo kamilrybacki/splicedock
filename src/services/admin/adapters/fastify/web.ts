@@ -461,7 +461,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     }
     const count = counts.pending ?? (activeTab === 'pending' ? rows.length : await pendingCount());
     const selectedId = typeof req.query.id === 'string' ? req.query.id : undefined;
-    reply.type('text/html').send(renderPage({ title: 'Approvals · Guard', navKey: 'guard', subKey: 'approvals', body: renderApprovalsPage({ rows, activeTab, selectedId, counts, lastDecision }), pendingCount: count, dockwatchHeldCount: heldCount }));
+    reply.type('text/html').send(renderPage({ title: 'Approvals · Guard', navKey: 'guard', subKey: 'approvals', body: renderApprovalsPage({ rows, activeTab, selectedId, counts, lastDecision, heldReviews: heldCount }), pendingCount: count, dockwatchHeldCount: heldCount }));
   });
 
   app.get<{ Params: { id: string } }>('/admin/approvals/:id', async (req, reply) => {

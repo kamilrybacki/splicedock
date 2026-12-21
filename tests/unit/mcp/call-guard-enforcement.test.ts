@@ -107,6 +107,20 @@ describe('express call guard enforcement', () => {
     expect(recordSensitiveRead).not.toHaveBeenCalled();
   });
 
+  it('tells the agent where an operator approves a held upstream when the call is not admitted', async () => {
+    setup({ checkCall: async () => ({ allowed: false, reason: 'not-admitted' }), recordSensitiveRead: vi.fn(), isAdmitted: async () => false });
+    const r = await call('up__echo');
+    expect(r.isError).toBe(true);
+    expect(r.content[0]!.text).toContain('Call blocked by MCP Guard: not-admitted');
+    expect(r.content[0]!.text).toContain('/admin/dockwatch');
+  });
+
+  it('adds no review hint to other guard denials', async () => {
+    setup({ checkCall: async () => ({ allowed: false, reason: 'anonymous-caller' }), recordSensitiveRead: vi.fn(), isAdmitted: async () => true });
+    const r = await call('up__echo');
+    expect(r.content[0]!.text).not.toContain('/admin/dockwatch');
+  });
+
   it('discards a late result when the upstream was revoked while the call was in flight', async () => {
     let admitted = true;
     setup({

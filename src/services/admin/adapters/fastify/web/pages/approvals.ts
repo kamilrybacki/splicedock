@@ -64,6 +64,17 @@ export interface ApprovalsPageInput {
   counts?: Partial<Record<ApprovalStatus | 'all', number>>;
   /** Optional most recent decided request shown in the footer line. */
   lastDecision?: ApprovalRowSummary | null;
+  /** MCP Guard subjects held for operator review (decided on /admin/dockwatch). */
+  heldReviews?: number;
+}
+
+/** Points the operator at held MCP Guard reviews, which are decided on Protections, not here. */
+function heldReviewsLabel(n: number): string {
+  return `${n} MCP ${n === 1 ? 'subject' : 'subjects'} held for review`;
+}
+
+function renderHeldReviewsNotice(n: number): string {
+  return `<p class="mb-3 text-sm text-muted-foreground" role="status"><strong>${heldReviewsLabel(n)}.</strong> Approve or reject them under <a class="text-primary hover:underline" href="/admin/dockwatch">Guard → Protections</a>; your decision then comes back here for confirmation.</p>`;
 }
 
 export interface ApprovalDetailInput {
@@ -548,11 +559,14 @@ export function renderApprovalsPage(view: ApprovalsPageInput): string {
   const redirect = `/admin/approvals?status=${encodeURIComponent(active)}`;
 
   const eyebrow = active === 'pending' ? 'Approval queue' : `Approval history · ${tabLabel(active)}`;
+  const held = active === 'pending' ? Math.max(0, Math.trunc(view.heldReviews ?? 0)) : 0;
   const titleHtml =
     active === 'pending'
       ? rows.length > 0
         ? `<span class="q-count">${rows.length}</span> waiting for you`
-        : 'Nothing waiting'
+        : held > 0
+          ? escapeHtml(heldReviewsLabel(held))
+          : 'Nothing waiting'
       : `<span class="q-count">${rows.length}</span> ${escapeHtml(tabLabel(active).toLowerCase())}`;
 
   const bodyContent = selected
@@ -563,6 +577,7 @@ ${renderLastDecision(view.lastDecision, now)}`
     : `<div class="q-empty">
   <p>${active === 'pending' ? 'No tool calls are waiting for your decision right now.' : `No ${escapeHtml(tabLabel(active).toLowerCase())} requests recorded.`}</p>
   <div class="q-empty-actions">
+    ${held > 0 ? `<a href="/admin/dockwatch" class="${btnCls('primary', true)}">Review held subjects →</a>` : ''}
     <button type="button" class="${btnCls('outline', true)}" data-q-sheet-open>Browse history</button>
     ${active !== 'pending' ? `<a href="/admin/approvals?status=pending" class="${btnCls('ghost', true)}">Back to pending</a>` : `<a href="/admin/approvals?status=automatic" class="${btnCls('ghost', true)}">Automatic approvals →</a>`}
   </div>
@@ -578,6 +593,7 @@ ${renderLastDecision(view.lastDecision, now)}`;
     </div>
     <button class="q-history" type="button" data-q-sheet-open aria-haspopup="dialog" aria-expanded="false">History ${icon('chevronDown', 'size-4')}</button>
   </div>
+  ${held > 0 ? renderHeldReviewsNotice(held) : ''}
   ${bodyContent}
 </div>
 ${renderHistorySheet(active, view.counts, rows.length)}`;
