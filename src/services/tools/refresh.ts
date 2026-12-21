@@ -27,6 +27,8 @@ export class ToolRefreshService {
   private timer?: ReturnType<typeof setInterval>;
   private running?: Promise<void>;
   private queued?: Deferred;
+  /** Tail of the discovery chain per upstream name. */
+  private readonly chains = new Map<string, Promise<void>>();
 
   constructor(
     private readonly configs: McpProxyToolConfig[],
@@ -100,7 +102,20 @@ export class ToolRefreshService {
     }
   }
 
-  private async refreshUpstream(cfg: McpProxyToolConfig): Promise<void> {
+  /**
+   * Discoveries of one upstream run one after another (a pass and a single refresh may both want it).
+   * Overlapping ones race for the guard admission, and the loser registers an empty tool list.
+   */
+  private refreshUpstream(cfg: McpProxyToolConfig): Promise<void> {
+    const next = (this.chains.get(cfg.name) ?? Promise.resolve()).then(() => this.discover(cfg));
+    const tail: Promise<void> = next.catch(() => {}).finally(() => {
+      if (this.chains.get(cfg.name) === tail) this.chains.delete(cfg.name);
+    });
+    this.chains.set(cfg.name, tail);
+    return next;
+  }
+
+  private async discover(cfg: McpProxyToolConfig): Promise<void> {
     let ips: string[];
     try {
       ips = await this.resolver.resolve(cfg.service_dns);

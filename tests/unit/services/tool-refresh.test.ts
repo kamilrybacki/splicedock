@@ -127,4 +127,19 @@ describe('ToolRefreshService', () => {
     mockDriver.listTools.mockReset();
     mockDriver.listTools.mockResolvedValue([{ name: 'test-tool', description: 'desc', inputSchema: {} }]);
   });
+
+  it('never discovers the same upstream twice at once, so a late empty result cannot overlap a good one', async () => {
+    let release!: () => void;
+    mockDriver.listTools.mockImplementationOnce(() => new Promise((r) => { release = () => r([]); }));
+    const pass = svc.probeOnce();
+    await vi.waitFor(() => expect(mockDriver.listTools).toHaveBeenCalledTimes(1));
+    const one = svc.refreshOne(configs[0] as never);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(mockDriver.listTools).toHaveBeenCalledTimes(1);
+    release();
+    await Promise.all([pass, one]);
+    expect(mockDriver.listTools).toHaveBeenCalledTimes(2);
+    // The later discovery is the one that stays registered.
+    expect(mockRegistry.replaceToolsForUpstream).toHaveBeenLastCalledWith(configs[0], [expect.objectContaining({ name: 'test-tool' })]);
+  });
 });
