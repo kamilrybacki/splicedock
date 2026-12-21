@@ -6,6 +6,18 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [7.7.0] - 2026-12-21
+
+### Added
+
+- **Approvals points at held MCP Guard reviews** (#97). The pending tab shows how many MCP subjects are held and links to Guard → Protections, and a `not-admitted` call denial says where an admin approves the upstream.
+- **`server.max_request_bytes`** sets the `/mcp` request body limit (#94). The default rises from 2 MiB to 8 MiB, and 413 logs carry `declared_bytes` and `limit_bytes`.
+- **More detail in observability** (#94). `splicedock_skill_reads_total` has a `via` label (`resource` or `tool`), so reads through the skills tools are counted. `evidence-stale` denials carry the cause (`revision` or `snapshot`) and the stale sources.
+
+### Fixed
+
+- **Stale admin CSS bundle** (#92). CI now fails when the committed bundle no longer matches its sources (#93).
+
 ## [7.6.0] - 2026-12-19
 
 ### Added
