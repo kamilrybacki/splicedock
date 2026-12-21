@@ -127,9 +127,11 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
       // A failed re-assessment changes nothing: the re-read below still finds the old binding.
       await deps.reassess(subjectKey).catch(() => {});
       // Pinned to the generation held before waiting: the call was routed to that one, not a successor.
+      // Revision first, admission last: a revoke that lands during the revision read is still seen.
+      const fresh = await read();
       const after = await admittedGeneration(subjectKey, expected ?? admitted.generation);
       if (after === null) return null;
-      if (boundTo(after, await read())) return { ...after, stale: false };
+      if (boundTo(after, fresh)) return { ...after, stale: false };
       latest = after;
     }
     try { deps.onEvidenceStale?.(); } catch { /* observation only */ }
@@ -167,9 +169,10 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
         if (current === null || current.stale) return false;
         // After the wait above: a snapshot can age out while a re-assessment runs.
         if (deps.evidenceFresh && !(await deps.evidenceFresh())) return false;
-        // The checks above await: re-read once more so a revoke that landed meanwhile blocks the release.
+        // The checks above await: re-read both so a publish or revoke that landed meanwhile blocks the release.
+        const latest = deps.currentEvidence ? await deps.currentEvidence() : current.evidence;
         const after = await admittedGeneration(subjectKey, generation);
-        return after !== null && after.evidence === current.evidence;
+        return after !== null && after.evidence === current.evidence && (!deps.currentEvidence || boundTo(after, latest));
       } catch {
         return false;
       }
