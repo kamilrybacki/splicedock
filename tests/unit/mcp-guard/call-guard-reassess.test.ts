@@ -33,10 +33,10 @@ describe('call guard re-assessment on a newer evidence revision', () => {
     expect(w.onEvidenceStale).not.toHaveBeenCalled();
   });
 
-  it('returns the generation read after the re-assessment', async () => {
+  it('denies a call whose subject was re-admitted as another generation while it waited', async () => {
     const w = world();
     const reassess = async () => { w.state.generation = 2; w.state.evidence = w.state.current; };
-    expect(await w.guard({ reassess }).checkCall(call)).toEqual({ allowed: true, generation: 2 });
+    expect(await w.guard({ reassess }).checkCall(call)).toEqual({ allowed: false, reason: 'not-admitted' });
   });
 
   it.each([
@@ -84,6 +84,13 @@ describe('call guard re-assessment on a newer evidence revision', () => {
     const w = world();
     const reassess = async () => { w.state.generation = 2; w.state.evidence = w.state.current; };
     expect(await w.guard({ reassess }).isAdmitted(KEY, 1)).toBe(false);
+  });
+
+  it('withholds a result when the snapshot aged out during the re-assessment', async () => {
+    const w = world();
+    let fresh = true;
+    const reassess = async () => { fresh = false; w.state.evidence = w.state.current; };
+    expect(await w.guard({ reassess, evidenceFresh: async () => fresh }).isAdmitted(KEY, 1)).toBe(false);
   });
 
   it('never waits in the tools/list filter', async () => {
@@ -144,6 +151,29 @@ describe('re-assessment single flight', () => {
     void reassess(KEY);
     expect(refresh).toHaveBeenCalledTimes(3);
     releases.get('up')?.();
+  });
+
+  it('starts a new refresh once a hung one is abandoned, and keeps it when the old one settles late', async () => {
+    vi.useFakeTimers();
+    try {
+      const releases: Array<() => void> = [];
+      const refresh = vi.fn(() => new Promise<void>(resolve => { releases.push(resolve); }));
+      const reassess = createBoundedReassess({ upstreams, refresh, timeoutMs: 10, abandonMs: 100 });
+      void reassess(KEY);
+      await vi.advanceTimersByTimeAsync(99);
+      void reassess(KEY);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      void reassess(KEY);
+      expect(refresh).toHaveBeenCalledTimes(2);
+      releases[0]?.();
+      await vi.advanceTimersByTimeAsync(0);
+      void reassess(KEY);
+      expect(refresh).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(200);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('swallows a failed refresh', async () => {
