@@ -8,7 +8,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
-- **Calls no longer fail right after a threat-feed publish.** When the admission is bound to an older Dockwatch revision, a call or result release now waits (up to 10 s) for that one upstream to be re-assessed instead of being denied as `evidence-stale`. It is still denied if the upstream cannot be re-bound. Discoveries of one upstream no longer overlap.
+- **Calls no longer fail right after a threat-feed publish.** When the admission is bound to an older Dockwatch revision, a call or result release now waits (up to 10 s) for that one upstream to be re-assessed instead of being denied as `evidence-stale`. It is still denied if the upstream cannot be re-bound. Discoveries of one upstream no longer overlap within a replica, and a replica whose assessment is overtaken by another one no longer drops the tools of an upstream that is still admitted.
 
 ## [7.7.0] - 2026-12-21
 
