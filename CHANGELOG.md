@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [7.7.2] - 2026-12-22
+
 ### Fixed
 
 - MCP Guard no longer flips the admission subject of an upstream with a minted
