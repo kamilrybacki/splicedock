@@ -59,6 +59,7 @@ import { loadRuntimeProfiles, seedProfilesFromConfig } from './services/profiles
 import { stripLegacyProfileCredentials } from './services/profiles/runtime/strip-legacy-credentials.js';
 import { yamlManifestCodec } from './services/profiles/adapters/yaml.js';
 import { McpProxyDriver, usesMintedCredential } from './services/upstreams/adapters/mcp/driver.js';
+import { createDiscoveryDriver } from './services/upstreams/adapters/mcp/discovery-driver.js';
 import { createUpstreamSkillClient } from './services/upstreams/adapters/mcp/skills.js';
 import { PodResolver } from './services/upstreams/adapters/dns/pods.js';
 import { McpUpstreamManager } from './services/upstreams/base.js';
@@ -160,9 +161,7 @@ async function discoverUpstreams(config: Config, reg: Registries) {
   const refreshService = new ToolRefreshService(
     proxyConfigs, toolRegistry, podResolver, metrics, logger,
     proxyConfigs.length > 0 ? Math.min(...proxyConfigs.map(c => c.refresh_interval_ms)) : 600_000,
-    // Discovery has no caller, so a minted auth cannot be resolved: probe the
-    // upstream without it. Calls mint per caller through the proxy driver.
-    cfg => new McpProxyDriver(usesMintedCredential(cfg.auth) ? { ...cfg, auth: { type: 'none' } } : cfg, reg.credentials, undefined, undefined, admissionSlot.service),
+    cfg => createDiscoveryDriver(cfg, reg.credentials, admissionSlot.service),
   );
   await refreshService.probeOnce();
   refreshService.start();

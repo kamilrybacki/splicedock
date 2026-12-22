@@ -60,7 +60,7 @@ function mkTool(reg: ToolRegistry, id: string, driver: 'mcp_proxy' | 'cli') {
   } as never);
 }
 
-function setup(guard: unknown, sensitive: string[] = [], resultFiles?: unknown) {
+function setup(guard: unknown, sensitive: string[] = [], resultFiles?: unknown, onToolCall?: unknown) {
   handlers.clear();
   const toolRegistry = new ToolRegistry();
   mkTool(toolRegistry, 'up__echo', 'mcp_proxy');
@@ -72,7 +72,7 @@ function setup(guard: unknown, sensitive: string[] = [], resultFiles?: unknown) 
     { type: 'mcp_proxy', name: 'up', service_dns: 'x.svc', port: 8000, transport: 'streamable_http', refresh_interval_ms: 600000, ...(resultFiles ? { result_files: resultFiles } : {}) },
   ] as McpProxyToolConfig[];
   buildMcpServer('p', new ProfileService(pr, toolRegistry), new Map(), toolRegistry, [], cfgs, { resolve: async () => ['10.0.0.1'] } as never,
-    null, undefined, unusedBroker(), undefined, undefined, undefined, undefined, undefined, undefined, undefined, guard as never, sensitive);
+    null, undefined, unusedBroker(), undefined, undefined, undefined, undefined, undefined, undefined, undefined, guard as never, sensitive, undefined, onToolCall as never);
 }
 const call = (name: string, args: unknown = {}) =>
   runWithCaller({ profile: 'p', tokenId: 't1', authenticated: true } as never, () =>
@@ -121,6 +121,28 @@ describe('express call guard enforcement', () => {
     expect(r.content[0]!.text).not.toContain('/admin/dockwatch');
   });
 
+  it('says a withheld result was already sent, why, and where to look', async () => {
+    const records: Array<{ rule?: string; decision: string }> = [];
+    setup({
+      checkCall: async () => ({ allowed: true, generation: 1 }),
+      checkResult: () => null,
+      recordSensitiveRead: vi.fn(),
+      isAdmitted: async () => true,
+      releaseDenial: async () => 'generation-changed',
+    }, [], undefined, (r: { rule?: string; decision: string }) => records.push(r));
+    const { McpProxyDriver } = await import('../../../src/services/upstreams/adapters/mcp/driver.js');
+    const callTool = vi.spyOn(McpProxyDriver.prototype, 'callTool')
+      .mockImplementation(async () => ({ content: [{ type: 'text', text: 'late' }] }));
+    try {
+      const text = (await call('up__echo')).content[0]!.text;
+      expect(text).toContain('Result blocked by MCP Guard: not-admitted (generation-changed)');
+      expect(text).toContain('may have taken effect');
+      expect(text).toContain('/admin/dockwatch');
+      expect(text).not.toContain('held for operator review');
+      expect(records).toEqual([expect.objectContaining({ decision: 'deny', rule: 'mcp_guard.not_admitted:generation-changed mcp_proxy:up' })]);
+    } finally { callTool.mockRestore(); }
+  });
+
   it('discards a late result when the upstream was revoked while the call was in flight', async () => {
     let admitted = true;
     setup({
@@ -128,6 +150,7 @@ describe('express call guard enforcement', () => {
       checkResult: () => null,
       recordSensitiveRead: vi.fn(),
       isAdmitted: async () => admitted,
+      releaseDenial: async () => admitted ? null : 'not-admitted',
     });
     // Revocation lands between the pre-call check and the result.
     const { McpProxyDriver } = await import('../../../src/services/upstreams/adapters/mcp/driver.js');
@@ -148,6 +171,7 @@ describe('express call guard enforcement', () => {
       checkResult: async () => { admitted = false; return null; },
       recordSensitiveRead: vi.fn(),
       isAdmitted: async () => admitted,
+      releaseDenial: async () => admitted ? null : 'not-admitted',
     });
     const r = await call('up__echo');
     expect(r.isError).toBe(true);
@@ -155,10 +179,10 @@ describe('express call guard enforcement', () => {
   });
 
   it('releases the result against the generation the call was admitted under', async () => {
-    const isAdmitted = vi.fn(async () => true);
-    setup({ checkCall: async () => ({ allowed: true, generation: 7 }), checkResult: () => null, recordSensitiveRead: vi.fn(), isAdmitted });
+    const releaseDenial = vi.fn(async () => null);
+    setup({ checkCall: async () => ({ allowed: true, generation: 7 }), checkResult: () => null, recordSensitiveRead: vi.fn(), isAdmitted: async () => true, releaseDenial });
     await call('up__echo');
-    expect(isAdmitted).toHaveBeenCalledWith('mcp_proxy:up', 7);
+    expect(releaseDenial).toHaveBeenCalledWith('mcp_proxy:up', 7);
   });
 
   it('returns the result block reason from checkResult instead of the upstream content', async () => {
@@ -167,6 +191,7 @@ describe('express call guard enforcement', () => {
       checkResult: () => 'result-too-large',
       recordSensitiveRead: vi.fn(),
       isAdmitted: async () => true,
+      releaseDenial: async () => null,
     });
     const r = await call('up__echo');
     expect(r.isError).toBe(true);
@@ -203,7 +228,8 @@ describe('express call guard enforcement', () => {
       checkCall: async () => ({ allowed: true }),
       checkResult: () => null,
       recordSensitiveRead: vi.fn(),
-      isAdmitted: async () => ++n < 3, // pre-check and post-inspection pass, the one after the spill sees the revoke
+      isAdmitted: async () => true,
+      releaseDenial: async () => ++n < 3 ? null : 'not-admitted', // the check after the spill sees the revoke
     }, [], { dir, max_bytes: 1000, max_total_bytes: 1000 });
     const imageResult: UpstreamCallResult = {
       content: [{ type: 'image', data: Buffer.from('blob').toString('base64'), mimeType: 'image/png' }],

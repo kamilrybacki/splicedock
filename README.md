@@ -316,6 +316,10 @@ Send this request through an initialized MCP client using the Quickstart profile
 
 </details>
 
+A failed or refused call does not throw: `tools.call` resolves to
+`{ isError: true, content: [...] }`, so check `isError` before you treat a result
+as success.
+
 The workflow returns the tool result and a call summary. Each call uses the
 same profile and policies as a direct MCP call. The JavaScript runs in QuickJS
 with tool calls mediated by the gateway. See the

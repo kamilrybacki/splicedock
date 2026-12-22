@@ -173,11 +173,12 @@ Skills write an audit trail as two lines. Retention is your log pipeline's job.
 
 Neither carries file content or finding excerpts.
 
-Two warning lines help explain refused MCP requests:
+These warning lines help explain refused MCP requests:
 
 | Message | Fields |
 |---------|--------|
 | `mcp guard denied call` | `tool`, `reason`, `rule_ids`. For `reason="evidence-stale"` also `cause` (`revision`: a required Dockwatch source moved to a new revision since admission; `snapshot`: a source snapshot is missing or older than `indicator_max_age_ms`) and `stale_sources`, the source names involved, when known. |
+| `mcp guard discarded late result` | `tool`, `reason` (`not-admitted`), `cause` (`not-admitted`, `generation-changed`, `evidence-stale` or `guard-unavailable`), `subject` (for example `mcp_proxy:<name>`). The call had already reached the upstream and may have taken effect; only the result was withheld. The audit rule is `mcp_guard.not_admitted:<cause> <subject>`. |
 | `mcp request failed` | `status`, `error_type`. For a 413 (`entity.too.large`) also `declared_bytes` (the request's `Content-Length`) and `limit_bytes` (`server.max_request_bytes`). |
 
 The time key is `timestamp` and the text key is `message`, not `ts` and `msg`. Map them in your collector (see below) if your pipeline expects other names.

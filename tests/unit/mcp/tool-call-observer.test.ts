@@ -83,6 +83,7 @@ describe('onToolCall observer in MCP dispatch', () => {
     );
     const callGuard: CallGuard = {
       isAdmitted: async () => true,
+      releaseDenial: async () => null,
       checkCall: async () => ({ allowed: false, reason: 'outbound-secret', ruleIds: ['secret-exfil'] }),
       checkResult: async () => null,
       recordSensitiveRead: async () => true,

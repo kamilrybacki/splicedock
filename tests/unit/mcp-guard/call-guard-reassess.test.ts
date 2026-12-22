@@ -106,6 +106,22 @@ describe('call guard re-assessment on a newer evidence revision', () => {
     expect(await w.guard({ reassess: w.rebind(), evidenceFresh }).isAdmitted(KEY, 1)).toBe(false);
   });
 
+  it('names why a result is withheld', async () => {
+    const moved = world();
+    expect(await moved.guard({ reassess: moved.rebind() }).releaseDenial(KEY, 99)).toBe('generation-changed');
+    const revoked = world();
+    revoked.state.admitted = false;
+    expect(await revoked.guard({}).releaseDenial(KEY, 1)).toBe('not-admitted');
+    const stale = world();
+    expect(await stale.guard({}).releaseDenial(KEY, 1)).toBe('evidence-stale');
+    const aged = world();
+    expect(await aged.guard({ reassess: aged.rebind(), evidenceFresh: async () => false }).releaseDenial(KEY, 1)).toBe('evidence-stale');
+    const broken = world();
+    expect(await broken.guard({ currentEvidence: async () => { throw new Error('db'); } }).releaseDenial(KEY, 1)).toBe('guard-unavailable');
+    const fine = world();
+    expect(await fine.guard({ reassess: fine.rebind() }).releaseDenial(KEY, 1)).toBeNull();
+  });
+
   it('never waits in the tools/list filter', async () => {
     const w = world();
     const reassess = w.rebind();
