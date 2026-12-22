@@ -125,6 +125,7 @@ describe('POST /mcp with discovery hints', () => {
       checkCall: async () => ({ allowed: true }),
       checkResult: () => null,
       isAdmitted: async (key) => key === 'mcp_proxy:gh',
+      releaseDenial: async (key) => (key === 'mcp_proxy:gh' ? null : 'not-admitted'),
       recordSensitiveRead: async () => true,
     };
     const { port } = await start(true, spy, guard);

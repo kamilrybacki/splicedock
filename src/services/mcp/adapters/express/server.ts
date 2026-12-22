@@ -1,4 +1,4 @@
-import type { CallGuard } from '../../../mcp-guard/call-guard.js';
+import type { CallGuard, ReleaseDenial } from '../../../mcp-guard/call-guard.js';
 import type { AdmissionService } from '../../../mcp-guard/admission.js';
 import type { OperationExchange } from '../../../../contracts/outbound/operation/exchange.js';
 import { codeModeDef } from '../../../code-mode/base.js';
@@ -49,6 +49,13 @@ import type { SkillHintsPort } from '../../../skills/hints/service.js';
 
 /** Points the agent at where an operator admits a held upstream (ADR 0017); names no subject or digest. */
 const NOT_ADMITTED_HINT = ' — this upstream is held for operator review; an admin approves it in the admin UI under Guard → Protections (/admin/dockwatch).';
+
+const RELEASE_DENIAL_TEXT: Record<ReleaseDenial, string> = {
+  'generation-changed': 'the upstream was re-assessed, or its admission revoked, while the call was in flight',
+  'not-admitted': 'the upstream admission was revoked or is waiting for review',
+  'evidence-stale': 'the threat evidence behind the admission is no longer current',
+  'guard-unavailable': 'MCP Guard could not read its state',
+};
 
 /** Install (or, with undefined, remove) the approvals__wait built-in. */
 export function setApprovalWaitHandler(handler: ApprovalWaitHandler | undefined): void {
@@ -354,11 +361,8 @@ export function buildMcpServer(
 
     async function spillFor(cfg: McpProxyToolConfig | undefined, r: ToolResult): Promise<ToolResult> {
       // Revocation can land while the call is in flight: discard the late result.
-      if (callGuard && !(await callGuard.isAdmitted(`mcp_proxy:${toolName.split('__')[0] ?? ''}`, callGeneration))) {
-        guardDeniedRule = 'mcp_guard.not_admitted';
-        logger.warn('mcp guard discarded late result', { tool: safeName, reason: 'not-admitted' });
-        return { content: [{ type: 'text', text: 'Result blocked by MCP Guard: not-admitted' }], isError: true } as ToolResult;
-      }
+      const late = await withheld();
+      if (late) return late;
       // Inspect BEFORE spilling: a blocked result must never reach disk or the caller.
       const blocked = (await callGuard?.checkResult(r)) ?? null;
       if (blocked) {
@@ -367,21 +371,34 @@ export function buildMcpServer(
         return { content: [{ type: 'text', text: `Result blocked by MCP Guard: ${blocked}` }], isError: true } as ToolResult;
       }
       // The check above awaits: a revoke that landed meanwhile must still stop the release.
-      if (callGuard && !(await callGuard.isAdmitted(`mcp_proxy:${toolName.split('__')[0] ?? ''}`, callGeneration))) {
-        guardDeniedRule = 'mcp_guard.not_admitted';
-        logger.warn('mcp guard discarded late result', { tool: safeName, reason: 'not-admitted' });
-        return { content: [{ type: 'text', text: 'Result blocked by MCP Guard: not-admitted' }], isError: true } as ToolResult;
-      }
+      const lateAfterInspection = await withheld();
+      if (lateAfterInspection) return lateAfterInspection;
       if (!cfg?.result_files) return r;
       const spilled = await spillResultFiles(r, cfg.result_files);
       // The spill awaits too: a revoke that landed during it must not leave artifacts or references behind.
-      if (callGuard && !(await callGuard.isAdmitted(`mcp_proxy:${toolName.split('__')[0] ?? ''}`, callGeneration))) {
+      const lateAfterSpill = await withheld();
+      if (lateAfterSpill) {
         await removeSpilledFiles(spilled);
-        guardDeniedRule = 'mcp_guard.not_admitted';
-        logger.warn('mcp guard discarded late result', { tool: safeName, reason: 'not-admitted' });
-        return { content: [{ type: 'text', text: 'Result blocked by MCP Guard: not-admitted' }], isError: true } as ToolResult;
+        return lateAfterSpill;
       }
       return spilled;
+    }
+
+    /**
+     * The release check runs after dispatch, so the refusal must say the call may have run:
+     * a caller that retries a write would otherwise apply it twice. "May", because the driver
+     * can also answer locally (a reconnect that lost its admission) without sending anything.
+     */
+    async function withheld(): Promise<ToolResult | null> {
+      const subject = `mcp_proxy:${toolName.split('__')[0] ?? ''}`;
+      const cause = (await callGuard?.releaseDenial(subject, callGeneration)) ?? null;
+      if (cause === null) return null;
+      guardDeniedRule = `mcp_guard.not_admitted:${cause} ${subject}`;
+      logger.warn('mcp guard discarded late result', { tool: safeName, reason: 'not-admitted', cause, subject });
+      const text = `Result blocked by MCP Guard: not-admitted (${cause}): ${RELEASE_DENIAL_TEXT[cause]}. ` +
+        'The call may already have reached the upstream and taken effect even though no result is returned, ' +
+        'so check the upstream state before retrying. See Guard → Protections (/admin/dockwatch).';
+      return { content: [{ type: 'text', text }], isError: true } as ToolResult;
     }
 
     async function route(): Promise<ToolResult> {
@@ -394,10 +411,13 @@ export function buildMcpServer(
         if (entry.driver === 'mcp_proxy') {
           const verdict = await callGuard.checkCall({ caller: guardCaller, subjectKey: `mcp_proxy:${ns}`, args: rawArgs });
           if (!verdict.allowed) {
-            guardDeniedRule = verdict.ruleIds?.length ? `mcp_guard.${verdict.ruleIds[0]}` : `mcp_guard.${verdict.reason}`;
+            const subject = `mcp_proxy:${ns}`;
+            guardDeniedRule = verdict.ruleIds?.length ? `mcp_guard.${verdict.ruleIds[0]}`
+              : verdict.reason === 'not-admitted' ? `mcp_guard.not_admitted ${subject}` : `mcp_guard.${verdict.reason}`;
             logger.warn('mcp guard denied call', {
               tool: safeName,
               reason: verdict.reason,
+              subject,
               rule_ids: verdict.ruleIds,
               ...(verdict.cause ? { cause: verdict.cause } : {}),
               ...(verdict.staleSources ? { stale_sources: verdict.staleSources } : {}),

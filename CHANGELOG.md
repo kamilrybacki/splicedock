@@ -6,6 +6,26 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- MCP Guard no longer flips the admission subject of an upstream with a minted
+  credential between discovery and tool calls. Each flip raised the subject
+  generation, so a call that reconnected mid-way had its result discarded as
+  `not-admitted` after the upstream had already executed it. The digest of such
+  an upstream changes once on upgrade; reviews bound to the old digest no longer
+  apply.
+
+### Changed
+
+- A call refused before dispatch as `not-admitted` is audited as
+  `mcp_guard.not_admitted <subject>` (was `mcp_guard.not-admitted`), and the
+  `mcp guard denied call` log line carries the subject.
+- A withheld result now says that the call may already have run, why the result was
+  discarded and where to look. The cause and subject are in the log and in the
+  audit rule (`mcp_guard.not_admitted:<cause> <subject>`).
+- The Code Mode tool description and README state that a failed `tools.call`
+  returns `{isError:true}` instead of throwing.
+
 ## [7.7.1] - 2026-12-22
 
 ### Fixed

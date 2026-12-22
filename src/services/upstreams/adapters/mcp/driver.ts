@@ -132,6 +132,11 @@ export class McpProxyDriver {
     private readonly identity: DriverIdentity = { profile: '', agent: null, authenticated: false, tokenId: null },
     /** Optional MCP Guard admission; absent means the unguarded path, unchanged. */
     private readonly guard?: AdmissionService,
+    /**
+     * The auth the operator declared, when `config.auth` is not it. Only the admission subject
+     * reads this: how one driver connects must not change what is being admitted.
+     */
+    private readonly declaredAuth: McpProxyToolConfig['auth'] = config.auth,
   ) {}
 
   /**
@@ -413,7 +418,7 @@ export class McpProxyDriver {
         identity: { name: this.config.name, service_dns: this.config.service_dns, port: this.config.port, transport: this.config.transport ?? 'streamable_http' },
         capabilities: JSON.parse(JSON.stringify(this.serverCapabilities ?? {})),
         execution: {},
-        policy: { auth: this.config.auth?.type ?? 'none', ...(this.config.auth?.type === 'header' ? { authHeader: this.config.auth.name } : {}) },
+        policy: { auth: this.declaredAuth?.type ?? 'none', ...(this.declaredAuth?.type === 'header' ? { authHeader: this.declaredAuth.name } : {}) },
       },
       facts: { manifest: JSON.parse(JSON.stringify(manifest)), subject: { hosts: [this.config.service_dns], packages: [] } },
     });

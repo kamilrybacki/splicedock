@@ -25,6 +25,9 @@ export type CallVerdict =
 
 export type EvidenceStaleCause = 'revision' | 'snapshot';
 
+/** Why a subject's result may not be released. Fixed enum: safe in logs, audit rules and metric labels. */
+export type ReleaseDenial = 'not-admitted' | 'generation-changed' | 'evidence-stale' | 'guard-unavailable';
+
 /** Fixed enum of operational signals: safe as a metric label (never carries caller or subject data). */
 export type GuardEvent =
   | 'allow'
@@ -73,6 +76,8 @@ export interface CallGuard {
   checkResult(result: unknown): Promise<'result-too-large' | 'unsupported-content' | 'result-secret' | null> | 'result-too-large' | 'unsupported-content' | 'result-secret' | null;
   /** Whether a subject is currently admitted (always true when the guard is off). */
   isAdmitted(subjectKey: string, generation?: number): Promise<boolean>;
+  /** The same check as isAdmitted, naming the cause; null = admitted. */
+  releaseDenial(subjectKey: string, generation?: number): Promise<ReleaseDenial | null>;
   /** Mark BEFORE running the sensitive read so no interleaving allows both. False = could not key the caller. */
   recordSensitiveRead(caller: GuardCaller): Promise<boolean>;
 }
@@ -102,22 +107,24 @@ const keyOf = (c: GuardCaller) => ({ profile: c.profile, agent: c.agent ?? '', t
 export function createCallGuard(deps: CallGuardDeps): CallGuard {
   const { repo, secrets } = deps;
   type Admitted = { readonly generation: number; readonly evidence: string | null };
-  /** The admitted generation, or null. When `expected` is given the generation must still be that one. */
-  const admittedGeneration = async (subjectKey: string, expected?: number): Promise<Admitted | null> => {
+  type Lost = 'not-admitted' | 'generation-changed';
+  /** The admitted generation, or why there is none. When `expected` is given the generation must still be that one. */
+  const admittedGeneration = async (subjectKey: string, expected?: number): Promise<Admitted | Lost> => {
     // ONE read: generation, digest and admission come from the same row, so a revoke plus a re-admit
     // between two reads cannot make a released result pass as admitted.
     const gen = await repo.getGeneration(subjectKey);
-    if (gen === null || (expected !== undefined && gen.generation !== expected)) return null;
-    if (gen.admittedGeneration !== gen.generation) return null;
+    if (gen === null) return 'not-admitted';
+    if (expected !== undefined && gen.generation !== expected) return 'generation-changed';
+    if (gen.admittedGeneration !== gen.generation) return 'not-admitted';
     return { generation: gen.generation, evidence: gen.admittedEvidence ?? null };
   };
   const boundTo = (admitted: Admitted, now: string | null): boolean => now !== null && admitted.evidence === now;
   /**
    * The admission as bound to the revision current now. When it is behind, the subject is re-assessed
-   * once and both are read again; `stale` says it still is behind, `null` that it lost its admission.
+   * once and both are read again; `stale` says it still is behind, a `Lost` cause that it lost its admission.
    * Throws when unreadable.
    */
-  const rebound = async (subjectKey: string, admitted: Admitted, expected?: number): Promise<(Admitted & { stale: boolean }) | null> => {
+  const rebound = async (subjectKey: string, admitted: Admitted, expected?: number): Promise<(Admitted & { stale: boolean }) | Lost> => {
     const read = deps.currentEvidence;
     if (!read) return { ...admitted, stale: false };
     const now = await read();
@@ -130,7 +137,7 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
       // Revision first, admission last: a revoke that lands during the revision read is still seen.
       const fresh = await read();
       const after = await admittedGeneration(subjectKey, expected ?? admitted.generation);
-      if (after === null) return null;
+      if (typeof after === 'string') return after;
       if (boundTo(after, fresh)) return { ...after, stale: false };
       latest = after;
     }
@@ -156,27 +163,31 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
     emit(verdict.allowed ? 'allow' : (`deny_${verdict.reason.replaceAll('-', '_')}` as GuardEvent));
     return verdict;
   };
+  // A storage failure hides the tool: failing closed, never open.
+  const releaseDenial = async (subjectKey: string, generation?: number): Promise<ReleaseDenial | null> => {
+    if (!(await guardOn(deps.enabled))) return null;
+    try {
+      const admitted = await admittedGeneration(subjectKey, generation);
+      if (typeof admitted === 'string') return admitted;
+      // Release (a generation is given) re-checks freshness and revision; the tools/list filter does not.
+      if (generation === undefined) return null;
+      const current = await rebound(subjectKey, admitted, generation);
+      if (typeof current === 'string') return current;
+      if (current.stale) return 'evidence-stale';
+      // After the wait above: a snapshot can age out while a re-assessment runs.
+      if (deps.evidenceFresh && !(await deps.evidenceFresh())) return 'evidence-stale';
+      // The checks above await: re-read both so a publish or revoke that landed meanwhile blocks the release.
+      const latest = deps.currentEvidence ? await deps.currentEvidence() : current.evidence;
+      const after = await admittedGeneration(subjectKey, generation);
+      if (typeof after === 'string') return after;
+      return after.evidence === current.evidence && (!deps.currentEvidence || boundTo(after, latest)) ? null : 'evidence-stale';
+    } catch {
+      return 'guard-unavailable';
+    }
+  };
   return {
-    // A storage failure hides the tool: failing closed, never open.
-    isAdmitted: async (subjectKey, generation) => {
-      if (!(await guardOn(deps.enabled))) return true;
-      try {
-        const admitted = await admittedGeneration(subjectKey, generation);
-        if (admitted === null) return false;
-        // Release (a generation is given) re-checks freshness and revision; the tools/list filter does not.
-        if (generation === undefined) return true;
-        const current = await rebound(subjectKey, admitted, generation);
-        if (current === null || current.stale) return false;
-        // After the wait above: a snapshot can age out while a re-assessment runs.
-        if (deps.evidenceFresh && !(await deps.evidenceFresh())) return false;
-        // The checks above await: re-read both so a publish or revoke that landed meanwhile blocks the release.
-        const latest = deps.currentEvidence ? await deps.currentEvidence() : current.evidence;
-        const after = await admittedGeneration(subjectKey, generation);
-        return after !== null && after.evidence === current.evidence && (!deps.currentEvidence || boundTo(after, latest));
-      } catch {
-        return false;
-      }
-    },
+    releaseDenial,
+    isAdmitted: async (subjectKey, generation) => (await releaseDenial(subjectKey, generation)) === null,
     async checkResult(result) {
       if (!(await guardOn(deps.enabled))) return null;
       const v = inspectResult(result, { maxBytes: deps.maxResultBytes ?? 1_048_576 });
@@ -222,9 +233,9 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
     let generation: number;
     try {
       const admitted = await admittedGeneration(subjectKey);
-      if (admitted === null) return { allowed: false, reason: 'not-admitted' };
+      if (typeof admitted === 'string') return { allowed: false, reason: 'not-admitted' };
       const current = await rebound(subjectKey, admitted);
-      if (current === null) return { allowed: false, reason: 'not-admitted' };
+      if (typeof current === 'string') return { allowed: false, reason: 'not-admitted' };
       if (current.stale) return await revisionStale(current.evidence);
       generation = current.generation;
     } catch {
