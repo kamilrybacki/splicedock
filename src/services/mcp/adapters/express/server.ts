@@ -410,10 +410,13 @@ export function buildMcpServer(
         if (entry.driver === 'mcp_proxy') {
           const verdict = await callGuard.checkCall({ caller: guardCaller, subjectKey: `mcp_proxy:${ns}`, args: rawArgs });
           if (!verdict.allowed) {
-            guardDeniedRule = verdict.ruleIds?.length ? `mcp_guard.${verdict.ruleIds[0]}` : `mcp_guard.${verdict.reason}`;
+            const subject = `mcp_proxy:${ns}`;
+            guardDeniedRule = verdict.ruleIds?.length ? `mcp_guard.${verdict.ruleIds[0]}`
+              : verdict.reason === 'not-admitted' ? `mcp_guard.not_admitted ${subject}` : `mcp_guard.${verdict.reason}`;
             logger.warn('mcp guard denied call', {
               tool: safeName,
               reason: verdict.reason,
+              subject,
               rule_ids: verdict.ruleIds,
               ...(verdict.cause ? { cause: verdict.cause } : {}),
               ...(verdict.staleSources ? { stale_sources: verdict.staleSources } : {}),

@@ -115,6 +115,14 @@ describe('express call guard enforcement', () => {
     expect(r.content[0]!.text).toContain('/admin/dockwatch');
   });
 
+  it('audits which subject was refused before the call', async () => {
+    const records: Array<{ rule?: string; decision: string }> = [];
+    setup({ checkCall: async () => ({ allowed: false, reason: 'not-admitted' }), recordSensitiveRead: vi.fn(), isAdmitted: async () => true },
+      [], undefined, (r: { rule?: string; decision: string }) => records.push(r));
+    await call('up__echo');
+    expect(records).toEqual([expect.objectContaining({ decision: 'deny', rule: 'mcp_guard.not_admitted mcp_proxy:up' })]);
+  });
+
   it('adds no review hint to other guard denials', async () => {
     setup({ checkCall: async () => ({ allowed: false, reason: 'anonymous-caller' }), recordSensitiveRead: vi.fn(), isAdmitted: async () => true });
     const r = await call('up__echo');

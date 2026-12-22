@@ -17,6 +17,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- A call refused before dispatch as `not-admitted` is audited as
+  `mcp_guard.not_admitted <subject>` (was `mcp_guard.not-admitted`), and the
+  `mcp guard denied call` log line carries the subject.
 - A withheld result now says that the call was already sent, why the result was
   discarded and where to look. The cause and subject are in the log and in the
   audit rule (`mcp_guard.not_admitted:<cause> <subject>`).
