@@ -9,6 +9,7 @@ import { createCodeModeJudgeResolver } from './code-mode-judge-resolver.js';
 import { createMcpManifestJudge } from './create-mcp-manifest-judge.js';
 import { createDockwatchPolicyPorts } from './dockwatch-policy-ports.js';
 import { createReplayProjectionStore } from './services/database/adapters/replay-projection-store.js';
+import { createBoundedReassess } from './services/mcp-guard/reassess.js';
 import { createCallGuard } from './services/mcp-guard/call-guard.js';
 import { createPatternSecretMatcher } from './services/mcp-guard/secret-patterns.js';
 import { createReviewService } from './services/mcp-guard/review.js';
@@ -98,6 +99,8 @@ import { drainTimeoutMs, registerShutdown } from './shutdown.js';
 
 const CONFIG_PATH = process.env['SPLICEDOCK_CONFIG'] ?? '/etc/splicedock/splicedock.yaml';
 const REPROBE_DEBOUNCE_MS = 60_000;
+/** Longest a call waits for its upstream to be re-assessed against a newer evidence revision. */
+const REASSESS_TIMEOUT_MS = 10_000;
 /** How often pending MCP reviews are (re)proposed in the Approvals queue. */
 const MCP_PROPOSAL_SWEEP_MS = 60_000;
 
@@ -329,7 +332,9 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     evidenceFresh: gate?.evidenceFresh,
     currentEvidence: gate?.evidence,
     staleSources: gate?.staleSources,
-    // A newer snapshot denies until re-assessed: re-probe (debounced) so the admission is re-bound.
+    // A call that meets a newer snapshot waits for its own upstream to be re-assessed.
+    reassess: createBoundedReassess({ upstreams: () => proxyConfigs, refresh: cfg => refreshService.refreshOne(cfg), timeoutMs: REASSESS_TIMEOUT_MS }),
+    // Still behind afterwards: it stays denied, and a full re-probe (debounced) re-binds the admissions.
     onEvidenceStale: () => {
       const t = Date.now();
       if (t - lastReprobe < REPROBE_DEBOUNCE_MS) return;

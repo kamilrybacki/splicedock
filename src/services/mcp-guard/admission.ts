@@ -130,13 +130,24 @@ async function applyAssessment(deps: AdmissionDeps, result: {
   // All writes bind this assessment's start sequence, including the review proposal.
   if (decision.action === 'admit') {
     if (openReview) await repo.openReviewIfLatest(key, digest, assessment.findingsDigest, now, canonicalize(findings), seq);
-    return (wasAdmitted && await repo.refreshEvidence(key, digest, seq, evidence)) ||
-      await repo.admitIfCurrent(key, digest, seq, deps.newId(), now, evidence);
+    if (wasAdmitted && await repo.refreshEvidence(key, digest, seq, evidence)) return true;
+    if (await repo.admitIfCurrent(key, digest, seq, deps.newId(), now, evidence)) return true;
+    return admittedByAnother(repo, key, digest);
   }
   if (decision.action === 'hold') {
     await repo.openReviewIfLatest(key, digest, assessment.findingsDigest, now, canonicalize(findings), seq);
   }
   return false;
+}
+
+/**
+ * After an allow that could not apply because a newer assessment started: the row carries that one's
+ * verdict. Reporting a still-admitted subject as unadmitted would drop its tools from the caller.
+ * The call guard checks the evidence revision separately at dispatch.
+ */
+async function admittedByAnother(repo: AdmissionDeps['repo'], key: string, digest: string): Promise<boolean> {
+  const row = await repo.getGeneration(key);
+  return row !== null && row.subjectDigest === digest && row.admittedGeneration === row.generation;
 }
 
 async function isBlocking(deps: AdmissionDeps): Promise<boolean> {

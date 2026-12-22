@@ -160,3 +160,47 @@ describe('a stale assessment cannot revoke a newer admission', () => {
     raw.close();
   });
 });
+
+describe('an assessment that loses the race to a newer one', () => {
+  const clean = { indicatorSnapshot: { current: true }, indicatorMatches: { complete: true, matches: [] } };
+  const dirty = { indicatorSnapshot: { current: true }, indicatorMatches: { complete: true, matches: [{ indicator: 'x', source: 'urlhaus:hosts' }] } };
+
+  /** Admit once, then let a later-started assessment (another replica) finish before an earlier one. */
+  async function race(laterFacts: typeof clean | typeof dirty) {
+    const raw = new Database(':memory:');
+    const db = sqliteDb(raw);
+    await migrateSqlite(db);
+    const repo = createMcpGuardStore(db);
+    let n = 0;
+    const svc = (extraFacts: () => Promise<typeof clean | typeof dirty>) => createAdmissionService({
+      repo, enabled: true, plan: buildDefaultPlan({ requireIndicatorSnapshot: true }),
+      now: () => 100 + n++, newId: () => `r${n++}`, evidence: async () => 'urlhaus:hosts@1', extraFacts,
+    });
+    const first = await svc(async () => clean).admit(input);
+    await repo.decideReview(input.subjectKey, first.subjectDigest!, first.findingsDigest!, 'approved', 'op', 200);
+    expect((await svc(async () => clean).admit(input)).admitted).toBe(true);
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    let parked!: () => void;
+    const reached = new Promise<void>(r => { parked = r; });
+    const earlier = svc(async () => { parked(); await gate; return clean; }).admit(input);
+    await reached;
+    const later = await svc(async () => laterFacts).admit(input);
+    release();
+    const outcome = await earlier;
+    raw.close();
+    return { earlier: outcome, later };
+  }
+
+  it('reports admitted while the newer one kept the subject admitted, so its tools stay listed', async () => {
+    const { earlier, later } = await race(clean);
+    expect(later.admitted).toBe(true);
+    expect(earlier.admitted).toBe(true);
+  });
+
+  it('stays unadmitted when the newer one held the subject', async () => {
+    const { earlier, later } = await race(dirty);
+    expect(later.admitted).toBe(false);
+    expect(earlier.admitted).toBe(false);
+  });
+});
