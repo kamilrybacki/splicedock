@@ -51,7 +51,7 @@ import type { SkillHintsPort } from '../../../skills/hints/service.js';
 const NOT_ADMITTED_HINT = ' — this upstream is held for operator review; an admin approves it in the admin UI under Guard → Protections (/admin/dockwatch).';
 
 const RELEASE_DENIAL_TEXT: Record<ReleaseDenial, string> = {
-  'generation-changed': 'the upstream was re-assessed while the call was in flight',
+  'generation-changed': 'the upstream was re-assessed, or its admission revoked, while the call was in flight',
   'not-admitted': 'the upstream admission was revoked or is waiting for review',
   'evidence-stale': 'the threat evidence behind the admission is no longer current',
   'guard-unavailable': 'MCP Guard could not read its state',
@@ -385,8 +385,9 @@ export function buildMcpServer(
     }
 
     /**
-     * The release check for a result that the upstream has already produced, so the refusal
-     * must say the call ran: a caller that retries a write would otherwise apply it twice.
+     * The release check runs after dispatch, so the refusal must say the call may have run:
+     * a caller that retries a write would otherwise apply it twice. "May", because the driver
+     * can also answer locally (a reconnect that lost its admission) without sending anything.
      */
     async function withheld(): Promise<ToolResult | null> {
       const subject = `mcp_proxy:${toolName.split('__')[0] ?? ''}`;
@@ -395,7 +396,7 @@ export function buildMcpServer(
       guardDeniedRule = `mcp_guard.not_admitted:${cause} ${subject}`;
       logger.warn('mcp guard discarded late result', { tool: safeName, reason: 'not-admitted', cause, subject });
       const text = `Result blocked by MCP Guard: not-admitted (${cause}): ${RELEASE_DENIAL_TEXT[cause]}. ` +
-        'The call was already sent to the upstream and may have taken effect; only its result was withheld, ' +
+        'The call may already have reached the upstream and taken effect even though no result is returned, ' +
         'so check the upstream state before retrying. See Guard → Protections (/admin/dockwatch).';
       return { content: [{ type: 'text', text }], isError: true } as ToolResult;
     }

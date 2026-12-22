@@ -144,7 +144,7 @@ describe('express call guard enforcement', () => {
     try {
       const text = (await call('up__echo')).content[0]!.text;
       expect(text).toContain('Result blocked by MCP Guard: not-admitted (generation-changed)');
-      expect(text).toContain('may have taken effect');
+      expect(text).toContain('may already have reached the upstream');
       expect(text).toContain('/admin/dockwatch');
       expect(text).not.toContain('held for operator review');
       expect(records).toEqual([expect.objectContaining({ decision: 'deny', rule: 'mcp_guard.not_admitted:generation-changed mcp_proxy:up' })]);
