@@ -6,6 +6,7 @@
 //     full unwrapped command with highlighted rule match, dotted key-value facts,
 //     collapsed Raw payload, fixed thumb-level Reject/Approve bar on mobile
 //     (static under content on desktop), "Up next" rows, and History bottom sheet.
+//   - The pending queue also offers Web Push alerts (./approvals/push-opt-in.ts).
 //
 // Security:
 //   - Every user-controlled value (id, tool, rule, matched, argv, cwd, context,
@@ -22,6 +23,7 @@
 import { escapeHtml } from '../components.js';
 import { btnCls, icon, strongConsentHint, tag } from '../ui.js';
 import type { SkillReviewView } from '../types.js';
+import { renderPushOptIn } from './approvals/push-opt-in.js';
 
 export type ApprovalStatus =
   | 'pending'
@@ -593,6 +595,7 @@ ${renderLastDecision(view.lastDecision, now)}`;
     </div>
     <button class="q-history" type="button" data-q-sheet-open aria-haspopup="dialog" aria-expanded="false">History ${icon('chevronDown', 'size-4')}</button>
   </div>
+  ${active === 'pending' ? renderPushOptIn() : ''}
   ${held > 0 ? renderHeldReviewsNotice(held) : ''}
   ${bodyContent}
 </div>

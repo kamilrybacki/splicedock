@@ -45,7 +45,7 @@ describe('mcp review approvals (consent flow)', () => {
     expect(decide).not.toHaveBeenCalled();
   });
 
-  describe('auto-opened proposals (swipe)', () => {
+  describe('auto-opened proposals', () => {
     const row = (k: string, reasons: string[] = ['tool poisoning']) => ({
       subjectKey: k, subjectDigest: `d-${k}`, findingsDigest: `f-${k}`, status: 'pending' as const,
       findingsJson: JSON.stringify({ reasons }), decidedBy: null, decidedAt: null, createdAt: 1,
@@ -88,7 +88,7 @@ describe('mcp review approvals (consent flow)', () => {
       const ctx = (approvals.requestSystemApproval.mock.calls[0]![0] as { approvalContext: string }).approvalContext;
       expect(ctx.length).toBeLessThanOrEqual(600);
     });
-    it('approving a proposal approves the review; swiping it away rejects the review', async () => {
+    it('approving a proposal approves the review; rejecting it rejects the review', async () => {
       const a = proposals([row('mcp_proxy:a')]);
       await a.svc.openPending();
       expect(await a.svc.onDecision({ id: 'ap1', tool: MCP_REVIEW_TOOL, decision: 'approved', by: 'bob' })).toBe(true);
@@ -99,7 +99,7 @@ describe('mcp review approvals (consent flow)', () => {
       expect(await b.svc.onDecision({ id: 'ap1', tool: MCP_REVIEW_TOOL, decision: 'rejected', by: 'bob' })).toBe(true);
       expect(b.decide).toHaveBeenCalledWith({ subjectKey: 'mcp_proxy:a', subjectDigest: 'd-mcp_proxy:a', findingsDigest: 'f-mcp_proxy:a', status: 'rejected', by: 'bob' });
     });
-    it('refuses a swipe on an overdue proposal even if the row still reads as decided', async () => {
+    it('refuses a decision on an overdue proposal even if the row still reads as decided', async () => {
       const decide = vi.fn().mockResolvedValue('decided');
       const review = { listPending: async () => [], decide, check: vi.fn() } as unknown as ReviewService;
       const rows = new Map<string, { argv: readonly string[]; status: string; expires_at: number }>();

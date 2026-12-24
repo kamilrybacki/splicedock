@@ -89,9 +89,10 @@ flat CLI policy is read as `{cli: ...}`. See [access-policy.md](access-policy.md
 
 ## Phone approvals
 
-`/admin/swipe` is an installable progressive web app (PWA): swipe right to approve,
-left to reject. On your phone choose **Add to home screen** (Android: **Install
-app**); it then opens full screen as *Splicedock approvals*.
+`/admin/approvals` is an installable progressive web app (PWA). It shows the waiting
+requests one at a time, each with an **Approve** and a **Reject** button. On your phone
+choose **Add to home screen** (Android: **Install app**); it then opens full screen as
+*Splicedock approvals*. The old address `/admin/swipe` redirects to it.
 
 | Asset | Path |
 |-------|------|
@@ -104,9 +105,9 @@ state; it exists to make the app installable and to show Web Push alerts. These
 assets carry no user data and are served without a session, while the edge proxy
 still protects the admin host.
 
-Tap **enable notifications** to get a Web Push alert for each new pending
-approval (on iOS, add the app to the home screen first). Push is on only when
-these env vars are set:
+Tap **Enable notifications** at the top of that page to get a Web Push alert for
+each new pending approval (on iOS, add the app to the home screen first). Push is on
+only when these env vars are set:
 
 | Variable | Value |
 |----------|-------|
@@ -114,12 +115,14 @@ these env vars are set:
 | `SPLICEDOCK_VAPID_PRIVATE_KEY` | VAPID private key |
 | `SPLICEDOCK_VAPID_SUBJECT` | `https://` URL identifying the sender (e.g. the admin host) |
 
-Without them the push endpoints return 404 and the button stays hidden. The
-payload is generic (title plus tool name): no approval id, argv or consent link
-leaves the cluster, and the click always opens `/admin/swipe`, where the normal
-admin session and WebAuthn rules apply. Subscriptions live in SQLite
-(`push_subscriptions`); push services are restricted to FCM, Apple, Mozilla and
-Windows hosts, and subscriptions that return 404/410 are pruned.
+Without them the push endpoints return 404 and the button stays hidden. It is also
+hidden in a browser without push support (browsers need HTTPS for push) and on a
+device that already gets the alerts. The payload is generic (title plus tool name): no
+approval id, argv or consent link leaves the cluster, and the click always opens
+`/admin/approvals`, where the normal admin session and WebAuthn rules apply.
+Subscriptions live in SQLite (`push_subscriptions`); push services are restricted to
+FCM, Apple, Mozilla and Windows hosts, and subscriptions that return 404/410 are
+pruned.
 
 ## Backend authentication
 

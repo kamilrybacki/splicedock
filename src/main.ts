@@ -519,7 +519,7 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
   });
   if (db.mcpReviewService) {
     db.mcpApprovalsSlot.current = createReviewApprovals({ review: db.mcpReviewService, approvals: approvalService });
-    // Held MCP subjects show up in the central Approvals queue (swipe) without a click in Dockwatch.
+    // Held MCP subjects show up in the central Approvals queue without a click in Dockwatch.
     db.mcpApprovalsSlot.stopSweep = startProposalSweep(db.mcpApprovalsSlot.current, MCP_PROPOSAL_SWEEP_MS);
   }
   db.skillReviews.bindApprovals(approvalService);

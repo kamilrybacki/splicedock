@@ -78,7 +78,7 @@ A denial reads `Denied by policy.args_policy.<rule>`. Decisions are counted in t
 
 ## Strong approval
 
-A weak approval is a swipe in the admin UI. A strong approval needs a hardware security key (WebAuthn), so it proves a person is physically present. Use it for actions that cannot be undone, such as deleting a repository. It is off unless you turn it on for a tool.
+A weak approval is one press of **Approve** in the admin UI. A strong approval needs a hardware security key (WebAuthn), so it proves a person is physically present. Use it for actions that cannot be undone, such as deleting a repository. It is off unless you turn it on for a tool.
 
 ### 1. Configure the consent origin
 
@@ -123,8 +123,8 @@ Log in to the admin UI on the HTTPS origin and open `/api/v1/webauthn/enroll`. P
 ### 4. What happens on a call
 
 1. The agent calls `gh__run` with `repo delete owner/name --yes` (the gateway runs the command without a terminal, so `gh` needs `--yes` to skip its prompt). The result is `Approval required: {...}` with an `approval_id`. The command did not run.
-2. A person opens the pending approval in the admin UI. The card says `strong approval: decide it on the WebAuthn consent page`, and a swipe is refused. Press **get consent link** (or `POST /api/v1/approvals/<id>/consent-link` with the admin token): it returns a one-time URL, valid for the link TTL, and a new link invalidates the previous one. The consent page shows the tool, the full argv, the profile and the cwd.
-3. The person opens that URL and touches the key (with PIN). That approves exactly that operation.
+2. A person opens the pending approval in the admin UI and presses **Approve**. This does not approve it yet: it opens the consent page through a one-time URL. If someone else holds the key, `POST /api/v1/approvals/<id>/consent-link` with the admin token returns a URL you can send them. A URL is valid for the link TTL, and a new one invalidates the previous one. The consent page shows the tool, the full argv, the profile and the cwd.
+3. The person with the key presses **Approve with security key** on the consent page and touches the key (with PIN). That approves exactly that operation.
 4. The agent calls `approvals__wait` with the `approval_id`, then repeats the **same** call. It runs once.
 
 The approval is bound to the caller, the profile, the cwd and the exact argv. A different argument, directory or profile needs a new approval. A used approval cannot run again, and no standing grant covers a strong approval. A link lives for `link_ttl_seconds` (default 600), allows `max_attempts` tries (default 3).

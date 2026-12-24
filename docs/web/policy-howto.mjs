@@ -91,10 +91,10 @@ export const HOWTO = {
     ],
   },
   'approval-rules': {
-    when: 'Use it when a verb is useful but risky, such as ' + c('apply') + ' or ' + c('pr merge') + '. A person decides each time, on the phone page ' + c('/admin/swipe') + ' or in ' + c('/admin/approvals') + '.',
+    when: 'Use it when a verb is useful but risky, such as ' + c('apply') + ' or ' + c('pr merge') + '. A person decides each time on ' + c('/admin/approvals') + ', from a phone or a computer.',
     yaml: ['tool YAML', 'tools:\n  - type: cli_passthrough\n    name: kubectl\n    description: kubectl with approval for rollout restart\n    command: kubectl\n\npolicy_defaults:\n  kubectl:\n    cli:\n      allow_subcommands: [get, describe, rollout]\n      approval_subcommand_paths:\n        - [rollout, restart]'],
     sees: '<p>The first call returns an error result like this:</p><pre><code>Approval required: {...payload...}. Retry the SAME argv within 300s after approval (approval id: ID).</code></pre><p>The number of seconds is the time left. A caller with no profile token gets ' + c(DENIED + 'approval_requires_profile_token') + '.</p>',
-    verify: '<ol><li>Call ' + c('kubectl__run') + ' with ' + c('{"args": ["rollout","restart","deploy/web","-n","dev"]}') + '. Expect ' + c('Approval required') + '.</li><li>Approve on ' + c('/admin/swipe') + ' or ' + c('/admin/approvals') + '.</li><li>Call ' + c('approvals__wait') + ' with the approval id.</li><li>Send the SAME call again, with the same argv, cwd and token. It runs once.</li></ol>',
+    verify: '<ol><li>Call ' + c('kubectl__run') + ' with ' + c('{"args": ["rollout","restart","deploy/web","-n","dev"]}') + '. Expect ' + c('Approval required') + '.</li><li>Approve on ' + c('/admin/approvals') + '.</li><li>Call ' + c('approvals__wait') + ' with the approval id.</li><li>Send the SAME call again, with the same argv, cwd and token. It runs once.</li></ol>',
     mistakes: [
       'Changing the argument array on retry. A different array is a new request.',
       'Putting the verb in the approval list but not in the allow list. The allow list is checked first, so the call is denied.',
@@ -102,10 +102,10 @@ export const HOWTO = {
     ],
   },
   strong: {
-    when: 'Use it for actions where a swipe is not enough. A person must confirm with a hardware key or passkey (WebAuthn). Use it for deletes, or for every approval of a sensitive tool.',
+    when: 'Use it for actions where pressing Approve is not enough. A person must confirm with a hardware key or passkey (WebAuthn). Use it for deletes, or for every approval of a sensitive tool.',
     yaml: ['YAML', 'server:\n  consent:\n    rp_id: example.com\n    origin: https://splicedock.example.com\n    hardware_roots:\n      - |\n        -----BEGIN CERTIFICATE-----\n        ...vendor attestation root for your key model...\n        -----END CERTIFICATE-----\n\npolicy_defaults:\n  gh:\n    cli:\n      allow_subcommand_paths: [[repo, delete]]\n      approval_subcommand_paths: [[repo, delete]]\n    require_strong: true'],
-    sees: '<p>The same ' + c('Approval required: ...') + ' result as any approval. The phone swipe is not enough. A browser must complete the WebAuthn check.</p>',
-    verify: '<p>Enrol a hardware key once: log in to the admin UI on the HTTPS origin and open ' + c('/api/v1/webauthn/enroll') + '. Then call a tool that needs strong approval. Open the approval in the admin page, press <em>get consent link</em>, open that URL and touch your key. Call ' + c('approvals__wait') + ', then retry the same call. The full walkthrough is in the Access policy page, section Strong approval.</p>',
+    sees: '<p>The same ' + c('Approval required: ...') + ' result as any approval. Pressing Approve is not enough. A browser must complete the WebAuthn check.</p>',
+    verify: '<p>Enrol a hardware key once: log in to the admin UI on the HTTPS origin and open ' + c('/api/v1/webauthn/enroll') + '. Then call a tool that needs strong approval. Open the approval in the admin page and press <em>Approve</em>. This opens the one-time consent page. Press <em>Approve with security key</em> there and touch your key. Call ' + c('approvals__wait') + ', then retry the same call. The full walkthrough is in the Access policy page, section Strong approval.</p>',
     mistakes: [
       'The origin must be HTTPS and its host must be ' + c('rp_id') + ' or a subdomain of it. Otherwise the load fails with ' + c('consent origin must be HTTPS and bound to rp_id') + '.',
       c('hardware_roots') + ' must list the PEM CA certificates of your key model. Without them enrolment fails with ' + c('hardware_trust_unconfigured') + '. Synced passkeys are refused.',
