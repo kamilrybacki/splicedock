@@ -6,6 +6,24 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Phones can turn on approval notifications again.** Since the 7.1.0 redesign
+  `/admin/swipe` redirects to `/admin/approvals`, but the button that subscribes a
+  device to Web Push stayed behind on the old page, so no new device could subscribe.
+  The pending queue on `/admin/approvals` now has an **Enable notifications** button.
+  It shows when the browser supports push and the gateway has VAPID keys.
+- Tapping an approval notification reloads the approvals window when one is already
+  open. It used to only bring that window to the front, still showing the old queue.
+
+### Changed
+
+- The documentation and the description of the installed app no longer mention swiping,
+  which also ended with the 7.1.0 redesign. Approve or reject with the buttons on
+  `/admin/approvals`; `/admin/swipe` still redirects there.
+- The documentation describes strong approvals as they work on that page: **Approve**
+  opens the one-time consent page. There is no **get consent link** button any more.
+
 ## [7.7.2] - 2026-12-22
 
 ### Fixed

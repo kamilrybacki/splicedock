@@ -1,13 +1,15 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import Fastify from 'fastify';
+import { runInNewContext } from 'node:vm';
 import { inflateSync } from 'node:zlib';
 import { ADMIN_SESSION_COOKIE } from '../../../src/services/admin/adapters/fastify/auth.js';
 import { registerWebUiRoutes } from '../../../src/services/admin/adapters/fastify/web.js';
-import { renderSwipePage } from '../../../src/services/admin/adapters/fastify/web/pages/swipe.js';
-import { renderIconPng } from '../../../src/services/admin/adapters/fastify/web/pwa.js';
+import { ADMIN_CSS } from '../../../src/services/admin/adapters/fastify/web/admin-css.generated.js';
+import { renderApprovalsPage } from '../../../src/services/admin/adapters/fastify/web/pages/approvals.js';
+import { renderIconPng, SERVICE_WORKER } from '../../../src/services/admin/adapters/fastify/web/pwa.js';
 import type { WebUiOptions } from '../../../src/services/admin/adapters/fastify/web/types.js';
 
-const TOKEN = 'swipe-test-placeholder';
+const TOKEN = 'approvals-test-placeholder';
 const cookie = `${ADMIN_SESSION_COOKIE}=${TOKEN}`;
 let app: ReturnType<typeof Fastify> | undefined;
 
@@ -29,8 +31,8 @@ async function build() {
 
 afterEach(async () => { await app?.close(); app = undefined; });
 
-describe('swipe page', () => {
-  it('redirects to login without a session', async () => {
+describe('approvals page', () => {
+  it('redirects the legacy swipe URL to login without a session', async () => {
     const a = await build();
     const r = await a.inject({ method: 'GET', url: '/admin/swipe' });
     expect(r.statusCode).toBe(302);
@@ -44,60 +46,60 @@ describe('swipe page', () => {
     expect(r.headers.location).toBe('/admin/approvals');
   });
 
-  it('embeds the decision queue and the manifest link in the approvals page', async () => {
+  it('embeds the decision queue, the push opt-in and the manifest link', async () => {
     const a = await build();
     const r = await a.inject({ method: 'GET', url: '/admin/approvals', headers: { cookie } });
     expect(r.statusCode).toBe(200);
     expect(r.headers['content-type']).toMatch(/text\/html/);
     expect(r.body).toContain('class="q"');
+    expect(r.body).toContain('data-q-push-enable');
     expect(r.body).toContain('<link rel="manifest" href="/admin/manifest.webmanifest" crossorigin="use-credentials"');
   });
 
-  it('client script never writes user data through innerHTML and encodes the id', () => {
-    const body = renderSwipePage();
+  it('client scripts never write user data through innerHTML and encode the id', () => {
+    const body = renderApprovalsPage({
+      rows: [{ id: 'a', tool: 'kubectl', argv: ['get'], rule: 'approval_subcommand_paths', matched: null, status: 'pending', requested_at: 1, expires_at: 2 }],
+      activeTab: 'pending',
+    });
     expect(body).not.toMatch(/innerHTML|insertAdjacentHTML|outerHTML/);
-    expect(body).toContain("encodeURIComponent(");
-    expect(body).toContain('/api/v1/approvals?status=pending');
+    expect(body).toContain("'/api/v1/approvals/' + encodeURIComponent(id)");
     expect(body).toContain('webauthn_required');
   });
 
-  it('offers a push opt-in that subscribes with the CSRF header', () => {
-    const body = renderSwipePage();
-    expect(body).toContain("'PushManager' in window");
-    expect(body).toContain('/api/v1/push/vapid-public-key');
-    expect(body).toContain('(await res.json()).publicKey');
-    expect(body).toContain('Notification.requestPermission()');
-    expect(body).toContain('userVisibleOnly: true');
-    expect(body).toContain('/api/v1/push/subscribe');
-    expect(body).toContain("'x-splicedock-csrf': '1'");
-  });
-
-  it('pointercancel resets the card and never commits a decision', () => {
-    const body = renderSwipePage();
-    expect(body).toContain("addEventListener('pointercancel', function () { end(false); })");
-    expect(body).toContain("addEventListener('pointerup', function () { end(true); })");
-  });
-
-  it('background re-renders skip active drags and compare against the 3-card cap', () => {
-    const body = renderSwipePage();
-    expect(body).toContain('Math.min(3, visible().length)');
-    expect(body).toMatch(/!busy && !dragging/);
-  });
-
-  it('drops poll results that started before the last decision', () => {
-    expect(renderSwipePage()).toContain('if (decidedAt >= started || busy) return;');
-  });
-
-  it('keyboard shortcuts ignore modifiers, repeats and form fields', () => {
-    const body = renderSwipePage();
-    expect(body).toContain('e.altKey || e.ctrlKey || e.metaKey || e.repeat');
-    expect(body).toContain('isContentEditable');
-  });
-
-  it('pads for notch and home-indicator safe areas', () => {
-    expect(renderSwipePage()).toMatch(/env\(safe-area-inset-bottom\)[\s\S]*env\(safe-area-inset-bottom\)/);
+  it('keeps the decision bar and the page end clear of the home indicator', () => {
+    const rules = (selector: string): string => ADMIN_CSS.split('}').filter((rule) => rule.startsWith(`${selector}{`)).join('}');
+    expect(rules('.q-decide')).toMatch(/[{;]bottom:calc\([^;]*env\(safe-area-inset-bottom\)/);
+    expect(rules('.q')).toMatch(/[{;]padding-bottom:calc\([^;]*env\(safe-area-inset-bottom\)/);
   });
 });
+
+/** Runs the service worker against fake clients and returns what a click on its notification did. */
+async function clickNotification(openWindows: readonly string[]): Promise<string[]> {
+  const calls: string[] = [];
+  const windows = openWindows.map((url) => {
+    const client = {
+      url,
+      focus: async () => { calls.push(`focus ${url}`); return client; },
+      navigate: async (to: string) => { calls.push(`navigate ${to}`); return client; },
+    };
+    return client;
+  });
+  const listeners = new Map<string, (event: unknown) => void>();
+  runInNewContext(SERVICE_WORKER, {
+    self: {
+      addEventListener: (type: string, listener: (event: unknown) => void) => { listeners.set(type, listener); },
+      clients: { matchAll: async () => windows, openWindow: async (to: string) => { calls.push(`open ${to}`); } },
+    },
+    URL,
+  });
+  let handled: Promise<unknown> | undefined;
+  listeners.get('notificationclick')?.({
+    notification: { close: () => { calls.push('close'); } },
+    waitUntil: (work: Promise<unknown>) => { handled = work; },
+  });
+  await handled;
+  return calls;
+}
 
 describe('pwa assets', () => {
   it('serves an installable manifest scoped to /admin/', async () => {
@@ -107,6 +109,8 @@ describe('pwa assets', () => {
     expect(r.headers['content-type']).toMatch(/application\/manifest\+json/);
     const m = r.json();
     expect(m.start_url).toBe('/admin/approvals');
+    // Installed apps are matched by this id; changing it orphans them.
+    expect(m.id).toBe('/admin/swipe');
     expect(m.scope).toBe('/admin/');
     expect(m.display).toBe('standalone');
     const sizes = m.icons.map((i: { sizes: string }) => i.sizes);
@@ -123,17 +127,23 @@ describe('pwa assets', () => {
     expect(r.body).not.toMatch(/caches\.open/);
   });
 
-  it('service worker always shows a generic notification on push and opens the swipe deck on click', async () => {
+  it('service worker always shows a generic notification on push', async () => {
     const a = await build();
     const body = (await a.inject({ method: 'GET', url: '/admin/sw.js' })).body;
     expect(body).toContain("addEventListener('push'");
     expect(body).toContain('e.waitUntil(self.registration.showNotification(');
     expect(body).toContain("tag: 'splicedock-approval'");
     expect(body).toContain('renotify: true');
-    expect(body).toContain("addEventListener('notificationclick'");
-    expect(body).toContain("clients.matchAll({ type: 'window', includeUncontrolled: true })");
-    expect(body).toContain('clients.openWindow(SWIPE_URL)');
-    expect(body).toContain("var SWIPE_URL = '/admin/approvals';");
+  });
+
+  it('a click on the notification opens the approvals queue', async () => {
+    expect(await clickNotification(['https://admin.example.test/admin/tools'])).toEqual(['close', 'open /admin/approvals']);
+  });
+
+  it('a click reloads an approvals window that is already open, so it shows the new request', async () => {
+    const open = 'https://admin.example.test/admin/approvals?status=approved';
+    expect(await clickNotification(['https://admin.example.test/admin/tools', open]))
+      .toEqual(['close', `focus ${open}`, 'navigate /admin/approvals']);
   });
 
   it.each([192, 512, 180])('serves a valid %ipx PNG icon', async (size) => {

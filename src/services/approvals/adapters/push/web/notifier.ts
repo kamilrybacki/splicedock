@@ -1,5 +1,5 @@
 // Web Push notifier for pending approvals. The payload is deliberately generic
-// (tool name + a link to the swipe page): it never carries the approval id or a
+// (tool name + a link to the approvals page): it never carries the approval id or a
 // consent link, because push payloads transit third-party push services and
 // land on a lock screen. Delivery is best effort and never throws.
 

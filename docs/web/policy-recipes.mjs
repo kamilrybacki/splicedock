@@ -12,7 +12,7 @@ export function policyGuideSections({ terminal, table, paragraph }) {
         ['Block a pattern', c('deny_args_regex') + ' or ' + c('deny_argv_regex'), 'Matches a shape, or a word anywhere in the call.'],
         ['Force a flag on every call', c('require_args') + ' or ' + c('require_any_of'), 'The call is denied when it is missing.'],
         ['Keep kubectl in one namespace', c('require_args') + ': ' + c('--namespace=<name>'), 'Namespace confinement checks the whole call.'],
-        ['Let a person decide each time', c('approval_subcommands') + ' or ' + c('approval_subcommand_paths'), 'A swipe on the phone page approves one call.'],
+        ['Let a person decide each time', c('approval_subcommands') + ' or ' + c('approval_subcommand_paths'), 'Pressing Approve on the approvals page approves one call.'],
         ['Need a hardware key to approve', c('server.consent') + ' with ' + c('require_strong: true'), 'WebAuthn consent in the browser.'],
         ['Stop an agent that keeps probing', c('server.breaker'), 'Forces strong approval after many denials.'],
         ['Change a rule right now', 'A policy override', 'No restart. Test it with the dry-run first.'],
@@ -33,9 +33,9 @@ export function policyGuideSections({ terminal, table, paragraph }) {
       terminal('policy_defaults', 'policy_defaults:\n  kubectl:\n    cli:\n      deny_argv_regex:\n        - "\\\\b(delete|destroy)\\\\b"\n        - "(^| )--force( |$)"') +
       paragraph('Test it with the dry-run: ' + c('POST /api/v1/policies/<tool>/dry-run') + ' and ' + c('{"argv": ["rm","--force","x"]}') + '. The answer names the rule ' + c('deny_argv_regex') + '.') +
       '<h3>Recipe 4: phone approval for terraform apply</h3>' +
-      paragraph('Planning is free. Applying needs a person. Set ' + c('require_strong: true') + ' on its policy entry if a swipe is not enough.') +
+      paragraph('Planning is free. Applying needs a person. Set ' + c('require_strong: true') + ' on its policy entry if pressing Approve is not enough.') +
       terminal('splicedock.yaml', 'server:\n  cli_whitelist: [terraform]\ntools:\n  - type: cli_passthrough\n    name: terraform\n    description: Terraform with approval for apply\n    command: terraform\n\npolicy_defaults:\n  terraform:\n    cli:\n      allow_subcommands: [init, validate, plan, apply]\n      approval_subcommands: [apply]\n      audit: true') +
-      paragraph('Test it. ' + c('{"args": ["plan"]}') + ' runs. ' + c('{"args": ["apply"]}') + ' returns ' + c('Approval required: ...') + ' and a push message reaches the phone. Swipe to approve on ' + c('/admin/swipe') + ', call ' + c('approvals__wait') + ', then repeat the same ' + c('apply') + ' call.') +
+      paragraph('Test it. ' + c('{"args": ["plan"]}') + ' runs. ' + c('{"args": ["apply"]}') + ' returns ' + c('Approval required: ...') + ' and a push message reaches each phone with <a href="webui.html#phone">notifications enabled</a>. Press Approve on ' + c('/admin/approvals') + ', call ' + c('approvals__wait') + ', then repeat the same ' + c('apply') + ' call.') +
       '<h3>Recipe 5: roll out gradually in observe mode, then enforce</h3>' +
       paragraph('Go in small steps. Turn on the observers first, look at what they say, then enforce.') +
       '<ol>' +
@@ -49,7 +49,7 @@ export function policyGuideSections({ terminal, table, paragraph }) {
     ['troubleshooting', 'Troubleshooting and FAQ', paragraph('Start with the text the agent got. It tells you which kind of problem this is.') +
       table(['The agent sees', 'It means', 'What to do'], [
         [c(DENIED + '<rule>'), 'A policy rule denied the call. The name after the dot is the rule.', 'Run the same argv in the dry-run to read the full message.'],
-        [c('Approval required: ...'), 'A person must approve, then the agent retries.', 'Approve on ' + c('/admin/swipe') + ' or ' + c('/admin/approvals') + '. Retry the SAME argv.'],
+        [c('Approval required: ...'), 'A person must approve, then the agent retries.', 'Approve on ' + c('/admin/approvals') + '. Retry the SAME argv.'],
         [c(DENIED + 'approval_requires_profile_token'), 'The call needs approval but has no profile token.', 'Connect with a profile token.'],
         [c('broker_required'), 'A ' + c('gh api') + ' call. It is never run through a gh tool.', 'Use a normal gh command instead.'],
         [c('credential_print_denied:<id>'), 'The call would print a credential.', 'Do not print the token. Use the tool as it is.'],

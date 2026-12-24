@@ -54,7 +54,7 @@ export interface ReviewApprovals {
   requestDecision(input: DecisionRequest & { by: string }): Promise<RequestResult>;
   onDecision(event: DecisionEvent): Promise<boolean>;
   /**
-   * Open one swipeable approval per pending review that has no live one (idempotent: an
+   * Open one approval per pending review that has no live one (idempotent: an
    * identical live request is reused). Returns how many requests succeeded.
    */
   openPending(): Promise<number>;
@@ -115,7 +115,7 @@ export function createReviewApprovals(deps: { review: ReviewService; approvals: 
       if (!row || row.status !== event.decision) return false;
       // An overdue row can still read as pending/decided until the expiry sweep runs: never act on it.
       if (row.expires_at <= now()) return false;
-      // Three-part argv is an auto-opened proposal: the swipe is the decision either way.
+      // Three-part argv is an auto-opened proposal: the approver's answer is the decision either way.
       // Four-part argv is an explicit request whose status is baked in; only approving it applies.
       let status: 'approved' | 'rejected';
       if (row.argv.length === 3) status = event.decision;

@@ -16,7 +16,9 @@ export const THEME_COLOR = '#0a0a0a';
 export const MANIFEST = {
   name: 'Splicedock approvals',
   short_name: 'Approvals',
-  description: 'Swipe right to approve, left to reject.',
+  description: 'Approve or reject tool calls that wait for your decision.',
+  // Identity of the apps already installed from the old /admin/swipe page. A new
+  // value would make browsers treat this as a different app, so it stays.
   id: '/admin/swipe',
   start_url: '/admin/approvals',
   scope: '/admin/',
@@ -28,11 +30,13 @@ export const MANIFEST = {
 } as const;
 
 // Network-only: approvals are live state, a cached response would show stale
-// cards. The worker makes the app installable and shows Web Push alerts.
+// requests. The worker makes the app installable and shows Web Push alerts.
 // Every push MUST show a notification (browsers revoke silent-push senders),
 // so a bad payload falls back to a generic title. The click target is fixed
-// here, never taken from the payload.
-export const SERVICE_WORKER = `var SWIPE_URL = '/admin/approvals';
+// here, never taken from the payload. The queue is rendered on the server and
+// does not refresh itself, so a click reloads an open window as well as
+// focusing it; otherwise it would still show the queue from before the alert.
+export const SERVICE_WORKER = `var APPROVALS_URL = '/admin/approvals';
 self.addEventListener('install', function () { self.skipWaiting(); });
 self.addEventListener('activate', function (e) { e.waitUntil(self.clients.claim()); });
 self.addEventListener('fetch', function (e) { e.respondWith(fetch(e.request)); });
@@ -50,9 +54,11 @@ self.addEventListener('notificationclick', function (e) {
   e.notification.close();
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
     for (var i = 0; i < list.length; i++) {
-      if (new URL(list[i].url).pathname === SWIPE_URL && 'focus' in list[i]) return list[i].focus();
+      if (new URL(list[i].url).pathname === APPROVALS_URL && 'focus' in list[i]) {
+        return list[i].focus().then(function (client) { return client.navigate(APPROVALS_URL); });
+      }
     }
-    return self.clients.openWindow(SWIPE_URL);
+    return self.clients.openWindow(APPROVALS_URL);
   }));
 });
 `;
