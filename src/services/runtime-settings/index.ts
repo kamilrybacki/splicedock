@@ -45,7 +45,7 @@ export const FEATURES: readonly FeatureDef[] = [
   {
     key: DOCKWATCH_ENFORCEMENT,
     label: 'Dockwatch enforcement',
-    description: 'Hold remote MCP proxies until threat feeds are current, and deny known-bad hosts and packages.',
+    description: 'Hold remote MCP proxies until threat feeds are current, and deny known-bad hosts.',
     warning: 'Off = fail-open: remote MCP proxies are admitted without indicator checks.',
     defaultEnabled: true,
   },
@@ -60,7 +60,7 @@ export const FEATURES: readonly FeatureDef[] = [
     key: DOCKWATCH_BLOCKING,
     label: 'Dockwatch blocking',
     description: 'Enforce indicator verdicts. Off = audit-only: would-be denies and holds are logged but admitted.',
-    warning: 'Off = audit-only: known-bad hosts and packages are logged, NOT blocked.',
+    warning: 'Off = audit-only: known-bad hosts are logged, NOT blocked.',
     defaultEnabled: true,
   },
   {

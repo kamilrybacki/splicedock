@@ -38,7 +38,7 @@ export interface OverviewInput {
   metrics: ReadonlyArray<OverviewMetric>;
   recent: ReadonlyArray<OverviewAuditRow>;
   recentDenies: ReadonlyArray<{ ts: number | string; tool: string; rule?: string }>;
-  /** null when the approval service is not wired. */
+  /** null when the approval service is not wired or the list cannot be read. */
   pending: ReadonlyArray<OverviewPending> | null;
   /** Skills served and their 24h reads; null/absent when skills are not wired. */
   skills?: OverviewSkills | null;
@@ -58,7 +58,7 @@ function fmt(n: number): string {
 }
 
 function pendingKpi(pending: OverviewInput['pending']): string {
-  if (pending === null) return kpi({ label: 'Pending approvals', value: '—', hint: 'approvals not enabled' });
+  if (pending === null) return kpi({ label: 'Pending approvals', value: '—', hint: 'not available' });
   const n = pending.length;
   return kpi({
     label: 'Pending approvals',
@@ -142,7 +142,7 @@ function decisionPanel(input: OverviewInput): string {
   if (input.pending.length === 0) {
     return `<section class="sd-card mb-6 flex items-center gap-4 p-5">
 <span aria-hidden="true" class="flex size-10 shrink-0 items-center justify-center rounded-full bg-success/15 text-success">${icon('check', 'size-5')}</span>
-<div><p class="text-[15px] font-semibold text-foreground">Nothing needs you right now</p><p class="mt-0.5 text-sm text-muted-foreground">Approvals and issues will appear here as soon as they come up.</p></div>
+<div><p class="text-[15px] font-semibold text-foreground">Nothing needs you right now</p><p class="mt-0.5 text-sm text-muted-foreground">Calls that need your approval are listed here. Reload the page to see new ones.</p></div>
 </section>`;
   }
   return panel({
@@ -169,19 +169,20 @@ ${tag('deny', e.rule ?? 'Blocked')}
   return panel({ title: 'Recent blocks', action: panelLink('/admin/monitor', 'Open Audit'), body });
 }
 
+/** Says what this page knows: the queue. Which protections are on is for the Guard page to say. */
+function heading(pending: OverviewInput['pending']): { title: string; subtitle: string } {
+  const seeGuard = 'Open Guard to see which protections are on.';
+  if (pending === null) return { title: 'Overview', subtitle: `The list of waiting approvals is not available. ${seeGuard}` };
+  if (pending.length === 0) return { title: 'No approvals are waiting', subtitle: seeGuard };
+  if (pending.length === 1) return { title: '1 call needs your approval', subtitle: 'It has not run. Review it below.' };
+  return { title: `${pending.length} calls need your approval`, subtitle: 'They have not run. Review them below.' };
+}
+
 export function renderOverviewPage(input: OverviewInput): string {
   const buckets = sumBuckets(input.metrics);
-  const pendingCount = input.pending?.length ?? 0;
-  const verdict =
-    pendingCount > 0
-      ? `${pendingCount} ${pendingCount === 1 ? 'thing needs' : 'things need'} your attention`
-      : 'Everything is protected';
-  const subtitle =
-    pendingCount > 0
-      ? 'Review waiting approvals below. Everything else is running within policy.'
-      : 'No approvals are waiting and every MCP call passes through your active protections.';
+  const { title, subtitle } = heading(input.pending);
   return `${pageHead(
-    verdict,
+    title,
     subtitle,
     `<div class="flex flex-wrap items-center gap-2">${linkBtn('/admin/dockwatch', `${icon('shieldAlert', 'size-4')}Guard`, 'outline')}${linkBtn('/admin/tools/new', `${icon('plus', 'size-4')}Add tool`)}</div>`,
   )}

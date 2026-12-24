@@ -24,6 +24,11 @@ All notable changes to this project are recorded here. The format follows
 - **Guard → Automatic approvals** states the limits the gateway enforces, three days or
   20 uses. It used to say seven days. A grant without uses left is listed as "used up"
   instead of "active".
+- The **Overview** page no longer says "Everything is protected". It said so whenever no
+  approval was waiting, even with MCP Guard off. The heading now tells how many calls
+  wait for an approval, or that none do, and points to Guard for the protections.
+- The Dockwatch switches in **Guard settings** no longer mention packages. Only the host
+  of an MCP server is compared with the threat feeds.
 
 ### Changed
 
