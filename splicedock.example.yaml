@@ -14,8 +14,9 @@ server:
   # Require a profile bearer token for MCP connections (default true). Set false
   # only to allow the unauthenticated ?profile= selection on a trusted network.
   require_profile_token: true
-  # Optional named admin tokens. The matched name is recorded as the approver
-  # identity on approvals. Each entry sets exactly one of token_env/token_file.
+  # Optional named admin tokens. The matched name is recorded as the approver on
+  # approvals decided in the admin UI or API. Each entry sets exactly one of
+  # token_env/token_file.
   # The name "admin" is reserved for the token configured in admin_token_env.
   # admin_tokens:
   #   - name: alice
@@ -27,11 +28,14 @@ server:
   cli_whitelist:
     - gh
     - jq
-  # Strong (WebAuthn passkey) consent for approvals. It is enabled by default and
-  # the gateway refuses to start without rp_id and origin. rp_id is the WebAuthn
-  # relying-party ID (the domain passkeys are bound to); origin is the HTTPS
-  # origin the admin UI is served from, on rp_id or a subdomain of it. Set
-  # enabled: false only for local use without passkey approvals.
+  # Strong consent: a tool with `require_strong: true` in its policy needs a
+  # hardware security key (WebAuthn) for every approval. Other approvals are one
+  # press in the admin UI. The gateway refuses to start without rp_id and origin
+  # unless you set enabled: false. rp_id is the WebAuthn relying-party ID (the
+  # domain the keys are bound to); origin is the HTTPS origin the admin UI is
+  # served from, on rp_id or a subdomain of it. To enrol a key you also need
+  # hardware_roots (see docs/access-policy.md); synced passkeys are refused.
+  # Set enabled: false only if no tool needs a security key.
   consent:
     enabled: true
     rp_id: splicedock.example.com
@@ -41,7 +45,7 @@ server:
 # as skill:// resources, gated per profile. Disabled by default.
 # skills:
 #   enabled: true
-#   dirs:                       # absolute roots to scan for skill directories
+#   dirs:                       # roots to scan for skill directories
 #     - /srv/splicedock/skills
 #     - ./examples/skills        # ships hello-skill, a template (profile glob: "hello-skill")
 #   maxFiles: 512               # per-skill file cap
@@ -49,22 +53,24 @@ server:
 #   ttlMs: 300000               # freshness hint on skills/list and skills/get
 #   maxResponseBytes: 1048576   # cap on one skills__read / skills__bundle response (1 MiB, on the wire)
 #   # Proxy skills published by upstream MCP servers (off by default). true = all
-#   # mcp_proxy upstreams; or a list of their tool names. Each is namespaced, so
+#   # mcp_proxy tools in this file; or a list of their names. Each is namespaced, so
 #   # an upstream skill reads as skill://<upstream>/<path>/SKILL.md.
 #   upstreams: ["docs-server"]  # or true, or false (default)
-#   # Content scanning (ADR 0013). Every served skill file is scanned; dangerous
-#   # content is always blocked. onSuspicious: review holds a suspicious skill
-#   # for an operator decision; reject blocks it without asking.
+#   # Content scanning (ADR 0013). Every skill that is not exempted is scanned;
+#   # dangerous content is blocked unless an operator turns the rule off.
+#   # onSuspicious: review holds a suspicious skill for an operator decision;
+#   # reject blocks it without asking.
 #   scan:
 #     enabled: true             # default true
 #     onSuspicious: review      # review (default) or reject
-#     # Optional model check that can only escalate a skill to review. Needs
-#     # SPLICEDOCK_SKILLS_JUDGE_BASE_URL and _MODEL; startup fails without them.
+#     # Optional model check. Needs SPLICEDOCK_SKILLS_JUDGE_BASE_URL and _MODEL, or
+#     # an endpoint saved in the admin UI; without one, new skills stay held.
 #     semantic: false           # default false
 
 # Minted credentials: instead of a pre-created secret, a provider can issue one
 # per profile on first use. The broker caches it (memory), persists it (Vault)
-# and refreshes it before expiry; deleting a profile revokes and purges it.
+# and refreshes it before expiry. Deleting a profile removes it from memory and
+# from Vault, but it stays valid at the issuer until it expires.
 # credential_providers:
 #   mint_example:
 #     type: command                    # any CLI that prints a credential
@@ -85,9 +91,9 @@ server:
 #   prefix: secret/data/example/splicedock/minted
 # A minted credential is used from the tool definition itself: put
 # `{ mint: <provider> }` in the tool's `auth` (mcp_proxy, http) or `env`
-# (cli_passthrough). Every call mints for the calling profile and agent, so a
-# profile created later (even at runtime) is credentialed automatically. See
-# the `gh` tool below. There is no per-profile credential block: which profiles
+# (cli_passthrough). The first call of each profile and agent mints one and later
+# calls reuse it, so a profile created later (even at runtime) is credentialed
+# automatically. See the `gh` tool below. There is no per-profile credential block: which profiles
 # may call a tool is policy, below.
 
 # Access policy lives on the profile side, never on the tool definition.
@@ -95,7 +101,7 @@ server:
 # profiles.<profile>.policy.<tool> entry (a profile entry replaces the default
 # whole). Each entry may set:
 #   cli:            cli_passthrough rules (deny_subcommands, allow_subcommands, ...)
-#   args:           argument rules for http and mcp_proxy tools. Rules run in order,
+#   args:           rules on the JSON arguments of any tool type. Rules run in order,
 #                   deny wins over approval, no match allows. For mcp_proxy use a
 #                   `tool` glob because one entry covers every tool of the backend.
 #   require_strong: true makes every approval for the tool need WebAuthn consent.
@@ -120,7 +126,7 @@ profiles:
   default:
     tools:
       - "*"
-    # Skills this profile may see, as minimatch globs on the skill path.
+    # Skills this profile may see, as minimatch globs on the skill's path, name or URI.
     # Omitted means no skills; the top-level skills section must be enabled.
     # skills:
     #   - "acme/**"
@@ -142,9 +148,10 @@ tools:
     transport: sse
     # Optional: write binary results (embedded resource blobs, image, audio) to
     # files under `dir` and return a JSON reference (path, size_bytes, sha256)
-    # instead of the bytes. `dir` must be a path the agent can read. A sha256 the
+    # instead of the bytes. `dir` must be a path the gateway can write; the agent
+    # can open the files only where that directory is mounted. A sha256 the
     # upstream declares in the resource `_meta` is verified; limits default to
-    # 25 MiB per file and 100 MiB per result.
+    # 25 MiB per file and 100 MiB per result (with mcp_guard on, 1 MiB per result).
     # result_files:
     #   dir: /workspace/splicedock-results
     #   max_bytes: 26214400

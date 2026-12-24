@@ -14,8 +14,9 @@ SQLite to Postgres migration. Reference material lives in [operations](operation
 
 State lives in one database. SQLite (the default, `/var/splicedock/data/splicedock.db`) means a
 **single replica**. Postgres (`SPLICEDOCK_DB_DSN`) allows several. Profiles, tokens, approvals,
-grants, stored credentials and enrolled WebAuthn keys are all in that database, so it is the thing
-to back up.
+grants, API keys saved in the admin UI and enrolled WebAuthn keys are in that database, so back it
+up. Skills that you upload, import or let agents learn are files in `skills.dirs`, and result files
+are in `result_files.dir`; back up these directories too if you use them.
 
 Secrets stay out of the configuration file. Pass `SPLICEDOCK_ADMIN_TOKEN` (and, when you use them,
 `SPLICEDOCK_METRICS_TOKEN` and `SPLICEDOCK_DB_DSN`) as environment variables or a Kubernetes Secret.
@@ -33,9 +34,9 @@ Publish only the proxy. Bind the container ports to loopback (`-p 127.0.0.1:8789
 inside the cluster, and let the proxy terminate TLS.
 
 `POST /mcp` accepts JSON-RPC bodies up to `server.max_request_bytes` (default 8 MiB, allowed 64 KiB to 64 MiB).
-A larger body gets a 413 and a `mcp request failed` warning with `declared_bytes` and `limit_bytes`. If you raise
-the limit, raise the proxy's limit too (Caddy `request_body max_size`, nginx `client_max_body_size`), or the proxy
-refuses the request first.
+A larger body gets a 413 and a `mcp request failed` warning with `declared_bytes` and `limit_bytes`. A proxy can
+refuse the request before that: nginx does so above 1 MiB by default, so set `client_max_body_size` to at least the
+gateway's limit. If you set a limit in Caddy (`request_body max_size`), do the same there.
 
 ### Caddy
 
@@ -74,6 +75,7 @@ server {
     server_name mcp.example.com;
     ssl_certificate     /etc/ssl/splicedock/fullchain.pem;
     ssl_certificate_key /etc/ssl/splicedock/privkey.pem;
+    client_max_body_size 8m;          # the gateway's default limit
 
     location / {
         proxy_pass http://127.0.0.1:8788;
@@ -94,8 +96,10 @@ curl -fsS https://splicedock.example.com/api/v1/health
 
 `/api/v1/health` needs no token and suits load balancer and Kubernetes probes. `/metrics` is open
 unless you set `SPLICEDOCK_METRICS_TOKEN`; set it, or do not route `/metrics` through the public proxy.
-For strong approval, set `server.consent.rp_id` and `origin` to the admin hostname (see
-[access policy](access-policy.md#strong-approval)).
+
+Set `server.consent.rp_id` and `origin` to the admin hostname. Without them the gateway does not start,
+unless you set `server.consent.enabled: false`. Strong approval also needs
+`server.consent.hardware_roots` (see [access policy](access-policy.md#strong-approval)).
 
 ## Kubernetes
 
@@ -125,6 +129,9 @@ data:
       admin_port: 8789
       admin_token_env: SPLICEDOCK_ADMIN_TOKEN
       require_profile_token: true
+      consent:
+        rp_id: splicedock.example.com
+        origin: https://splicedock.example.com
     profiles:
       default:
         tools: ["__no_tools__"]
@@ -161,7 +168,7 @@ spec:
         fsGroup: 1000
       containers:
         - name: splicedock
-          image: ghcr.io/kamilrybacki/splicedock:v7.0.0
+          image: ghcr.io/kamilrybacki/splicedock:v7.7.2
           ports:
             - { name: mcp, containerPort: 8788 }
             - { name: admin, containerPort: 8789 }
@@ -185,6 +192,8 @@ apiVersion: v1
 kind: Service
 metadata:
   name: splicedock
+  labels:
+    app.kubernetes.io/name: splicedock
 spec:
   selector:
     app.kubernetes.io/name: splicedock
@@ -234,7 +243,8 @@ Notes:
 |---|---|
 | Database | `/var/splicedock/data/splicedock.db` (SQLite) or your Postgres database |
 | Configuration | `splicedock.yaml` (keep it in version control) |
-| Secrets | `SPLICEDOCK_ADMIN_TOKEN` and the other variables you pass in (keep them in your secret manager) |
+| Skill and result files | The directories in `skills.dirs` and `result_files.dir`, if you use them |
+| Secrets | `SPLICEDOCK_ADMIN_TOKEN` and the other variables you pass in (keep them in your secret manager). Keep the same admin token: API keys saved in the admin UI are encrypted with it, and with another token you must enter them again |
 
 Profile tokens are stored as hashes. After a restore the existing tokens keep working, and the
 admin token comes from the environment.
@@ -278,7 +288,7 @@ Stop the gateway replicas before a restore.
 curl -fsS https://splicedock.example.com/api/v1/health
 ```
 
-Then sign in to the admin UI and confirm that your profiles, tools and a pending approval are there,
+Then sign in to the admin UI and confirm that your profiles, tools and approval history are there,
 and that one existing profile token still connects. Run a restore into a scratch environment now
 and then, so you know the backup works before you need it.
 
@@ -295,12 +305,12 @@ docker run --rm \
   -v splicedock-data:/var/splicedock/data \
   --user 1000:1000 \
   --entrypoint node \
-  ghcr.io/kamilrybacki/splicedock:v7.0.0 \
+  ghcr.io/kamilrybacki/splicedock:v7.7.2 \
   /app/dist/main.js db migrate-sqlite-to-pg --sqlite /var/splicedock/data/splicedock.db
 ```
 
 Exporting the DSN and passing `-e SPLICEDOCK_DB_DSN` keeps the password out of the command line and
-the shell history of the `docker run` line. The command runs in one transaction and verifies row
-counts. It refuses a target that already holds data unless you add `--force`. Exit code `0` means
-success. Start the gateway with `SPLICEDOCK_DB_DSN` set; profile tokens keep working. Details are in
+the shell history of the `docker run` line. The command copies the data in one transaction and verifies
+row counts. It refuses a target that already holds data. `--force` deletes that data and copies the
+SQLite data in its place. Exit code `0` means success. Start the gateway with `SPLICEDOCK_DB_DSN` set; profile tokens keep working. Details are in
 [operations](operations.md#migrating-sqlite-data-to-postgres).

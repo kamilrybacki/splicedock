@@ -126,7 +126,7 @@ hidden in a browser without push support (browsers need HTTPS for push) and on a
 device that already gets the alerts. The payload is generic (title plus tool name): no
 approval id, argv or consent link leaves the cluster, and the click always opens
 `/admin/approvals`, where the normal admin session and WebAuthn rules apply.
-Subscriptions live in SQLite (`push_subscriptions`); push services are restricted to
+Subscriptions live in the database (`push_subscriptions`); push services are restricted to
 FCM, Apple, Mozilla and Windows hosts, and subscriptions that return 404/410 are
 pruned.
 
@@ -135,15 +135,16 @@ pruned.
 How each tool type authenticates to its backend (bearer, basic, header, minted
 tokens, CLI environment, per-profile identities), when secrets are read and what
 happens on failure are in [authentication.md](authentication.md).
-`env:` and `vault:` references are read on every call, so rotating a Vault value applies on the next call. Changing bindings, providers or tool auth, or the value of an `env:` variable, needs a restart; SIGHUP does not reload them.
+`env:` and `vault:` references are read on every call, so rotating a Vault value applies on the next call. Changing bindings, providers or tool auth in `splicedock.yaml`, or the value of an `env:` variable, needs a restart; SIGHUP does not reload them.
 
 ## MCP upstreams
 
 `mcp_proxy` upstreams can be declared in `splicedock.yaml` (type `mcp_proxy`) **or**
-added at runtime: **Tools → Add tool → MCP server**, or `POST /api/v1/mcp-upstreams`
-(`name`, `service_dns`, `port`, optional `transport`, `auth`). Tools are discovered
+added at runtime: **Centralize → Tools → Add tool → MCP server**, or `POST /api/v1/mcp-upstreams`
+(`name`, `service_dns`, optional `port` (default 8000), `transport`, `auth`). Tools are discovered
 automatically and appear as `<name>__<tool>`; add them to a profile to use them.
-Runtime upstreams persist in the DB and sync across replicas.
+With MCP Guard on, they appear only after you approve the `mcp_review` request in
+**Guard → Approvals**. Runtime upstreams persist in the DB and sync across replicas.
 
 Because an operator-entered host makes the gateway open a connection, runtime
 upstreams are **deny-by-default**: the host must match `server.mcp_upstream_allowlist`
@@ -173,6 +174,9 @@ result_files:
 
 - Size is checked on the base64 length before decoding; going over either cap fails the
   whole result and keeps nothing.
+- With `mcp_guard.enabled: true` a result over 1 MiB as JSON (about 780 kB of binary data) is
+  blocked before it is written. You cannot change this limit.
+- A result that the upstream marks as an error is passed on unchanged, with its binary content.
 - A SHA-256 declared by the upstream in the resource `_meta` must match, otherwise the
   result is an error.
 - Files are named `<sha256>-<name>` (name sanitized), mode `0600`, written via temp file
@@ -180,7 +184,7 @@ result_files:
 - `dir` must be writable by the gateway. With multiple replicas use a shared
   (ReadWriteMany) volume. Nothing is cleaned up automatically, so set your own retention
   (for example a periodic `find <dir> -type f -mtime +7 -delete`).
-- There is no host mount: read files with `kubectl exec` into a gateway pod and compare
+- Read the files where `dir` is mounted, or with `kubectl exec` into a gateway pod, and compare
   the SHA-256 with the reference.
 - Clients cannot read these files over MCP: Splicedock serves only `skill://` resources and has
   no read tool. Profiles that hold a `result_files` tool get a "not available yet" note in the
@@ -206,7 +210,7 @@ admission runs.
   The legacy Code Mode endpoint and key variables remain the fallback when the shared connection
   is unconfigured.
 - **Shared judge connection.** Set the endpoint and default model under *Skill scanning* in
-  Dockwatch, or through `SPLICEDOCK_SKILLS_JUDGE_*`. Save the write-only API key under *Config → API keys*.
+  Dockwatch, or through `SPLICEDOCK_SKILLS_JUDGE_*`. Save the write-only API key under *Guard → Guard settings*.
   `GET /admin/dockwatch/scan-policy` returns the connection status and `judge.sharedBy`.
   Only HTTPS and local HTTP endpoints are supported. URLs must omit credentials, queries and fragments.
 
@@ -242,26 +246,34 @@ Skills over MCP are off by default (ADR 0012). Scanning and review are described
 |---|---|---|
 | `skills.enabled` | `false` | Master switch. |
 | `skills.dirs` | `[]` | Roots to scan for `SKILL.md` directories. |
-| `skills.upstreams` | `false` | `true` or a list of names proxies skills from `mcp_proxy` upstreams. |
+| `skills.upstreams` | `false` | `true` or a list of names proxies skills from the `mcp_proxy` upstreams in the YAML file. |
 | `skills.maxFiles` | `512` | Per-skill file cap; larger skills are not served. |
 | `skills.maxTotalBytes` | `16777216` | Per-skill byte cap, enforced while walking. |
-| `skills.maxResponseBytes` | `1048576` | Cap on one `skills__read` / `skills__bundle` response, counted on the wire (base64 and JSON escaping included, plus 512 bytes for the JSON-RPC wrapper). Larger responses fail with an error that points at `skills__read`. |
+| `skills.maxResponseBytes` | `1048576` | Cap on one `skills__read` / `skills__bundle` response, counted on the wire (base64 and JSON escaping included, plus 512 bytes for the JSON-RPC wrapper). Larger responses fail with an error that points at `skills__read`, or at `resources/read` for a single file. |
 | `skills.ttlMs` | `300000` | Freshness hint returned to clients (how long they may cache the catalog). It does not schedule a rescan. |
 | `skills.upload.enabled` | `false` | Show the admin **Upload** form and register `POST /admin/skills/upload`. Needs a writable skills mount (below). |
 | `skills.upload.dir` | first of `dirs` | Root that uploads are written into. Must be one of `dirs`. |
-| `skills.scan.enabled` | `true` | Scan every served file. |
+| `skills.scan.enabled` | `true` | Scan the files of every skill that is not exempted. |
 | `skills.scan.onSuspicious` | `review` | `review` asks a person through approvals; `reject` blocks outright. |
 | `skills.scan.semantic` | `false` | Also ask a model (below). |
 
-Dangerous content is always blocked. A suspicious skill is held as `pending_review` and creates a
-`skill_review` approval; approving serves it, rejecting keeps it blocked. Decisions are stored against a
-digest of all the skill's files, so changed content needs a new review. If the scanner or review store is
-unavailable the skill is not served. The catalog is scanned at startup and rescanned after each review
-decision. After editing skills on disk, open `/admin/skills` and press **Rescan** (or restart the gateway).
+Dangerous content is blocked, unless an operator exempts the skill or turns the rule off (see *Panel
+configuration* below). A suspicious skill is held as `pending_review` and creates a `skill_review` approval;
+approving serves it, rejecting keeps it blocked. The request shows the findings, not the files, so read the
+files before you decide. It expires after 10 minutes by default; the skill then stays held, and the gateway
+asks again only after a restart or when the skill's files change.
+
+Decisions are stored with a digest of all the skill's files, so unchanged content keeps its decision. Changed
+content is scanned again: if it is clean it is served at once, and if it is suspicious it is held. Skills from
+`skills.import.dir` and `skills.learn.dir` always wait for a review. If the scanner or review store is
+unavailable the skill is not served.
+
+The catalog is scanned at startup and after each review decision, upload, withdrawal and agent draft. After
+editing skills on disk, open `/admin/skills` and press **Rescan** (or restart the gateway).
 A rescan and every review decision also notify the other replicas through the invalidation bus, so each
 replica rescans its own disk. That page describes the pod that served it: served skills, the profiles that
-can use each one, pending reviews (linked to their approval), blocked and invalid skills with findings, and
-the time of the last scan. A replica that misses the notification keeps its old catalog until the next
+can use each one, pending reviews (linked to their approval), blocked skills with their findings, invalid ones
+with a reason, and the time of the last scan. A replica that misses the notification keeps its old catalog until the next
 resync or Rescan.
 
 ### Uploading skills from the admin UI
@@ -272,14 +284,14 @@ by default; while it is off the route answers 404 and the form is hidden. Enabli
 is a config error, as is turning `skills.scan.enabled` off (uploads are scanned and held for review), and
 `skills.upload.dir` must be one of `skills.dirs`.
 
-- **Writable mount required.** Pods mount the skills directory read-only by default. Upload needs a writable
-  mount, and fails closed with `503 skills directory is read-only; enable a writable mount` when the directory
-  cannot be written. Do not add a writable mount unless you want this.
+- **Writable mount required.** Keep the skills mount read-only unless you use upload. Without write permission
+  an upload fails with `503 skills directory is read-only; enable a writable mount`, and on a read-only mount
+  with `500`. Nothing is written in either case.
 - **Security.** A writable mount lets the gateway change content that is served to every agent. The scanner and
-  digest-bound approvals limit the damage: a changed byte always needs a fresh review, and nothing is ever
-  approved by the upload itself. Uploads need an admin session, the CSRF header, are rate limited (10 per
-  minute) and are logged as the structured entry `Skills upload requested` with the actor, name, bundle digest and `replace`
-  flag (never the token).
+  the review limit the damage: changed content is scanned again and held if it is suspicious, and nothing is
+  ever approved by the upload itself. Uploads need an admin session and the CSRF header, are limited to 10 per
+  minute, and are logged as the structured entry `Skills upload requested` with the actor, name, a digest of
+  the submitted files and the `replace` flag (never the token).
 - **Validation before anything is written.** The skill name must follow the Agent Skills rule: 1-64 lowercase letters and digits with single hyphens (`^[a-z0-9]+(?:-[a-z0-9]+)*$`), so no dots, uppercase or underscores.
   Paths must be relative and free of traversal, with no duplicates, no file/directory clashes, a top-level
   `SKILL.md`, at most `skills.maxFiles` files and `skills.maxTotalBytes` decoded bytes. Base64 is strict. File
@@ -302,14 +314,16 @@ is a config error, as is turning `skills.scan.enabled` off (uploads are scanned 
   If the rescan fails, the files stay on disk, the response says `refreshFailed`, and **Rescan** recovers.
 
 Watch `splicedock_skill_events_total{event}` and the `skill scan outcome` and `skill review decision` log
-lines (see [Observability](observability.md)). A skill held back longer than expected usually means a
-pending approval nobody has answered.
+lines (see [Observability](observability.md)). A skill held back longer than expected usually means that
+nobody answered its approval in time. The request expires after 10 minutes by default; restart the gateway to
+get a new one.
 
 ### Skills semantic judge
 
-`skills.scan.semantic: true` (ADR 0013) sends each new skill's text to a model that can only escalate it
-to human review. It uses the shared judge connection. A missing or invalid connection leaves
-new skills pending review.
+`skills.scan.semantic: true` (ADR 0013) sends each new skill's text to a model that can only make it
+suspicious: it is held for review, or blocked when `skills.scan.onSuspicious` is `reject`. Judge criteria
+enabled in the panel replace the default question, and they run even when this is `false`. The check uses the
+shared judge connection. Without a valid one, new skills stay held, without an approval request, until it works.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -319,12 +333,13 @@ new skills pending review.
 | `SPLICEDOCK_SKILLS_JUDGE_TIMEOUT_MS` | `15000` | Per-request timeout. |
 | `SPLICEDOCK_SKILLS_JUDGE_MAX_CHARS` | `16000` | Larger skills are escalated without being sent. |
 
-**Panel configuration.** Everything above can also be managed in `/admin/dockwatch` → *Skill scanning*: built-in rules can be disabled or re-rated, custom regex and LLM-judge rules added, judge settings and a write-only judge key saved, and operator skill paths exempted. A valid environment endpoint and model take precedence over the stored connection. The stored connection uses the effective API key from the existing key store. Changes take effect within about 5 s, no restart.
+**Panel configuration.** The rules and the judge connection can also be managed in `/admin/dockwatch` → *Defense Policies* → *Skill scanning*: built-in rules can be disabled or re-rated, custom regex and LLM-judge rules added, judge settings saved, and operator skill paths exempted. The write-only judge key is saved under **Guard → Guard settings**. A valid environment endpoint and model take precedence over the stored connection. The stored connection uses the effective API key from the existing key store. Changes apply at the next catalog scan, no restart: press **Rescan** on the Skills page after you save. Other replicas rescan on their own.
 
 Two additional sections on `/admin/dockwatch` manage the other runtime planes: *MCP guard rules* edits built-in check overrides and pattern toggles, custom manifest regex rules, scoring thresholds/weights/caps, and the escalate-only manifest LLM judge criteria; *Code Mode judge* edits the script gate mode, shared model override, appended script/trace prompts, criteria, and execution limits. Both sections support restoring shipped defaults and reuse the shared judge connection configured under *Skill scanning*.
 
-A refresh makes at most 20 semantic calls. If the endpoint is down, affected skills stay `pending_review`
-and are retried on the next refresh.
+A refresh makes at most 20 semantic calls. If the endpoint is down, affected skills stay `pending_review`. The
+gateway asks again at the second scan after a failure, and waits longer after each further one (4, 8, 16, then
+32 scans). A restart retries at once.
 
 Static pre-check: before the model is consulted, the script is parsed (never executed) and must be
 provably read-only. The model can only tighten this, never loosen it: it may skip human approval only
@@ -387,15 +402,16 @@ created idempotently on start. SQLite must still run as a single replica. Tests:
 With 2+ replicas on one Postgres, an admin change to tools, profiles or policy on one replica is
 announced via PostgreSQL notifications. Every other replica
 re-reads from the DB. Delivery is best-effort: listeners resync fully after a reconnect, and a 30s
-reconcile poll (content fingerprint of the three tables) reloads anything that drifted. On SQLite
+reconcile poll (content fingerprint of tools, profiles, policy overrides and the guard and judge
+policies) reloads anything that drifted. On SQLite
 the bus is a no-op.
 
 ### Migrating SQLite data to Postgres
 
-An existing SQLite deployment (profile tokens, approvals, grants, credentials, audit data) can be moved to
-Postgres with a one-shot command. It copies every table, keeps ids and timestamps, repairs serial
-sequences, runs in a **single transaction** (any failure rolls everything back) and verifies per-table row
-counts before committing. Output lists table names and row counts only: never row contents or the DSN.
+An existing SQLite deployment (profiles, tokens, approvals, grants, saved API keys, audit data) can be moved to
+Postgres with a one-shot command. It copies every table except two that belong to a removed feature, keeps
+ids and timestamps, repairs serial sequences, copies the data in a **single transaction** (a failure rolls
+the data back; the empty tables stay) and verifies per-table row counts before committing. Output lists table names and row counts only: never row contents or the DSN.
 
 ```sh
 # 1. Stop the service so SQLite stops changing, and back up the .db file with its -wal / -shm companions.
@@ -412,7 +428,7 @@ so run the migrator with `--entrypoint node` against the data volume. The full c
 
 - The target schema is created automatically. If it already contains data, the
   command refuses to proceed. `--force` replaces the target data with the SQLite
-  snapshot.
+  snapshot. It still refuses when a table that exists only in the target holds data.
 - Splicedock opens the source database read-only. Before switching back to SQLite,
   stop writers and reconcile any changes accepted by PostgreSQL since cutover.
 - Exit codes: `0` success, `1` refused or verification failed (nothing committed), `2` usage error,
@@ -420,9 +436,11 @@ so run the migrator with `--entrypoint node` against the data volume. The full c
 
 ### Backup and restore
 
-All state (profiles, token hashes, approvals, grants, stored credentials, enrolled WebAuthn keys) is in
-the database. The configuration file and the secrets you pass as environment variables live outside it,
-so keep them in version control and in your secret manager.
+Profiles, token hashes, approvals, grants, API keys saved in the admin UI and enrolled WebAuthn keys are in
+the database. Skill files (`skills.dirs`), result files (`result_files.dir`), the configuration file and the
+secrets you pass as environment variables live outside it: back up the directories, and keep the other two
+in version control and in your secret manager. Keep the same admin token, because the saved API keys are
+encrypted with it.
 
 - **SQLite:** stop the gateway, then copy the `.db` file together with its `-wal` / `-shm` companions.
   Restore them into an empty data directory owned by UID 1000 and start the gateway again.

@@ -27,6 +27,7 @@ server {
     server_name mcp.example.com;
     ssl_certificate     /etc/ssl/splicedock/fullchain.pem;
     ssl_certificate_key /etc/ssl/splicedock/privkey.pem;
+    client_max_body_size 8m;          # the gateway's default limit
 
     location / {
         proxy_pass http://127.0.0.1:8788;
@@ -56,6 +57,9 @@ data:
       admin_port: 8789
       admin_token_env: SPLICEDOCK_ADMIN_TOKEN
       require_profile_token: true
+      consent:
+        rp_id: splicedock.example.com
+        origin: https://splicedock.example.com
     profiles:
       default:
         tools: ["__no_tools__"]
@@ -92,7 +96,7 @@ spec:
         fsGroup: 1000
       containers:
         - name: splicedock
-          image: ghcr.io/kamilrybacki/splicedock:v7.0.0
+          image: ghcr.io/kamilrybacki/splicedock:v7.7.2
           ports:
             - { name: mcp, containerPort: 8788 }
             - { name: admin, containerPort: 8789 }
@@ -116,6 +120,8 @@ apiVersion: v1
 kind: Service
 metadata:
   name: splicedock
+  labels:
+    app.kubernetes.io/name: splicedock
 spec:
   selector:
     app.kubernetes.io/name: splicedock
@@ -164,7 +170,7 @@ docker run --rm \\
   -v splicedock-data:/var/splicedock/data \\
   --user 1000:1000 \\
   --entrypoint node \\
-  ghcr.io/kamilrybacki/splicedock:v7.0.0 \\
+  ghcr.io/kamilrybacki/splicedock:v7.7.2 \\
   /app/dist/main.js db migrate-sqlite-to-pg --sqlite /var/splicedock/data/splicedock.db`;
 
 export function selfHostingSections({ terminal, table, paragraph }) {
@@ -173,16 +179,17 @@ export function selfHostingSections({ terminal, table, paragraph }) {
       ['<code>8788</code>', 'MCP endpoint', 'Agents and MCP clients'],
       ['<code>8789</code>', 'Admin UI, admin API, <code>/metrics</code>, <code>/api/v1/health</code>', 'You, Prometheus, probes'],
     ]) +
-      paragraph('State lives in one database. SQLite (the default, <code>/var/splicedock/data/splicedock.db</code>) means a <strong>single replica</strong>. Postgres (<code>SPLICEDOCK_DB_DSN</code>) allows several. Profiles, tokens, approvals, grants, stored credentials and enrolled WebAuthn keys are all in that database, so it is the thing to back up.') +
+      paragraph('State lives in one database. SQLite (the default, <code>/var/splicedock/data/splicedock.db</code>) means a <strong>single replica</strong>. Postgres (<code>SPLICEDOCK_DB_DSN</code>) allows several. Profiles, tokens, approvals, grants, API keys saved in the admin UI and enrolled WebAuthn keys are in that database, so back it up. Skills that you upload, import or let agents learn are files in <code>skills.dirs</code>, and result files are in <code>result_files.dir</code>; back up these directories too if you use them.') +
       paragraph('Secrets stay out of the configuration file. Pass <code>SPLICEDOCK_ADMIN_TOKEN</code> (and, when you use them, <code>SPLICEDOCK_METRICS_TOKEN</code> and <code>SPLICEDOCK_DB_DSN</code>) as environment variables or a Kubernetes Secret.')],
     ['https', 'HTTPS and a reverse proxy',
       paragraph('Serve the admin port over HTTPS before you open it to anything other than <code>localhost</code>. The admin session cookie is always <code>Secure</code>, so a browser does not send it back over plain HTTP and logging in to a remote admin UI over <code>http://</code> does not work. WebAuthn (strong approval, key enrolment) also needs an HTTPS origin, and <code>server.consent.origin</code> must be exactly that origin.') +
       paragraph('Publish only the proxy. Bind the container ports to loopback (<code>-p 127.0.0.1:8789:8789</code>) or keep them inside the cluster, and let the proxy terminate TLS.') +
-      paragraph('<code>POST /mcp</code> accepts JSON-RPC bodies up to <code>server.max_request_bytes</code> (default 8 MiB, allowed 64 KiB to 64 MiB). A larger body gets a 413 and a <code>mcp request failed</code> warning with <code>declared_bytes</code> and <code>limit_bytes</code>. If you raise the limit, raise the proxy\'s limit too (Caddy <code>request_body max_size</code>, nginx <code>client_max_body_size</code>), or the proxy refuses the request first.') +
+      paragraph('<code>POST /mcp</code> accepts JSON-RPC bodies up to <code>server.max_request_bytes</code> (default 8 MiB, allowed 64 KiB to 64 MiB). A larger body gets a 413 and a <code>mcp request failed</code> warning with <code>declared_bytes</code> and <code>limit_bytes</code>. A proxy can refuse the request before that: nginx does so above 1 MiB by default, so set <code>client_max_body_size</code> to at least the gateway\'s limit. If you set a limit in Caddy (<code>request_body max_size</code>), do the same there.') +
       terminal('Caddy (obtains and renews certificates itself)', CADDY) +
       terminal('nginx', NGINX) +
       terminal('Check it', 'curl -fsS https://splicedock.example.com/api/v1/health\n# {"data":{"status":"ok"}}') +
-      paragraph('<code>/api/v1/health</code> needs no token and suits load balancer and Kubernetes probes. <code>/metrics</code> is open unless you set <code>SPLICEDOCK_METRICS_TOKEN</code>; set it, or do not route <code>/metrics</code> through the public proxy.')],
+      paragraph('<code>/api/v1/health</code> needs no token and suits load balancer and Kubernetes probes. <code>/metrics</code> is open unless you set <code>SPLICEDOCK_METRICS_TOKEN</code>; set it, or do not route <code>/metrics</code> through the public proxy.') +
+      paragraph('Set <code>server.consent.rp_id</code> and <code>origin</code> to the admin hostname. Without them the gateway does not start, unless you set <code>server.consent.enabled: false</code>. Strong approval also needs <code>server.consent.hardware_roots</code> (see <a href="access-policy.html#strong">Strong approval</a>).')],
     ['kubernetes', 'Kubernetes',
       paragraph('A minimal single-replica deployment with SQLite on a volume. Replace the image tag, hostnames and storage class, and replace the placeholder configuration with your own. Do not commit the Secret with a real token; create it with <code>kubectl create secret generic</code> or your secret manager.') +
       terminal('Manifest', K8S) +
@@ -196,7 +203,8 @@ export function selfHostingSections({ terminal, table, paragraph }) {
       table(['Item', 'Where it lives'], [
         ['Database', '<code>/var/splicedock/data/splicedock.db</code> (SQLite) or your Postgres database'],
         ['Configuration', '<code>splicedock.yaml</code> (keep it in version control)'],
-        ['Secrets', '<code>SPLICEDOCK_ADMIN_TOKEN</code> and the other variables you pass in (keep them in your secret manager)'],
+        ['Skill and result files', 'The directories in <code>skills.dirs</code> and <code>result_files.dir</code>, if you use them'],
+        ['Secrets', '<code>SPLICEDOCK_ADMIN_TOKEN</code> and the other variables you pass in (keep them in your secret manager). Keep the same admin token: API keys saved in the admin UI are encrypted with it, and with another token you must enter them again'],
       ]) +
       paragraph('Profile tokens are stored as hashes. After a restore the existing tokens keep working, and the admin token comes from the environment.') +
       paragraph('For SQLite, stop the gateway first so the database is not changing, then copy the volume. The <code>.db</code> file and any <code>-wal</code> / <code>-shm</code> companions must stay together.') +
@@ -204,10 +212,10 @@ export function selfHostingSections({ terminal, table, paragraph }) {
       terminal('SQLite restore', SQLITE_RESTORE) +
       paragraph('In Kubernetes, scale the Deployment to 0, copy the volume contents with a short-lived pod that mounts the claim, then scale back to 1.') +
       terminal('Postgres', PG_BACKUP) +
-      paragraph('Stop the gateway replicas before a Postgres restore. After any restore, check <code>/api/v1/health</code>, sign in to the admin UI and confirm that your profiles, tools and a pending approval are there and that one existing profile token still connects. Run a restore into a scratch environment now and then, so you know the backup works before you need it.')],
+      paragraph('Stop the gateway replicas before a Postgres restore. After any restore, check <code>/api/v1/health</code>, sign in to the admin UI and confirm that your profiles, tools and approval history are there and that one existing profile token still connects. Run a restore into a scratch environment now and then, so you know the backup works before you need it.')],
     ['migrate', 'Move SQLite to Postgres from the container',
       paragraph('The image entrypoint always starts the gateway and does not pass arguments on, so run the one-shot command with <code>--entrypoint</code>. Stop the gateway first and back up the database.') +
       terminal('Migrate', MIGRATE) +
-      paragraph('Exporting the DSN and passing <code>-e SPLICEDOCK_DB_DSN</code> keeps the password out of the command line. The command runs in one transaction and verifies row counts. It refuses a target that already holds data unless you add <code>--force</code>. Exit code <code>0</code> means success. Start the gateway with <code>SPLICEDOCK_DB_DSN</code> set; profile tokens keep working.')],
+      paragraph('Exporting the DSN and passing <code>-e SPLICEDOCK_DB_DSN</code> keeps the password out of the command line. The command copies the data in one transaction and verifies row counts. It refuses a target that already holds data. <code>--force</code> deletes that data and copies the SQLite data in its place. Exit code <code>0</code> means success. Start the gateway with <code>SPLICEDOCK_DB_DSN</code> set; profile tokens keep working.')],
   ];
 }

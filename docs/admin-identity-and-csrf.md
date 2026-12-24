@@ -2,8 +2,9 @@
 
 ## Approver identity
 
-The `approver` recorded on an approval comes from authentication, never from
-the request body. `approver` in the body of `approve`/`reject` is still
+When an admin approves or rejects in the admin UI or API, the recorded
+`approver` is the authenticated admin identity, never a value from the request
+body. `approver` in the body of `approve`/`reject` is still
 accepted for compatibility but ignored.
 
 - The legacy single admin token (`server.admin_token_env`) maps to the fixed
@@ -22,20 +23,27 @@ server:
 
 Rules: names match `[A-Za-z0-9_.-]{1,64}` and are unique; `admin` is reserved;
 each entry sets exactly one of `token_env` / `token_file`; two names must not
-share the same token; startup fails (without printing token values) if a source
+share the same token (the token in `admin_token_env` is not part of this check);
+startup fails (without printing token values) if a source
 is missing or empty. Named tokens also work for WebUI login. Token comparison
 is constant-time. `admin_tokens` is omitted from YAML exports.
+
+Other decisions do not name a person: an approval with a security key is recorded
+as `webauthn`, a rejection on the consent page as `consent_link`, and a run under
+a learned grant as `grant:<id>`.
 
 ## CSRF
 
 State-changing requests (anything other than GET/HEAD/OPTIONS) authenticated
-by the **session cookie** must send the header `x-splicedock-csrf: 1`;
-otherwise they get `403 {"code":"csrf"}`. Cross-site pages cannot set custom
+by the **session cookie** must send the header `x-splicedock-csrf` with any
+non-empty value, such as `1`; otherwise they get HTTP 403 with the error code
+`csrf`. Cross-site pages cannot set custom
 headers without a CORS preflight, which the server does not grant. The bundled
 WebUI adds the header automatically to same-origin fetches.
 
 Requests authenticated with `Authorization: Bearer ...` are exempt.
 
-Known limits: the form posts `POST /admin/login` and `POST /admin/logout` are
-outside the authenticated scope and are not covered; there is no Origin check
-(to avoid breaking reverse-proxy setups). The session cookie is SameSite=Strict.
+Known limits: the form post `POST /admin/login` is outside the authenticated
+scope and is not covered. The admin API has no Origin check, to avoid breaking
+reverse-proxy setups; the consent page does check the Origin of its posts. The
+session cookie is SameSite=Strict.

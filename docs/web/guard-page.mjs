@@ -83,11 +83,11 @@ export function guardSections({ terminal, table, paragraph, demo }) {
         'SPLICEDOCK_CODE_MODE_JUDGE_API_KEY=<optional-key>',
       ].join('\n')) +
       paragraph('The LLM Judge is a triage step, never a standalone allowlist: deterministic checks run first, and any timeout, error, or escalation fails closed to human review.')],
-    ['bundled-skills', 'Authoring new sources with an agent', paragraph('Splicedock ships with bundled authoring skills served over MCP (see <a href="skills.html">Skills</a>) and dedicated validation/drafting tools so an agent can help prepare a threat source manifest or regex rule:') +
+    ['bundled-skills', 'Authoring new sources with an agent', paragraph('Splicedock bundles a <code>dockwatch-authoring</code> skill (see <a href="skills.html">Skills</a>) and <code>dockwatch__*</code> tools, so an agent can draft a threat source. The profile needs <code>dockwatch__*</code> in <code>tools</code>, and for the skill <code>skills.enabled: true</code> and <code>splicedock/**</code> in <code>skills</code>. A regex rule the agent only writes as text; you paste it into the admin UI:') +
       '<ul>' +
-      '<li>The agent validates SSRF safety, parser paths, and QuickJS <code>process(row)</code> behavior against sample payloads before submitting a draft.</li>' +
-      '<li>Agent-created drafts always land inactive or in <code>audit</code> mode — an agent can never promote a source to <code>block</code> or write raw secrets.</li>' +
-      '<li>The operator reviews the diff in the Admin UI, wires up any <code>secretRef</code>, and promotes the source when ready.</li>' +
+      '<li>The agent can check a draft with <code>dockwatch__validate_source</code> and run it on a sample with <code>dockwatch__test_source</code>. A test is not required before it submits the draft.</li>' +
+      '<li>A new source, or a change to a source in <code>audit</code> mode, is active at once in <code>audit</code> mode. A change to a source in <code>review</code> or <code>block</code> mode stays inactive until an operator activates it. An agent cannot change the mode. Secrets in known formats are refused, but not every key is found.</li>' +
+      '<li>The operator activates the new version or changes the mode in the admin UI. The page shows version numbers, not what changed. A <code>secretRef</code> reads the environment variable <code>SPLICEDOCK_SOURCE_SECRET_&lt;NAME&gt;</code>, which you set on the gateway.</li>' +
       '</ul>'],
   ];
 }

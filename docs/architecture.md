@@ -11,7 +11,7 @@ docs/
 src/
   services/
     <service>/
-      base.ts                service entry point or backend-neutral interface
+      base.ts                service entry point or backend-neutral interface (most services)
       adapters/<provider>/   framework or backend implementations, where needed
   config/                    configuration loading, schemas, and types
   contracts/
@@ -45,8 +45,9 @@ admin and MCP services.
 
 `npm run lint:layers` runs [dependency-cruiser](https://github.com/sverweij/dependency-cruiser)
 with `.dependency-cruiser.cjs` and enforces these dependency directions in CI.
-A file under `src/` that is neither a root file nor in one of these layers
-(for example `src/services/stray.ts`) fails the `unknown-layer` rule.
+A file under `src/` that imports anything and is neither a root file nor in one
+of these layers (for example `src/services/stray.ts`) fails the `unknown-layer`
+rule.
 Wire concrete adapters in `main.ts` and keep provider imports out of the
 service core. Type-only imports count, as do dynamic `import()` calls.
 
@@ -56,7 +57,7 @@ the `node:` prefix):
 
 | Location | Allowed packages |
 |---|---|
-| `common` | `node:async_hooks`, `node:crypto` |
+| `common` | `node:async_hooks`, `node:crypto`, `node:vm` |
 | `contracts` | none |
 | `config` | `zod` |
 | service core | `node:crypto`, `node:path`, `node:timers/promises`, `zod`, `minimatch`, `acorn` |
@@ -82,8 +83,10 @@ CI. `tests/unit/architecture-rules.test.ts` holds fixtures for each rule.
 
 ### YAML tools
 
-Each tool in the configuration names a driver (MCP upstream, HTTP, CLI). Its
-argument schema sits next to it in YAML. Its access policy and approval rules
+Each tool in the configuration names a driver (MCP upstream, HTTP, CLI). For
+`http` and `cli` tools the argument schema (`params`) sits next to it in YAML; an
+`mcp_proxy` tool takes it from the upstream, and `cli_passthrough` has a fixed
+one. The access policy and approval rules
 live on the profile side, in `policy_defaults.<tool>` or
 `profiles.<profile>.policy.<tool>`, keyed by the tool's config name. Service cores
 never test a tool's name. Tool-specific knowledge is data keyed by the YAML tool
@@ -105,7 +108,8 @@ operator grant exceptions, stays data in the same way.
 
 ### CLI profiles (`src/services/policy/cli/profiles/`)
 
-What the runtime knows about a particular executable lives in a `CliProfile`:
+What the runtime knows about a particular executable lives in a `CliProfile`, for
+example:
 - its flag table
 - its known subcommands
 - option aliases
@@ -127,8 +131,16 @@ each other, not by the core or by adapters.
 
 ### Built-in MCP tools (`src/services/mcp/adapters/express/tools/builtin.ts`)
 
-Only `approvals__wait` is served by Splicedock itself rather than by a YAML
-driver; it waits on an operator decision.
+Splicedock serves these tools itself rather than through a YAML driver:
+- `approvals__wait` waits on an operator decision; every profile has it
+- `skills__*`, when skills are enabled: for a profile with a `skills:` list or a
+  matching `tools:` entry
+- `skill__learn`, when `skills.learn.dir` is set: for a profile with
+  `skill_learn: true`
+- `dockwatch__*`: for a profile with a matching `tools:` entry
+- `tool_authoring__*`: only for an explicit `tools:` entry; `*` is not enough
+
+`code_mode__execute` is separate: a profile gets it with `enable_code_mode: true`.
 
 Each built-in is a `BuiltinTool`, with:
 - a definition
@@ -147,32 +159,33 @@ Skills (ADR 0012) are directories with a `SKILL.md`, served to MCP clients as
 - **Service core** (`src/services/skills/`): types, path and URI helpers, glob
   gating, manifest building with the file and byte caps, and the
   `SkillRegistry`. It imports no `fs`; the registry reads through a
-  `SkillSource` port, and `base.ts` is the only import surface for other layers.
+  `SkillSource` port, and `base.ts` exports the core.
 - **Filesystem adapter** (`src/services/skills/adapters/fs`): the `SkillSource`
-  that walks the configured `skills.dirs`, hashes files and checks symlinks with
-  `realpath`.
+  that walks the configured `skills.dirs`, hashes files and skips symlinks.
 - **Upstream adapter** (`src/services/skills/adapters/upstream`): the
   `SkillSource` that reads skills from one upstream MCP server through the
   SDK-free `UpstreamSkillClient` port. The MCP implementation lives in
   `src/services/upstreams/adapters/mcp/skills.ts` and reuses the tool driver. A
-  composite source (`composite.ts`) merges the filesystem and upstream sources,
-  namespacing each upstream by its tool name; `upstream-selection.ts` resolves
+  composite source (`composite.ts`) merges the filesystem, bundled and upstream
+  sources, namespacing each upstream by its tool name; `upstream-selection.ts` resolves
   `skills.upstreams` (`false`, `true`, or a name list).
 - **MCP handlers** (`src/services/mcp/adapters/express/skills.ts`): the standard
   `resources/list` and `resources/read` plus the extension methods `skills/list`,
-  `skills/get` and `resources/directory/read`. The SDK (`^1.12`) does not type
-  them, so they are custom handlers with local zod schemas, advertised under
-  `capabilities.experimental["io.modelcontextprotocol/skills"]`.
+  `skills/get` and `resources/directory/read`. They are custom handlers with local
+  zod schemas. The extension id `io.modelcontextprotocol/skills` is advertised under
+  `capabilities.extensions` and, for clients built against the earlier draft, under
+  `capabilities.experimental`.
 - **Builtin fallback** (`.../express/tools/skills-builtin.ts`): `skills__list` and
-  `skills__get` are `BuiltinTool`s that return the same payload for clients that
-  only consume tools; `skills__read` and `skills__bundle` add whole-file reads
+  `skills__get` are `BuiltinTool`s for clients that only consume tools: they list
+  the skills (name, description, uri) and return one skill with its text and
+  manifest; `skills__read` and `skills__bundle` add whole-file reads
   (base64, size-limited, snapshot-consistent; ADR 0016). They exist only when a registry is wired in. Each is
   available to a profile through `BuiltinTool.availableFor`: when the profile
   has a non-empty `skills:` list, or when its `tools:` allowlist matches the
   tool name. The profile `skills:` globs still filter which skills are visible.
 - **Composition root** (`src/create-mcp.ts`): builds the filesystem source, the
-  composite with any opted-in upstream sources, and the registry from the
-  `skills` config, then passes the registry to the handlers and the tools.
+  composite with the bundled skills and any opted-in upstream sources, and the
+  registry from the `skills` config, then passes the registry to the handlers and the tools.
   `src/main.ts` creates one upstream skill client (over an `McpProxyDriver`) per
   selected upstream and closes those drivers at shutdown.
 - **Scanner** (`src/services/skills/scan`): pure byte scanning over the files of
@@ -183,16 +196,17 @@ Skills (ADR 0012) are directories with a `SKILL.md`, served to MCP clients as
 - **Semantic review** (`src/services/skills/semantic.ts`): an async port the
   composition root fills in. `src/create-skill-judge.ts` wraps the Code Mode
   judge transport with a skills prompt, so `services/skills` never imports
-  `services/code-mode`. The model can only add a medium finding; see ADR 0013.
+  `services/code-mode`. The model can add low, medium or high findings, never a
+  critical one; see ADR 0013.
 - **Review store** (`src/services/skills/review.ts`,
   `adapters/repository/store.ts`): the durable `skill_reviews` table, keyed by
   `(skill_path, aggregate_digest)`. It outlives `pending_approvals`, whose rows
-  expire, so a decision survives approval expiry and changed bytes start a new
-  review. Both SQLite and Postgres adapters implement `SkillReviewRepository`.
+  expire, so a decision survives approval expiry. Changed bytes are scanned
+  again. Both SQLite and Postgres adapters implement `SkillReviewRepository`.
 - **Review coordinator** (`src/services/skills/review-approvals.ts`): bridges the
   scanner and `ApprovalService`. It opens a `skill_review` request on the system
-  identity, dedupes and re-requests after expiry, writes the decision back to
-  `skill_reviews`, and refreshes the catalog. `skills.scan.onSuspicious` chooses
+  identity, dedupes it, asks again after a restart when the old request has
+  expired, writes the decision back to `skill_reviews`, and refreshes the catalog. `skills.scan.onSuspicious` chooses
   `review` or `reject`; findings never enter push payloads.
 
 Every surface passes the caller's profile `skills` globs to the same registry, so
@@ -238,15 +252,19 @@ was given:
 
 - **Credential-print denies.** A CLI profile lists invocations that exist to
   print a credential in `credentialDenies` (for `gh`: `auth token`,
-  `auth status --show-token`/`-t`, and `--jq`/`-q`/`--template` expressions that
-  read `env`). The generic matcher is `src/services/policy/cli/credential-deny.ts`.
+  `auth status --show-token`/`-t`, `--jq`/`-q` expressions that read `env`, and for
+  `gh api` also `--template`/`-t`). The generic matcher is `src/services/policy/cli/credential-deny.ts`.
   A match is refused before spawn and before approval, counts toward the circuit
   breaker, and returns `credential_print_denied:<rule id>`. Another CLI adds its
   own rules to its profile; the matcher does not change.
 - **Output redaction.** The wrapper (`src/services/tools/adapters/cli/redact.ts`)
-  replaces every literal occurrence of an injected env value in stdout, stderr
-  and error text with `[REDACTED]`, on the assembled output so chunk-split values
-  are caught. Values under 8 characters are skipped. It is a backstop, not a
+  replaces literal occurrences of a credential in stdout, stderr and error text
+  with `[REDACTED]`, on the assembled output so chunk-split values are caught. A
+  credential is an `env` entry with `from:` or `mint:`, or a plain entry whose name
+  contains a word such as `TOKEN`, `SECRET`, `PASSWORD` or `API_KEY`. A plain entry
+  with another name, such as `DATABASE_URL`, is not redacted; write it as
+  `{name: DATABASE_URL, from: "env:DATABASE_URL"}`. Values under 8 characters are
+  skipped. It is a backstop, not a
   guarantee: a value the CLI re-encodes is not detected.
 
 ### Built-in grant exceptions (`src/services/policy/grants/config.ts`)
@@ -261,9 +279,9 @@ database.
 
 | Tier                      | Location            | Scope                                                     |
 |---------------------------|---------------------|-----------------------------------------------------------|
-| `npm run test:unit`       | `tests/unit/`       | one module, collaborators faked; no network or processes  |
+| `npm run test:unit`       | `tests/unit/`       | one module, collaborators faked; a few start a local server or process |
 | `npm run test:functional` | `tests/functional/` | several modules wired together against stub upstreams     |
-| `npm run test:e2e`        | `tests/e2e/`        | the built server, run as a process                        |
+| `npm run test:e2e`        | `tests/e2e/`        | the MCP and admin servers, started from `src/` in the test process |
 
 Shared fixtures live in `tests/fixtures/`, and helpers in `tests/helpers/`. The
-`tests/unit/` tree mirrors `src/`.
+`tests/unit/` tree is grouped by topic.

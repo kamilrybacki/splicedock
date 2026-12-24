@@ -199,10 +199,15 @@ tool instead.
 
 ## Existing profiles and `profiles.<profile>.policy`
 
-Profiles are seeded from the config file only once. A profile that already exists in the database
-with a stored manifest is not re-seeded on restart, so a new `profiles.<profile>.policy` block in
-the file does not reach it. `policy_defaults` is different: it is reloaded from the file on every
-start and on SIGHUP, so it takes effect on existing deployments straight away.
+A profile from the config file is copied to the database at the first start, and the stored copy is
+the one in use from then on. A new or changed `profiles.<profile>.policy` block in the file does not
+reach a stored profile, and neither does a changed `enable_code_mode`. At every start the gateway
+adds the tools and skill globs that the file lists and the stored profile lacks. It never removes
+any, so to take a tool away from a profile, remove it both in the file and in the stored manifest.
+
+`policy_defaults` is different: it is read from the file on every start and on SIGHUP, so it takes
+effect on existing deployments straight away. A `policy` entry in the stored profile still replaces
+the default for its tool.
 
 Profiles stored by an earlier deployment may carry a `credentials` block, which a profile does not have.
 At start-up the gateway removes that key from every stored manifest, once, before the catalog

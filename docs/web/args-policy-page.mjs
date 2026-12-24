@@ -166,7 +166,7 @@ policy_defaults:
         ['<code>argv_len</code>', 'The number of top-level argument keys. Argument values are never written to the audit log or metrics.'],
       ])],
 
-    ['approval', 'How approval is bound to the call', paragraph('An approval is one-shot and tied to the exact call. The hash covers the tool id and the arguments as canonical JSON with sorted keys. Key order does not matter, but any changed value does. The approval is spent when the gateway sends the request. If the gateway fails before sending, it is released, so you do not lose it. The approvals card shows a preview of the arguments with secret-looking values redacted.')],
+    ['approval', 'How approval is bound to the call', paragraph('An approval is one-shot and tied to the exact call. The hash covers the tool id and the arguments as canonical JSON with sorted keys. Key order does not matter, but any changed value does. The approval is spent when the gateway sends the request. If the gateway fails before sending, it is released, so you do not lose it. An MCP server can receive an approved call twice if the connection breaks in the middle; see <a href="tools.html#mcp">MCP server</a>. The approvals card shows a preview of the arguments with secret-looking values redacted.')],
 
     ['troubleshooting', 'Troubleshooting', table(['Startup message', 'Cause and fix'], [
       ['<code>invalid path: …</code>', 'The path does not parse. Check dots, brackets and empty segments, for example <code>a..b</code> or <code>a[</code>.'],

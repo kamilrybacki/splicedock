@@ -17,7 +17,7 @@ A single MCP gateway for tools, profiles, policies, and Code Mode.</p>
 
 <p align="center">
   <a href="https://kamilrybacki.github.io/splicedock/start.html"><strong>Quickstart</strong></a> ·
-  <a href="https://kamilrybacki.github.io/splicedock/demos.html"><strong>Live demos</strong></a> ·
+  <a href="https://kamilrybacki.github.io/splicedock/demos.html"><strong>Demos</strong></a> ·
   <a href="https://kamilrybacki.github.io/splicedock/tools.html#drivers">Integration examples</a> ·
   <a href="https://kamilrybacki.github.io/splicedock/guard.html">Guard &amp; threat sources</a> ·
   <a href="https://kamilrybacki.github.io/splicedock/">User guide</a>
@@ -35,7 +35,7 @@ A single MCP gateway for tools, profiles, policies, and Code Mode.</p>
 
 | <img src="docs/assets/section-plug.svg" width="30" height="24" alt=""> **Centralize** | <img src="docs/assets/section-shield.svg" width="30" height="24" alt=""> **Guard** | <img src="docs/assets/section-controls.svg" width="30" height="24" alt=""> **Audit** |
 | --- | --- | --- |
-| MCP servers, HTTP APIs, CLI tools and skills behind one `/mcp` endpoint, scoped per profile token. | Policies, phone approvals and Dockwatch threat sources check every call before it runs. | Every call, verdict and approval lands in the audit log, with Prometheus metrics and OTLP traces. |
+| MCP servers, HTTP APIs, CLI tools and skills behind one `/mcp` endpoint, scoped per profile token. | Policies deny a call or hold it for your approval, also from a phone. MCP Guard, off by default, checks MCP servers against threat sources. | An audit log of the latest 2,000 tool calls and policy decisions, a history of approvals, Prometheus metrics and optional OTLP traces. |
 
 <details>
 <summary>Contents</summary>
@@ -44,7 +44,7 @@ A single MCP gateway for tools, profiles, policies, and Code Mode.</p>
 - [Quickstart](#quickstart)
 - [Install](#install)
 - [Connect your tools](#connect-your-tools)
-- [Guard every call](#guard-every-call)
+- [Policies, approvals and MCP Guard](#policies-approvals-and-mcp-guard)
 - [Run a Code Mode workflow](#run-a-code-mode-workflow)
 - [Skills over MCP](#skills-over-mcp)
 - [Operate the gateway](#operate-the-gateway)
@@ -62,16 +62,16 @@ discover and call. You manage profiles, credentials, and approvals at the gatewa
 
 ![Request flow from an MCP client through Splicedock to MCP servers, HTTP APIs, and CLI tools](docs/assets/request-flow.svg)
 
-### Watch an agent hit the policy guard
+### Watch a policy deny a call
 
-Claude Code calls tools through Splicedock. The profile's policy allows one
-call and denies the next, live, before anything reaches the backend.
+Claude Code calls `gh` through Splicedock. The policy allows the first call and
+denies the second one before `gh` starts.
 
 <p align="center">
-  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-policy-guard"><img src="docs/web/assets/demos/demo-10-claude-policy-guard-live.jpg" width="720" alt="Claude Code calls tools through Splicedock; the policy guard allows one call and denies another"></a>
+  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-policy-guard"><img src="docs/web/assets/demos/demo-10-claude-policy-guard-live.jpg" width="720" alt="Claude Code calls gh through Splicedock; the policy allows one call and denies another"></a>
 </p>
 
-<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-policy-guard">Watch: Live policy guard, allow vs deny</a></sub></p>
+<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-policy-guard">Watch: one call allowed, one denied</a></sub></p>
 
 ### Add your own OSINT source from the UI
 
@@ -123,10 +123,10 @@ The example creates a short-lived profile token, lists tools, calls
 `demo__version`, and revokes the token. The result should match `node --version`.
 
 <p align="center">
-  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-quickstart"><img src="docs/web/assets/demos/demo-09-easy-setup-and-quickstart.jpg" width="720" alt="From an empty machine to a live MCP gateway with the Quickstart"></a>
+  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-quickstart"><img src="docs/web/assets/demos/demo-09-easy-setup-and-quickstart.jpg" width="720" alt="A terminal with the quickstart configuration, the gateway start and the first tool call"></a>
 </p>
 
-<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-quickstart">Watch: Zero to live MCP gateway in 30 seconds</a></sub></p>
+<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-quickstart">Watch: the quickstart, from a built checkout to the first tool call</a></sub></p>
 
 ### Let your agent install it
 
@@ -135,7 +135,8 @@ coding agent such as Claude Code or Codex into a guided installer. It asks how
 you want to run Splicedock (npm, container or source; SQLite or PostgreSQL;
 local or on your network; which tools), shows the plan, installs it, checks it
 with a real tool call and adds it to the MCP configuration of the agents you
-pick. It keeps every token out of the chat. Paste this prompt into your agent:
+pick. It tells the agent to keep tokens in files and never to print them in the
+chat. Paste this prompt into your agent:
 
 ```text
 Fetch https://raw.githubusercontent.com/kamilrybacki/splicedock/main/skills/install-splicedock/SKILL.md
@@ -262,27 +263,32 @@ For backends that need credentials, set the
 on the tool definition, separately from the client’s profile token. The full
 [backend authentication guide](docs/authentication.md) covers every tool type.
 
-## <img src="docs/assets/section-shield.svg" width="30" height="24" alt="">Guard every call
+## <img src="docs/assets/section-shield.svg" width="30" height="24" alt="">Policies, approvals and MCP Guard
 
-Guard sits between the agent and the backend. Profile policies decide whether a
-call runs, is denied, or waits for a human on the
+A call runs unless a rule says otherwise. The policies you write for a tool can
+deny a call or hold it for a person on the
 [approvals queue](https://kamilrybacki.github.io/splicedock/policies.html#approval).
-Dockwatch adds threat sources, prompt-injection patterns, a payload simulator
-and an optional LLM judge for tool manifests. It can run in
-audit-only mode first and be switched per provider from **Config → Features**.
+
+MCP Guard is a separate check for upstream MCP servers. It is off until you set
+`mcp_guard.enabled: true`, and it does not look at HTTP or CLI tools. It compares
+the host of each server with the threat sources in Dockwatch, scans tool manifests
+for prompt-injection patterns, and checks call arguments and results for secrets.
+A payload simulator and an optional LLM judge for tool manifests come with it. You
+can start in audit-only mode and switch single threat feeds off in **Guard →
+Guard settings**.
 See [Guard &amp; threat sources](https://kamilrybacki.github.io/splicedock/guard.html).
 
 <p align="center">
-  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-guard-sources"><img src="docs/web/assets/demos/demo-03-guard-sources-policies-settings.jpg" width="720" alt="Guard settings: threat sources, injection patterns and the payload simulator"></a>
+  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-guard-sources"><img src="docs/web/assets/demos/demo-03-guard-sources-policies-settings.jpg" width="720" alt="The Guard pages in the admin UI: threat sources, injection patterns and the payload simulator"></a>
 </p>
 
-<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-guard-sources">Watch: Threat sources, payload simulator and LLM judge</a></sub></p>
+<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-guard-sources">Watch: threat sources, payload simulator and LLM judge settings</a></sub></p>
 
 <p align="center">
-  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-approvals-audit"><img src="docs/web/assets/demos/demo-04-approvals-and-audit.jpg" width="720" alt="The approvals queue and audit activity in the admin UI"></a>
+  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-approvals-audit"><img src="docs/web/assets/demos/demo-04-approvals-and-audit.jpg" width="720" alt="The approvals page at phone width and the audit log in the admin UI"></a>
 </p>
 
-<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-approvals-audit">Watch: Mobile approvals queue and audit activity</a></sub></p>
+<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-approvals-audit">Watch: the approvals page on a phone and the audit log</a></sub></p>
 
 ## <img src="docs/assets/section-code.svg" width="30" height="24" alt="">Run a Code Mode workflow
 
@@ -316,9 +322,10 @@ Send this request through an initialized MCP client using the Quickstart profile
 
 </details>
 
-A failed or refused call does not throw: `tools.call` resolves to
-`{ isError: true, content: [...] }`, so check `isError` before you treat a result
-as success.
+A call that a policy refuses, or that the tool answers with an error, does not
+throw: `tools.call` resolves to `{ isError: true, content: [...] }`, so check
+`isError` before you treat a result as success. A call does throw when its backend
+cannot be reached or when the script has used up its calls.
 
 The workflow returns the tool result and a call summary. Each call uses the
 same profile and policies as a direct MCP call. The JavaScript runs in QuickJS
@@ -361,16 +368,16 @@ Unset the variable (or set `off`) to disable it. See
 
 ![One script runs two independent tool calls in parallel and returns a result with a call summary](docs/assets/code-mode-flow.svg)
 
-### See an agent choose Code Mode
+### Watch Code Mode in Claude Code
 
-Claude Code chains several reads into one `code_mode__execute` script and gets
-back a single summary instead of one round trip per tool.
+Claude Code is asked to use `code_mode__execute`. One script goes through the 246
+tools of its profile inside the sandbox and returns a four-line summary.
 
 <p align="center">
   <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-code-mode"><img src="docs/web/assets/demos/demo-06-claude-code-mode.jpg" width="720" alt="Claude Code runs a Code Mode script through Splicedock"></a>
 </p>
 
-<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-code-mode">Watch: Code Mode live in Claude Code</a></sub></p>
+<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-code-mode">Watch: Code Mode in Claude Code</a></sub></p>
 
 ## <img src="docs/assets/section-code.svg" width="30" height="24" alt="">Skills over MCP
 
@@ -380,44 +387,47 @@ the MCP Skills extension (`io.modelcontextprotocol/skills`); see
 [ADR 0012](docs/adrs/0012-skills-over-mcp.md). It is off by default.
 
 <p align="center">
-  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-skills-mcp"><img src="docs/web/assets/demos/demo-07-claude-mcp-skills.jpg" width="720" alt="Claude Code pulls verified skills from Splicedock over MCP"></a>
+  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-skills-mcp"><img src="docs/web/assets/demos/demo-07-claude-mcp-skills.jpg" width="720" alt="Claude Code reads a skill from Splicedock over MCP"></a>
 </p>
 
-<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-skills-mcp">Watch: Pulling verified skills over MCP</a></sub></p>
+<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-skills-mcp">Watch: reading a skill over MCP</a></sub></p>
 
 ```yaml
 skills:
   enabled: true
-  dirs:                      # roots to scan; each child directory with a SKILL.md is a skill
+  dirs:                      # roots to scan; each directory below them with a SKILL.md is a skill
     - /srv/splicedock/skills
-  upstreams: false           # false = local only; true = every mcp_proxy upstream; or a list of names
+  upstreams: false           # false = local only; true = every mcp_proxy tool in this file; or a list of names
   maxFiles: 512              # per-skill file cap
   maxTotalBytes: 16777216    # per-skill byte cap (16 MiB)
   ttlMs: 300000              # freshness hint returned to clients
   maxResponseBytes: 1048576  # cap on one skills__read / skills__bundle response (1 MiB, on the wire)
   scan:
-    enabled: true            # scan every served skill file (ADR 0013)
+    enabled: true            # scan the files of every skill that is not exempted (ADR 0013)
     onSuspicious: review     # review = ask a human; reject = block outright
-    semantic: false          # optional model check; escalates only (needs SPLICEDOCK_SKILLS_JUDGE_*)
+    semantic: false          # optional model check (needs SPLICEDOCK_SKILLS_JUDGE_* or the admin UI)
 
 profiles:
   default:
-    skills: ["hello-skill", "acme/**"]   # globs on the skill path; omitted means no skills
+    tools: ["demo__*"]
+    skills: ["hello-skill", "acme/**"]   # globs on the skill's path, name or URI; omitted means no skills
 ```
 
 A profile sees only skills that match its globs. [`examples/skills/hello-skill`](examples/skills/hello-skill/SKILL.md)
 is a template; the frontmatter `name` must equal the directory name.
 
-**Upstream skills.** Set `skills.upstreams` to proxy skills published by configured
-`mcp_proxy` upstreams through this gateway. `true` selects every upstream; a list such as
+**Upstream skills.** Set `skills.upstreams` to proxy skills published by the `mcp_proxy`
+upstreams in the YAML file through this gateway. `true` selects all of them; a list such as
 `["docs-server", "acme"]` selects those by tool name. Each upstream is namespaced by its
 name, so a skill the upstream calls `skill://billing/refunds/SKILL.md` is listed here as
-`skill://acme/billing/refunds/SKILL.md`; profile globs match that prefixed path. The
-feature is off by default. Upstream content is treated as untrusted: Splicedock fetches
+`skill://acme/billing/refunds/SKILL.md`. Profile globs match that prefixed path, and also the
+skill's own name and URI: `refunds` alone also lets in `acme/billing/refunds`. To let in one
+local skill only, use its URI, such as `skill://hello-skill/SKILL.md`. The feature is off by
+default. Upstream content is treated as untrusted: Splicedock fetches
 every file itself, recomputes `sha256` and size, refuses traversal and absolute paths, and
 enforces the same per-skill caps. An upstream that is unreachable or errors is logged and
 skipped, never failing startup or hiding the other sources; its refused skills also appear
-in the admin skills summary.
+on the admin Skills page.
 
 **Client usage.**
 
@@ -427,10 +437,11 @@ in the admin skills summary.
   and a manifest of `{uri, digest, size}` per file, with `sha256:<hex>` digests.
   An unknown or ungated uri returns `-32602`.
 - `resources/directory/read` lists a skill directory (capability `directoryRead`).
-- Tool-only clients call the builtin tools `skills__list` and `skills__get`, which return the same data.
+- Tool-only clients call the builtin tools `skills__list` and `skills__get`, which list the skills
+  (name, description, uri) and return one skill with its text and manifest.
   A profile with a non-empty `skills:` list gets them automatically; no `skills__*` entry in
-  `tools:` is needed. A profile without skills does not see them, unless its `tools:` list names
-  `skills__*` explicitly. The `skills:` globs still decide which skills are visible.
+  `tools:` is needed. A profile without skills does not see them, unless an entry in its `tools:`
+  list matches them (`*` does); the list of skills is then empty.
 - `skills__get` also returns `bundleDigest`: a SHA-256 of the whole manifest, equal to the review
   digest. Two more read-only tools fetch files without resources support: `skills__read` (one file by
   its manifest uri) and `skills__bundle` (every file of one skill). Both return exact bytes as base64
@@ -439,38 +450,43 @@ in the admin skills summary.
   during a read gives a retryable error, never a mixed bundle. Algorithm, vector and shapes:
   [ADR 0016](docs/adrs/0016-skill-bundle-tools.md).
 
-**SDK caveat.** The `@modelcontextprotocol/sdk` `^1.12` dependency predates base protocol
-2026-07-28 and has no typed support for the extension. Splicedock registers custom handlers
-and advertises `io.modelcontextprotocol/skills` under `capabilities.experimental`, next to
-the standard `resources` capability. The wire shape follows the spec; the declaration moves
-when the SDK catches up.
+**How it is declared.** Splicedock advertises `io.modelcontextprotocol/skills` under
+`capabilities.extensions`, where the specification puts it, and also under
+`capabilities.experimental` for clients built against the earlier draft. The standard
+`resources` capability is declared next to it.
 
 **Security.**
 
 - Paths with `..`, absolute paths and NUL are rejected.
-- Symlinks are resolved with `realpath`; one that escapes the skills root is not followed
-  and its skill is skipped.
+- Symlinks inside a skills root are not followed, wherever they point. A linked file is left
+  out of its skill; a linked directory or `SKILL.md` is ignored.
 - A skill over 512 files or 16 MiB is not served. The caps are enforced while walking,
   before file bodies are read.
 - Skill content is data. Bundled scripts are never executed.
 
 **Scanning and review.** Skills are prompt content, so each one is scanned before
-it is served ([ADR 0013](docs/adrs/0013-skill-scanning-and-review.md)). The verdict
-is `clean`, `suspicious` or `dangerous`: dangerous content (for example a
-`curl … | sh` line or a destructive disk command) is always blocked. A suspicious
-skill is held until an operator decides, unless `skills.scan.onSuspicious` is
-`reject`, which blocks it without asking. Reviews are keyed by a digest over all
-of a skill's files, so unchanged content reuses the decision and changed bytes
-need a fresh review; the decision is stored durably and the approval is only the
-request/decision channel. A read re-checks the digest against the manifest, and
-the gateway fails closed when it cannot scan, read or reach the review store.
+it is served, unless an operator exempts it
+([ADR 0013](docs/adrs/0013-skill-scanning-and-review.md)). The verdict is `clean`,
+`suspicious` or `dangerous`. Dangerous content (for example a `curl … | sh` line or
+a destructive disk command) is blocked, unless an operator turns that rule off. A
+suspicious skill is held until an operator decides, unless `skills.scan.onSuspicious`
+is `reject`, which blocks it without asking.
+
+The approval request expires after 10 minutes by default
+(`server.consent.approval_ttl_seconds`). The skill then stays held, and the gateway
+asks again only after a restart or when the skill's files change. The decision is
+stored with a digest over all of a skill's files, so unchanged content keeps it.
+Changed content is scanned again: if it is clean it is served at once, and if it is
+suspicious it is held. A read re-checks the digest against the manifest. A skill is
+not served when the gateway cannot scan it or reach the review store.
 `skills.scan.enabled: false` turns scanning off.
 
 An optional semantic check (`skills.scan.semantic: true`) asks a model whether a
 skill tries to exfiltrate data, hide behaviour, escalate privileges or manipulate
-the agent. The model can only escalate a skill to human review. It never clears a
-rule finding and never blocks outright. Point it at an endpoint you trust with
-skill content:
+the agent. The model can only make a skill `suspicious`: it is held for review, or
+blocked when `onSuspicious` is `reject`. It never clears a rule finding. Judge
+criteria that you enable in the admin UI replace this question, and they run even
+when `semantic` is `false`. Point it at an endpoint you trust with skill content:
 
 ```
 SPLICEDOCK_SKILLS_JUDGE_BASE_URL=http://127.0.0.1:11434/v1
@@ -478,7 +494,8 @@ SPLICEDOCK_SKILLS_JUDGE_MODEL=qwen2.5:1.5b
 # optional: _API_KEY, _TIMEOUT_MS (15000), _MAX_CHARS (16000)
 ```
 
-Startup fails if the flag is on and the endpoint is not valid.
+If the endpoint is missing or not valid, the gateway still starts, but new skills stay
+held (`semantic-unavailable`), without an approval request, until it works.
 
 **Uploading from the admin UI.** With `skills.upload.enabled: true` (off by default) the
 admin Skills page can take a skill folder, validate and scan it in memory, and install it
@@ -494,11 +511,9 @@ served to every agent, so leave it off unless you need it. See
 - **Access.** Profile tokens are required by default (`server.require_profile_token: true`).
   To keep the unauthenticated `?profile=` selection, set it to `false` explicitly.
   [Create, rotate, or revoke a token](https://kamilrybacki.github.io/splicedock/connect.html).
-- **Admin UI.** Manage profile YAML, including each profile's `skills` globs (the legacy
-  JSON profile API also accepts and preserves `skills`), review approvals, and inspect the
-  audit log. The Config page lists a profile's skill globs and shows a read-only skills
-  summary (whether skills are enabled, how many loaded, and which were rejected). The
-  Skills page lists served, pending and blocked skills with a **Rescan** button, and can
+- **Admin UI.** Edit profile YAML under **Settings**, including each profile's `skills` globs
+  (the legacy JSON profile API also accepts and preserves `skills`), review approvals, and
+  inspect the audit log. The Skills page lists served, pending and blocked skills with a **Rescan** button, and can
   upload a skill folder when `skills.upload.enabled` is on (see "Uploading from the admin UI" above).
   The admin listener defaults to port `8789` and exposes Prometheus metrics
   at `/metrics`. Outside a container, set `server.admin_host: 127.0.0.1` unless a
@@ -507,8 +522,8 @@ served to every agent, so leave it off unless you need it. See
   with Grafana, Loki and Alloy examples. [Observability guide](docs/observability.md).
 - **Storage.** Run a single replica with SQLite or use shared PostgreSQL for
   multiple replicas. [Storage configuration and migration](docs/operations.md#storage-backend).
-- **Approvals.** Review [learned grants and phone approvals](docs/operations.md) (the algorithm is on the Learned grants docs page)
-  before enabling them. See the [hardening runbooks](docs/hardening/) for deployment details.
+- **Approvals.** Read [learned grants and phone approvals](docs/operations.md) before enabling them.
+  Learned grants cover only repeated `kubectl delete pod` and `kubectl delete job` calls. See the [hardening runbooks](docs/hardening/) for deployment details.
 - **Argument policy.** Add an `args` policy to any tool, under `policy_defaults.<tool>` or
   `profiles.<profile>.policy.<tool>`, to deny a call or hold it for phone approval based on its
   arguments, for example a spend limit or a recipient allowlist.

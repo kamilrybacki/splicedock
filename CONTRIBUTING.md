@@ -9,12 +9,13 @@ pull request against `main`. Pull requests are reviewed and merged here.
 
 - For anything larger than a small fix, open an issue first so we can agree on
   the approach.
-- Run the same checks as CI:
-  `npx tsc --noEmit`, `npm run lint`, `npm run lint:layers`, `npm test`, and
-  `npm run docs:build && npm run docs:check` when you change the documentation.
-  If you change the Dockerfile or the package contents, also run
-  `IMG=<local tag> scripts/smoke/run-image.sh` and `scripts/smoke/run-npm.sh`
-  (both need Docker).
+- Run the same checks as CI: `npx tsc --noEmit`, `npm run typecheck:tests`,
+  `npm run lint`, `npm run lint:layers`, `npm run css:check`,
+  `npm run test:coverage` (80% thresholds), `npm run test:e2e`, and
+  `npm run docs:build && npm run docs:check`. CI also runs the PostgreSQL tests;
+  set `SPLICEDOCK_TEST_PG_DSN` to run them. If you change the Dockerfile or the
+  package contents, also run `IMG=<local tag> scripts/smoke/run-image.sh` and
+  `scripts/smoke/run-npm.sh`, which CI runs too (both need Docker).
 - Keep each pull request focused on one change, and add tests for new behaviour.
 - By contributing, you agree that your work is licensed under the [MIT License](LICENSE).
 

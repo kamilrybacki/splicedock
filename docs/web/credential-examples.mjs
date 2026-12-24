@@ -23,7 +23,7 @@ export const credentialExamples = [
     env:
       - name: GH_TOKEN
         mint: github-app`,
-    detail: 'The helper issues an installation token for the calling profile. Splicedock passes it to the gh process as GH_TOKEN. The token carries the GitHub App installation’s permissions.',
+    detail: 'The helper issues a GitHub App installation token. Splicedock passes it to the gh process as GH_TOKEN. Each profile gets its own token, but all of them carry the same App identity and permissions.',
   },
   {
     id: 'mint-vault',
@@ -47,7 +47,7 @@ export const credentialExamples = [
       type: header
       name: X-Mcp-Env-VAULT_TOKEN
       value: { mint: vault-token }`,
-    detail: 'The helper issues a Vault child token with a profile policy. mcp-bridge needs per-session mode and VAULT_TOKEN in MCP_ALLOWED_ENV.',
+    detail: 'The helper issues a Vault child token with the policy <code>splicedock-profile-&lt;profile&gt;</code>, or with <code>splicedock-profile-readonly</code> if that policy does not exist. mcp-bridge needs per-session mode and VAULT_TOKEN in MCP_ALLOWED_ENV.',
   },
   {
     id: 'mint-http',

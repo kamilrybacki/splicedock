@@ -13,8 +13,10 @@ token is missing or invalid.
 Set `server.require_profile_token: false` to allow the unauthenticated
 `?profile=<name>` selection again. Any caller that can reach the MCP port can
 then pick any profile, so use it only on a trusted network. The gateway logs a
-warning at startup when the option is `false`, and each `?profile=` session
-carries a `Deprecation` response header and a log line.
+warning at startup when the option is `false`. Each request that uses `?profile=`
+gets a `Deprecation` response header, and the gateway logs a warning for that
+profile at most once every 10 minutes. A request with neither a token nor
+`?profile=` uses the profile `default`, with no header and no log line.
 
 ### Migrating from earlier versions
 
@@ -49,9 +51,9 @@ Prometheus scrape config with `authorization.credentials` before setting it.
 
 ## Agent label
 
-`POST /api/v1/profile-tokens` accepts an optional `agent` (`^[a-zA-Z0-9_-]{1,64}$`, else 422). It is stored with the token, kept on rotation, returned by create/list, and logged as `agent` on every `tool call` line (falls back to the profile name when unset). MCP `clientInfo` name/version are logged separately as the informational `client` / `client_version`.
+`POST /api/v1/profile-tokens` accepts an optional `agent` (`^[a-zA-Z0-9_-]{1,64}$`, else 422). It is stored with the token, kept on rotation, returned by create/list, and logged as `agent` on every `tool call` line (falls back to the profile name when unset). The client is logged separately as the informational `client`: the `clientInfo` name if the request carries it (MCP protocol 2026-07-28), otherwise the `User-Agent` header. `client_version` is logged only with `clientInfo`.
 
-To label an existing token without changing its secret (running agents keep working), `PATCH /api/v1/profile-tokens/:id` with `{"agent": "<label>"}` or `{"agent": null}` to clear it. Returns 200 with `{id, profile, agent}`, 400 when `agent` is missing, 422 for an invalid label, 404 for an unknown, revoked or expired token. Logged as a `token lifecycle` event `relabelled`.
+To label an existing token without changing its secret (running agents keep working), `PATCH /api/v1/profile-tokens/:id` with `{"agent": "<label>"}` or `{"agent": null}` to clear it. Returns 200 with `{"data": {id, profile, agent}}`, 400 when `agent` is missing, 422 for an invalid label, 404 for an unknown, revoked or expired token. Logged as a `token lifecycle` event `relabelled`.
 
 ## Backend credentials
 
@@ -66,8 +68,8 @@ issues a credential for it.
   upstream connection. A minted credential gives each profile and agent its own
   connection, keyed by backend, profile and agent. A driver carries exactly one credential,
   so a profile never reuses a connection opened for another.
-- `cli_passthrough`: refs are resolved on every call, so a rotation needs no
-  restart.
+- `cli_passthrough`: refs are resolved on every call, so a rotated Vault value
+  needs no restart. A changed environment variable does.
 - Tool discovery at startup (`ToolRefreshService.probeOnce`) runs without a
   caller. It uses the tool's static credential, and without any credential
   when `auth` is minted, so the upstream must answer `tools/list` unauthenticated.
@@ -100,7 +102,7 @@ tools:
     command: gh
     env:
       - name: GH_TOKEN
-        mint: gh                       # every call mints for the calling profile
+        mint: gh                       # minted for the calling profile, then cached
   - type: mcp_proxy
     name: vault
     service_dns: vault-mcp.example.internal
@@ -116,13 +118,14 @@ tools:
    A restart or another replica reuses the entry instead of minting again.
 3. **Mint** via the provider, then write L2 and L1.
 
-- Resolution is **single-flight**: concurrent callers for one key share one mint.
+- Resolution is **single-flight** within one gateway process: concurrent callers
+  for one key share one mint.
 - Refresh happens at 10% of the credential's actual lifetime before expiry
   (capped at 60s), using the provider's reported expiry when it gives one and
   `ttl_seconds` otherwise.
 - **Lifetime cap.** A credential is never kept past `max_ttl_seconds` (default
   86400, at most 2592000) after it was minted, whatever the provider reports. A
-  later expiry, or none, is replaced by the cap, and the broker logs
+  later expiry is replaced by the cap, and the broker logs
   `credential lifetime capped` with the reported and effective expiry (never the
   value). `ttl_seconds` must not exceed `max_ttl_seconds`; a config where it
   does fails to load. A stored (L2) entry is reused only if it records a
@@ -141,17 +144,22 @@ tools:
   it.
 - Every failure is **fail-closed**: `unknown_credential_provider`,
   `credential_unavailable`, `credential_mint_backoff`,
-  `credential_identity_missing` or `credential_identity_unauthenticated` —
-  never a fallback to another credential.
+  `credential_identity_missing` or `credential_identity_unauthenticated`, never a
+  fallback to another credential. An `mcp_proxy` tool without an open session
+  shows `No proxy driver for namespace '<name>'` instead of the first three; the
+  code is in the log line `lazy upstream connect failed`.
 - If the store is unreachable the credential still works from L1; the write and
   read failures are logged and the value is simply not reused across restarts.
-- Deleting a profile revokes at the provider (when it implements `revoke`) and
-  purges `<prefix>/<profile>` from the store.
+- Deleting a profile removes its credentials from memory and purges
+  `<prefix>/<profile>` from the store. It does not revoke them at the issuer: an
+  issued credential stays valid there until it expires.
 
 ### The generic provider
 
 `type: command` is deliberately service-agnostic: any CLI that prints a
-credential can mint for any service, so adding a backend needs no code. Argv
+credential as one value can mint for any service that takes one value, so adding
+a backend needs no code. Credentials of several values that belong together, such
+as AWS STS keys, do not fit. Argv
 templates `{profile}`, `{agent}`, `{backend}` and `{provider}` are substituted
 inside a single argv element (`shell: false`), so values can never split into
 extra arguments or reach a shell.
@@ -260,9 +268,10 @@ Create a dedicated App (Settings → Developer settings → GitHub Apps → New)
 
 Store the material where splicedock can read it, e.g.
 `vault kv put secret/github/splicedock-app app_id=… private_key=@key.pem installation_id=…`
-and expose it to the pod as `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`,
-`GITHUB_APP_INSTALLATION_ID` (an ExternalSecret plus `extraEnv`, same pattern as
-the other secrets). Then bind it:
+and pass it to the gateway as the environment variables `GITHUB_APP_ID`,
+`GITHUB_APP_PRIVATE_KEY` and `GITHUB_APP_INSTALLATION_ID`. In Kubernetes, add them
+to the Secret that the pod loads with `envFrom` (see
+[Self-hosting](self-hosting.md#kubernetes)). Then bind it:
 
 ```yaml
 credential_providers:

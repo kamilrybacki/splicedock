@@ -102,7 +102,7 @@ export const HOWTO = {
     ],
   },
   strong: {
-    when: 'Use it for actions where pressing Approve is not enough. A person must confirm with a hardware key or passkey (WebAuthn). Use it for deletes, or for every approval of a sensitive tool.',
+    when: 'Use it for actions where pressing Approve is not enough. A person must confirm with a hardware security key (WebAuthn). Use it for deletes, or for every approval of a sensitive tool.',
     yaml: ['YAML', 'server:\n  consent:\n    rp_id: example.com\n    origin: https://splicedock.example.com\n    hardware_roots:\n      - |\n        -----BEGIN CERTIFICATE-----\n        ...vendor attestation root for your key model...\n        -----END CERTIFICATE-----\n\npolicy_defaults:\n  gh:\n    cli:\n      allow_subcommand_paths: [[repo, delete]]\n      approval_subcommand_paths: [[repo, delete]]\n    require_strong: true'],
     sees: '<p>The same ' + c('Approval required: ...') + ' result as any approval. Pressing Approve is not enough. A browser must complete the WebAuthn check.</p>',
     verify: '<p>Enrol a hardware key once: log in to the admin UI on the HTTPS origin and open ' + c('/api/v1/webauthn/enroll') + '. Then call a tool that needs strong approval. Open the approval in the admin page and press <em>Approve</em>. This opens the one-time consent page. Press <em>Approve with security key</em> there and touch your key. Call ' + c('approvals__wait') + ', then retry the same call. The full walkthrough is in the Access policy page, section Strong approval.</p>',
