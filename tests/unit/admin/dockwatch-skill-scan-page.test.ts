@@ -161,7 +161,7 @@ describe('renderSkillScanSection', () => {
 
     expect(noneHtml).toContain('href="/admin/guard/settings"');
     expect(noneHtml).toContain('Guard → Guard settings');
-    expect(noneHtml).toContain('only escalates');
+    expect(noneHtml).toContain('can make a skill suspicious but never clears one');
     expect(noneHtml).not.toContain('This connection is shared by skills, MCP manifests and Code Mode');
 
     const sharedHtml = renderSkillScanSection(

@@ -80,7 +80,7 @@ export const FEATURES: readonly FeatureDef[] = [
   {
     key: SKILLS_DISCOVERY_HINTS,
     label: 'Skill discovery hints',
-    description: 'Show ranked skill descriptions in the connection instructions and a "Related skills" line on linked tools. Only reviewed operator skills feed it.',
+    description: 'Show ranked skill descriptions in the connection instructions and a "Related skills" line on linked tools. Only skills from an operator feed it, not imported, learned or upstream ones.',
     warning: 'Off = clients get the plain list of skill names and unchanged tool descriptions.',
     defaultEnabled: false,
   },

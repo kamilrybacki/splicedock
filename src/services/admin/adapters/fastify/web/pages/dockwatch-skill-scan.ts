@@ -154,14 +154,14 @@ function judgeSection(view: ScanPolicyView): string {
 <h3 class="${SUBHEAD}">LLM judge (escalate only)</h3>
 <p class="mt-1 flex flex-wrap items-center gap-2">${judgeStatusLine(view.judge)}</p>
 <p class="mt-1 text-xs text-muted-foreground">OpenAI-compatible endpoint and API key are also managed in <a href="/admin/guard/settings" class="text-primary hover:underline">Guard → Guard settings</a>.</p>${sharedNote}
-<p class="mt-1 text-xs text-muted-foreground">The judge only escalates (never clears or blocks). A new or changed LLM rule applies only to new or changed skill content, not already-scanned skills.</p>
+<p class="mt-1 text-xs text-muted-foreground">The judge can make a skill suspicious but never clears one. A new or changed LLM rule applies only to new or changed skill content, not already-scanned skills.</p>
 </div>
 <label class="inline-flex items-center gap-2 text-sm"><input type="checkbox" id="scan-judge-enabled"${j.enabled ? ' checked' : ''}><span>Enable LLM judge</span></label>
 <div class="grid gap-2 sm:grid-cols-2">
 <div><label for="scan-judge-base-url" class="${LABEL}">OpenAI-compatible Base URL</label><input id="scan-judge-base-url" type="text" value="${baseUrl}" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false" class="${FIELD} font-mono text-xs"></div>
 <div><label for="scan-judge-model" class="${LABEL}">Model</label><input id="scan-judge-model" type="text" value="${model}" placeholder="Model identifier" autocomplete="off" spellcheck="false" class="${FIELD} font-mono text-xs"></div>
 <div><label for="scan-judge-timeout-ms" class="${LABEL}">Timeout (ms, optional)</label><input id="scan-judge-timeout-ms" type="number" value="${timeoutMs}" placeholder="15000" class="${FIELD} font-mono text-xs"></div>
-<div><label for="scan-judge-max-chars" class="${LABEL}">Max chars (optional)</label><input id="scan-judge-max-chars" type="number" value="${maxChars}" placeholder="32000" class="${FIELD} font-mono text-xs"></div>
+<div><label for="scan-judge-max-chars" class="${LABEL}">Max chars (optional)</label><input id="scan-judge-max-chars" type="number" value="${maxChars}" placeholder="16000" class="${FIELD} font-mono text-xs"></div>
 </div>
 <div>
 <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -230,7 +230,7 @@ export function renderSkillScanSection(view: ScanPolicyView | undefined, unavail
 
   const body = `<div id="skill-scan-editor" data-policy-version="${escapeHtml(String(view.policy.version))}" class="space-y-5">
 ${renderDockwatchAuthoringBanner('skill-scan')}
-<p class="text-sm text-muted-foreground">All skill-scan procedures live here; changes apply without redeploy (other replicas pick them up within ~5 s).</p>
+<p class="text-sm text-muted-foreground">The rules for scanning skills. Saved changes apply at the next catalog scan: press <strong>Rescan</strong> on the <a href="/admin/skills" class="text-primary hover:underline">Skills</a> page. Other replicas rescan on their own.</p>
 ${builtinsSection(view)}
 ${customRulesSection(view.policy.custom)}
 ${judgeSection(view)}
