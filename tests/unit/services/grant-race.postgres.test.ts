@@ -123,6 +123,25 @@ describe.skipIf(!TEST_PG_DSN)(TEST_PG_DSN ? 'standing grant races (Postgres)' : 
     expect(await grants(r.raw)).toHaveLength(1);
   });
 
+  it('concurrent promotions after the last use replace a used-up grant once', async () => {
+    const r = await replicas(); const spent = await oneUseGrant(r);
+    await r.svcA.finalize(idOf(await r.request(r.svcA, 'x')));
+    await new Promise((resolve) => setTimeout(resolve, 5)); // evidence must be newer than the last use
+    await r.execute(r.svcA, 'four'); await r.execute(r.svcB, 'five');
+    const a = await r.consumed(r.svcA, 'six'); const b = await r.consumed(r.svcB, 'seven');
+    expect(await grants(r.raw)).toHaveLength(1);
+    const holder = holdRowLocks(r.raw, `SELECT 1 FROM pending_approvals WHERE id IN ('${a}','${b}') FOR UPDATE`);
+    await holder.held;
+    const pa = r.svcA.executionResult(a, true); const pb = r.svcB.executionResult(b, true);
+    await untilLockWaiters(r.raw, 2);
+    await holder.release();
+    await Promise.all([pa, pb]);
+    const rows = await grants(r.raw);
+    expect(rows).toHaveLength(2);
+    expect(rows.find((g) => g.id === spent)).toMatchObject({ use_count: 1, use_count_max: 1 });
+    expect(rows.find((g) => g.id !== spent)).toMatchObject({ use_count: 0, use_count_max: 20 });
+  });
+
   it('sequential grant use still works up to the limit', async () => {
     const r = await replicas(); await oneUseGrant(r);
     expect((await r.request(r.svcA, 'x')).approved).toBe(true);

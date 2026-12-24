@@ -177,6 +177,74 @@ describe('standing grants lifecycle', () => {
     advance();expect((await request('expired')).approved).toBe(false);await execute('fresh-one');await execute('fresh-two');expect(await svc.listGrants()).toHaveLength(1);await execute('fresh-three');expect(await svc.listGrants()).toHaveLength(2);await store.close();
   });
 
+  describe('used-up grants',()=>{
+    /** Three approvals form a grant, then every one of its uses is spent. `beforeLastUse` runs while one use is left. */
+    async function usedUp(beforeLastUse?:(s:Awaited<ReturnType<typeof setup>>)=>Promise<void>) {
+      const s=await setup();await s.execute('one');await s.execute('two');await s.execute('seed');
+      for(let i=0;i<GRANT_USE_MAX;i++){
+        s.advanceBy(60000);
+        if(i===GRANT_USE_MAX-1)await beforeLastUse?.(s);
+        s.advanceBy(60000);
+        const out=await s.request('use'+i);expect(out.approved).toBe(true);await s.svc.finalize(idOf(out));await s.svc.executionResult(idOf(out),true);
+      }
+      expect((await s.request('over')).approved).toBe(false);
+      s.advanceBy(60000);
+      return s;
+    }
+    /** A manual approval of the same shape whose object name is outside the grant's prefix. */
+    async function executeOutsidePrefix({svc}:Pick<Awaited<ReturnType<typeof setup>>,'svc'>,name:string) {
+      const ask=()=>svc.makeHook('kubectl','/workspace',caller,false,context)({tool:'kubectl',argv:['delete','job',name,'-n','batch'],rule:'approval_subcommands',matched:'delete'});
+      const out=await ask();expect(out.approved).toBe(false);await svc.approve(idOf(out),'operator');
+      const approved=await ask();expect(approved.approved).toBe(true);await svc.finalize(idOf(approved));await svc.executionResult(idOf(approved),true);
+    }
+    it('three new approvals replace it before it expires',async ()=>{
+      const s=await usedUp();const [spent]=await s.svc.listGrants();
+      // Its automatic runs are no evidence: it still takes three people-approved ones.
+      await s.execute('fresh-one');await s.execute('fresh-two');expect(await s.svc.listGrants()).toHaveLength(1);
+      s.advanceBy(60000);await s.execute('fresh-three');
+      const grants=await s.svc.listGrants();expect(grants).toHaveLength(2);
+      const next=grants.find(g=>g.id!==spent.id)!;
+      expect(next).toMatchObject({use_count:0,use_count_max:GRANT_USE_MAX,name_prefix:'job-fresh-'});
+      expect(next.expires_at-next.created_at).toBe(GRANT_TTL);
+      const out=await s.request('fresh-four');expect(out.approved).toBe(true);
+      expect(await s.store.consentDatabase().prepare('SELECT grant_id FROM pending_approvals WHERE id=?').get(idOf(out))).toEqual({grant_id:next.id});
+      expect((await s.svc.listGrants()).find(g=>g.id===spent.id)?.use_count).toBe(GRANT_USE_MAX);
+      await s.store.close();
+    });
+    it('approvals from before its last use do not count towards the next grant',async ()=>{
+      const s=await usedUp(async live=>{await executeOutsidePrefix(live,'other-one');await executeOutsidePrefix(live,'other-two');await executeOutsidePrefix(live,'other-three');});
+      expect(await s.svc.listGrants()).toHaveLength(1);
+      await executeOutsidePrefix(s,'other-four');await executeOutsidePrefix(s,'other-five');expect(await s.svc.listGrants()).toHaveLength(1);
+      await executeOutsidePrefix(s,'other-six');expect(await s.svc.listGrants()).toHaveLength(2);
+      await s.store.close();
+    });
+    it('a grant with one use left still holds back a second one',async ()=>{
+      const s=await setup();await s.execute('one');await s.execute('two');await s.execute('seed');
+      await s.store.consentDatabase().prepare('UPDATE standing_grants SET use_count=?,last_used_at=created_at').run(GRANT_USE_MAX-1);
+      s.advanceBy(60000);for(const name of ['other-one','other-two','other-three'])await executeOutsidePrefix(s,name);
+      expect(await s.svc.listGrants()).toHaveLength(1);
+      await s.store.close();
+    });
+    it('rejecting the same shape afterwards still blocks learning for seven days',async ()=>{
+      const s=await usedUp();const pending=await s.request('refused');await s.svc.reject(idOf(pending),'operator');
+      await s.execute('four');await s.execute('five');await s.execute('six');
+      expect((await s.svc.listGrants()).filter(g=>!g.revoked_at)).toHaveLength(0);
+      await s.store.close();
+    });
+    it('a larger cap stored under ADR 0008 does not keep a spent grant alive',async ()=>{
+      const s=await usedUp();await s.store.consentDatabase().prepare('UPDATE standing_grants SET use_count_max=200').run();
+      await s.execute('fresh-one');await s.execute('fresh-two');await s.execute('fresh-three');
+      expect(await s.svc.listGrants()).toHaveLength(2);
+      await s.store.close();
+    });
+    it('without a recorded last use it holds learning back until it expires',async ()=>{
+      const s=await usedUp();await s.store.consentDatabase().prepare('UPDATE standing_grants SET last_used_at=NULL').run();
+      await s.execute('fresh-one');await s.execute('fresh-two');await s.execute('fresh-three');
+      expect(await s.svc.listGrants()).toHaveLength(1);
+      await s.store.close();
+    });
+  });
+
   it('never matches an active grant across namespaces',async ()=>{
     const {store,svc,execute}=await setup();await execute('one');await execute('two');await execute('seed');
     const out=await svc.makeHook('kubectl','/workspace',caller,false,context)({tool:'kubectl',argv:['delete','job','job-third','-n','other'],rule:'approval_subcommands',matched:'delete'});

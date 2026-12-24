@@ -1,7 +1,8 @@
 /** Sections of the "Learned grants" page. Helpers come from pages.mjs to avoid a circular import. */
 export function grantsSections({ terminal, table, paragraph }) {
   return [
-    ['idea', 'The idea in one minute', paragraph('A standing grant lets Splicedock approve a repeated, low-risk operation without asking a human again. It is learned, not configured: after you approve the <em>same kind</em> of operation three times and each run succeeds, Splicedock remembers that shape for a short time and a limited number of uses.') +
+    ['idea', 'The idea in one minute', paragraph('A standing grant lets Splicedock run a repeated operation without asking a human again. It is learned, not configured: after you approve the <em>same kind</em> of operation three times and each run succeeds, Splicedock remembers that shape for three days or 20 uses, whichever comes first.') +
+      paragraph('<strong>Only two operations can be learned today:</strong> <code>kubectl delete pod</code> and <code>kubectl delete job</code>, called through a <code>cli_passthrough</code> tool named <code>kubectl</code>. Every other held operation, on any other tool, always asks a person.') +
       paragraph('Three rules explain almost everything that follows. <strong>The shape decides</strong>: what the operation is, where it runs and which objects it touches. <strong>The caller’s words can only subtract</strong>: the <code>approval_context</code> text can send a request back to a human but can never be the reason it runs. <strong>When unsure, ask a human</strong>: every check below fails closed.')],
     ['enable', 'What you must turn on', table(['Setting', 'Effect'], [
       ['<code>SPLICEDOCK_GRANTS=1</code>', 'Enables learning and matching. Default: off.'],
@@ -35,9 +36,9 @@ export function grantsSections({ terminal, table, paragraph }) {
       ['<code>grantprobe-a</code>, <code>grantprobe-b</code>, <code>grantprobe-c</code>', '<code>grantprobe-</code>'],
       ['<code>nightly-1</code>, <code>prod-db</code>, <code>cache-9</code>', 'none: no grant forms'],
       ['<code>a-1</code>, <code>a-2</code>, <code>a-3</code>', 'none: prefix too short'],
-    ]) + paragraph('A request matches only when <em>every</em> object name starts with the prefix. A request that names no objects never matches. The tool must be able to read names from its arguments (kubectl can); a tool without that hook never learns a grant.')],
+    ]) + paragraph('A request matches only when <em>every</em> object name starts with the prefix. A request that names no objects never matches. Splicedock can read object names only from the arguments of the <code>kubectl</code> tool, so no other tool learns a grant.')],
     ['classifier', 'The operation classifier (deny-only)', paragraph('A closed, hand-written table rates each <code>tool|verb|kind</code> as <code>benign</code>, <code>disruptive</code>, <code>destructive</code> or <code>unknown</code>. Grants use it only to say no: <code>destructive</code> and <code>unknown</code> never form or match a grant. Flags such as <code>--force</code>, <code>--all</code>, <code>-A</code> and <code>--grace-period</code> can only raise the class. An unrecognised tool, verb, kind or flag is <code>unknown</code>, which means “ask a human”.') +
-      paragraph('Example: <code>kubectl delete pod</code> and <code>kubectl delete job</code> are <code>disruptive</code> (recreated by their controller) and may be granted. <code>kubectl delete deployment</code>, <code>secret</code> or <code>namespace</code> are <code>destructive</code> and always need a person. The classifier never authorises anything; it can only add caution.')],
+      paragraph('Example: <code>kubectl delete pod</code> and <code>kubectl delete job</code> are <code>disruptive</code> and may be granted. The table assumes that a controller recreates the pod and that a finished job is a disposable record. It does not check either, so allowlist only namespaces where that is true. <code>kubectl delete deployment</code>, <code>secret</code> and <code>namespace</code> are <code>destructive</code> and never get a grant. The classifier never authorises anything; it can only add caution.')],
     ['matching', 'Step 2: matching a new request', paragraph('For each request, Splicedock walks these checks in order and stops at the first that fails, which sends the request to a human:') +
       '<ol>' +
       '<li>Grants are enabled.</li>' +
@@ -57,14 +58,14 @@ export function grantsSections({ terminal, table, paragraph }) {
       '<li>contradicts any stored reference (before/after, same/different, old/patched).</li></ul>' +
       paragraph('<strong>Practical rule:</strong> keep <code>approval_context</code> in the same style and meaning across repeated calls. A changed rationale makes the log say <code>grant context escalated</code> and a human gets the request, even though the shape matched.')],
     ['limits', 'Step 3: limits and how a grant ends', table(['Ends when', 'Detail'], [
-      ['Expiry', '3 days after creation. No renewal.'],
-      ['Use cap', '20 uses. Reserved uses that fail before starting still count.'],
+      ['Expiry', '3 days after creation. No renewal: three new approvals are needed to learn it again.'],
+      ['Use cap', '20 uses. Reserved uses that fail before starting still count. The grant ends at its last use, and three new approvals can form the next one. So every batch of at most 20 automatic runs rests on three fresh approvals by a person.'],
       ['Suspension', 'Three consecutive execution failures suspend it. A success resets the counter.'],
       ['Rejection', 'Rejecting the same shape revokes its grants and blocks learning for 7 days. An ambiguous rejection (for example attached <code>-nX</code> syntax) resets the whole caller/tool/verb scope.'],
-      ['Manual revoke', 'An administrator revokes one or all grants (needs a human session).'],
+      ['Manual revoke', 'An administrator revokes one or all grants, in the admin UI or with the administrator token.'],
       ['Exception added', 'Adding a tool or verb to the exceptions revokes its existing grants.'],
-      ['Namespace removed', 'Removing a namespace from the allowlist stops its grants immediately without deleting them.'],
-    ])],
+      ['Namespace removed', 'Removing a namespace from <code>SPLICEDOCK_GRANT_NAMESPACES</code> and restarting the gateway stops its grants without deleting them.'],
+    ]) + paragraph('<strong>What to expect.</strong> Grants help with an operation that repeats several times a day. An operation that runs once a day still needs three approvals for every two or three automatic runs. One that runs every hour needs three approvals for every 20 automatic runs.')],
     ['example', 'Worked example', paragraph('A job runner repeatedly cleans finished jobs in namespace <code>splicedock</code> (allowlisted). Each call passes the same kind of context.') + terminal('Three approvals, then automatic', [
       'kubectl delete job grantprobe-a -n splicedock   # human approves, succeeds   (1/3)',
       'kubectl delete job grantprobe-b -n splicedock   # human approves, succeeds   (2/3)',
@@ -73,28 +74,31 @@ export function grantsSections({ terminal, table, paragraph }) {
       'kubectl delete job grantprobe-d -n splicedock   # runs automatically',
       'kubectl delete job other-x -n splicedock        # prefix differs: human',
       'kubectl delete deployment grantprobe-z ...      # destructive: human',
-    ].join('\n')) + paragraph('This is the live end-to-end test: the fourth call produced <code>approval bypass</code> and <code>approval consumed</code> with no <code>pending</code> entry, while the destructive deployment delete still created a pending approval.')],
-    ['operate', 'Inspect and control grants', paragraph('In the admin panel open <strong>Approvals → Automatic approvals</strong> to see each grant’s prefix, uses, last use and expiry, to revoke one or all, and to manage exceptions.') + table(['Endpoint', 'Purpose'], [
-      ['<code>GET /api/v1/grants</code>', 'List grants.'],
-      ['<code>POST /api/v1/grants/:id/revoke</code>', 'Revoke one grant; id <code>all</code> revokes every grant. Needs an authenticated human WebAuthn session.'],
-      ['<code>POST /api/v1/grant-exceptions</code>', 'Add or remove an exception (<code>tool</code>, optional <code>verb_path</code>).'],
-    ])],
+    ].join('\n')) + paragraph('In the gateway log the fourth call shows <code>cli_passthrough approval bypass</code> and <code>approval consumed</code> with no <code>approval pending</code> entry. The last two calls each create a pending approval.')],
+    ['operate', 'Inspect and control grants', paragraph('In the admin panel open <strong>Guard → Automatic approvals</strong> to see each grant’s tool, verb, scope, status, uses, last use and expiry, to revoke one or all, and to manage exceptions. The name prefix is not shown there; read it from the API or from the <code>standing grant created</code> log line.') + table(['Endpoint', 'Purpose'], [
+      ['<code>GET /api/v1/grants</code>', 'List grants, with <code>name_prefix</code>.'],
+      ['<code>POST /api/v1/grants/:id/revoke</code>', 'Revoke one grant; id <code>all</code> revokes every grant.'],
+      ['<code>POST /api/v1/grant-exceptions</code>', 'Add an exception (<code>tool</code>, optional <code>verb_path</code>), or remove it with <code>"remove": true</code>.'],
+    ]) + paragraph('These endpoints take the same sign-in as the rest of the admin API: an admin session or the administrator token. They do not ask for a WebAuthn key, so anyone with the administrator token can revoke grants and change exceptions.')],
     ['logs', 'Reading the logs', table(['Log line', 'Meaning'], [
       ['<code>approval pending</code>', 'A human is needed.'],
       ['<code>grant promotion evidence</code>', '<code>approvals</code> candidates, <code>consistent</code> kept. Learning needs <code>consistent</code> ≥ threshold.'],
-      ['<code>grant promotion skipped: …</code>', 'Classifier, namespace allowlist or no common name prefix.'],
+      ['<code>grant promotion skipped: …</code>', 'The text after the colon names the reason: a missing field such as <code>approval_context</code>, an exception, the classifier, the namespace allowlist, a recent rejection, a grant that has not expired yet, or no common name prefix. <code>approval not promotable</code> also appears for strong approvals, failed runs and runs that used a grant.'],
       ['<code>standing grant created</code>', 'A grant now exists.'],
       ['<code>cli_passthrough approval bypass</code>', 'The approval was reserved before execution. It also appears for manually approved requests, so look for a grant-specific line (or no <code>pending</code> entry) to tell an automatic approval apart. It does not prove the command succeeded.'],
       ['<code>approval consumed</code>', 'The approval was used.'],
       ['<code>grant context escalated</code>', 'Shape matched, but the context sent it to a human.'],
     ])],
     ['faq', 'Why did my request still ask for approval?', '<ul>' +
+      '<li>The operation is not <code>kubectl delete pod</code> or <code>kubectl delete job</code>, or the tool that runs kubectl has a name other than <code>kubectl</code>.</li>' +
       '<li>Grants are off, or the namespace is not in <code>SPLICEDOCK_GRANT_NAMESPACES</code>.</li>' +
       '<li>No <code>approval_context</code>, or it changed style since the evidence (<code>grant context escalated</code>).</li>' +
       '<li>The operation is <code>destructive</code> or <code>unknown</code> to the classifier.</li>' +
       '<li>A flag, namespace or kind differs, more than 5 objects are named, or a name does not start with the prefix.</li>' +
       '<li>Fewer than three successful, consistent approvals so far, or runs failed (failures are not evidence).</li>' +
-      '<li>The grant expired, hit 20 uses, was suspended or revoked, or a rejection blocked the shape for 7 days.</li>' +
+      '<li>The grant expired, was suspended or revoked, or a rejection blocked the shape for 7 days.</li>' +
+      '<li>The grant hit 20 uses. Three new approvals form the next one.</li>' +
+      '<li>The client got a new profile token. A grant belongs to one token, so rotating the token starts the learning again.</li>' +
       '<li>The tool is strong (WebAuthn) or on the exception list.</li></ul>'],
   ];
 }

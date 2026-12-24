@@ -15,6 +15,8 @@ export function classifierDeniesGrant(shape:Pick<OperationShape,'tool'|'verb_pat
 /** ADR 0009: a grant lives three days and covers at most twenty operations. */
 export const GRANT_TTL=3*86400000;
 export const GRANT_USE_MAX=20;
+/** Whether every use is spent. ADR 0008 rows keep a larger stored cap, which GRANT_USE_MAX overrides. */
+const usedUp=(g:Pick<GrantRow,'use_count'|'use_count_max'>):boolean=>g.use_count>=Math.min(g.use_count_max,GRANT_USE_MAX);
 export interface GrantRow extends Omit<OperationShape, 'flags_allowed'> {
   id:string; flags_allowed:string; created_at:number; expires_at:number; revoked_at:number|null;
   suspended_at:number|null; name_prefix:string|null; use_count:number; use_count_max:number; last_used_at:number|null; context_refs:string;
@@ -115,10 +117,10 @@ export class StandingGrants {
     // admin listing's global pagination (which could renew an older quota).
     const identity='tool=? AND verb_path=? AND profile=? AND token_id=? AND resource_kind=? AND namespace=?';
     const params=[shape.tool,shape.verb_path,shape.profile,shape.token_id,shape.resource_kind,shape.namespace];
-    if(await this.db.prepare(`SELECT 1 FROM standing_grants WHERE ${identity} AND name_prefix IS NOT NULL AND revoked_at IS NULL AND suspended_at IS NULL AND expires_at>? AND created_at>?`).get(...params,this.now(),this.now()-GRANT_TTL)){logger.info('grant promotion skipped: active grant exists',{tool:row.tool,approval_id:id});return;}
-    // A grant ends at revocation, suspension or its effective expiry; ADR 0008 grants keep a longer stored expires_at.
-    const ended=await this.db.prepare(`SELECT revoked_at,suspended_at,expires_at,created_at FROM standing_grants WHERE ${identity}`).all(...params) as {revoked_at:number|null;suspended_at:number|null;expires_at:number;created_at:number}[];
-    const history=ended.reduce((latest,g)=>Math.max(latest,g.revoked_at ?? g.suspended_at ?? Math.min(g.expires_at,g.created_at+GRANT_TTL)),0);
+    if(await this.db.prepare(`SELECT 1 FROM standing_grants WHERE ${identity} AND name_prefix IS NOT NULL AND revoked_at IS NULL AND suspended_at IS NULL AND expires_at>? AND created_at>? AND use_count<use_count_max AND use_count<?`).get(...params,this.now(),this.now()-GRANT_TTL,GRANT_USE_MAX)){logger.info('grant promotion skipped: active grant exists',{tool:row.tool,approval_id:id});return;}
+    // A grant ends at revocation, suspension, the last use of a spent budget or its effective expiry; ADR 0008 grants keep a longer stored expires_at.
+    const ended=await this.db.prepare(`SELECT revoked_at,suspended_at,expires_at,created_at,use_count,use_count_max,last_used_at FROM standing_grants WHERE ${identity}`).all(...params) as Pick<GrantRow,'revoked_at'|'suspended_at'|'expires_at'|'created_at'|'use_count'|'use_count_max'|'last_used_at'>[];
+    const history=ended.reduce((latest,g)=>Math.max(latest,g.revoked_at ?? g.suspended_at ?? (usedUp(g) ? g.last_used_at : null) ?? Math.min(g.expires_at,g.created_at+GRANT_TTL)),0);
     const cutoff=Math.max(this.now()-WEEK,block ? block.until-WEEK : 0,scopeBlock ? scopeBlock.until-WEEK : 0,history);
     const refs=await this.db.prepare("SELECT id,approval_context,argv_json FROM pending_approvals WHERE shape_key=? AND status='consumed' AND execution_success=1 AND grant_id IS NULL AND approval_context IS NOT NULL AND profile IS NOT NULL AND token_id IS NOT NULL AND consumed_at>? ORDER BY consumed_at DESC LIMIT 1000").all(row.shape_key,cutoff) as ContextRow[];
     // Evidence is a set of same-shape approvals whose contexts are mutually consistent,

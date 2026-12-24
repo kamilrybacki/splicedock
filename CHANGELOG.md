@@ -15,6 +15,15 @@ All notable changes to this project are recorded here. The format follows
   It shows when the browser supports push and the gateway has VAPID keys.
 - Tapping an approval notification reloads the approvals window when one is already
   open. It used to only bring that window to the front, still showing the old queue.
+- **A used-up learned grant no longer blocks the next one.** A grant that had spent its
+  20 uses kept new ones from forming until its three days were over, so an operation
+  that runs every hour asked a person each time for about two days. The grant now ends
+  at its last use, and three new manual approvals form the next one. Automatic runs
+  still never count as evidence, and the limits of a grant stay at three days and 20
+  uses (ADR 0009).
+- **Guard → Automatic approvals** states the limits the gateway enforces, three days or
+  20 uses. It used to say seven days. A grant without uses left is listed as "used up"
+  instead of "active".
 
 ### Changed
 

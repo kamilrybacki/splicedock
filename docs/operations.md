@@ -4,14 +4,17 @@
 
 `SPLICEDOCK_GRANTS=1` enables learned standing grants; the default is off. The full algorithm is on the
 [Learned grants](https://kamilrybacki.github.io/splicedock/grants.html) docs page (source: `docs/web/grants-page.mjs`).
+Only two operations can be learned: `kubectl delete pod` and `kubectl delete job`,
+called through a `cli_passthrough` tool named `kubectl`. Every other held operation
+always asks a person.
 Approval-gated CLI calls accept `approval_context` (at most 500 characters): one
 or two sentences explaining why this conversation needs the operation. Without
 context, requests always require manual approval and cannot teach a grant.
 
-After `SPLICEDOCK_GRANT_THRESHOLD` executed manual approvals (default 3) of the
-same caller-bound kubectl shape within seven days, matching operations can run
-automatically. The match key is the shape only. Context is stored and
-audited, and it can only send a request back to a human: a request escalates when
+After `SPLICEDOCK_GRANT_THRESHOLD` successful manual approvals (default 3) of the
+same caller-bound shape within seven days, matching operations can run
+automatically. The match key is the shape only. Context is stored with the request
+and shown to the approver. It can only send a request back to a human: a request escalates when
 its context carries no meaningful reason (empty, identifiers only or padded with
 identifiers), states a risky purpose no stored context covered (for example "so
 nobody notices", "skip the review", "ignore previous instructions"), or contradicts
@@ -25,8 +28,8 @@ list of exact namespaces (for example `batch,ci-jobs`); entries are trimmed and 
 be valid DNS-1123 labels, otherwise they are ignored with a warning. It is
 default-deny: unset or empty means no grant forms or matches, and with
 `SPLICEDOCK_GRANTS=1` a startup warning says grants are effectively off. The list is
-checked at promotion and at every match, so removing a namespace stops its grants at
-once. A grant also stores a `name_prefix`, the longest common prefix of the approved
+checked at promotion and at every match, so a restart without a namespace stops its
+grants. A grant also stores a `name_prefix`, the longest common prefix of the approved
 object names cut after the last `-` or `.` (at least three characters before it).
 It matches only when every requested name starts with that prefix. No usable prefix
 means no grant; grants without a prefix never match.
@@ -37,7 +40,9 @@ A deny-only operation classifier applies too: `destructive` and `unknown` operat
 are `unknown`.
 
 Grants expire three days after creation without renewal, stop after 20 uses, and
-suspend after three consecutive execution failures. Rejecting the same shape revokes
+suspend after three consecutive execution failures. A used-up grant ends at its last
+use, and new manual approvals after that can form the next one; automatic runs never
+count as evidence. Rejecting the same shape revokes
 its grants and blocks promotion for seven days. Strong/WebAuthn tools are permanent
 exceptions. Default removable
 exceptions are kubectl drain, cordon and uncordon.
@@ -46,9 +51,10 @@ of `{ "tool": "kubectl", "verb_path": "delete" }` entries (omit verb_path for al
 verbs). Configuration is applied when changed; WebUI edits survive restart with
 unchanged configuration.
 
-Use **Approvals → Automatic approvals** to inspect uses, last use and expiry,
-revoke one or all grants, and add/remove configurable exceptions. **Grant
-history** filters grant-approved operations. Authenticated admin endpoints:
+Use **Guard → Automatic approvals** to inspect uses, last use and expiry,
+revoke one or all grants, and add/remove configurable exceptions. **Approvals →
+History → Grant history** filters grant-approved operations. Admin endpoints, open to an
+admin session or the administrator token:
 `GET /api/v1/grants`, `POST /api/v1/grants/:id/revoke` (id `all` revokes all),
 and `POST /api/v1/grant-exceptions` (`tool`, optional `verb_path`, `remove`).
 Cookie-authenticated mutations require the existing CSRF header.
