@@ -480,8 +480,9 @@ The approval request expires after 10 minutes by default
 asks again only after a restart or when the skill's files change. The decision is
 stored with a digest over all of a skill's files, so unchanged content keeps it.
 Changed content is scanned again: if it is clean it is served at once, and if it is
-suspicious it is held. A read re-checks the digest against the manifest. A skill is
-not served when the gateway cannot scan it or reach the review store.
+suspicious it is held. Skills from `skills.import.dir` and `skills.learn.dir` always wait
+for a review, even when the scan finds nothing. A read re-checks the digest against the
+manifest. A skill is not served when the gateway cannot scan it or reach the review store.
 `skills.scan.enabled: false` turns scanning off.
 
 An optional semantic check (`skills.scan.semantic: true`) asks a model whether a
