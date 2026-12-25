@@ -1,6 +1,6 @@
 // A skill source on another server that is slow or silent: a scan gives up waiting, not the answer.
 
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SkillSource, SkillSourceEntry } from '../../../../src/services/skills/base.js';
 import { createPatientSkillSource } from '../../../../src/services/skills/patient-source.js';
 
@@ -17,7 +17,7 @@ function setup(patienceMs = 10) {
     listDir: async (skill, dir) => [{ name: `${skill}:${dir}`, kind: 'file' }],
   };
   const onLate = vi.fn();
-  const source = createPatientSkillSource(inner, { patienceMs, onLate });
+  const source = createPatientSkillSource(inner, { patienceMs, maxPauseMs: patienceMs * 4, onLate });
   const names = async (): Promise<string[]> => (await source.scan()).map(({ path }) => path);
   /** A scan that the server answers in time. */
   const inTime = async (paths: string[]): Promise<string[]> => {
@@ -29,6 +29,8 @@ function setup(patienceMs = 10) {
 }
 
 describe('createPatientSkillSource', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
   it('passes a scan through that ends in time', async () => {
     const { onLate, inTime, source } = setup();
     expect(await inTime(['a', 'b'])).toEqual(['a', 'b']);
@@ -94,7 +96,7 @@ describe('createPatientSkillSource', () => {
     expect(scans).toHaveLength(3);
   });
 
-  it('drops the skills when the slow scan ends with an error, and does not ask again by itself', async () => {
+  it('drops the skills when the slow scan ends with an error', async () => {
     const { names, scans, onLate, inTime } = setup();
     await inTime(['a']);
     expect(await names()).toEqual(['a']);
@@ -104,5 +106,63 @@ describe('createPatientSkillSource', () => {
     expect(scans).toHaveLength(2);
     await expect(names()).rejects.toThrow('no answer within 10 ms'); // nothing left to show meanwhile
     expect(scans).toHaveLength(3);
+  });
+
+  /** Asks and gets an error at once. Then the test moves the clock. */
+  const failing = async () => {
+    vi.useFakeTimers();
+    const all = setup(1000);
+    // The gateway collects each late answer as soon as it is there.
+    const collected: string[][] = [];
+    all.onLate.mockImplementation(() => {
+      void all.source.scan({ collect: true }).then((entries) => { collected.push(entries.map(({ path }) => path)); }, () => { collected.push(['failed']); });
+    });
+    const first = all.names();
+    all.scans[0]!.fail('connection refused');
+    await expect(first).rejects.toThrow('connection refused');
+    return { ...all, collected };
+  };
+
+  it('asks a server that failed again by itself, less and less often', async () => {
+    const { scans, collected, onLate } = await failing();
+    for (const pause of [1000, 2000, 4000, 4000]) {
+      const asked = scans.length;
+      await vi.advanceTimersByTimeAsync(pause - 1);
+      expect(scans).toHaveLength(asked);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(scans).toHaveLength(asked + 1);
+      scans.at(-1)!.fail('connection refused');
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    await vi.advanceTimersByTimeAsync(4000);
+    scans.at(-1)!.answer(['a']);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(collected).toEqual([['failed'], ['failed'], ['failed'], ['failed'], ['a']]);
+    expect(onLate).toHaveBeenCalledTimes(5);
+
+    await vi.advanceTimersByTimeAsync(60_000); // it works now
+    expect(scans).toHaveLength(6);
+  });
+
+  it('begins with the short pause again after a success', async () => {
+    const { scans, names, inTime } = await failing();
+    expect(await inTime(['a'])).toEqual(['a']);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(scans).toHaveLength(2);
+    const scan = names();
+    scans[2]!.fail('connection refused');
+    await expect(scan).rejects.toThrow('connection refused');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(scans).toHaveLength(4);
+  });
+
+  it('starts no scan beside the one that it started itself', async () => {
+    const { scans, names, collected } = await failing();
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(names()).rejects.toThrow('still no answer');
+    expect(scans).toHaveLength(2);
+    scans[1]!.answer(['a']);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(collected).toEqual([['a']]);
   });
 });

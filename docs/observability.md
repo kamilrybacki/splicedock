@@ -193,6 +193,8 @@ These lines are about policy and configuration:
 | `args policy deny` | `tool`, `rule`, `argv_len`. An `args` rule denied the call. |
 | `approval pending` | `id`, `tool`, `profile`, `rule`, `expires_at`. A new approval waits for a person. |
 | `config keys ignored` | `keys`, for example `tools.gh.require_strong`. The configuration has keys that the gateway does not know, so they have no effect. Look for a typing error or a key in the wrong place. |
+| `config tools share a name, the last one is used` | `names`. Two entries under `tools` have the same name. |
+| `refresh_names_taken` | `upstream`, `tools`. These tools of an MCP server are left out, because an `http` or CLI tool has the name, or because it belongs to a server with a longer name. |
 | `breaker storage failed` | `mode`, `error`. The circuit breaker cannot read or write its state. In `enforce` mode CLI passthrough calls are refused. |
 
 `argv_len` is a count. Argument values are not in these lines.

@@ -606,9 +606,9 @@ export const splicedockConfigSchema = z.object({
   // MCP Guard (ADR 0017). Off by default: with it off, behaviour is identical to before.
   mcp_guard: z.object({
     enabled: z.boolean().default(false),
-    /** Upstream namespaces whose tools taint the caller as having read sensitive data. */
+    /** Namespaces of `http` and `cli` tools, or names of CLIs, that read sensitive data. `corp` includes `corp__db`. */
     sensitive_namespaces: z.array(z.string()).default([]),
-    /** How long a sensitive read blocks untrusted dispatch for that caller. */
+    /** How long the caller of such a tool can call no MCP server. */
     sensitivity_ttl_ms: z.number().int().positive().default(3_600_000),
     /** Dockwatch sources that must have a fresh snapshot before any mcp_proxy admission. Empty = gate off. */
     indicator_sources: z.array(z.string().min(1)).default([]),

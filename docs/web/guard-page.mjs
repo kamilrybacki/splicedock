@@ -85,6 +85,15 @@ export function guardSections({ terminal, table, paragraph, demo }) {
     ['simulator', 'Text rules and the Payload Simulator', paragraph('Under <strong>Guard → Protections → Defense Policies</strong> you set the rules for tool manifests: hidden Unicode characters, four phrases that are typical of prompt injection, and your own regex rules. By default a match hides the server until you approve it.') +
       paragraph('Call arguments and results are checked for six credential formats: private keys, AWS access keys, <code>sk-</code> keys, GitHub tokens, bearer tokens and JWTs. A call or a result that contains one is blocked. There is no built-in rule for descriptions that ask to send data elsewhere, and instructions hidden in arguments are not checked.') +
       paragraph('Before you save a regex rule, paste a tool description into the <strong>Payload Simulator</strong>. It lists the phrases and custom rules that match and shows <code>verdict: allow</code>, <code>verdict: review</code> or <code>verdict: weight +N</code>. It runs in your browser and checks only these text rules, not hidden characters, credentials, threat sources, the scope of a rule or the review threshold. So <code>allow</code> does not mean that Guard would let the server or the call through.')],
+    ['sensitive', 'Keep private data away from MCP servers', paragraph('Some of your own tools read data that must not reach an MCP server, for example from a customer database. List them in the gateway YAML: the namespace of an <code>http</code> or <code>cli</code> tool, or the name of a CLI.') +
+      terminal('splicedock.yaml', [
+        'mcp_guard:',
+        '  enabled: true',
+        '  sensitive_namespaces: [crm, vault]',
+        '  sensitivity_ttl_ms: 3600000 # one hour, the default',
+      ].join('\n')) +
+      paragraph('When an agent calls such a tool, Guard refuses every call to an MCP server with the same profile token for the next hour. The agent reads <code>Call blocked by MCP Guard: sensitive-session</code>. Each further call to such a tool starts the hour again. <code>crm</code> also stands for namespaces that begin with it and two underscores, such as <code>crm__eu</code>.') +
+      paragraph('Guard looks at which tool was called, not at what it returned. Data that an agent reads from an MCP server does not count, and Guard cannot see data that you or the agent carry over to another token.')],
     ['llm-judge', 'Ask a model for a second opinion', paragraph('An optional LLM judge sends tool manifests, new skills and Code Mode scripts to an OpenAI-compatible endpoint, such as Ollama, vLLM, LiteLLM or OpenAI. Each of the three is off by default and has its own switch:') +
       '<ul>' +
       '<li>Manifests: <strong>Enable manifest LLM judge</strong> under Defense Policies, with at least one criterion.</li>' +

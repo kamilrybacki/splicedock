@@ -279,7 +279,8 @@ profiles:
 | Log line `vault secret not found` | The path or the mount does not exist. |
 | `Tool '<name>__<tool>' not registered` (`mcp_proxy`) | The gateway could not list the backend's tools, for example because the credential was missing at start-up. The log line `refresh_upstream_failed` has the code. The gateway tries again every `refresh_interval_ms` (default 10 minutes). After the log line `refresh_slow` it still waits for the answer, and adds the tools when it comes. |
 | `The API cannot be reached: <code>` (`http`) | No connection was made, so the call did not run. `<code>` is the network error, for example `ENOTFOUND`, `ECONNREFUSED` or `CERT_HAS_EXPIRED`. |
-| `The API returned no result: <reason>` (`http`) | A server got the request, and then the connection broke, the time ran out or a redirect led nowhere. The call may have taken effect. |
+| `The 'url' of this tool must not contain a user name or a password` (`http`) | Remove both from `url` and use [basic auth](#basic-auth-http-or-mcp_proxy). |
+| `The API returned no result: <reason>` (`http`) | A server may have got the request, but then the connection broke, the time ran out or a redirect led nowhere. The call may have taken effect. |
 | `No proxy driver for namespace '<name>'` (`mcp_proxy`) | The gateway could not connect to the backend, for example because its credential could not be resolved or minted. The log line `lazy upstream connect failed` has the code. |
 | `credential_identity_unauthenticated` | A minted credential needs a profile-token-authenticated caller. |
 | `credential_identity_missing` | No profile identity on the call. |

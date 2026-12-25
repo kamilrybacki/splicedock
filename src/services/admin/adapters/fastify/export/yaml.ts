@@ -2,7 +2,7 @@ import * as yaml from 'js-yaml';
 import type { RegistryEntry } from '../../../../tools/registry.js';
 import type { ToolRegistry } from '../../../../tools/registry.js';
 import type { ProfileRegistry } from '../../../../profiles/registry.js';
-import type { SplicedockConfig } from '../../../../../config/types.js';
+import type { SplicedockConfig, ToolConfig } from '../../../../../config/types.js';
 
 const DUMP_OPTS: yaml.DumpOptions = { indent: 2, lineWidth: 120, noRefs: true };
 
@@ -24,9 +24,11 @@ function profilesToObject(
   return obj;
 }
 
+/** An MCP server or a CLI is one entry in the configuration, however many tools it has. */
+const configsOf = (entries: readonly RegistryEntry[]): ToolConfig[] => [...new Set(entries.map(({ config }) => config))];
+
 export function exportToolsYaml(entries: RegistryEntry[]): string {
-  const tools = entries.map(e => e.config);
-  return yaml.dump({ tools }, DUMP_OPTS);
+  return yaml.dump({ tools: configsOf(entries) }, DUMP_OPTS);
 }
 
 export function exportProfilesYaml(registry: ProfileRegistry): string {
@@ -39,7 +41,7 @@ export function exportFullManifest(
   profileReg: ProfileRegistry,
   serverConfig: SplicedockConfig['server'],
 ): string {
-  const tools = toolReg.getAllTools().map(e => e.config);
+  const tools = configsOf(toolReg.getAllTools());
   const profiles = profilesToObject(profileReg.getAllProfiles());
   // Omit credential-locating keys (admin token env/file refs, metrics scrape
   // token env) so the manifest export never reveals where secrets live.

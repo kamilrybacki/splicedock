@@ -27,6 +27,18 @@ function makeHttpEntry(id: string, source: 'file' | 'runtime' = 'file'): Registr
 }
 
 describe('exportToolsYaml', () => {
+  it('names an MCP server and a CLI once, however many tools they have', () => {
+    const reg = new ToolRegistry();
+    const server = { type: 'mcp_proxy', name: 'wiki', service_dns: 'wiki.svc', port: 8000 } as RegistryEntry['config'];
+    const cli = { type: 'cli_passthrough', name: 'gh', command: 'gh' } as RegistryEntry['config'];
+    for (const id of ['gh__help', 'gh__run']) reg.addFileTool({ id, driver: 'cli_passthrough', source: 'file', config: cli, mcpDef: { name: id, inputSchema: { type: 'object' } } });
+    reg.replaceToolsForUpstream(server, ['wiki__read', 'wiki__search'].map((name) => ({ name, inputSchema: { type: 'object' } })));
+    reg.addFileTool(makeHttpEntry('github__search'));
+    const names = (raw: string) => (yaml.load(raw) as { tools: Array<{ name: string }> }).tools.map(({ name }) => name);
+    expect(names(exportToolsYaml(reg.getAllTools()))).toEqual(['wiki', 'gh', 'search']);
+    expect(names(exportFullManifest(reg, new ProfileRegistry(), splicedockConfig({}).server))).toEqual(['wiki', 'gh', 'search']);
+  });
+
   it('produces valid YAML that round-trips back to the original configs', () => {
     const reg = new ToolRegistry();
     reg.addFileTool(makeHttpEntry('github__search'));

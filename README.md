@@ -277,7 +277,9 @@ for prompt-injection patterns, and checks call arguments and results for secrets
 A payload simulator and an optional LLM judge for tool manifests come with it. You
 can start in audit-only mode: a finding then no longer hides a server, but a call
 or result that contains a credential is still blocked. The switches for this and
-for single built-in feeds are in **Guard → Guard settings**.
+for single built-in feeds are in **Guard → Guard settings**. You can also name tools of
+your own that read private data: an agent that has called one can reach no MCP server
+for an hour.
 See [Guard &amp; threat sources](https://kamilrybacki.github.io/splicedock/guard.html).
 
 <p align="center">
@@ -429,7 +431,8 @@ picking a name: `refunds` alone never lets in `acme/billing/refunds`. The featur
 default. Upstream content is treated as untrusted: Splicedock fetches
 every file itself, recomputes `sha256` and size, refuses traversal and absolute paths, and
 enforces the same per-skill caps. An upstream that is unreachable or errors is logged and
-skipped, never failing startup or hiding the other sources. A scan waits at most ten seconds
+skipped, never failing startup or hiding the other sources. The gateway asks it again after
+ten seconds, and then less often, down to every ten minutes. A scan waits at most ten seconds
 for a slow one: its skills stay as they were until its answer is complete, and after a start
 they follow later. Refused skills of an upstream also appear on the admin Skills page.
 

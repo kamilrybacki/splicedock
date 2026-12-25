@@ -84,8 +84,10 @@ export interface McpDeps {
   readonly onToolCall?: ToolCallObserver;
 }
 
-/** Longest a catalog scan waits for the skills of one upstream. */
+/** Longest a catalog scan waits for the skills of one upstream. One that failed is asked again after the same time. */
 const UPSTREAM_SKILLS_PATIENCE_MS = 10_000;
+/** Longest pause before an upstream that keeps failing is asked for its skills again. */
+const UPSTREAM_SKILLS_MAX_PAUSE_MS = 600_000;
 
 /** Wrap a source so each scan first clears that upstream's stale refusals. */
 function trackedSource(source: SkillSource, onScan: () => void): SkillSource {
@@ -108,8 +110,8 @@ function trackedSource(source: SkillSource, onScan: () => void): SkillSource {
  * With `skills.upstreams` set, the filesystem catalog is composed with one
  * namespaced source per opted-in upstream: paths gain a `<upstream>/` prefix, so
  * an upstream skill reads as `skill://<upstream>/<path>/SKILL.md`. An upstream
- * that is unreachable at scan time is logged and skipped, never fatal; one that
- * is slow is added by a scan of its own when it has answered.
+ * that is unreachable at scan time is logged and skipped, never fatal, and asked
+ * again later; one that is slow is added when it has answered.
  */
 export async function buildSkillRegistry(
   config: SkillsConfig,
@@ -179,7 +181,7 @@ export async function buildSkillRegistry(
       namespace: upstream.name,
       source: createPatientSkillSource(
         trackedSource(source, () => rejectionsByUpstream.delete(upstream.name)),
-        { patienceMs: patience, onLate: takeLateAnswer },
+        { patienceMs: patience, maxPauseMs: UPSTREAM_SKILLS_MAX_PAUSE_MS, onLate: takeLateAnswer },
       ),
       label: `upstream:${upstream.name}`,
     });

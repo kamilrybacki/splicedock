@@ -73,6 +73,10 @@ async function collectRuntimeTools(
         continue;
       }
 
+      // The servers have answered before: they could not say yet that this tool takes a name of theirs.
+      const offered = registry.getTool(row.id);
+      if (offered?.driver === 'mcp_proxy') log.warn('refresh_names_taken', { upstream: offered.config.name, tools: [row.id] });
+
       const mcpDef = config.type === 'http'
         ? toolService.buildMcpDefForHttpTool(config as HttpToolConfig)
         : toolService.buildMcpDefForCliTool(config as CliToolConfig);

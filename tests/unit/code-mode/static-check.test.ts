@@ -80,8 +80,29 @@ describe('read-only matching', () => {
     'argocd__sync_application', 'argocd__delete_application', 'vault__read_secret', 'vault__list_secrets', 'kubectl__run',
     'gh__run', 'ssh__run', 'grafana__update_dashboard', 'compool__submit_job', 'code_mode__execute', 'noprefix', '',
     'argocd__get_application_workload_logs_token', 'argocd__get_and_delete_application', 'x__get_or_create_user',
-    'pagerduty__resolve_incident', 'x__list_then_restart',
+    'pagerduty__resolve_incident', 'x__list_then_restart', 'x__find_replace', 'x__get_reset', 'x__',
   ])('does not treat %s as read-only by default', name => expect(defaultReadOnly(name)).toBe(false));
+
+  it.each([
+    ['my__search__add_note', 'my__search', false],
+    ['my__get__users', 'my__get', false],
+    ['my__db__list_users', 'my__db', true],
+    ['my_db__list_users', 'my_db', true],
+    ['My.Db__get_user', 'My.Db', true],
+    ['my__find__all', 'my', true],
+    ['my__cli__help', 'my__cli', true],
+    ['my__cli__run', 'my__cli', false],
+  ])('reads the operation of %s after the name of its server %s', (tool, origin, readOnly) => {
+    expect(readOnlyMatcher([], (name) => (name === tool ? origin : undefined))(tool)).toBe(readOnly);
+  });
+
+  it.each([
+    ['my__search__add_note', false],
+    ['my__search__list_notes', true],
+    ['my__db__list_users', false],
+  ])('takes %s, a tool that it does not know, for read-only only when every reading of the name is', (tool, readOnly) => {
+    expect(defaultReadOnly(tool)).toBe(readOnly);
+  });
 
   it('adds operator-configured patterns but never overrides the secret-name guard', () => {
     const match = readOnlyMatcher(['n8n__cluster_snapshot', 'custom__*', 'vault__*']);

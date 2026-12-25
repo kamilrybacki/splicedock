@@ -312,21 +312,23 @@ export class SplicedockStore
     return out;
   }
 
-  async upsertRuntimeTool(id: string, driver: 'http' | 'cli' | 'mcp_proxy', config: ToolConfig, createdBy: string | null = null): Promise<void> {
-    await this.db
+  async upsertRuntimeTool(id: string, driver: 'http' | 'cli' | 'mcp_proxy', config: ToolConfig, createdBy: string | null = null): Promise<boolean> {
+    const info = await this.db
       .prepare(
         `INSERT INTO runtime_tools (id, driver, config_json, created_at, created_by)
          VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            driver      = excluded.driver,
            config_json = excluded.config_json,
-           created_by  = excluded.created_by`,
+           created_by  = excluded.created_by
+         WHERE (runtime_tools.driver = 'mcp_proxy') = (excluded.driver = 'mcp_proxy')`,
       )
       .run(id, driver, JSON.stringify(config), Date.now(), createdBy);
+    return info.changes > 0;
   }
 
-  async deleteRuntimeTool(id: string): Promise<boolean> {
-    const info = await this.db.prepare('DELETE FROM runtime_tools WHERE id = ?').run(id);
+  async deleteRuntimeTool(id: string, driver?: 'mcp_proxy'): Promise<boolean> {
+    const info = await this.db.prepare(`DELETE FROM runtime_tools WHERE id = ? AND driver ${driver ? '=' : '<>'} 'mcp_proxy'`).run(id);
     return info.changes > 0;
   }
 

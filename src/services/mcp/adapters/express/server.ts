@@ -230,6 +230,9 @@ export function buildMcpServer(
     skillImport: profileService.isSkillImportEnabled?.(profile) === true,
     skillLearn: profileService.isSkillLearnEnabled?.(profile) === true,
   };
+  /** `corp` stands for the namespaces that begin with `corp__` as well. */
+  const isSensitive = (namespace: string): boolean =>
+    sensitiveNamespaces.some((name) => namespace === name || namespace.startsWith(`${name}__`));
   // The gateway answers calls to its own names itself, and clients refuse a list with a name in it twice.
   const callableTools = (): McpToolDef[] => profileService.getToolsForProfile(profile)
     .filter((tool) => !builtinTool(tool.name) && tool.name !== codeModeDef.name);
@@ -447,7 +450,7 @@ export function buildMcpServer(
         const caller = currentCaller();
         const guardCaller = { profile, agent: agent ?? null, authenticated: caller?.authenticated === true, tokenId: caller?.tokenId ?? null };
         // Mark BEFORE the sensitive read runs so no interleaving lets both through.
-        if (entry.driver !== 'mcp_proxy' && sensitiveNamespaces.includes(upstream)) await callGuard.recordSensitiveRead(guardCaller);
+        if (entry.driver !== 'mcp_proxy' && isSensitive(upstream)) await callGuard.recordSensitiveRead(guardCaller);
         if (entry.driver === 'mcp_proxy') {
           const verdict = await callGuard.checkCall({ caller: guardCaller, subjectKey: `mcp_proxy:${upstream}`, args: rawArgs });
           if (!verdict.allowed) {

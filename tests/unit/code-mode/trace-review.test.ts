@@ -35,6 +35,12 @@ describe('checkTrace', () => {
     expect(checkTrace([mcp('argocd__list_applications', 'delete_application')], opts).clean).toBe(false);
   });
 
+  it('reads the operation of a proxied tool after the name of its server', () => {
+    const known = { ...opts, isReadOnly: readOnlyMatcher([], () => 'my__search') };
+    expect(checkTrace([mcp('my__search__list_notes', 'list_notes')], known).clean).toBe(true);
+    expect(checkTrace([mcp('my__search__add_note', 'add_note')], known).reasons).toEqual(['not_read_only:my__search__add_note']);
+  });
+
   it('never trusts a cli operation', () => {
     expect(checkTrace([cli()], opts).reasons).toEqual(['cli_operation:gh__run']);
   });

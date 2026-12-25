@@ -58,6 +58,16 @@ describe('redirects of an API', () => {
     });
 
   it.each([
+    ['/plik/zażółć gęślą', '/plik/za%C5%BC%C3%B3%C5%82%C4%87%20g%C4%99%C5%9Bl%C4%85'],
+    ['/plik/%C5%BC?q=ż', '/plik/%C5%BC?q=%C5%BC'],
+  ])('finds the address %s as fetch does', async (location, url) => {
+    target = { status: 302, location: Buffer.from(location, 'utf8').toString('latin1') };
+    await (await fetch(`${origin(servers[0]!)}/start`)).text();
+    await (await fetchFollowing(`${origin(servers[0]!)}/start`, request('GET'))).text();
+    expect(seen.map((request) => request.url)).toEqual(['/start', url, '/start', url]);
+  });
+
+  it.each([
     [{ type: 'header', name: 'X-Api-Key', value: { from: 'env:TEST_REDIRECT_KEY' } }, 'x-api-key', 'the-key'],
     [{ type: 'bearer', token: { from: 'env:TEST_REDIRECT_KEY' } }, 'authorization', 'Bearer the-key'],
   ] as const)('keeps the credential on the same server and takes it out for another one (%j)', async (auth, header, value) => {
@@ -107,7 +117,8 @@ describe('redirects of an API', () => {
 
   it.each([
     ['http://127.0.0.1:1/x', 'it redirected to an address that cannot be reached (bad port)'],
-    ['ftp://127.0.0.1/x', 'it redirected to an address that cannot be reached (unknown scheme)'],
+    ['ftp://127.0.0.1/x', 'it redirected to an invalid address'],
+    ['data:text/plain,done', 'it redirected to an invalid address'],
     ['http://user:pass@127.0.0.1/x', 'it redirected to an invalid address'],
     ['http://[bad', 'it redirected to an invalid address'],
     ['/hang-up', 'it redirected, and the connection was lost (UND_ERR_SOCKET)'],

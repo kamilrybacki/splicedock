@@ -128,8 +128,8 @@ export async function createAdminServer(
   // holds one entry per exposed MCP tool (e.g. <name>__help and <name>__run),
   // so collapse them to one config each. Runtime-added tools are included.
   const policyTools: PolicyRouteTools = {
-    list: () => [...new Map(toolRegistry.getAllTools().map(e => [e.config.name, e.config] as const)).values()],
-    get: name => toolRegistry.getAllTools().find(e => e.config.name === name)?.config,
+    list: () => [...toolRegistry.byConfigName().values()].map(e => e.config),
+    get: name => toolRegistry.byConfigName().get(name)?.config,
   };
   // Join skill_review approvals to the findings stored in skill_reviews. The
   // admin layer only receives display-ready (still escaped at render time)
@@ -248,9 +248,8 @@ export async function createAdminServer(
       tokens: adminTokens,
       autheliaBypassSecret: process.env['SPLICEDOCK_AUTHELIA_SECRET'] || undefined,
       snapshot: async () => {
-        const byName = new Map(toolRegistry.getAllTools().map(e => [e.config.name, e] as const));
         const policies = await Promise.all(
-          [...byName.values()].map(async (e) => ({
+          [...toolRegistry.byConfigName().values()].map(async (e) => ({
             ...(await extras.policyStore.view(e.config.name)),
             driver: e.driver,
             source: e.source,

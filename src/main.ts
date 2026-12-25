@@ -48,7 +48,7 @@ import type { CredentialBroker } from './services/secrets/base.js';
 import { setLifecycleMetrics } from './services/authentication/lifecycle/events.js';
 import { startTokenSweep } from './services/authentication/lifecycle/tokens.js';
 import { createPrometheusMetrics } from './services/metrics/adapters/prometheus/index.js';
-import { ToolRegistry } from './services/tools/registry.js';
+import { originOf, ToolRegistry } from './services/tools/registry.js';
 import { ToolService } from './services/tools/base.js';
 import { ToolRefreshService } from './services/tools/refresh.js';
 import { loadRuntimeTools } from './services/tools/runtime/loader.js';
@@ -510,7 +510,7 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
   const toolMetrics = new ToolMetrics(store, 10_000);
   await toolMetrics.start();
   const policyDefaults: PolicyDefaultsRef = { current: config.policy_defaults };
-  const toolConfigFor = (name: string) => reg.toolRegistry.getAllTools().find(e => e.config.name === name)?.config;
+  const toolConfigFor = (name: string) => reg.toolRegistry.byConfigName().get(name)?.config;
   const policyStore = new PolicyStore(
     store,
     createFilePolicySource(name => reg.profileRegistry.getProfile(name), policyDefaults),
@@ -543,6 +543,10 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
   setApprovalWaitHandler(async (id, timeout, caller, signal) => await approvalService.wait(id, timeout, caller, signal));
   const hookDeps = {
     policyStore, auditBuffer, toolMetrics, metrics, breaker, approvalService,
+    originOf: (tool: string) => {
+      const entry = reg.toolRegistry.getTool(tool);
+      return entry && originOf(entry);
+    },
   };
   configurePassthrough(createToolHooks(hookDeps));
   db.argsGuardSlot.bind(createToolArgsGuard(hookDeps));

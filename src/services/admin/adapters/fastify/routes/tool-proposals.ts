@@ -87,18 +87,23 @@ export function registerToolProposalRoutes(app: FastifyInstance, deps: ToolPropo
     }
     const cfg = parsed.data as ToolConfig;
     const actor = req.adminIdentity ?? 'admin-ui';
+    let undo: () => Promise<unknown>;
 
     if (cfg.type === 'mcp_proxy') {
-      if (!deps.mcpUpstreams) {
+      const { mcpUpstreams } = deps;
+      if (!mcpUpstreams) {
         return err(reply, 503, 'unavailable', 'MCP upstream manager is not enabled on this gateway');
       }
       if (!isUpstreamHostAllowed(cfg.service_dns, deps.mcpUpstreamAllowlist ?? [])) {
         return err(reply, 403, 'host_not_allowed', `Host '${cfg.service_dns}' is not in server.mcp_upstream_allowlist`);
       }
-      if (deps.mcpUpstreams.has(cfg.name)) {
+      if (mcpUpstreams.has(cfg.name)) {
         return err(reply, 409, 'conflict', `Upstream '${cfg.name}' already exists`);
       }
-      await deps.mcpUpstreams.upsert(cfg);
+      if (!(await mcpUpstreams.upsert(cfg))) {
+        return err(reply, 409, 'conflict', `A tool is called '${cfg.name}' already`);
+      }
+      undo = () => mcpUpstreams.remove(cfg.name);
       await deps.invalidation?.publish('tools', cfg.name);
     } else if (cfg.type === 'http' || cfg.type === 'cli') {
       if (cfg.type === 'cli') {
@@ -116,8 +121,11 @@ export function registerToolProposalRoutes(app: FastifyInstance, deps: ToolPropo
           ? deps.toolService.buildMcpDefForHttpTool(cfg)
           : deps.toolService.buildMcpDefForCliTool(cfg);
       const entry: RegistryEntry = { id, driver: cfg.type, source: 'runtime', config: cfg, mcpDef };
-      await deps.store.upsertRuntimeTool(id, cfg.type, cfg, actor);
+      if (!(await deps.store.upsertRuntimeTool(id, cfg.type, cfg, actor))) {
+        return err(reply, 409, 'conflict', `An MCP server is called '${id}' already`);
+      }
       deps.toolRegistry.addRuntimeTool(entry);
+      undo = async () => { await deps.store.deleteRuntimeTool(id); deps.toolRegistry.removeTool(id); };
       await deps.invalidation?.publish('tools', id);
     } else {
       return err(reply, 400, 'bad_request', 'cli_passthrough proposals are not supported');
@@ -126,6 +134,10 @@ export function registerToolProposalRoutes(app: FastifyInstance, deps: ToolPropo
     // The UPDATE only matches a still-pending row: if a concurrent request
     // decided it first, report that instead of a success that wrote nothing.
     if (!await deps.store.resolveToolProposal(row.id, 'approved', actor, Date.now(), 'Approved via Admin UI')) {
+      if ((await deps.store.getToolProposal(row.id))?.status === 'rejected') {
+        await undo();
+        await deps.invalidation?.publish('tools', row.tool_id);
+      }
       return alreadyDecided(reply, deps, row.id);
     }
     return reply.send({ ok: true, id: row.id, toolId: view.toolId, status: 'approved' });

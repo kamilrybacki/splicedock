@@ -30,7 +30,8 @@ export async function callHttpTool(
   const url = buildUrl(config.url, args, params);
   // An empty value is no number, boolean or object, and in a path it would address something else.
   const invalid = paramError(params, args, param => param.in === 'path' || (param.format ?? 'string') !== 'string')
-    ?? (hasNewDotSegment(config.url, url) ? "A path parameter must not be '.' or '..'" : undefined);
+    ?? (hasNewDotSegment(config.url, url) ? "A path parameter must not be '.' or '..'" : undefined)
+    ?? addressError(url);
   const body = invalid === undefined ? buildBody(params, args) : { error: invalid };
   if ('error' in body) {
     return { content: [{ type: 'text', text: body.error }], isError: true };
@@ -117,6 +118,13 @@ function buildUrl(template: string, args: Record<string, string>, params: HttpTo
     }
   }
   return queryParams.length ? `${url}${url.includes('?') ? '&' : '?'}${queryParams.join('&')}` : url;
+}
+
+/** `fetch` refuses these addresses as well, with an error that repeats the whole address. */
+function addressError(url: string): string | undefined {
+  if (!URL.canParse(url)) return "The 'url' of this tool is not a valid address";
+  const { username, password } = new URL(url);
+  return username || password ? "The 'url' of this tool must not contain a user name or a password. Set 'auth' with the type 'basic'" : undefined;
 }
 
 /** URL parsers resolve `.` and `..`, so a value that makes such a segment would call another path of the API. */

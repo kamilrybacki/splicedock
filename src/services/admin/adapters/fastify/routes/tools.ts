@@ -106,7 +106,9 @@ export function registerToolRoutes(
     // Persist first: if the store write throws (e.g. disk full) the request
     // fails 5xx with nothing registered, rather than a registry entry that
     // vanishes on restart. addRuntimeTool is an in-memory Map.set and won't throw.
-    await store?.upsertRuntimeTool(id, config.type, config, 'admin-ui');
+    if (await store?.upsertRuntimeTool(id, config.type, config, 'admin-ui') === false) {
+      return reply.code(409).send({ error: { code: 'conflict', message: `An MCP server is called '${id}' already` } });
+    }
     toolRegistry.addRuntimeTool(entry);
     await invalidation?.publish('tools', id);
 
@@ -142,7 +144,9 @@ export function registerToolRoutes(
       // updateRuntimeTool throws for not-found / file-defined ids BEFORE the
       // store write, so no phantom row is ever persisted.
       const entry = toolRegistry.updateRuntimeTool(id, updatedEntry);
-      await store?.upsertRuntimeTool(id, config.type, config, 'admin-ui');
+      if (await store?.upsertRuntimeTool(id, config.type, config, 'admin-ui') === false) {
+        throw new Error(`An MCP server is called '${id}' already`);
+      }
       await invalidation?.publish('tools', id);
       return reply.send({ data: toApiEntry(entry) });
     } catch (err: unknown) {

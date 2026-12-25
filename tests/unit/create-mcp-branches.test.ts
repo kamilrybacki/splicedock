@@ -280,20 +280,24 @@ describe('buildSkillRegistry: switches', () => {
     expect(namesOf(registry!)).toEqual(['skill-0', 'skill-1', 'skill-2']);
   });
 
-  it('asks a slow upstream again after its answer was an error', async () => {
-    const slow = new FakeUpstream();
-    slow.addSkill('acme/refunds', 'refunds');
-    let fail!: (error: Error) => void;
-    vi.spyOn(slow, 'listSkills').mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+  it.each([
+    ['a slow upstream again after its answer was an error', 20],
+    ['an upstream again that could not be reached', 0],
+  ])('asks %s, without a rescan', async (_what, delay) => {
+    const upstream = new FakeUpstream();
+    upstream.addSkill('acme/refunds', 'refunds');
+    const list = vi.spyOn(upstream, 'listSkills').mockImplementationOnce(async () => {
+      if (delay > 0) await new Promise((resolve) => { setTimeout(resolve, 50 + delay); });
+      throw new Error('connect ECONNREFUSED');
+    });
     const registry = await buildSkillRegistry(
-      skillsConfig({ upstreams: true }), [upstreamNamed('alpha', slow)], undefined, { upstreamPatienceMs: 20 },
+      skillsConfig({ upstreams: true }), [upstreamNamed('alpha', upstream)], undefined, { upstreamPatienceMs: 50 },
     );
-    fail(new Error('timeout'));
-    await vi.waitFor(() => { expect(logs.filter((line) => line.message === 'skill source unavailable, skipping')).toHaveLength(2); });
-    expect(String(logs.at(-1)?.error)).toContain('timeout');
     expect(namesOf(registry!)).toEqual([]);
-    await registry!.refresh();
-    expect(namesOf(registry!)).toEqual(['refunds']);
+    await vi.waitFor(() => { expect(namesOf(registry!)).toEqual(['refunds']); });
+    const errors = logs.filter((line) => line.message === 'skill source unavailable, skipping').map(({ error }) => String(error));
+    expect(errors).toEqual([...(delay > 0 ? [expect.stringContaining('no answer within 50 ms')] : []), expect.stringContaining('ECONNREFUSED')]);
+    expect(list).toHaveBeenCalledTimes(2);
   });
 });
 

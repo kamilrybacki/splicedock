@@ -16,6 +16,9 @@ export function originOf({ config }: Pick<RegistryEntry, 'config'>): string {
   return 'namespace' in config ? config.namespace : config.name;
 }
 
+/** Whether `name` begins with the name of a server or a namespace, and `__`. */
+const belongsTo = (name: string, origin: string): boolean => name.startsWith(`${origin}__`);
+
 export class ToolRegistry {
   private fileTools = new Map<string, RegistryEntry>();
   private runtimeTools = new Map<string, RegistryEntry>();
@@ -73,6 +76,18 @@ export class ToolRegistry {
     return [...new Map([...this.upstreamTools, ...this.fileTools, ...this.runtimeTools]).values()];
   }
 
+  /**
+   * One tool for each name in the configuration, as policies and the admin pages use these names. When a CLI
+   * shares its name with something else, the CLI counts: `cli` rules fit nothing else.
+   */
+  byConfigName(): Map<string, RegistryEntry> {
+    const byName = new Map<string, RegistryEntry>();
+    for (const entry of this.getAllTools()) {
+      if (byName.get(entry.config.name)?.driver !== 'cli_passthrough') byName.set(entry.config.name, entry);
+    }
+    return byName;
+  }
+
   /** Returns false (and does NOT remove) if the tool is file-defined. */
   removeTool(id: string): boolean {
     if (this.fileTools.has(id)) return false;
@@ -84,20 +99,33 @@ export class ToolRegistry {
 
   isFileDefined(id: string): boolean { return this.fileTools.has(id); }
 
-  /** Replaces the tools of an MCP server by those it offers now. Returns the names that a configured tool has already. */
-  replaceToolsForUpstream(config: ToolConfig, tools: McpToolDef[]): string[] {
-    this.removeUpstreamTools(config.name);
+  /**
+   * Replaces the tools of an MCP server by those it offers now, and returns the names that belong to another
+   * entry. A configured tool keeps its name. And `up__db__x` is a tool of the server `up__db`, also when `up`
+   * has a tool `db__x`, no matter which of them answers last. `servers` has the names of all MCP servers.
+   */
+  replaceToolsForUpstream(config: ToolConfig, tools: readonly McpToolDef[], servers: readonly string[] = []): string[] {
+    this.dropUpstreamTools((id, server) => server === config.name || (belongsTo(id, config.name) && belongsTo(config.name, server)));
+    const longer = servers.filter((server) => belongsTo(server, config.name));
+    const taken: string[] = [];
     for (const mcpDef of tools) {
-      this.upstreamTools.set(mcpDef.name, { id: mcpDef.name, driver: 'mcp_proxy', source: 'file', config, mcpDef });
+      const id = mcpDef.name;
+      const foreign = longer.some((server) => belongsTo(id, server));
+      if (!foreign) this.upstreamTools.set(id, { id, driver: 'mcp_proxy', source: 'file', config, mcpDef });
+      if (foreign || this.fileTools.has(id) || this.runtimeTools.has(id)) taken.push(id);
     }
-    return tools.map(({ name }) => name).filter((id) => this.fileTools.has(id) || this.runtimeTools.has(id));
+    return taken;
   }
 
   /** Drop every proxied tool discovered from the named upstream. */
   removeUpstreamTools(upstreamName: string): void {
+    this.dropUpstreamTools((_id, server) => server === upstreamName);
+  }
+
+  private dropUpstreamTools(drops: (id: string, server: string) => boolean): void {
     this.revisionCount += 1;
     for (const [id, { config }] of [...this.upstreamTools]) {
-      if (config.name === upstreamName) this.upstreamTools.delete(id);
+      if (drops(id, config.name)) this.upstreamTools.delete(id);
     }
   }
 }

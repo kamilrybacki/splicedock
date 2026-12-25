@@ -173,8 +173,10 @@ export interface PolicyOverrideRepository {
 
 export interface RuntimeToolRepository {
   listRuntimeTools(): Promise<RuntimeToolRow[]>;
-  upsertRuntimeTool(id: string, driver: RuntimeToolDriver, config: ToolConfig, createdBy?: string | null): Promise<void>;
-  deleteRuntimeTool(id: string): Promise<boolean>;
+  /** False, and nothing is stored, when the id belongs to the other kind: an MCP server `a__b` and a tool `b` in the namespace `a` share it. */
+  upsertRuntimeTool(id: string, driver: RuntimeToolDriver, config: ToolConfig, createdBy?: string | null): Promise<boolean>;
+  /** Deletes the tool with this id, or the MCP server when `driver` says so. */
+  deleteRuntimeTool(id: string, driver?: 'mcp_proxy'): Promise<boolean>;
 }
 
 export interface RuntimeProfileRepository {

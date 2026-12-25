@@ -183,7 +183,7 @@ describe('createCacheSync', () => {
       expect(fx.refreshed).toEqual(['up']);
 
       await fx.store.deleteRuntimeTool('myapi__get_thing');
-      await fx.store.deleteRuntimeTool('up');
+      await fx.store.deleteRuntimeTool('up', 'mcp_proxy');
       await cacheSync.applyMessage({ kind: 'tools', origin: 'sibling' });
       expect(fx.toolRegistry.getTool('myapi__get_thing')).toBeUndefined();
       expect(fx.proxyConfigs).toEqual([]);

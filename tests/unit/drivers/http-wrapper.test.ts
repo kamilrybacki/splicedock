@@ -304,6 +304,14 @@ describe('callHttpTool', () => {
     expect(await calledUrl(`${API}/files?dir={id}`, [id], { id: value })).toBe(`${API}/files?dir=${value}`);
   });
 
+  it('names no part of an address that cannot be called', async () => {
+    const noKey = "The 'url' of this tool must not contain a user name or a password. Set 'auth' with the type 'basic'";
+    expect(await calledUrl('https://someone:hunter2@api.example.com/items', [], {})).toBe(noKey);
+    expect(await calledUrl('https://someone@api.example.com/items', [], {})).toBe(noKey);
+    expect(await calledUrl('https://api example.com:hunter2/items', [], {})).toBe("The 'url' of this tool is not a valid address");
+    expect(await calledUrl(`${API}/users/a@example.com`, [], {})).toBe(`${API}/users/a@example.com`);
+  });
+
   it('refuses a call without a required parameter, and an empty one in the path', async () => {
     const missing = "Missing required parameter 'id'";
     expect(await calledUrl(`${API}/items/{id}`, [id], {})).toBe(missing);

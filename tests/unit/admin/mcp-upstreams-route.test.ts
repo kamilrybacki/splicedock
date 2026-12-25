@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { registerMcpUpstreamRoutes } from '../../../src/services/admin/adapters/fastify/routes/mcp/upstreams.js';
+import { SplicedockStore } from '../../../src/services/database/adapters/store.js';
 import { McpUpstreamManager } from '../../../src/services/upstreams/base.js';
 import type { McpProxyToolConfig } from '../../../src/config/types.js';
 import type { ToolRegistry } from '../../../src/services/tools/registry.js';
@@ -51,6 +52,24 @@ describe('mcp-upstreams routes', () => {
     expect((await app.inject({ method: 'POST', url: '/api/v1/mcp-upstreams', payload: body })).statusCode).toBe(409);
     expect((await app.inject({ method: 'DELETE', url: '/api/v1/mcp-upstreams/filed' })).statusCode).toBe(409);
     expect((await app.inject({ method: 'DELETE', url: '/api/v1/mcp-upstreams/nope' })).statusCode).toBe(404);
+  });
+
+  it('does not touch a stored tool with the same id', async () => {
+    const store = await SplicedockStore.open(':memory:');
+    const manager = new McpUpstreamManager(configs, { removeUpstreamTools }, { refreshOne }, store, { info: vi.fn(), warn: vi.fn() });
+    const other = Fastify({ logger: false });
+    registerMcpUpstreamRoutes(other, manager, ['*.tools.svc']);
+    const tool = { type: 'http', name: 'db', namespace: 'my', method: 'GET', url: 'https://api.example.com/db', params: [], auth: { type: 'none' } } as never;
+    await store.upsertRuntimeTool('my__db', 'http', tool);
+
+    const post = await other.inject({ method: 'POST', url: '/api/v1/mcp-upstreams', payload: { ...body, name: 'my__db' } });
+    expect([post.statusCode, post.json().error.message]).toEqual([409, "A tool is called 'my__db' already"]);
+    expect(configs.map((c) => c.name)).toEqual(['filed']);
+    expect(refreshOne).not.toHaveBeenCalled();
+    expect((await other.inject({ method: 'DELETE', url: '/api/v1/mcp-upstreams/my__db' })).statusCode).toBe(404);
+    expect((await store.listRuntimeTools()).map(({ driver }) => driver)).toEqual(['http']);
+    await other.close();
+    await store.close();
   });
 
   it('422 on invalid name; 400 on rename via PUT', async () => {

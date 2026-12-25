@@ -87,14 +87,30 @@ All notable changes to this project are recorded here. The format follows
   The tool of the server used to take its place, and when the server dropped that tool, the
   configured one was gone as well until a restart. The log names such tools.
 - An MCP server or a namespace whose name contains two underscores, such as `my__db`, works.
-  Its calls went to the server `my`, and its tools could disappear from the list.
+  Its calls went to the server `my`, and its tools could disappear from the list. When the
+  server `my` offers a tool `db__read` as well, `my__db__read` is still the tool of `my__db`,
+  and the log names the other one.
+- A tool `db` in the namespace `my` and an MCP server `my__db`, both added in the admin UI,
+  no longer replace each other. They would share one saved entry, so the second is refused
+  with `409`, and deleting one leaves the other alone.
+- The read-only check of the Code Mode judge looks at the name of a tool without its
+  namespace or server, also when that contains two underscores. A name such as
+  `search_replace` no longer counts as a read.
+- A proposed tool that one admin rejects while another approves it is not added.
+- The admin UI finds the policy of a CLI when an MCP server has the same name. The YAML
+  export has one entry for an MCP server or a CLI, and not one for each of its tools.
+- **The skills of an upstream that could not be reached follow by themselves.** They used to
+  be missing until the next scan, for example when both started at the same time. The
+  gateway asks again after ten seconds, and then less often, down to every ten minutes.
 - `tools/list` never names a tool twice. A tool with the name of one of the gateway's own,
   such as `approvals__wait`, made some clients refuse the whole list. Code Mode does not offer
   such a tool to a script either.
 - **A credential never shows up in an error.** A `bearer` or `header` value that does not fit
   into an HTTP header, because it has a line break in the middle, is refused with the code
   `secret_invalid`. The value itself is in no error text and no log line. Spaces and line
-  breaks around a value are removed.
+  breaks around a value are removed. An `http` tool with a user name or a password in its
+  `url` cannot work. Its error now points to `auth` with the type `basic` and does not
+  repeat the address.
 - An `http` tool says why it has no result, for example `ENOTFOUND`, an expired certificate or
   a timeout, where the agent used to read only `fetch failed`. If the request was sent, the
   error adds that the call may have taken effect, also when the API then redirected to a
@@ -214,7 +230,8 @@ All notable changes to this project are recorded here. The format follows
   what it leaves out, when MCP Guard checks something and what it holds back, how skill
   reviews, credentials and strong approvals work, and what policy rules, the circuit
   breaker and Code Mode preflight do not cover. Configuration examples that did not load
-  or start were repaired.
+  or start were repaired. The Guard page describes `mcp_guard.sensitive_namespaces`, which
+  no page mentioned.
 
 ## [7.7.2] - 2026-12-22
 

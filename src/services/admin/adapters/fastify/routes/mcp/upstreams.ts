@@ -45,7 +45,7 @@ export function registerMcpUpstreamRoutes(
     const cfg = validate(req.body, reply);
     if (!cfg) return;
     if (manager.has(cfg.name)) return err(reply, 409, 'conflict', `Upstream '${cfg.name}' already exists`);
-    await manager.upsert(cfg);
+    if (!(await manager.upsert(cfg))) return err(reply, 409, 'conflict', `A tool is called '${cfg.name}' already`);
     await invalidation?.publish('tools', cfg.name);
     return reply.code(201).header('Location', `/api/v1/mcp-upstreams/${cfg.name}`).send({ data: { name: cfg.name, source: 'runtime', config: cfg } });
   });
@@ -57,7 +57,7 @@ export function registerMcpUpstreamRoutes(
     const cfg = validate(req.body, reply);
     if (!cfg) return;
     if (cfg.name !== name) return err(reply, 400, 'bad_request', 'rename is not supported — delete and re-create instead');
-    await manager.upsert(cfg);
+    if (!(await manager.upsert(cfg))) return err(reply, 409, 'conflict', `A tool is called '${name}' already`);
     await invalidation?.publish('tools', name);
     return reply.send({ data: { name, source: 'runtime', config: cfg } });
   });

@@ -51,11 +51,13 @@ const calls: unknown[] = [];
 const { runWithCaller } = await import('../../../src/common/request/context.js');
 
 function mkTool(reg: ToolRegistry, id: string, driver: 'mcp_proxy' | 'cli') {
+  const cut = id.lastIndexOf('__');
+  const [namespace, name] = [id.slice(0, cut), id.slice(cut + 2)];
   reg.addFileTool({
     id, driver, source: 'file',
     config: driver === 'mcp_proxy'
-      ? ({ type: 'mcp_proxy', name: id.split('__')[0], service_dns: 'x.svc', port: 8000, transport: 'streamable_http', refresh_interval_ms: 600000 } as McpProxyToolConfig)
-      : ({ type: 'cli', namespace: id.split('__')[0], name: id.split('__')[1] } as never),
+      ? ({ type: 'mcp_proxy', name: namespace, service_dns: 'x.svc', port: 8000, transport: 'streamable_http', refresh_interval_ms: 600000 } as McpProxyToolConfig)
+      : ({ type: 'cli', namespace, name } as never),
     mcpDef: { name: id, description: 'd', inputSchema: { type: 'object' as const } },
   } as never);
 }
@@ -65,9 +67,9 @@ function setup(guard: unknown, sensitive: string[] = [], resultFiles?: unknown, 
   const toolRegistry = new ToolRegistry();
   mkTool(toolRegistry, 'up__echo', 'mcp_proxy');
   mkTool(toolRegistry, 'down__echo', 'mcp_proxy');
-  mkTool(toolRegistry, 'vault__read', 'cli');
+  for (const id of ['vault__read', 'vault__kv__read', 'vaults__read']) mkTool(toolRegistry, id, 'cli');
   const pr = new ProfileRegistry();
-  pr.addFileProfile('p', { tools: ['up__*', 'down__*', 'vault__*'] });
+  pr.addFileProfile('p', { tools: ['up__*', 'down__*', 'vault__*', 'vaults__*'] });
   const cfgs = [
     { type: 'mcp_proxy', name: 'up', service_dns: 'x.svc', port: 8000, transport: 'streamable_http', refresh_interval_ms: 600000, ...(resultFiles ? { result_files: resultFiles } : {}) },
   ] as McpProxyToolConfig[];
@@ -98,6 +100,18 @@ describe('express call guard enforcement', () => {
     await call('vault__read').catch(() => { order.push('ran'); });
     expect(recordSensitiveRead).toHaveBeenCalledTimes(1);
     expect(order[0]).toBe('mark');
+  });
+
+  it.each([
+    ['vault__kv__read', ['vault'], 1],
+    ['vault__kv__read', ['vault__kv'], 1],
+    ['vault__read', ['vault__kv'], 0],
+    ['vaults__read', ['vault'], 0],
+  ])('counts a namespace together with those that begin with its name: %s for %j', async (tool, sensitive, marks) => {
+    const recordSensitiveRead = vi.fn(async () => true);
+    setup({ checkCall: async () => ({ allowed: true }), recordSensitiveRead, isAdmitted: async () => true }, sensitive);
+    await call(tool).catch(() => undefined);
+    expect(recordSensitiveRead).toHaveBeenCalledTimes(marks);
   });
 
   it('does not mark for mcp_proxy tools or non-sensitive namespaces', async () => {

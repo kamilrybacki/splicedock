@@ -41,11 +41,11 @@ describe('ToolRefreshService', () => {
     await svc.probeOnce();
     expect(mockDriver.connect).toHaveBeenCalled();
     expect(mockDriver.listTools).toHaveBeenCalled();
-    expect(mockRegistry.replaceToolsForUpstream).toHaveBeenCalledWith(configs[0], expect.any(Array));
+    expect(mockRegistry.replaceToolsForUpstream).toHaveBeenCalledWith(configs[0], expect.any(Array), ['seq']);
     expect(mockMetrics.refreshSuccess.inc).toHaveBeenCalledWith({ upstream: 'seq' });
   });
 
-  it('logs the tools whose name a configured tool has', async () => {
+  it('logs the tools whose name belongs to something else', async () => {
     mockRegistry.replaceToolsForUpstream.mockReturnValueOnce(['seq__search']);
     await svc.probeOnce();
     expect(mockLogger.warn).toHaveBeenCalledExactlyOnceWith('refresh_names_taken', { upstream: 'seq', tools: ['seq__search'] });
