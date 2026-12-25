@@ -28,6 +28,11 @@ type Options = {
 };
 
 const refused = (text: string): Result => ({ content: [{ type: 'text', text }], isError: true });
+/** A stopped run, with the refusals behind it: a script can need several approvals at once. */
+const stopped = (causes: readonly Result[], text: string): Result => ({
+  content: [...causes.flatMap(cause => cause.content ?? []), { type: 'text', text }], isError: true,
+});
+const maxCauses = 10;
 const requestLimit = 16 * 1024;
 const traceLimit = 64 * 1024;
 
@@ -41,7 +46,7 @@ export async function executeWithPreflight(options: Options): Promise<Result> {
   const requests: TraceEntry[] = [];
   let size = 0;
   let violated = false;
-  let liveToolError: Result | undefined;
+  const causes: Result[] = [];
 
   const execute = (phase: ReplayPhase, exchange: (tool: string) => HttpExchange, operate: (tool: string) => OperationExchange) => {
     const phaseSignal = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
@@ -57,10 +62,9 @@ export async function executeWithPreflight(options: Options): Promise<Result> {
           intercepted = true;
           return operate(tool)(operation, invoke);
         });
-        if (!intercepted) violated = true;
-        if (phase === 'live' && result.isError) {
+        if (!intercepted || (phase === 'live' && result.isError)) {
           violated = true;
-          liveToolError ??= result;
+          if (result.isError && causes.length < maxCauses) causes.push(result);
         }
         return result;
       } catch {
@@ -97,7 +101,10 @@ export async function executeWithPreflight(options: Options): Promise<Result> {
     if (!services.mockOperation) throw Error('Operation simulator unavailable');
     return services.mockOperation(observed, runId, AbortSignal.any([signal, AbortSignal.timeout(5000)]));
   });
-  if (violated || simulated.isError || signal.aborted) return refused('Code Mode simulation incomplete; nothing sent upstream');
+  if (violated || simulated.isError || signal.aborted) {
+    if (!causes.length && simulated.isError) causes.push(simulated);
+    return stopped(causes, 'Code Mode simulation incomplete; nothing sent upstream');
+  }
   if (!requests.length) return simulated;
 
   try {
@@ -128,7 +135,7 @@ export async function executeWithPreflight(options: Options): Promise<Result> {
     return invoke();
   });
   if (violated || actual.isError || index !== requests.length) {
-    return liveToolError ?? refused('Code Mode replay stopped; earlier requests may already have completed');
+    return stopped(causes, 'Code Mode replay stopped; earlier requests may already have completed');
   }
   return actual;
 }

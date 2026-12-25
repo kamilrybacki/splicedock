@@ -69,13 +69,27 @@ describe('args guard', () => {
     expect(out).toEqual({ kind: 'blocked', message: 'Denied by policy.args_policy.big' });
   });
 
-  it('dry run denies but never reserves an approval', async () => {
+  it('a simulated call that nothing follows is denied by rules but asks for no approval', async () => {
     const d = deps();
-    const ok = await createArgsGuard(d.base)({ tool: 't', configName: 't', args: { amount: 500 }, dryRun: true });
+    const ok = await createArgsGuard(d.base)({ tool: 't', configName: 't', args: { amount: 500 }, simulated: 'observe' });
     expect(ok.kind).toBe('proceed');
     expect(d.approve).not.toHaveBeenCalled();
-    const no = await createArgsGuard(d.base)({ tool: 't', configName: 't', args: { body: 'password' }, dryRun: true });
+    const no = await createArgsGuard(d.base)({ tool: 't', configName: 't', args: { body: 'password' }, simulated: 'observe' });
     expect(no.kind).toBe('blocked');
+  });
+
+  it('a simulated call before a real run needs its approval, and can give it back', async () => {
+    const waiting = deps();
+    const held = await createArgsGuard(waiting.base)({ tool: 't', configName: 't', args: { amount: 500 }, simulated: 'enforce' });
+    expect(held.kind).toBe('blocked');
+
+    const d = deps({ approve: vi.fn(() => vi.fn(async () => ({ approved: true as const, id: 'a9' }))) });
+    const out = await createArgsGuard(d.base)({ tool: 't', configName: 't', args: { amount: 500 }, simulated: 'enforce' });
+    if (out.kind !== 'proceed') throw new Error('expected the call to proceed');
+    expect(d.audit).not.toHaveBeenCalled();
+    await out.settle.preSendFailure();
+    expect(d.settler.release).toHaveBeenCalledWith('a9');
+    expect(d.settler.finalize).not.toHaveBeenCalled();
   });
 
   it('fails closed when the breaker is unavailable and releases the reservation', async () => {

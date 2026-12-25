@@ -19,7 +19,7 @@ import type { ToolRegistry } from '../../../tools/registry.js';
 import type { ToolCallObserver } from '../../../tools/hooks.js';
 import { spillResultFiles, removeSpilledFiles } from '../../../upstreams/adapters/mcp/result-files.js';
 import { McpProxyDriver, proxyDriverKey, usesMintedCredential } from '../../../upstreams/adapters/mcp/driver.js';
-import { executeWithPreflight } from '../../../code-mode/preflight.js';
+import { executeWithPreflight, type ReplayPhase } from '../../../code-mode/preflight.js';
 import { projectEntry } from '../../../mcp-guard/projection.js';
 import type { Projection, ReplayProjectionRepository } from '../../../../contracts/outbound/replay-projection.js';
 import { localPreflightServices } from '../../../code-mode/adapters/http/preflight.js';
@@ -64,6 +64,16 @@ export function setApprovalWaitHandler(handler: ApprovalWaitHandler | undefined)
 }
 
 type DriverMap = Map<string, McpProxyDriver>;
+
+/** One call of a Code Mode run under preflight, simulated (`preview`) or sent (`live`). */
+interface PreflightCall {
+  readonly phase: ReplayPhase;
+  readonly mode: 'observe' | 'enforce';
+  readonly exchange: HttpExchange;
+  readonly operation: OperationExchange;
+  /** Takes the approval a simulated call reserved, to give it back before the real run. */
+  readonly hold: (settle: ArgsSettle) => void;
+}
 
 /** Strip non-printable and control characters to prevent log injection. */
 function sanitizeForLog(value: string): string {
@@ -242,7 +252,9 @@ export function buildMcpServer(
     } as ListToolsResult;
   });
 
-  const dispatch = async (toolName: string, rawArgs: Record<string, unknown>, signal?: AbortSignal, exchange?: HttpExchange, operation?: OperationExchange): Promise<ToolResult> => {
+  const dispatch = async (toolName: string, rawArgs: Record<string, unknown>, signal?: AbortSignal, preflight?: PreflightCall): Promise<ToolResult> => {
+    const { exchange, operation } = preflight ?? {};
+    const simulated = preflight?.phase === 'preview';
     const requestId = randomUUID().slice(0, 12);
     const safeName = sanitizeForLog(toolName);
 
@@ -255,7 +267,7 @@ export function buildMcpServer(
 
     const builtin = builtinTool(toolName);
     // Built-ins are never registry-backed, so Code Mode preflight refuses them too.
-    if (exchange && (builtin ||
+    if (preflight && (builtin ||
         !['http', 'mcp_proxy', 'cli', 'cli_passthrough'].includes(toolRegistry?.getTool(toolName)?.driver ?? ''))) {
       return { content: [{ type: 'text', text: 'Code Mode preflight does not support this tool' }], isError: true };
     }
@@ -284,9 +296,12 @@ export function buildMcpServer(
     const entry = found;
     let settle: ArgsSettle | undefined;
     if (argsGuard) {
-      const gate = await argsGuard({ tool: toolName, configName: entry.config.name, args: rawArgs, dryRun: exchange !== undefined });
+      const gate = await argsGuard({
+        tool: toolName, configName: entry.config.name, args: rawArgs, ...(simulated ? { simulated: preflight.mode } : {}),
+      });
       if (gate.kind === 'blocked') return { content: [{ type: 'text', text: gate.message }], isError: true } as ToolResult;
-      settle = gate.settle;
+      if (simulated) preflight.hold(gate.settle);
+      else settle = gate.settle;
     }
     let sent = false;
     const markSent = async (): Promise<void> => { sent = true; await settle?.dispatched(); };
@@ -299,7 +314,10 @@ export function buildMcpServer(
     // Generation the call was admitted under; release must still be on it.
     let callGeneration: number | undefined;
     const span = trace.getTracer('splicedock').startSpan('tool.call', {
-      attributes: { 'splicedock.tool': safeName, 'splicedock.profile': profile, 'splicedock.driver': entry.driver, 'splicedock.request_id': requestId },
+      attributes: {
+        'splicedock.tool': safeName, 'splicedock.profile': profile, 'splicedock.driver': entry.driver, 'splicedock.request_id': requestId,
+        ...(simulated ? { 'splicedock.simulated': true } : {}),
+      },
     });
     try {
       const result = await route();
@@ -314,12 +332,13 @@ export function buildMcpServer(
       throw err;
     } finally {
       const durationMs = Date.now() - start;
-      metrics?.toolCallDuration.observe({ upstream, tool: safeName }, durationMs / 1000);
+      if (!simulated) metrics?.toolCallDuration.observe({ upstream, tool: safeName }, durationMs / 1000);
       if (errorKind) {
-        metrics?.toolCallErrors.inc({ upstream, tool: safeName, kind: errorKind });
+        if (!simulated) metrics?.toolCallErrors.inc({ upstream, tool: safeName, kind: errorKind });
         span.setStatus({ code: SpanStatusCode.ERROR });
       }
-      if (onToolCall && entry.driver !== 'cli_passthrough' && exchange === undefined) {
+      // A simulated call reached nothing. Only a refusal is worth a record: it ends the run.
+      if (onToolCall && entry.driver !== 'cli_passthrough' && (!simulated || guardDeniedRule !== undefined)) {
         const configName = entry.config.name;
         const argc = Object.keys(rawArgs).length;
         if (guardDeniedRule !== undefined) {
@@ -347,7 +366,7 @@ export function buildMcpServer(
         }
       }
       span.end();
-      logger.info('tool call', {
+      logger.info(simulated ? 'tool call simulated' : 'tool call', {
         request_id: requestId,
         tool: safeName,
         profile,
@@ -563,19 +582,35 @@ export function buildMcpServer(
       }
       const projections: Projection[] = [];
       let capturedRun = '';
+      // A configured sidecar wins; otherwise the in-process judge reviews the trace.
+      const services = review || !traceReview
+        ? localPreflightServices(mock, review ?? '')
+        : { ...localPreflightServices(mock, ''), review: traceReview };
+      // The simulation reserves each approval it needs, so two equal calls need two of them.
+      // They go back before the review: the real run reserves and uses them itself.
+      const held: ArgsSettle[] = [];
+      const giveBack = async (): Promise<void> => {
+        for (const settle of held.splice(0)) await settle.preSendFailure();
+      };
       const result = await executeWithPreflight({
         executeCode,
         capture: replayProjections ? ({ runId, phase, seq, entry }) => { capturedRun = runId; projections.push(projectEntry(entry, phase, seq)); } : undefined,
         code,
         profile,
         catalog: () => profileService.getToolsForProfile(profile).filter(tool => ['http', 'mcp_proxy', 'cli', 'cli_passthrough'].includes(toolRegistry?.getTool(tool.name)?.driver ?? '')),
-        dispatch: (tool, input, _phase, exchange, sig, operation) => dispatch(tool, input, sig, exchange, operation),
-        // A configured sidecar wins; otherwise the in-process judge reviews the trace.
-        services: review || !traceReview
-          ? localPreflightServices(mock, review ?? '')
-          : { ...localPreflightServices(mock, ''), review: traceReview },
+        dispatch: (tool, input, phase, exchange, sig, operation) =>
+          dispatch(tool, input, sig, { phase, mode: mode === 'enforce' ? 'enforce' : 'observe', exchange, operation, hold: settle => { held.push(settle); } }),
+        services: {
+          ...services,
+          review: async (input, sig) => {
+            await giveBack();
+            return await services.review(input, sig);
+          },
+        },
         signal,
         allowLive: mode === 'enforce',
+      }).finally(async () => {
+        await giveBack().catch(() => undefined); // An unsettled reservation expires on its own.
       });
       if (replayProjections && projections.length) {
         // Best-effort audit trail: a storage failure never changes the run's outcome.

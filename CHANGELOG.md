@@ -31,6 +31,16 @@ All notable changes to this project are recorded here. The format follows
   and says why a clean imported or learned skill waits. **Withdraw** appears only for skills
   in the folder it can write to. Uploading to a read-only mount answers `503` with the
   reason, not `500`.
+- **Code Mode preflight asks for the approvals that `args` rules need.** With
+  `SPLICEDOCK_CODE_MODE_PREFLIGHT=enforce` a call that such a rule holds was sent once the
+  review service had allowed the script. The simulation now needs the approvals and lists
+  the missing ones, and nothing is sent until all of them exist. The calls that are sent are
+  in the audit log. A stopped run says which refusal or script error stopped it.
+- **Each Code Mode script runs in a sandbox of its own.** All scripts used to share one, and
+  a script that recursed too deeply could damage it: later scripts then returned `null`
+  until the next restart. Too deep recursion now ends only that script, with
+  `stack overflow`. The stack limit is 320 KiB instead of 512 KiB, which the sandbox could
+  never use.
 - **A profile made with "New profile" or "Duplicate" stays after a restart.** Its saved
   manifest kept the `name` line, which the gateway refused when it started, so the
   profile and its tokens stopped working. Profiles that disappeared this way come back

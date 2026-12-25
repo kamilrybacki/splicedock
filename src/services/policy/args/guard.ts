@@ -11,9 +11,11 @@ export interface ArgsGuardCall {
   /** Config name of the tool: the key its access policy is stored under. */
   readonly configName: string;
   readonly args: Record<string, unknown>;
-  /** Evaluate only: deny still blocks, approval neither reserves nor blocks.
-   *  Used for Code Mode preflight, which sends nothing. */
-  readonly dryRun?: boolean;
+  /** Set for a call that Code Mode preflight only simulates. Deny rules block either way.
+   *  `observe`: nothing is sent afterwards, so an approval rule holds nothing.
+   *  `enforce`: the real run follows, so the approval must exist now, before anything is
+   *  sent. The reservation is the caller's to give back (`preSendFailure`) before that run. */
+  readonly simulated?: 'observe' | 'enforce';
 }
 
 /** Settles the approval reserved for an approved call. All no-ops without one. */
@@ -86,7 +88,7 @@ export function createArgsGuard(deps: ArgsGuardDeps): ArgsGuard {
     deps.metrics?.({ tool: configName, decision: 'deny', rule });
   };
 
-  return async ({ tool, configName, args, dryRun }) => {
+  return async ({ tool, configName, args, simulated }) => {
     const access = await deps.accessPolicy(configName);
     if (!access?.args) return proceed();
     const result = evaluateArgsPolicy(compileArgsPolicy(access.args), tool, args);
@@ -98,12 +100,13 @@ export function createArgsGuard(deps: ArgsGuardDeps): ArgsGuard {
       emit(tool, configName, 'deny', rule, argc);
       return denied(result.rule);
     }
-    if (dryRun) return proceed();
+    if (simulated === 'observe') return proceed();
     if (!deps.approve) {
       emit(tool, configName, 'deny', rule, argc);
       return denied(result.rule);
     }
     const verdict = await deps.approve(tool, access.require_strong === true)(result.canonical, result.rule);
+    if (verdict.approved && simulated) return proceed(settleFor(verdict.id, deps.settler));
     if (verdict.approved) return approvedOutcome(tool, configName, rule, verdict.id, argc);
     if (!('id' in verdict)) {
       emit(tool, configName, 'deny', rule, argc);

@@ -320,12 +320,13 @@ export class ApprovalService {
     return ok;
   }
 
-  /** reserved → approved, only after a confirmed pre-spawn failure. */
+  /** reserved → approved, only when the call was certainly not sent: a failure before the
+   *  child was spawned, or a call that Code Mode preflight only simulated. */
   async release(id: string): Promise<boolean> {
     const grant = await this.store.consentDatabase().prepare('SELECT grant_id FROM pending_approvals WHERE id=? AND grant_id IS NOT NULL').get(id);
     const ok = grant ? (await this.store.consentDatabase().prepare("UPDATE pending_approvals SET status='expired' WHERE id=? AND status='reserved'").run(id)).changes===1 : await this.store.releaseApproval(id);
     if (ok) {
-      logger.info('approval released after pre-spawn failure', { id });
+      logger.info('approval released, nothing was sent', { id });
       await this.emitFor(id, 'released');
     }
     return ok;

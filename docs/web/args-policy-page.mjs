@@ -152,7 +152,7 @@ policy_defaults:
               action: approval
         require_strong: true`)],
 
-    ['test', 'Test a policy before you enable it', paragraph('<strong>There is no shadow mode.</strong> A policy that applies to a tool is always enforced on normal calls, and you cannot switch it to a dry run. The one exception is <a href="code-mode.html#http-preflight">Code Mode preflight</a>: deny rules apply there, but the review service takes the place of the <code>args</code> approval rules.') +
+    ['test', 'Test a policy before you enable it', paragraph('<strong>There is no shadow mode.</strong> A policy that applies to a tool is always enforced, and you cannot switch it to a dry run. For a CLI passthrough tool you can ask what a draft would decide: the <a href="policy-mechanisms.html#overrides">dry-run call</a> runs nothing.') +
       '<p>Safe ways to try a rule:</p><ol>' +
       '<li>Point a copy of the tool at a harmless URL, such as a local echo server, and give the copy its own policy entry there.</li>' +
       '<li>Start with <code>action: approval</code>. Nothing is sent until you approve, you can reject the card, and the audit log shows which rule fired.</li>' +

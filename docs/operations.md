@@ -397,9 +397,10 @@ deny or allow) and, in `observe`, `trace_check_observed`, `trace_judge_observed`
 operations go live, also when the judge escalates or cannot be reached. `_PROFILES` does not narrow the trace
 review: preflight is already opt-in per profile.
 
-In preflight `enforce` the review decides instead of a person: `args` deny rules still apply, but an `args`
-approval rule does not hold the call. HTTP, fixed CLI and MCP calls that go through preflight are not in the
-audit log. The `cli` rules of CLI passthrough tools apply as usual, with their approvals.
+The policies of the profile apply in preflight as on any other call. The simulation already needs the
+approvals that `args` rules ask for, and lists the missing ones, so nothing is sent until all of them exist.
+The `cli` rules of CLI passthrough tools are checked when the command is about to run. The audit log has the
+calls that were sent, not the simulated ones; the gateway log marks those as `tool call simulated`.
 
 Set `mode: "off"` in the Code Mode policy to disable the judge live. An invalid stored policy falls
 back to the legacy environment gate and blocks if no suitable gate can run. Audit entries and metrics

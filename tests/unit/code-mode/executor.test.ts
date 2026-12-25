@@ -120,3 +120,32 @@ describe('Code Mode admission and cancellation', () => {
     expect(seen?.aborted).toBe(true);
   });
 });
+
+describe('Code Mode stack limits', () => {
+  const resultOf = (r: ToolResult) => r.structuredContent as { result: unknown; error?: string };
+  // Deep nesting recurses in the host's own stack frames, which QuickJS does not count.
+  const NATIVE = 'JSON.parse("[".repeat(100000) + "]".repeat(100000))';
+
+  it('stops a runaway recursion with an error that the script can catch', async () => {
+    const run = createQuickJsExecutor();
+    expect(resultOf(await run('const f = () => f(); return f();', catalog, ok)).error).toBe('stack overflow');
+    expect(resultOf(await run('const f = () => f(); try { f(); } catch (e) { return e.message; }', catalog, ok)).result).toBe('stack overflow');
+  });
+
+  it('keeps later and parallel scripts right after one broke its sandbox', async () => {
+    const run = createQuickJsExecutor();
+    const good = (n: number) => run(`await tools.call("test__get", {}); return ${n} + 1;`, catalog, async () => { await sleep(5); return { content: [] }; });
+    for (let i = 0; i < 15; i++) {
+      const [broken, parallel] = await Promise.all([run(`return ${NATIVE};`, catalog, ok), good(i)]);
+      expect(resultOf(broken)).toMatchObject({ result: null, error: 'stack overflow' });
+      expect(resultOf(parallel).result).toBe(i + 1);
+    }
+    expect(resultOf(await good(1)).result).toBe(2);
+  });
+
+  it('does not trust a result that comes after the sandbox broke inside a tool call', async () => {
+    const run = createQuickJsExecutor();
+    const script = 'let deep = {}; for (let i = 0; i < 100000; i++) deep = { deep }; try { await tools.call("test__get", deep); } catch (e) {} return "fine";';
+    expect(resultOf(await run(script, catalog, ok))).toMatchObject({ result: null, error: 'stack overflow' });
+  });
+});
