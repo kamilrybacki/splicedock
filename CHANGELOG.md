@@ -117,10 +117,9 @@ All notable changes to this project are recorded here. The format follows
 - The Dockwatch switches in **Guard settings** no longer mention packages. Only the host
   of an MCP server is compared with the threat feeds.
 - The skill pages of the admin UI say what the scan does: suspicious skills can be held
-  or blocked, a review request expires, saved rules apply at the next catalog scan, and
-  the model reads 16,000 characters of a skill by default, not 32,000. The two bundled
-  authoring skills name the current menu and say when a new upstream needs a second
-  approval.
+  or blocked, a review request expires, and the model reads 16,000 characters of a skill
+  by default, not 32,000. The two bundled authoring skills name the current menu and say
+  when a new upstream needs a second approval.
 - The description of `code_mode__execute` tells agents that a call throws when its
   backend cannot be reached, and that a call that has started can still finish after an
   error or timeout. It used to promise that no operation is ever repeated.

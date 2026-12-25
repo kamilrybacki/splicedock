@@ -43,7 +43,7 @@ export function renderSandboxHelp(): string {
     <div>
       <p class="${HEADING}">Not available</p>
       <p>${codeList(SANDBOX_MISSING, 'text-destructive')} — no network, files or timers.
-        <code>import</code> and <code>require</code> do not work. Validate fails on them. Save still accepts them, but the source then never loads.</p>
+        <code>import</code> and <code>require</code> do not work. Validate and Save refuse code that uses them.</p>
       <p class="mt-1"><code>async</code>/<code>await</code> and Promises do not work: the job queue never runs,
         so return the value directly.</p>
     </div>

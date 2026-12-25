@@ -6,7 +6,7 @@ allow, deny or hold a call for approval live in `policy_defaults` and in `profil
 
 The gateway refuses to start when a tool carries `policy`, or `args_policy` on any type but `cli`,
 and the error names the place to put it. Other policy keys on a tool, such as `require_strong` or
-`deny_args`, are ignored without a message.
+`deny_args`, have no effect. The log line `config keys ignored` names them at start.
 
 ## Where a policy goes
 

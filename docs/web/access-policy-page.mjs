@@ -1,7 +1,7 @@
 /** Sections of the "Access policy" page. Helpers come from pages.mjs to avoid a circular import. */
 export function accessPolicySections({ terminal, table, paragraph }) {
   return [
-    ['what', 'Where a policy goes', paragraph('Access policy lives on the profile side. A tool under <code>tools:</code> holds only its usage and its authentication. Rules that allow, deny or hold a call live in <code>policy_defaults</code> and <code>profiles.&lt;profile&gt;.policy</code>. The gateway refuses to start when a tool carries <code>policy</code>, or <code>args_policy</code> on any type but <code>cli</code>, and the error names the place to put it. Other policy keys on a tool, such as <code>require_strong</code> or <code>deny_args</code>, are ignored without a message.') +
+    ['what', 'Where a policy goes', paragraph('Access policy lives on the profile side. A tool under <code>tools:</code> holds only its usage and its authentication. Rules that allow, deny or hold a call live in <code>policy_defaults</code> and <code>profiles.&lt;profile&gt;.policy</code>. The gateway refuses to start when a tool carries <code>policy</code>, or <code>args_policy</code> on any type but <code>cli</code>, and the error names the place to put it. Other policy keys on a tool, such as <code>require_strong</code> or <code>deny_args</code>, have no effect. The log line <code>config keys ignored</code> names them at start.') +
       table(['What', 'Where'], [
         ['CLI rules', '<code>policy_defaults.&lt;tool&gt;.cli</code> or <code>profiles.&lt;p&gt;.policy.&lt;tool&gt;.cli</code>'],
         ['Argument rules', '<code>policy_defaults.&lt;tool&gt;.args</code> or the profile equivalent'],

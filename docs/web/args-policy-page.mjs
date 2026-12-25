@@ -160,7 +160,8 @@ policy_defaults:
       paragraph('Unit tests for your own rules are easy to write against <code>compileArgsPolicy</code> and <code>evaluateArgsPolicy</code> in <code>src/services/policy/args</code>. The repository tests in <code>tests/unit/policy/args-policy.test.ts</code> are a good template.') +
       '<h3>Reading the audit log</h3>' +
       table(['Entry', 'Meaning'], [
-        ['<code>decision: deny</code>, rule <code>args_policy.big-payment</code>', 'The call was held for approval or denied by that rule. A waiting approval also shows in the approvals view.'],
+        ['<code>decision: deny</code>, rule <code>args_policy.huge-payment</code>', 'That rule denied the call.'],
+        ['<code>decision: approval</code>, rule <code>args_policy.big-payment</code>', 'That rule held the call for approval. It did not run. The request is on the approvals page.'],
         ['<code>decision: allow</code>, rule <code>args_policy.big-payment</code>', 'An approval for that rule was used. The call itself can still fail.'],
         ['rule <code>args_policy.unevaluable</code>', 'The arguments could not be read as plain JSON, for example a number that is not finite. The call is denied.'],
         ['<code>argv_len</code>', 'The number of top-level argument keys. Argument values are never written to the audit log or metrics.'],
