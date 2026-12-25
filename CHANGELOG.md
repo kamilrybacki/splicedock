@@ -41,7 +41,9 @@ All notable changes to this project are recorded here. The format follows
   until now only `1` did.
 - **Tokens from a file work.** A Kubernetes Secret made from a file ends with a line break.
   With one in the admin token, nobody could sign in, and nothing said why. The gateway drops
-  the line break of the admin, metrics and Authelia values and of `basic` credentials.
+  the line break of the admin, metrics and Authelia values, of `basic` credentials, of the
+  AppRole of Vault and of the keys of threat sources.
+- `VAULT_ADDR` can end with a slash. The AppRole and Kubernetes logins did not work with one.
 - **Traces that do not arrive show up in the log**, once with the reason and once when they
   arrive again. An OTLP endpoint without `http://` or `https://` gives a warning at the start;
   it exported nothing without a word or stopped the start. Header values can be

@@ -14,7 +14,7 @@ describe('envWarnings', () => {
     expect(envWarnings({})).toEqual([]);
     expect(envWarnings({
       ...PUSH, ...JUDGE, ...PREFLIGHT, SPLICEDOCK_LOG_LEVEL: ' Warn ', SPLICEDOCK_LOG_FORMAT: 'pretty', APPROVAL_TTL_SEC: '300',
-      SPLICEDOCK_DRAIN_TIMEOUT_MS: '8000', SPLICEDOCK_GRANTS: '1', VAULT_ADDR: 'https://vault.example.com:8200', SPLICEDOCK_URLHAUS_AUTH_KEY: 'abcdef', SPLICEDOCK_DOCKWATCH_STARTER_PACK: 'threatcafe, certpl-domains',
+      SPLICEDOCK_DRAIN_TIMEOUT_MS: '8000', SPLICEDOCK_GRANTS: '1', VAULT_ADDR: 'https://vault.example.com:8200', SPLICEDOCK_URLHAUS_AUTH_KEY: 'abcdef', SPLICEDOCK_SOURCE_SECRET_MY_LIST: 'abcdef\n', SPLICEDOCK_DOCKWATCH_STARTER_PACK: 'threatcafe, certpl-domains',
     })).toEqual([]);
     const off = { SPLICEDOCK_GRANTS: 'false', SPLICEDOCK_DOCKWATCH_STARTER_PACK: 'off', SPLICEDOCK_CODE_MODE_PREFLIGHT: 'off' };
     expect(envWarnings(off)).toEqual([]);
@@ -29,6 +29,7 @@ describe('envWarnings', () => {
     [{ SPLICEDOCK_DRAIN_TIMEOUT_MS: '30s' }, 'SPLICEDOCK_DRAIN_TIMEOUT_MS is not a number of milliseconds; 25000 applies'],
     [{ VAULT_ADDR: 'vault:8200' }, 'VAULT_ADDR is not an http:// or https:// address; the gateway cannot read vault: references'],
     [{ SPLICEDOCK_URLHAUS_AUTH_KEY: 'two words' }, 'SPLICEDOCK_URLHAUS_AUTH_KEY cannot be a key; the gateway does not fetch the URLhaus feed'],
+    [{ SPLICEDOCK_SOURCE_SECRET_MY_LIST: 'a b' }, 'SPLICEDOCK_SOURCE_SECRET_MY_LIST cannot be a key; the gateway does not fetch its threat source'],
     [{ SPLICEDOCK_GRANTS: 'true' }, 'SPLICEDOCK_GRANTS turns learned grants on only with the value 1; they stay off'],
     [{ SPLICEDOCK_DOCKWATCH_STARTER_PACK: 'threatcafe,other' }, 'SPLICEDOCK_DOCKWATCH_STARTER_PACK knows only true, certpl-domains and threatcafe; other names are ignored'],
     [{ SPLICEDOCK_VAPID_PUBLIC_KEY: publicKey }, 'Phone notifications do not work: set SPLICEDOCK_VAPID_PRIVATE_KEY and SPLICEDOCK_VAPID_SUBJECT as well'],

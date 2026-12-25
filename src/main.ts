@@ -251,7 +251,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const dockwatchRepo = createDockwatchStore(store.consentDatabase());
   const sourcesRepo = createDockwatchSourcesStore(store.consentDatabase());
   const fetchText = createGuardedFetchText({
-    resolveSecret: async (name) => env['SPLICEDOCK_SOURCE_SECRET_' + name.toUpperCase().replace(/-/g, '_')] || undefined,
+    resolveSecret: async (name) => given(env['SPLICEDOCK_SOURCE_SECRET_' + name.toUpperCase().replace(/-/g, '_')]),
   });
   const sourcesToSeed = mergeStarterPackSources(
     config.mcp_guard.starter_pack,

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { given } from '../../../../common/env.js';
 import { networkFailure } from '../../../../common/http/failure.js';
 import { logger } from '../../../../common/logger.js';
 
@@ -49,7 +50,7 @@ async function resolveVaultSecret(ref: string, signal?: AbortSignal): Promise<st
 
 /** Sends a request with the gateway's token. Without an answer the caller gets only a code, so the log has to say why. */
 export async function vaultRequest(path: string, init: { method?: string; body?: string }, signal?: AbortSignal): Promise<Response> {
-  const addr = process.env['VAULT_ADDR'];
+  const addr = given(process.env['VAULT_ADDR'])?.replace(/\/+$/, '');
   if (!addr) throw unavailable({ reason: 'VAULT_ADDR is not set' });
   const token = await vaultToken(addr, signal);
   try {
@@ -94,7 +95,8 @@ function failureOf(error: unknown): Failure {
  * in memory and re-issued before expiry; never persisted or logged.
  */
 async function vaultToken(addr: string, signal?: AbortSignal): Promise<string> {
-  if (process.env['VAULT_TOKEN']) return process.env['VAULT_TOKEN'];
+  const fixed = given(process.env['VAULT_TOKEN']);
+  if (fixed) return fixed;
   let failure: Failure = { reason: 'no Vault token found' };
   const login = async (method: LoginMethod, credentials: Credentials | undefined): Promise<string | undefined> => {
     if (!credentials) return undefined;
@@ -147,8 +149,8 @@ async function requestToken(addr: string, method: LoginMethod, credentials: Cred
 }
 
 function appRole(): Credentials | undefined {
-  const envRole = process.env['VAULT_ROLE_ID'];
-  const envSecret = process.env['VAULT_SECRET_ID'];
+  const envRole = given(process.env['VAULT_ROLE_ID']);
+  const envSecret = given(process.env['VAULT_SECRET_ID']);
   if (envRole && envSecret) return { role_id: envRole, secret_id: envSecret };
   const file = readHomeFile('.vault-approle.yml') ?? '';
   // Minimal parse, for lines like `role_id: "..."`.
@@ -163,8 +165,8 @@ function appRole(): Credentials | undefined {
  * file is absent.
  */
 function serviceAccount(): Credentials | undefined {
-  const jwt = readText(process.env['SPLICEDOCK_SA_TOKEN_PATH'] || DEFAULT_K8S_SA_TOKEN_PATH);
-  return jwt ? { jwt, role: process.env['SPLICEDOCK_VAULT_K8S_ROLE'] || DEFAULT_K8S_ROLE } : undefined;
+  const jwt = readText(given(process.env['SPLICEDOCK_SA_TOKEN_PATH']) ?? DEFAULT_K8S_SA_TOKEN_PATH);
+  return jwt ? { jwt, role: given(process.env['SPLICEDOCK_VAULT_K8S_ROLE']) ?? DEFAULT_K8S_ROLE } : undefined;
 }
 
 const readHomeFile = (name: string): string | undefined => readText(join(homedir(), name));

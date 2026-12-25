@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { logger } from '../../../src/common/logger.js';
@@ -271,6 +271,8 @@ describe('AppRole fallback', () => {
     delete process.env.VAULT_TOKEN;
     delete process.env.VAULT_ROLE_ID;
     delete process.env.VAULT_SECRET_ID;
+    resetVaultTokenCache();
+    mkdirSync(home, { recursive: true });
     writeFileSync(join(home, '.vault-approle.yml'), 'role_id: rid\nsecret_id: sid\n');
     writeFileSync(join(home, '.vault-token'), 'file-token\n');
   });
@@ -280,8 +282,21 @@ describe('AppRole fallback', () => {
     else delete process.env.HOME;
     if (origAddr !== undefined) process.env.VAULT_ADDR = origAddr;
     else delete process.env.VAULT_ADDR;
+    delete process.env.VAULT_ROLE_ID;
+    delete process.env.VAULT_SECRET_ID;
     rmSync(home, { recursive: true, force: true });
     vi.restoreAllMocks();
+  });
+
+  it('logs in with variables that end with a line break, at an address that ends with a slash', async () => {
+    Object.assign(process.env, { VAULT_ADDR: 'http://vault.test:8200/\n', VAULT_ROLE_ID: 'env-rid\n', VAULT_SECRET_ID: 'env-sid\n' });
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ auth: { client_token: 'approle-token', lease_duration: 0 } }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { data: { value: 'v' } } }) });
+    vi.stubGlobal('fetch', mockFetch);
+    await expect(resolveAuthValue('vault:secret/data/x#value')).resolves.toBe('v');
+    expect(mockFetch.mock.calls.map(([url]) => url)).toEqual(['http://vault.test:8200/v1/auth/approle/login', 'http://vault.test:8200/v1/secret/data/x']);
+    expect(JSON.parse(mockFetch.mock.calls[0]![1].body)).toEqual({ role_id: 'env-rid', secret_id: 'env-sid' });
   });
 
   it('falls through to ~/.vault-token when the AppRole secret_id is stale', async () => {

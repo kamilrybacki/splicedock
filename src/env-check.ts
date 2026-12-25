@@ -26,6 +26,9 @@ export function envWarnings(env: Env): string[] {
 
   unless(/^https?:\/\//i.test(value('VAULT_ADDR') ?? ''), 'VAULT_ADDR', 'is not an http:// or https:// address; the gateway cannot read vault: references');
   unless(isValidSecret(value('SPLICEDOCK_URLHAUS_AUTH_KEY') ?? ''), 'SPLICEDOCK_URLHAUS_AUTH_KEY', 'cannot be a key; the gateway does not fetch the URLhaus feed');
+  for (const name of Object.keys(env).filter(name => name.startsWith('SPLICEDOCK_SOURCE_SECRET_'))) {
+    unless(isValidSecret(value(name) ?? ''), name, 'cannot be a key; the gateway does not fetch its threat source');
+  }
 
   const push = vapidProblem(env);
   if (push) warnings.push(`Phone notifications do not work: ${push}`);
