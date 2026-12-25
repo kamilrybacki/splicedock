@@ -1,13 +1,13 @@
 /** Sections of the "Access policy" page. Helpers come from pages.mjs to avoid a circular import. */
 export function accessPolicySections({ terminal, table, paragraph }) {
   return [
-    ['what', 'Where a policy goes', paragraph('Access policy lives on the profile side. A tool under <code>tools:</code> holds only its usage and its authentication. Rules that allow, deny or hold a call live in <code>policy_defaults</code> and <code>profiles.&lt;profile&gt;.policy</code>. The gateway refuses to start on a policy key on a tool, and the error names the place to put it.') +
+    ['what', 'Where a policy goes', paragraph('Access policy lives on the profile side. A tool under <code>tools:</code> holds only its usage and its authentication. Rules that allow, deny or hold a call live in <code>policy_defaults</code> and <code>profiles.&lt;profile&gt;.policy</code>. The gateway refuses to start when a tool carries <code>policy</code>, or <code>args_policy</code> on any type but <code>cli</code>, and the error names the place to put it. Other policy keys on a tool, such as <code>require_strong</code> or <code>deny_args</code>, are ignored without a message.') +
       table(['What', 'Where'], [
         ['CLI rules', '<code>policy_defaults.&lt;tool&gt;.cli</code> or <code>profiles.&lt;p&gt;.policy.&lt;tool&gt;.cli</code>'],
         ['Argument rules', '<code>policy_defaults.&lt;tool&gt;.args</code> or the profile equivalent'],
         ['Strong approval', '<code>require_strong: true</code> on the policy entry'],
       ]) +
-      paragraph('An entry has the shape <code>{cli, args, require_strong}</code> and works for any tool type. The key is the <code>name</code> from the tool config, such as <code>gh</code> or <code>send</code>, not the exposed name with its namespace. Flag arity (<code>value_flags</code>, <code>boolean_flags</code>) is set on the <code>cli_passthrough</code> tool.')],
+      paragraph('An entry has the shape <code>{cli, args, require_strong}</code>. <code>args</code> and <code>require_strong</code> work for any tool type, <code>cli</code> for <code>cli_passthrough</code> only. The key is the <code>name</code> from the tool config, such as <code>gh</code> or <code>send</code>, not the exposed name with its namespace. Flag arity (<code>value_flags</code>, <code>boolean_flags</code>) is set on the <code>cli_passthrough</code> tool.')],
     ['cli', 'CLI policy', terminal('Example', `tools:
   - type: cli_passthrough
     name: kubectl
@@ -30,6 +30,7 @@ policy_defaults:
       - name: amount
         in: body
         required: true
+        format: json
 
 policy_defaults:
   send:
@@ -37,7 +38,7 @@ policy_defaults:
       rules:
         - name: big-payment
           when: { path: amount, gt: 100 }
-          action: approval`) + paragraph('The rule reads the call arguments, so the tool must declare the parameter it tests. An <code>http</code> tool sends only declared <code>params</code>, and <code>in: body</code> puts <code>amount</code> in the JSON body. A call with <code>{"amount": 40}</code> runs; <code>{"amount": 250}</code> is held for approval.') + paragraph('A denial reads <code>Denied by policy.args_policy.&lt;rule&gt;</code>.')],
+          action: approval`) + paragraph('The rule reads the call arguments, so the tool must declare the parameter it tests. An <code>http</code> tool sends only declared <code>params</code>, and <code>in: body</code> puts <code>amount</code> in the JSON body. <code>format: json</code> lets the agent send a number. A call with <code>{"amount": 40}</code> runs; <code>{"amount": 250}</code> is held for approval. So is every amount sent as text, such as <code>{"amount": "40"}</code>.') + paragraph('A denial reads <code>Denied by policy.args_policy.&lt;rule&gt;</code>.')],
     ['strong', 'Strong approval', terminal('Example', `server:
   consent:
     rp_id: example.com
@@ -70,7 +71,7 @@ profiles:
           deny_subcommands: [repo]
         require_strong: true`)],
     ['stored', 'Profiles stored by an earlier deployment', paragraph('A stored manifest from an earlier deployment may carry a <code>credentials</code> block, which a profile no longer has. At start-up the gateway removes that key from every stored manifest once, before the catalog loads. Comments in a migrated manifest are lost and the revision goes up by one. A manifest that is still invalid for another reason is left unchanged and logged as not migrated.')],
-    ['api', 'Admin API', paragraph('<code>GET</code>, <code>PUT</code> and <code>DELETE /api/v1/policies/:name</code> (with <code>?profile=</code>) take and return the access policy shape. The <code>PUT</code> body is <code>{"policy": {"cli": {...}}}</code>. Dry-run accepts a full entry or a bare <code>cli</code> policy.') +
+    ['api', 'Admin API', paragraph('<code>GET</code>, <code>PUT</code> and <code>DELETE /api/v1/policies/:name</code> (with <code>?profile=</code>) manage the stored overrides. The <code>PUT</code> body is <code>{"policy": {"cli": {...}}}</code>. Every reply is <code>{"data": {...}}</code> with the file policy, the overrides and, in <code>effective</code>, the policy that applies. Dry-run accepts a full entry or a bare <code>cli</code> policy.') +
       paragraph('A stored override that holds a flat CLI policy is read as <code>{cli: ...}</code>.')],
   ];
 }

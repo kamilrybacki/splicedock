@@ -45,6 +45,12 @@ All notable changes to this project are recorded here. The format follows
   `/admin/approvals`; `/admin/swipe` still redirects there.
 - The documentation describes strong approvals as they work on that page: **Approve**
   opens the one-time consent page. There is no **get consent link** button any more.
+- The README and the documentation were checked against the code and corrected where they
+  promised more than the gateway does. The main points: what the audit log records and
+  what it leaves out, when MCP Guard checks something and what it holds back, how skill
+  reviews, credentials and strong approvals work, and what policy rules, the circuit
+  breaker and Code Mode preflight do not cover. Configuration examples that did not load
+  or start were repaired.
 
 ## [7.7.2] - 2026-12-22
 

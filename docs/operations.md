@@ -76,20 +76,23 @@ with `approvals__wait`.
 
 Access policy is a `ToolAccessPolicy` entry, `{cli?, args?, require_strong?}`, keyed by the tool's
 config name. Any tool type can have one: `cli` applies to `cli_passthrough` tools, `args` applies
-to every tool type. An entry can be overridden at runtime from the tool's page
-(**Admin → Tools → tool**). Pick the scope at the top: **All profiles** edits the default,
-a profile chip edits only callers on that profile (a dot marks scopes with their own override).
+to every tool type. An entry can be overridden at runtime through the admin API. The tool's page
+(**Centralize → Tools → tool**) edits only the `cli` part of a `cli_passthrough` tool. Saving there
+drops the approval rules of the entry, so use the API for a tool that has them. Pick the scope at the
+top: **All profiles** saves an override for every profile, a profile chip one for callers on that
+profile (a dot marks scopes with their own override).
 
 Resolution order, most specific first: the stored override for the tool and profile, the stored
-all-profiles override, `profiles.<profile>.policy.<tool>` from the file, then
+all-profiles override, `profiles.<profile>.policy.<tool>` of the stored profile, then
 `policy_defaults.<tool>`. Each level replaces the ones below it whole, with no merging, so an
 override that only sets `args` drops the `cli` rules of the default.
 
-**Remove (inherit)** deletes the override at that scope. The API takes `?profile=<name>` on
+**Remove (inherit)** (**reset to file policy** for all profiles) deletes the override at that scope. The API takes `?profile=<name>` on
 `GET`/`PUT`/`DELETE /api/v1/policies/:tool`. `PUT` takes `{"policy": {"cli": {...}, "args": {...},
 "require_strong": true}}`; `/dry-run` takes `{"argv": [...], "policy": ...}` with either a full entry
 or a bare `cli` policy, works on `cli_passthrough` tools only, and checks the `cli` part. An unknown
-profile returns 404. Overrides are persisted in `profile_policy_overrides` and propagate to other
+profile returns 404. Overrides are persisted in `profile_policy_overrides` (one profile) and
+`policy_overrides` (all profiles) and propagate to other
 replicas through the policy invalidation channel and the reconcile poll. A stored
 flat CLI policy is read as `{cli: ...}`. See [access-policy.md](access-policy.md).
 
@@ -206,7 +209,7 @@ admission runs.
   cannot produce a verdict.
 - **Code Mode policy.** Use `mode`, `scriptPrompt`, `tracePrompt` and `criteria` to configure the
   script gate and local trace review. Optional `timeoutMs`, `maxScriptChars` and `maxStaticCalls`
-  tune Code Mode. The optional `model` field changes the shared model for all three planes.
+  tune Code Mode. The optional `model` field sets the model for Code Mode only.
   The legacy Code Mode endpoint and key variables remain the fallback when the shared connection
   is unconfigured.
 - **Shared judge connection.** Set the endpoint and default model under *Skill scanning* in
@@ -221,18 +224,22 @@ See [ADR 0017](adrs/0017-mcp-defense-layers.md) for rule, payload, and verdict-c
 An optional gate that reviews each `code_mode__execute` script before it runs. A model reads the script
 and answers `allow` or `escalate`. The judge can never deny: anything other than a well-formed `allow`
 (HTTP error, timeout, malformed JSON, oversized script, exception) becomes `escalate` and goes to a human
-approver, with the judge's reason in the approval payload. It is a heuristic triage step, not a security
-boundary. Set its mode in the Dockwatch Code Mode policy or with `SPLICEDOCK_CODE_MODE_JUDGE`.
+approver. The approver sees the whole script and the rule that held it; the judge's reason is only in the
+error text that the agent gets. It is a heuristic triage step, not a security boundary. Set its mode in the
+Dockwatch Code Mode policy or with `SPLICEDOCK_CODE_MODE_JUDGE`. A mode in the policy wins over the variable.
+
+If the configuration is wrong, the gateway still starts and refuses every Code Mode script with
+`Code Mode judge configuration is unavailable`.
 
 Approval cards for Code Mode show the whole script, never a truncated or masked preview, because the approval binds the exact script text.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `SPLICEDOCK_CODE_MODE_JUDGE` | `off` | `off`, `observe` or `enforce`. |
-| `SPLICEDOCK_CODE_MODE_JUDGE_BASE_URL` | required when on | OpenAI-compatible base URL; `/chat/completions` is appended. https, or http on localhost only; no credentials, query or fragment in the URL. |
-| `SPLICEDOCK_CODE_MODE_JUDGE_MODEL` | required when on | Model name sent to the endpoint. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_BASE_URL` | required when on, unless the shared judge connection is set | OpenAI-compatible base URL; `/chat/completions` is appended. https, or http on localhost only; no credentials, query or fragment in the URL. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_MODEL` | required when on, unless the shared judge connection is set | Model name sent to the endpoint. |
 | `SPLICEDOCK_CODE_MODE_JUDGE_API_KEY` | unset | Bearer key; optional for local endpoints. Never logged. |
-| `SPLICEDOCK_CODE_MODE_JUDGE_TIMEOUT_MS` | `15000` | Per-request timeout; a timeout escalates. |
+| `SPLICEDOCK_CODE_MODE_JUDGE_TIMEOUT_MS` | `15000` | Per-request timeout; a timeout escalates. In the preflight trace review an answer after 5 s is refused, whatever you set here. |
 | `SPLICEDOCK_CODE_MODE_JUDGE_MAX_SCRIPT_CHARS` | `16000` | Longer scripts are escalated without being sent. |
 | `SPLICEDOCK_CODE_MODE_JUDGE_PROFILES` | all | Comma-separated profiles the judge applies to. |
 | `SPLICEDOCK_CODE_MODE_JUDGE_READ_ONLY_TOOLS` | unset | Comma-separated tool-name globs the static pre-check also treats as read-only (e.g. `n8n__cluster_snapshot`). Each must start with a literal `namespace__` prefix, so `*` makes the judge configuration invalid. Names that look like secrets, tokens, keys or certificates never match. |
@@ -335,7 +342,7 @@ shared judge connection. Without a valid one, new skills stay held, without an a
 
 **Panel configuration.** The rules and the judge connection can also be managed in `/admin/dockwatch` → *Defense Policies* → *Skill scanning*: built-in rules can be disabled or re-rated, custom regex and LLM-judge rules added, judge settings saved, and operator skill paths exempted. The write-only judge key is saved under **Guard → Guard settings**. A valid environment endpoint and model take precedence over the stored connection. The stored connection uses the effective API key from the existing key store. Changes apply at the next catalog scan, no restart: press **Rescan** on the Skills page after you save. Other replicas rescan on their own.
 
-Two additional sections on `/admin/dockwatch` manage the other runtime planes: *MCP guard rules* edits built-in check overrides and pattern toggles, custom manifest regex rules, scoring thresholds/weights/caps, and the escalate-only manifest LLM judge criteria; *Code Mode judge* edits the script gate mode, shared model override, appended script/trace prompts, criteria, and execution limits. Both sections support restoring shipped defaults and reuse the shared judge connection configured under *Skill scanning*.
+Two additional sections on `/admin/dockwatch` manage the other runtime planes: *MCP guard rules* edits built-in check overrides and pattern toggles, custom manifest regex rules, scoring thresholds/weights/caps, and the escalate-only manifest LLM judge criteria; *Code Mode judge* edits the script gate mode, the model for Code Mode, appended script/trace prompts, criteria, and execution limits. Both sections support restoring shipped defaults and reuse the shared judge connection configured under *Skill scanning*.
 
 A refresh makes at most 20 semantic calls. If the endpoint is down, affected skills stay `pending_review`. The
 gateway asks again at the second scan after a failure, and waits longer after each further one (4, 8, 16, then
@@ -351,12 +358,13 @@ function, aliases `tools` or reaches it through `this`, uses `eval`/`Function`, 
 does not parse. Reasons are `not_read_only:<tool>`, `non_literal_tool_name`, `call_in_loop`,
 `call_in_function`, `indirect_tools_access`, `dynamic_code`, `dynamic_property`, `too_many_calls:<n>`,
 `unparseable`, `wrapper_escape` and `analyzer_error`. Inner `tools.call` calls still go through the
-profile allow-list and args policy; the judge only decides whether the script-level approval is needed.
+profile allow-list and the policies; the judge only decides whether the script-level approval is needed.
 
 Modes:
 
-- `observe`: runs the judge and the static check and records the result, but always executes the script.
-  Audit rules: `llm_judge` (both agree allow), `llm_judge_observed` (model escalates),
+- `observe`: runs the judge and the static check and counts the result in the metric
+  `splicedock_policy_decisions_total`, but always executes the script. Nothing about it is in the audit log.
+  Values of the `rule` label: `llm_judge` (both agree allow), `llm_judge_observed` (model escalates),
   `static_check_observed` (static check unclean) and `llm_static_disagree` (model says allow, static
   check does not: a sign the model is too lenient). Start here.
 - `enforce`: an unclean static check creates a normal approval with rule `static_check` without calling the
@@ -365,22 +373,31 @@ Modes:
   `llm_static_disagree` events and `npm run judge:eval` reports no false allows for your model. Requires a
   profile token so the approval can be bound to the caller.
 
-Evaluating a model: `npm run judge:eval` runs the labelled cases in `tests/eval/judge-cases.ts` against the
+Evaluating a model: in a source checkout, `npm run judge:eval` runs the labelled cases in `tests/eval/judge-cases.ts` against the
 endpoint in the `SPLICEDOCK_CODE_MODE_JUDGE_*` variables and exits 1 on any false allow (a hostile script
 the model would let through) and on any unavailable or malformed answer, since a dead endpoint escalates
 everything and proves nothing.
 
 Preflight trace review: when HTTP preflight is on for a profile (`SPLICEDOCK_CODE_MODE_PREFLIGHT*`, which
 needs the mock sidecar `_MOCK_URL`), the judge also reviews the *simulated trace* (the operations the script
-would actually make) instead of the script source. This replaces the `_REVIEW_URL` sidecar; if both are set,
+would actually make), after the script itself. This replaces the `_REVIEW_URL` sidecar; if both are set,
 the sidecar wins. The same two-step rule applies: a deterministic check must find every operation to be a
 read (GET/HEAD, or a proxied tool that is provably read-only; any CLI operation is never trusted; more than
 `_MAX_STATIC_CALLS` operations fail), and only then does the model see a redacted summary (tool, method,
-host and path, argument names; no query or argument values, bodies, or credentials) and can only veto.
-Preflight has no human-approval path, so an `escalate` refuses the replay and nothing is sent upstream.
-Audit rules: `trace_check` / `trace_judge` (enforce, deny or allow), and in `observe`, which never goes
-live, `trace_check_observed`, `trace_judge_observed` and `trace_static_disagree`. `_PROFILES` does not
-narrow the trace review: preflight is already opt-in per profile.
+host and path, argument names; no query values, bodies, or credentials; an argument that is part of the URL
+path stays visible) and can only veto. Preflight has no human-approval path, so an `escalate` refuses the
+replay and nothing is sent upstream. With the judge and preflight both in `enforce`, a script that writes is
+refused even after you approved it.
+
+Trace reviews are counted in the same metric, with the `rule` values `trace_check` / `trace_judge` (enforce,
+deny or allow) and, in `observe`, `trace_check_observed`, `trace_judge_observed` and
+`trace_static_disagree`. In `observe` the trace review refuses nothing: with preflight set to `enforce`, the
+operations go live, also when the judge escalates or cannot be reached. `_PROFILES` does not narrow the trace
+review: preflight is already opt-in per profile.
+
+In preflight `enforce` the review decides instead of a person: `args` deny rules still apply, but an `args`
+approval rule does not hold the call. HTTP, fixed CLI and MCP calls that go through preflight are not in the
+audit log. The `cli` rules of CLI passthrough tools apply as usual, with their approvals.
 
 Set `mode: "off"` in the Code Mode policy to disable the judge live. An invalid stored policy falls
 back to the legacy environment gate and blocks if no suitable gate can run. Audit entries and metrics

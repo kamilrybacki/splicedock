@@ -4,8 +4,9 @@ Access policy decides which calls run, which are denied and which wait for appro
 the profile side. A tool under `tools:` holds only its usage and its authentication. Rules that
 allow, deny or hold a call for approval live in `policy_defaults` and in `profiles.<profile>.policy`.
 
-The gateway refuses to start when a tool carries a policy key such as `policy` or `args_policy`,
-and the error names the place to put it. Nothing is silently ignored.
+The gateway refuses to start when a tool carries `policy`, or `args_policy` on any type but `cli`,
+and the error names the place to put it. Other policy keys on a tool, such as `require_strong` or
+`deny_args`, are ignored without a message.
 
 ## Where a policy goes
 
@@ -59,6 +60,7 @@ tools:
       - name: amount
         in: body
         required: true
+        format: json
 
 policy_defaults:
   send:
@@ -70,15 +72,17 @@ policy_defaults:
 ```
 
 The rule reads the call arguments, so the tool must declare the parameter the rule tests. An
-`http` tool sends only the declared `params`, and `in: body` puts `amount` in the JSON body. A call
-with `{"amount": 40}` runs. A call with `{"amount": 250}` is held for approval.
+`http` tool sends only the declared `params`, and `in: body` puts `amount` in the JSON body.
+`format: json` lets the agent send a number. A call with `{"amount": 40}` runs. A call with
+`{"amount": 250}` is held for approval, and so is every amount sent as text, such as
+`{"amount": "40"}`: a numeric rule counts text as a match.
 
 A denial reads `Denied by policy.args_policy.<rule>`. Decisions are counted in the metric
 `splicedock_policy_decisions_total{rule}`.
 
 ## Strong approval
 
-A weak approval is one press of **Approve** in the admin UI. A strong approval needs a hardware security key (WebAuthn), so it proves a person is physically present. Use it for actions that cannot be undone, such as deleting a repository. It is off unless you turn it on for a tool.
+A weak approval is one press of **Approve** in the admin UI. A strong approval needs a hardware security key (WebAuthn), so it proves a person is physically present. Use it for actions that cannot be undone, such as deleting a repository. It is off unless you turn it on for a tool. Two cases always need it: `gh repo delete`, and CLI passthrough calls while the circuit breaker is open in `enforce` mode. Without the consent settings below the gateway does not start, unless you set `server.consent.enabled: false`.
 
 ### 1. Configure the consent origin
 
@@ -110,7 +114,7 @@ policy_defaults:
     require_strong: true
 ```
 
-`require_strong: true` makes every approval of this tool strong, for both `cli` and `args`. `gh repo delete` is a built-in strong path. It is denied unless the entry routes it to approval with `approval_subcommand_paths`, as above. A path that is in `approval_subcommand_paths` must not be in a deny list: deny always wins.
+`require_strong: true` makes every approval of this tool strong, for both `cli` and `args`. It holds no call by itself: an approval rule has to do that. `gh repo delete` is a built-in strong path. It is denied unless the entry routes it to approval with `approval_subcommand_paths`, as above. A path that is in `approval_subcommand_paths` must not be in a deny list: deny always wins.
 
 To make only some profiles need a key, put the entry under `profiles.<profile>.policy.<tool>` instead. It replaces the default whole (see below).
 
@@ -125,9 +129,9 @@ Log in to the admin UI on the HTTPS origin and open `/api/v1/webauthn/enroll`. P
 1. The agent calls `gh__run` with `repo delete owner/name --yes` (the gateway runs the command without a terminal, so `gh` needs `--yes` to skip its prompt). The result is `Approval required: {...}` with an `approval_id`. The command did not run.
 2. A person opens the pending approval in the admin UI and presses **Approve**. This does not approve it yet: it opens the consent page through a one-time URL. If someone else holds the key, `POST /api/v1/approvals/<id>/consent-link` with the admin token returns a URL you can send them. A URL is valid for the link TTL, and a new one invalidates the previous one. The consent page shows the tool, the full argv, the profile and the cwd.
 3. The person with the key presses **Approve with security key** on the consent page and touches the key (with PIN). That approves exactly that operation.
-4. The agent calls `approvals__wait` with the `approval_id`, then repeats the **same** call. It runs once.
+4. The agent calls `approvals__wait` with `id` (the `approval_id`) and `timeout_s` (0 to 120), then repeats the **same** call. It runs once.
 
-The approval is bound to the caller, the profile, the cwd and the exact argv. A different argument, directory or profile needs a new approval. A used approval cannot run again, and no standing grant covers a strong approval. A link lives for `link_ttl_seconds` (default 600), allows `max_attempts` tries (default 3).
+The approval is bound to the caller, the profile, the cwd and the exact argv. A different argument, directory or profile needs a new approval. A used approval cannot run again, and no standing grant covers a strong approval. A link lives for `link_ttl_seconds` (default 600), but not longer than the approval. After `max_attempts` failed tries (default 3) over all its links, the request is rejected.
 
 ## A per-profile entry
 
@@ -149,7 +153,7 @@ Resolution is, from most specific to least:
 
 1. The stored override for the tool and the profile (admin API or WebUI).
 2. The stored override for the tool and all profiles.
-3. `profiles.<profile>.policy.<tool>` from the file.
+3. `profiles.<profile>.policy.<tool>` of the stored profile.
 4. `policy_defaults.<tool>` from the file.
 
 The first one that exists wins and **nothing is merged**. A profile entry that only sets `args`
@@ -176,8 +180,10 @@ profiles:
 
 ## Admin API
 
-`GET`, `PUT` and `DELETE /api/v1/policies/:name` (with `?profile=<name>`) take and return the
-`ToolAccessPolicy` shape. The key is the config tool name.
+`GET`, `PUT` and `DELETE /api/v1/policies/:name` (with `?profile=<name>`) manage the stored
+overrides. `PUT` takes a policy entry, `{cli?, args?, require_strong?}`. The key is the config tool
+name. Every reply is `{"data": {...}}` with the file policy, the overrides and, in `effective`, the
+policy that applies.
 
 Example:
 
@@ -187,12 +193,15 @@ PUT /api/v1/policies/kubectl?profile=reader
 ```
 
 `POST /api/v1/policies/:name/dry-run` accepts `{argv, policy?}`, where `policy` is a full entry or a
-bare `cli` policy. It works on `cli_passthrough` tools and checks the `cli` part. `DELETE` returns
-`{cleared, ...}` with the policy that now applies. An unknown profile returns 404.
+bare `cli` policy. It works on `cli_passthrough` tools and checks the `cli` rules. It does not check
+`server.cli_whitelist`, the credential-print denies or the strong-approval path of `gh repo delete`.
+The reply to `DELETE` also has `cleared`. An unknown profile returns 404.
 
 ## Stored overrides
 
-An override saved through the admin API or the WebUI is stored as `{cli, args, require_strong}`. A
+An override saved through the admin API or the WebUI is stored as `{cli, args, require_strong}`. The
+tool page in the WebUI edits only the `cli` part of `cli_passthrough` tools. Saving there drops the
+approval rules of the entry, so change a tool that has approval rules through the API. A
 stored row that holds a flat CLI policy is read as `{cli: <row>}`. In such a row `value_flags`,
 `boolean_flags` and `on_violation` are dropped with a warning in the log. Set flag arity on the
 tool instead.
@@ -221,6 +230,7 @@ the new `policy` block.
 
 ## Runtime tools
 
-A tool carries no policy. A runtime tool (admin API or WebUI) with a `policy`, `args_policy` or
-`deny_subcommands` key fails validation on load and is skipped. Create it without those keys and
-set the rules through `/api/v1/policies/:name`.
+A tool carries no policy. A runtime tool (admin API or WebUI) with a `policy` key, or an `http` tool
+with `args_policy`, is refused, and skipped if it is already stored. Other policy keys are ignored
+without a message. Create the tool without those keys and set the rules through
+`/api/v1/policies/:name`.

@@ -75,9 +75,10 @@ denies the second one before `gh` starts.
 
 ### Add your own OSINT source from the UI
 
-No manifest needed: the Dockwatch wizard takes a URL, previews the parsed
-rows, runs your TypeScript `process()` in the sandbox, and saves the source
-in Audit mode until you activate it.
+No manifest needed: the Dockwatch wizard takes a URL, shows how a pasted
+sample is parsed, runs your TypeScript `process()` in the sandbox, and saves
+the source as inactive. After you activate it, it only logs matches until you
+change its mode. Sources are fetched only with `mcp_guard.enabled: true`.
 
 <p align="center">
   <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-custom-source"><img src="docs/web/assets/demos/demo-11-custom-osint-source.jpg" width="720" alt="The Dockwatch source wizard: TypeScript editor with a type hover on dw.host"></a>
@@ -274,8 +275,9 @@ MCP Guard is a separate check for upstream MCP servers. It is off until you set
 the host of each server with the threat sources in Dockwatch, scans tool manifests
 for prompt-injection patterns, and checks call arguments and results for secrets.
 A payload simulator and an optional LLM judge for tool manifests come with it. You
-can start in audit-only mode and switch single threat feeds off in **Guard →
-Guard settings**.
+can start in audit-only mode: a finding then no longer hides a server, but a call
+or result that contains a credential is still blocked. The switches for this and
+for single built-in feeds are in **Guard → Guard settings**.
 See [Guard &amp; threat sources](https://kamilrybacki.github.io/splicedock/guard.html).
 
 <p align="center">
@@ -353,7 +355,7 @@ An opt-in gate can read each script before it runs and either let it through
 or escalate it to a human approver. It is **off by default** and never denies
 on its own. Any error, timeout or malformed answer escalates. Point it at any
 OpenAI-compatible endpoint, including a small local model, and start in
-`observe` mode, which records verdicts but always runs the script:
+`observe` mode, which counts verdicts in a metric but always runs the script:
 
 ```sh
 SPLICEDOCK_CODE_MODE_JUDGE=observe            # off (default) | observe | enforce
@@ -363,7 +365,8 @@ SPLICEDOCK_CODE_MODE_JUDGE_MODEL=qwen2.5:1.5b
 
 A deterministic static check runs first: the model can only tighten it, so a
 script that is not provably read-only always needs a human in `enforce` mode.
-Unset the variable (or set `off`) to disable it. See
+Unset the variable (or set `off`) to disable it, unless a mode is set in the
+admin UI: that mode wins. See
 [Code Mode judge](docs/operations.md#code-mode-llm-judge) for all settings.
 
 ![One script runs two independent tool calls in parallel and returns a result with a call summary](docs/assets/code-mode-flow.svg)
