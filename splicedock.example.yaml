@@ -33,7 +33,7 @@ server:
   # press in the admin UI. The gateway refuses to start without rp_id and origin
   # unless you set enabled: false. rp_id is the WebAuthn relying-party ID (the
   # domain the keys are bound to); origin is the HTTPS origin the admin UI is
-  # served from, on rp_id or a subdomain of it. To enrol a key you also need
+  # served from, on rp_id or a subdomain of it. To enroll a key you also need
   # hardware_roots (see docs/access-policy.md); synced passkeys are refused.
   # Set enabled: false only if no tool needs a security key.
   consent:

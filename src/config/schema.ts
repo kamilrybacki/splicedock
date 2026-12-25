@@ -702,9 +702,10 @@ export const splicedockConfigSchema = z.object({
         link_ttl_seconds:z.number().int().positive().max(600).default(600),
         max_attempts:z.number().int().positive().max(3).default(3),
         rate_limit_per_minute:z.number().int().positive().default(10),
-        min_human_latency_ms:z.number().int().nonnegative().default(2000),
+        // Never had an effect. It still loads, and `ignoredKeys` names it.
+        min_human_latency_ms:z.unknown().optional(),
         weak:z.object({enabled:z.boolean().default(false),ttl_seconds:z.number().int().positive().default(120),max_attempts:z.number().int().positive().default(3)}).strict().prefault({}),
-      }).strict().refine(c=>!c.origin || (new URL(c.origin).origin===c.origin && new URL(c.origin).protocol==='https:' && !!c.rp_id && (new URL(c.origin).hostname===c.rp_id || new URL(c.origin).hostname.endsWith('.'+c.rp_id))),{message:'consent origin must be HTTPS and bound to rp_id'}).refine(c=>!c.rp_id || !!c.origin,{message:'consent rp_id requires origin'}).prefault({}),
+      }).strict().refine(c=>!c.origin || (new URL(c.origin).origin===c.origin && new URL(c.origin).protocol==='https:' && !!c.rp_id && (new URL(c.origin).hostname===c.rp_id || new URL(c.origin).hostname.endsWith('.'+c.rp_id))),{message:'consent origin must be HTTPS and bound to rp_id'}).refine(c=>!c.rp_id || !!c.origin,{message:'consent rp_id requires origin'}).transform(({min_human_latency_ms:_unused,...consent})=>consent).prefault({}),
       token_policy: z.object({
         max_ttl_seconds: z.number().int().positive().max(2592000).default(2592000),
         default_ttl_seconds: z.number().int().positive().max(2592000).default(2592000),

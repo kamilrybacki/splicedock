@@ -7,7 +7,7 @@ export interface ConsentRow {
   reserved_at:number|null; expires_at:number; requested_at:number; status:string; level:'weak'|'strong'; op_digest:string|null;
   link_token_hash:string|null; link_expires_at:number|null; link_used_at:number|null; consent_attempts:number;
 }
-export interface Credential {id:string; public_key:Buffer; sign_count:number; label:string; revoked_at:number|null;trust_policy:string|null}
+export interface Credential {id:string; public_key:Buffer; sign_count:number; label:string; created_at:number; last_used_at:number|null; revoked_at:number|null;trust_policy:string|null}
 export class ConsentStore {
   /** The schema must already be migrated: SplicedockStore.open does that
    *  (and pg-schema on Postgres). Use ConsentStore.open for a bare database. */

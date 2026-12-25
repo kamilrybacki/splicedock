@@ -30,6 +30,21 @@ describe('overview heading', () => {
     expect(two).toContain('They have not run. Review them below.');
   });
 
+  it('says when a call needs a security key, and shows where each argument ends', () => {
+    expect(renderOverviewPage({ ...base, pending: [held] })).not.toContain('Security key');
+    const html = renderOverviewPage({ ...base, pending: [{ ...held, level: 'strong', argv: ['merge', '1 --admin'] }] });
+    expect(html).toContain('Security key');
+    expect(html).toContain('merge &quot;1 --admin&quot;');
+  });
+
+  it('counts held calls in the deny rate and says so', () => {
+    const metrics = [{ tool: 'kubectl', total: 1, allow: 0, deny: 1 }];
+    const html = renderOverviewPage({ ...base, toolNames: ['kubectl'], metrics, pending: [held] });
+    expect(html).toContain('1 blocked or held');
+    expect(html).toContain('1 tool registered');
+    expect(html).toContain('1 call</span>');
+  });
+
   it('does not claim an empty queue when the approvals list cannot be read', () => {
     const html = renderOverviewPage({ ...base, pending: null });
     expect(html).not.toContain('No approvals are waiting');

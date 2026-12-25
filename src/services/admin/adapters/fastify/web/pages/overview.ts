@@ -5,6 +5,7 @@
 // real call counts instead. The traffic sparkline is the 24 hourly buckets
 // from ToolMetrics, labelled as such.
 
+import { commandText } from '../../../../../policy/args/preview.js';
 import { escapeHtml } from '../components.js';
 import { clock, icon, kpi, linkBtn, pageHead, panel, panelLink, sparkline, tag } from '../ui.js';
 import { skillsKpi, skillsPanel, type OverviewSkills } from './overview-skills.js';
@@ -30,7 +31,7 @@ export interface OverviewPending {
   tool: string;
   argv: ReadonlyArray<string>;
   rule: string;
-  consent_method?: string | null;
+  level?: 'weak' | 'strong';
 }
 
 export interface OverviewInput {
@@ -75,9 +76,9 @@ function kpis(input: OverviewInput, buckets: ReadonlyArray<number>): string {
   const rate = decided === 0 ? '—' : `${((deny / decided) * 100).toFixed(1)}%`;
   const calls24 = buckets.reduce((a, b) => a + b, 0);
   return `<div class="grid grid-cols-2 gap-3 lg:grid-cols-5 [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-1">
-${kpi({ label: 'Calls · 24h', value: fmt(calls24), hint: `${input.toolNames.length} tools registered` })}
+${kpi({ label: 'Calls · 24h', value: fmt(calls24), hint: `${input.toolNames.length} ${input.toolNames.length === 1 ? 'tool' : 'tools'} registered` })}
 ${kpi({ label: 'Allowed', value: fmt(allow), hint: 'since metrics start' })}
-${kpi({ label: 'Deny rate', value: rate, tone: 'deny', hint: `${fmt(deny)} blocked` })}
+${kpi({ label: 'Deny rate', value: rate, tone: 'deny', hint: `${fmt(deny)} blocked or held` })}
 ${pendingKpi(input.pending)}
 ${skillsKpi(input.skills)}
 </div>`;
@@ -113,7 +114,7 @@ function toolsPanel(input: OverviewInput): string {
       return `<li><a href="/admin/tools/${encodeURIComponent(name)}" class="-mx-2.5 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5 rounded-[3px] px-2.5 py-2 transition-colors hover:bg-secondary">
 <span class="size-2 ${dot}" aria-hidden="true"></span>
 <span class="truncate font-mono text-sm">${escapeHtml(name)}</span>
-<span class="font-mono text-xs text-faint">${fmt(m?.total ?? 0)} calls</span>
+<span class="font-mono text-xs text-faint">${fmt(m?.total ?? 0)} ${m?.total === 1 ? 'call' : 'calls'}</span>
 </a></li>`;
     })
     .join('');
@@ -127,12 +128,12 @@ function toolsPanel(input: OverviewInput): string {
 const shorten = (command: string): string => (command.length > 300 ? `${command.slice(0, 300)}…` : command);
 
 function pendingItem(a: OverviewPending): string {
-  const strong = a.consent_method ? tag('pending', 'Strong consent') : '';
+  const strong = a.level === 'strong' ? tag('pending', 'Security key') : '';
   return `<li class="flex flex-col gap-3 py-3.5 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between">
 <div class="min-w-0 flex-1">
 <div class="flex flex-wrap items-center gap-2">${tag('pending', 'Needs approval')}${strong}<span class="text-xs text-faint">Rule: <code class="font-mono text-muted-foreground">${escapeHtml(a.rule)}</code></span></div>
 <p class="mt-1.5 text-[15px] font-semibold text-foreground"><code class="font-mono text-sm">${escapeHtml(a.tool)}</code> is waiting for your approval</p>
-<code class="mt-1 block break-all rounded-md bg-secondary/70 px-2.5 py-1 font-mono text-xs text-muted-foreground">${escapeHtml(shorten(a.argv.join(' ')))}</code>
+<code class="mt-1 block break-all rounded-md bg-secondary/70 px-2.5 py-1 font-mono text-xs text-muted-foreground">${escapeHtml(shorten(commandText(a.rule, a.argv)))}</code>
 </div>
 <div class="shrink-0 self-end sm:self-auto">${linkBtn(`/admin/approvals?status=pending&id=${encodeURIComponent(a.id)}`, 'Review', 'primary')}</div>
 </li>`;

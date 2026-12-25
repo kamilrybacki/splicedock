@@ -46,6 +46,12 @@ describe('approvals page', () => {
     expect(r.headers.location).toBe('/admin/approvals');
   });
 
+  it.each(['/', '/admin'])('opens the admin UI at the short address %s', async (url) => {
+    const a = await build();
+    expect((await a.inject({ url })).headers.location).toBe('/admin/login');
+    expect((await a.inject({ url, headers: { cookie } })).headers.location).toBe('/admin/');
+  });
+
   it('embeds the decision queue, the push opt-in and the manifest link', async () => {
     const a = await build();
     const r = await a.inject({ method: 'GET', url: '/admin/approvals', headers: { cookie } });

@@ -175,7 +175,9 @@ image. Both read the same configuration file and environment variables.
 | `SPLICEDOCK_ADMIN_TOKEN` | none (required) | Bearer token for the admin API and UI login |
 
 Start from the [annotated configuration](splicedock.example.yaml). The MCP
-endpoint listens on port `8788` and the admin UI on port `8789`.
+endpoint is `http://127.0.0.1:8788/mcp`. The admin UI is
+`http://127.0.0.1:8789/admin/`: sign in with the value of
+`SPLICEDOCK_ADMIN_TOKEN`.
 
 ### npm (bare metal)
 
@@ -532,7 +534,7 @@ served to every agent, so leave it off unless you need it. See
 - **Storage.** Run a single replica with SQLite or use shared PostgreSQL for
   multiple replicas. [Storage configuration and migration](docs/operations.md#storage-backend).
 - **Approvals.** Read [learned grants and phone approvals](docs/operations.md) before enabling them.
-  Learned grants cover only repeated `kubectl delete pod` and `kubectl delete job` calls. See the [hardening runbooks](docs/hardening/) for deployment details.
+  Learned grants cover only repeated `kubectl delete pod` and `kubectl delete job` calls. For approvals with a security key, see [Security keys for strong approvals](docs/hardening/webauthn-runbook.md).
 - **Argument policy.** Add an `args` policy to any tool, under `policy_defaults.<tool>` or
   `profiles.<profile>.policy.<tool>`, to deny a call or hold it for phone approval based on its
   arguments, for example a spend limit or a recipient allowlist.

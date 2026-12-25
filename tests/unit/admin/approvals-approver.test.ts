@@ -91,11 +91,11 @@ describe('approval approver identity', () => {
     expect(res.json().error.code).toBe('not_strong_pending');
   });
 
-  it('refuses a consent link when strong consent is not configured, and without auth', async () => {
+  it('refuses a consent link when security keys are off, and without auth', async () => {
     const svc = await build();
     const off = await app!.inject({ method: 'POST', url: `/api/v1/approvals/${ID}/consent-link`, headers: bearer('alice-placeholder') });
     expect(off.statusCode).toBe(409);
-    expect(off.json().error.code).toBe('consent_disabled');
+    expect(off.json().error).toEqual({ code: 'consent_disabled', message: 'This call needs a security key, but server.consent.enabled is false.' });
     const anon = await app!.inject({ method: 'POST', url: `/api/v1/approvals/${ID}/consent-link` });
     expect(anon.statusCode).toBe(401);
     expect(svc.issueConsentLink).not.toHaveBeenCalled();

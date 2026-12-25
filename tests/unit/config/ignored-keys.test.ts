@@ -37,6 +37,10 @@ tools:
 `)).toEqual(['colour', 'mcp_guard.enabledd', 'mcp_guard.feeds[0].urll', 'tools.send.params.amount.requird']);
   });
 
+  it('names a setting that no version has used, and still loads it', () => {
+    expect(ignored('server: { consent: { enabled: false, min_human_latency_ms: 500 } }')).toEqual(['server.consent.min_human_latency_ms']);
+  });
+
   it('says nothing about names that the operator chooses, or a config without unknown keys', () => {
     expect(ignored(`
 tools:

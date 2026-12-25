@@ -113,7 +113,7 @@ export function registerApprovalRoutes(
     }
     if (!authenticatedApprover(req, reply)) return;
     if (!consentOrigin) {
-      reply.code(409).send({ error: { code: 'consent_disabled', message: 'strong consent is not configured (server.consent.rp_id and origin)' } });
+      reply.code(409).send({ error: { code: 'consent_disabled', message: 'This call needs a security key, but server.consent.enabled is false.' } });
       return;
     }
     const issued = await service.issueConsentLink(req.params.id);

@@ -82,14 +82,16 @@ function toPageReview(r: { subjectKey: string; subjectDigest: string; findingsDi
 export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): void {
   const authCtx = buildSessionCtx(opts);
   let editorBundle: Promise<string> | undefined;
-  // Old bookmarks: authenticate first so unauthenticated users still land on login.
-  const legacy: ReadonlyArray<[string, string]> = [
+  // Short addresses and old bookmarks: authenticate first so unauthenticated users still land on login.
+  const aliases: ReadonlyArray<[string, string]> = [
+    ['/', '/admin/'],
+    ['/admin', '/admin/'],
     ['/admin/profiles', '/admin/config'],
     ['/admin/swipe', '/admin/approvals'],
     ['/admin/centralize', '/admin/tools'],
     ['/admin/guard', '/admin/dockwatch'],
   ];
-  for (const [from, to] of legacy) {
+  for (const [from, to] of aliases) {
     app.get(from, async (req, reply) => {
       if (!requireSession(req, reply, authCtx)) return;
       reply.redirect(to);

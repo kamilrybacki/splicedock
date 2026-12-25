@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
 import { WebAuthnConsent } from './webauthn.js';
 import { consentPage } from './page.js';
+import { contentPolicy } from './shell.js';
 /** Rejects an approval through the approval service so grants are revoked and blocked. */
 export type ConsentReject=(id:string,by:string|null)=>Promise<boolean>;
 export function registerConsentRoutes(app:FastifyInstance,c:WebAuthnConsent,reject?:ConsentReject):void {
@@ -18,7 +19,7 @@ export function registerConsentRoutes(app:FastifyInstance,c:WebAuthnConsent,reje
     const r=await c.store.lookup(req.params.link,Date.now()); if(!r)return reply.code(404).send({error:{code:'not_found'}});
     c.event('link_opened');
     const p=consentPage(r);
-    return reply.header('Content-Security-Policy',`default-src 'none'; script-src 'nonce-${p.nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`).type('text/html').send(p.html);
+    return reply.header('Content-Security-Policy',contentPolicy(p.nonce)).type('text/html').send(p.html);
   });
   app.post<{Params:{link:string}}>('/consent/:link/options',{config},async(req,reply)=>{
     try{return await c.options(req.params.link);}catch{return reply.code(404).send({error:{code:'not_found'}});}
@@ -41,7 +42,7 @@ export function registerEnrollmentRoutes(app:FastifyInstance,c:WebAuthnConsent):
   app.get('/api/v1/webauthn/enroll',async(_req,reply)=>{
     if(!c.config.enabled)return reply.code(403).send({error:{code:'disabled'}});
     const p=enrollmentPage();
-    return reply.header('Cache-Control','no-store').header('Referrer-Policy','no-referrer').header('Content-Security-Policy',`default-src 'none'; script-src 'nonce-${p.nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`).type('text/html').send(p.html);
+    return reply.header('Cache-Control','no-store').header('Referrer-Policy','no-referrer').header('Content-Security-Policy',contentPolicy(p.nonce)).type('text/html').send(p.html);
   });
   app.post('/api/v1/webauthn/register/options',async(req,reply)=>{
     if(!c.config.enabled)return reply.code(403).send({error:{code:'disabled'}});
@@ -54,6 +55,7 @@ export function registerEnrollmentRoutes(app:FastifyInstance,c:WebAuthnConsent):
     if(!b || typeof b.id!=='string' || typeof b.label!=='string' || !/^[\w -]{1,64}$/.test(b.label) || !await c.register(req.adminIdentity!,b.id,b.label,b.response))return reply.code(400).send({error:{code:'bad_attestation'}});
     return {data:{id:b.response.id,label:b.label}};
   });
+  app.get('/api/v1/webauthn/credentials',async(_req,reply)=>reply.header('Cache-Control','no-store').send({data:await c.keys()}));
   app.delete<{Params:{id:string}}>('/api/v1/webauthn/credentials/:id',async(req,reply)=>{
     const n=(await c.store.db.prepare('UPDATE webauthn_credentials SET revoked_at=? WHERE id=? AND revoked_at IS NULL').run(Date.now(),req.params.id)).changes;
     if(!n)return reply.code(404).send({error:{code:'not_found'}});

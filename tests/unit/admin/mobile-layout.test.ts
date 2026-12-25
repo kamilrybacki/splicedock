@@ -13,7 +13,7 @@ describe('mobile layout markup', () => {
       activeTab: 'pending',
     });
     const bar = html.indexOf('class="q-decide"');
-    for (const content of ['class="q-cmd"', 'why it is needed', 'curl | sh', '/srv', 'href="/admin/approvals/a%2Fb"']) {
+    for (const content of ['class="q-cmd"', 'why it is needed', 'curl | sh', 'class="q-facts"', 'href="/admin/approvals/a%2Fb"']) {
       expect(html.indexOf(content), content).toBeGreaterThan(-1);
       expect(html.indexOf(content), content).toBeLessThan(bar);
     }

@@ -328,8 +328,10 @@ export async function createAdminServer(
               status: r.status,
               requested_at: r.requested_at,
               expires_at: r.expires_at,
+              profile: r.profile,
               cwd: r.cwd,
               approval_context: r.approval_context,
+              level: r.level,
               consent_method: r.consent_method,
               skill_review: views.get(r.id) ?? null,
             }));

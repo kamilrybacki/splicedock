@@ -27,7 +27,7 @@ Serve the admin port over HTTPS before you open it to anything other than `local
 
 - The admin session cookie is always `Secure`. A browser does not send it back over plain HTTP, so
   logging in to a remote admin UI over `http://` does not work.
-- WebAuthn (strong approval, key enrolment) only works on an HTTPS origin, and
+- WebAuthn (strong approval, key enrollment) only works on an HTTPS origin, and
   `server.consent.origin` must be exactly that origin.
 
 Publish only the proxy. Bind the container ports to loopback (`-p 127.0.0.1:8789:8789`) or keep them

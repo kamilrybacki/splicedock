@@ -148,6 +148,9 @@ export interface ApprovalRow {
   /** Resolved working directory (null for rows created before the cwd binding; never consumable). */
   cwd: string | null;
   approval_context?: string | null;
+  /** `strong` needs a security key. */
+  level?: 'weak' | 'strong';
+  /** How it was approved; null until then. */
   consent_method?: string | null;
 }
 

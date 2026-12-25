@@ -3,7 +3,7 @@ import { argsPolicySchema } from '../../../src/services/policy/args/schema.js';
 import { compileArgsPolicy, evaluateArgsPolicy } from '../../../src/services/policy/args/evaluate.js';
 import { canonicalJson, ArgsCanonicalError } from '../../../src/services/policy/args/canonical.js';
 import { parsePath, resolvePath } from '../../../src/services/policy/args/path.js';
-import { agentArgv, displayArgv, redactArgs, redactArgsPreview } from '../../../src/services/policy/args/preview.js';
+import { agentArgv, commandText, displayArgv, redactArgs, redactArgsPreview, showInvisible } from '../../../src/services/policy/args/preview.js';
 
 const policy = (rules: unknown[]) => compileArgsPolicy(argsPolicySchema.parse({ rules }));
 const run = (rules: unknown[], args: unknown, tool = 'pay__send') => evaluateArgsPolicy(policy(rules), tool, args);
@@ -279,6 +279,31 @@ describe('what the approver sees of a held call', () => {
     const [echo] = agentArgv(JSON.stringify([canonicalJson({ body: 'x '.repeat(5000) })]));
     expect(echo!.length).toBeLessThan(1010);
     expect(agentArgv('not json')).toEqual(['[unreadable]']);
+  });
+});
+
+describe('a held call on one line', () => {
+  const cli = (...argv: string[]) => commandText('approval_subcommands', argv);
+
+  it('shows plain arguments as they are', () => {
+    expect(cli('delete', 'pod', 'web-0', "--grace-period=0", "it's")).toBe("delete pod web-0 --grace-period=0 it's");
+  });
+  it('shows where each argument ends', () => {
+    expect(cli('merge', '1 --admin')).toBe('merge "1 --admin"');
+    expect(cli('merge', '1', '--admin')).toBe('merge 1 --admin');
+    expect(cli('say', '', 'a "b"', 'two\nlines', 'c:\\d')).toBe('say "" "a \\"b\\"" "two\\nlines" "c:\\\\d"');
+  });
+  it('writes out characters that nobody can see, and tells them from the same text typed out', () => {
+    expect(cli('rm', 'a\u202eb', '\u200b')).toBe('rm a\\u202eb \\u200b');
+    expect(cli('rm', 'a\\u202eb')).toBe('rm "a\\\\u202eb"');
+    expect(showInvisible('\u{e0041}\u3164\u0007')).toBe('\\udb40\\udc41\\u3164\\u0007');
+  });
+  it('leaves JSON arguments and the lines of a script as they are', () => {
+    expect(commandText('args_policy', ['{"note":"a \\"b\\""}'])).toBe('{"note":"a \\"b\\""}');
+    expect(commandText('args_policy', ['const a = 1;\r\n\treturn a;\u202e'])).toBe('const a = 1;\n\treturn a;\\u202e');
+  });
+  it('keeps letters of any script and emoji', () => {
+    expect(cli('say', 'zażółć', '日本語', '✅')).toBe('say zażółć 日本語 ✅');
   });
 });
 

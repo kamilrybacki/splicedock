@@ -696,9 +696,7 @@ export class SplicedockStore
   async getApproval(id: string): Promise<ApprovalRow | null> {
     const row = await this.db
       .prepare(
-        `SELECT id, tool, argv_hash, argv_json, rule, matched, status,
-                requested_at, expires_at, approved_at, approved_by, consumed_at, profile, cwd, approval_context, consent_method
-           FROM pending_approvals WHERE id = ?`,
+        `SELECT ${APPROVAL_COLUMNS} FROM pending_approvals WHERE id = ?`,
       )
       .get(id) as ApprovalRowRaw | undefined;
     return row ? mapApproval(row) : null;
@@ -709,8 +707,7 @@ export class SplicedockStore
     const rows = (opts.status
       ? await this.db
           .prepare(
-            `SELECT id, tool, argv_hash, argv_json, rule, matched, status,
-                    requested_at, expires_at, approved_at, approved_by, consumed_at, profile, cwd, approval_context, consent_method
+            `SELECT ${APPROVAL_COLUMNS}
                FROM pending_approvals
               WHERE status = ?
               ORDER BY requested_at DESC LIMIT ?`,
@@ -718,8 +715,7 @@ export class SplicedockStore
           .all(opts.status, limit)
       : await this.db
           .prepare(
-            `SELECT id, tool, argv_hash, argv_json, rule, matched, status,
-                    requested_at, expires_at, approved_at, approved_by, consumed_at, profile, cwd, approval_context, consent_method
+            `SELECT ${APPROVAL_COLUMNS}
                FROM pending_approvals
               ORDER BY requested_at DESC LIMIT ?`,
           )
@@ -975,6 +971,9 @@ export class SplicedockStore
   }
 }
 
+const APPROVAL_COLUMNS = `id, tool, argv_hash, argv_json, rule, matched, status, requested_at, expires_at,
+  approved_at, approved_by, consumed_at, profile, cwd, approval_context, level, consent_method`;
+
 interface ApprovalRowRaw {
   id: string;
   tool: string;
@@ -991,6 +990,7 @@ interface ApprovalRowRaw {
   profile: string | null;
   cwd: string | null;
   approval_context?: string | null;
+  level: 'weak' | 'strong';
   consent_method?: string | null;
 }
 
@@ -1075,6 +1075,7 @@ function mapApproval(r: ApprovalRowRaw): ApprovalRow {
     profile: r.profile,
     cwd: r.cwd,
     approval_context: r.approval_context,
+    level: r.level,
     consent_method: r.consent_method,
   };
 }

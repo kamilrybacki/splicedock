@@ -521,8 +521,10 @@ export interface WebUiOptions {
       status: 'pending' | 'approved' | 'rejected' | 'expired' | 'reserved' | 'consumed' | 'failed';
       requested_at: number;
       expires_at: number;
+      profile: string | null;
       cwd: string | null;
       approval_context?: string | null;
+      level?: 'weak' | 'strong';
       consent_method?: string | null;
       skill_review?: SkillReviewView | null;
     }>
@@ -540,8 +542,10 @@ export interface WebUiOptions {
         approved_at: number | null;
         approved_by: string | null;
         consumed_at: number | null;
+        profile: string | null;
         cwd: string | null;
       approval_context?: string | null;
+      level?: 'weak' | 'strong';
       consent_method?: string | null;
       skill_review?: SkillReviewView | null;
       }

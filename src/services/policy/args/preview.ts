@@ -82,6 +82,22 @@ export function displayArgv(rule: string | undefined, argvJson: string, tool?: s
   return [script ?? redactArgs(list[0] ?? '')];
 }
 
+/** Controls, format characters and everything else without a visible form. Line breaks and tabs stay. */
+const INVISIBLE = /(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
+
+/** Writes the characters nobody can see as `\uXXXX`, as JSON and JavaScript do. */
+export function showInvisible(text: string): string {
+  return text.replace(/\r\n/g, '\n').replace(INVISIBLE, char =>
+    char.split('').map(unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''));
+}
+
+/** A held call on one line, from `displayArgv`. An argument that is empty or has a space, a quote or a
+ *  backslash in it is written as a JSON string, so two different calls never look the same. */
+export function commandText(rule: string, argv: readonly string[]): string {
+  const quote = (arg: string): string => (/^$|[\s"\\]/.test(arg) ? JSON.stringify(arg) : arg);
+  return showInvisible((rule === ARGS_POLICY_RULE ? argv : argv.map(quote)).join(' '));
+}
+
 /** What the agent gets back about its own held call. */
 export function agentArgv(argvJson: string): string[] {
   const list = storedArgv(argvJson);

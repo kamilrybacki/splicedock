@@ -101,7 +101,7 @@ server:
 - `origin` must be HTTPS, exactly the URL origin (no trailing slash), and its host must equal `rp_id` or be a subdomain of it. Otherwise the load fails with `consent origin must be HTTPS and bound to rp_id`.
 - `rp_id` needs `origin`, or the load fails with `consent rp_id requires origin`.
 - Serve the admin port through that HTTPS origin.
-- `hardware_roots` lists the PEM CA certificates of the key models you accept. With no roots, enrolment fails with `hardware_trust_unconfigured`. Only keys with a `packed` attestation and an increasing signature counter work. Synced passkeys are refused.
+- `hardware_roots` lists the PEM CA certificates of the key models you accept. With no roots, enrollment fails with `hardware_trust_unconfigured`. Only keys with a `packed` attestation and an increasing signature counter work. Synced passkeys are refused.
 
 ### 2. Mark the tool
 
@@ -120,14 +120,14 @@ To make only some profiles need a key, put the entry under `profiles.<profile>.p
 
 SIGHUP reloads `policy_defaults`, so adding or removing `require_strong` needs no restart. `server.consent` needs a restart.
 
-### 3. Enrol two keys (once)
+### 3. Enroll two keys (once)
 
-Log in to the admin UI on the HTTPS origin and open `/api/v1/webauthn/enroll`. Plug in a key, give it a label (`primary`) and register. Repeat with the second key (`backup`) and keep it offline. A key is revoked with `DELETE /api/v1/webauthn/credentials/:id`.
+Sign in to the admin UI on the HTTPS origin and open `/api/v1/webauthn/enroll`. Plug in a key, enter a label (`primary`) and press **Enroll security key**. Repeat with the second key (`backup`) and keep it offline. `GET /api/v1/webauthn/credentials` lists the keys, and `DELETE /api/v1/webauthn/credentials/:id` revokes one. [Security keys for strong approvals](hardening/webauthn-runbook.md) covers which keys work, how to test them, and what to do when they are lost.
 
 ### 4. What happens on a call
 
 1. The agent calls `gh__run` with `repo delete owner/name --yes` (the gateway runs the command without a terminal, so `gh` needs `--yes` to skip its prompt). The result is `Approval required: {...}` with an `approval_id`. The command did not run.
-2. A person opens the pending approval in the admin UI and presses **Approve**. This does not approve it yet: it opens the consent page through a one-time URL. If someone else holds the key, `POST /api/v1/approvals/<id>/consent-link` with the admin token returns a URL you can send them. A URL is valid for the link TTL, and a new one invalidates the previous one. The consent page shows the tool, the full argv, the profile and the cwd.
+2. A person opens the pending approval in the admin UI and presses **Approve**. This does not approve it yet: it opens the consent page through a one-time URL. If someone else holds the key, `POST /api/v1/approvals/<id>/consent-link` with the admin token returns a URL you can send them. A URL is valid for the link TTL, and a new one invalidates the previous one. The consent page shows the whole call, the profile, the token and, for a command, its working directory.
 3. The person with the key presses **Approve with security key** on the consent page and touches the key (with PIN). That approves exactly that operation.
 4. The agent calls `approvals__wait` with `id` (the `approval_id`) and `timeout_s` (0 to 120), then repeats the **same** call. It runs once.
 

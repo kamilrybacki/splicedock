@@ -142,6 +142,14 @@ All notable changes to this project are recorded here. The format follows
   characters and all arguments after 1000, so the end of a long call was invisible. It now
   shows everything and hides only the parts that look like secrets. Names such as
   `issue_key`, Kubernetes object names and UUIDs stay readable.
+- **A request says when it needs a security key.** The approvals page showed **Standard** for
+  every waiting request, and the Overview did not tell them apart either. Both now do, and so
+  does the **Approve** button. A request also names the profile that asks, puts an argument with
+  a space in quotes, and writes out characters that have no visible form.
+- **The pages for security keys work on a phone and give their reasons.** The page that enrolls
+  a key says why it refused one, and shows the id of a new key. The page that approves with a key
+  says when no enrolled key can approve or the link no longer works.
+  `GET /api/v1/webauthn/credentials` lists the enrolled keys.
 - **An approval for an `args` rule is spent when the call leaves the gateway.** For an
   `http` tool it was spent before the credential was read, so a missing credential cost
   the approval. For CLI tools it was never marked as used, and when a `cli` rule held the same
@@ -164,7 +172,8 @@ All notable changes to this project are recorded here. The format follows
   denies and `broker_required`. A denial by an `args` rule also writes a log line.
 - The gateway names the configuration keys that it does not know in the log line
   `config keys ignored`. A key in the wrong place, such as `require_strong` on a tool, was
-  dropped without a word.
+  dropped without a word. The line also names `server.consent.min_human_latency_ms`, which
+  loads as before and never had an effect.
 - A circuit breaker that cannot reach its storage writes an error line. The metrics
   `splicedock_sessions_active`, `splicedock_sessions_total` and
   `splicedock_upstream_connections_active` are gone, because nothing ever set them.
@@ -193,6 +202,9 @@ All notable changes to this project are recorded here. The format follows
 - **Guard → Automatic approvals** states the limits the gateway enforces, three days or
   20 uses. It used to say seven days. A grant without uses left is listed as "used up"
   instead of "active".
+- The admin port opens the admin UI at `/` and `/admin` too. Only `/admin/` worked, and neither
+  the README nor the quickstart named it. They do now.
+- The Overview says that its deny rate counts held calls.
 - The **Overview** page no longer says "Everything is protected". It said so whenever no
   approval was waiting, even with MCP Guard off. The heading now tells how many calls
   wait for an approval, or that none do, and points to Guard for the protections.
@@ -232,6 +244,10 @@ All notable changes to this project are recorded here. The format follows
   breaker and Code Mode preflight do not cover. Configuration examples that did not load
   or start were repaired. The Guard page describes `mcp_guard.sensitive_namespaces`, which
   no page mentioned. Code examples show their title on phones as well.
+- [Security keys for strong approvals](docs/hardening/webauthn-runbook.md) is a guide for the
+  person who looks after the keys: which keys work, how to enroll, test and revoke them, and
+  what to do when they are lost. `SECURITY.md` says what to do when the button for a private
+  report is missing.
 
 ## [7.7.2] - 2026-12-22
 

@@ -22,6 +22,11 @@ export class WebAuthnConsent {
     const policy=this.trustPolicy();
     return policy ? (await this.store.credentials()).filter(c=>c.trust_policy===policy) : [];
   }
+  /** The keys that are not revoked. One that was enrolled under other `hardware_roots` is not trusted. */
+  async keys() {
+    const policy=this.trustPolicy();
+    return (await this.store.credentials()).map(({id,label,created_at,last_used_at,trust_policy})=>({id,label,created_at,last_used_at,trusted:policy!==undefined && trust_policy===policy}));
+  }
   private binding():{rp:string;origin:string} {
     if(!this.config.enabled || !this.config.rp_id || !this.config.origin) throw new Error('disabled');
     return {rp:this.config.rp_id,origin:this.config.origin};

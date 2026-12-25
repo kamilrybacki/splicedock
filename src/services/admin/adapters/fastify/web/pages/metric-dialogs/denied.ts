@@ -155,7 +155,7 @@ export function renderDeniedDialog(m: DeniedModel, input: DeniedInput): string {
     scope: 'All tools · cumulative counters',
     hero,
     definition:
-      'Calls blocked by a policy decision. A denial does not necessarily mean the service is unhealthy.',
+      'Calls that a policy blocked or held for approval. A denial does not necessarily mean the service is unhealthy.',
     content: renderContent(m),
     measured: renderMeasured(input.recordingStartTs),
     snapshot: `Snapshot ${renderGeneratedAt(input.now)}`,

@@ -2,10 +2,14 @@
 
 ## Reporting a vulnerability
 
-Please do not open a public issue for a security problem. Report it privately
+Please do not describe a security problem in a public issue. Report it privately
 through GitHub's **Report a vulnerability** button on the repository's
-Security tab (private vulnerability reporting). Include the affected version
-or commit, a description of the impact and, if you can, steps to reproduce.
+Security tab (private vulnerability reporting). If you do not see that button,
+open an issue that only asks for a private contact and says nothing about the
+problem.
+
+In the report, include the affected version or commit, a description of the
+impact and, if you can, steps to reproduce.
 
 You should get a first answer within a week. Fixes are released on `main`;
 there are no maintained release branches.
