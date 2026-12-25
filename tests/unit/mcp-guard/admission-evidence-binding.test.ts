@@ -203,4 +203,46 @@ describe('an assessment that loses the race to a newer one', () => {
     expect(later.admitted).toBe(false);
     expect(earlier.admitted).toBe(false);
   });
+
+  /** Two replicas check a subject right after its approval; the one that started first ends first. */
+  async function firstAdmission(laterFacts: typeof clean | typeof dirty | 'never') {
+    const raw = new Database(':memory:');
+    const db = sqliteDb(raw);
+    await migrateSqlite(db);
+    const repo = createMcpGuardStore(db);
+    let n = 0;
+    const pauses: number[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    const svc = (extraFacts: () => Promise<typeof clean | typeof dirty>) => createAdmissionService({
+      repo, enabled: true, plan: buildDefaultPlan({ requireIndicatorSnapshot: true }),
+      now: () => 100 + n++, newId: () => `f${n++}`, evidence: async () => 'urlhaus:hosts@1', extraFacts,
+      pause: async ms => { pauses.push(ms); if (pauses.length === 2 && laterFacts !== 'never') { release(); await later; } },
+    });
+    const first = await svc(async () => clean).admit(input);
+    await repo.decideReview(input.subjectKey, first.subjectDigest!, first.findingsDigest!, 'approved', 'op', 200);
+    let later: Promise<{ admitted: boolean }> | undefined;
+    const earlier = await svc(async () => {
+      let parked!: () => void;
+      const reached = new Promise<void>(r => { parked = r; });
+      later = svc(async () => { parked(); await gate; return laterFacts === dirty ? dirty : clean; }).admit(input);
+      await reached;
+      return clean;
+    }).admit(input);
+    if (laterFacts === 'never') { release(); await later; }
+    raw.close();
+    return { earlier: earlier.admitted, later: (await later!).admitted, pauses };
+  }
+
+  it('waits for the newer one when the subject is not admitted yet, and reports its verdict', async () => {
+    expect(await firstAdmission(clean)).toEqual({ earlier: true, later: true, pauses: [25, 50] });
+    expect(await firstAdmission(dirty)).toEqual({ earlier: false, later: false, pauses: [25, 50] });
+  });
+
+  it('gives up after a while when the newer one never decides', async () => {
+    const { earlier, pauses } = await firstAdmission('never');
+    expect(earlier).toBe(false);
+    expect(pauses).toHaveLength(10);
+    expect(pauses.reduce((sum, ms) => sum + ms, 0)).toBeLessThan(20_000);
+  });
 });

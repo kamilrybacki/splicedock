@@ -260,13 +260,18 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     onIssue: (id, reason) => logger.warn('Custom Dockwatch source issue', { id, reason }),
   });
   await registry.reconcile();
+  // A decision, a switch or a key applies to every replica, and each keeps its own list of upstream tools.
+  const reassessAll = async (): Promise<void> => {
+    void invalidationBus.publish('mcp-guard');
+    await refreshService.probeOnce();
+  };
   // Runtime switches (admin UI → Config → Features); flipping re-assesses admissions at once.
   const flags = createRuntimeFlags({
     repo: runtimeSettings,
     extraFeatures: feedFeatures(feeds.providers.map((p) => p.source)),
     onChange: (key, enabled) => {
       logger.warn('runtime feature toggled', { key, enabled });
-      return refreshService.probeOnce();
+      return reassessAll();
     },
   });
   // Config-listed sources are always required (even with no key: fail closed); a feed drops out
@@ -343,7 +348,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     },
   });
   // Guard off: no review API and no replay capture (behaviour identical to before).
-  const mcpReviewService = config.mcp_guard.enabled ? createReviewService({ repo: guardRepo, onDecided: () => refreshService.probeOnce() }) : undefined;
+  const mcpReviewService = config.mcp_guard.enabled ? createReviewService({ repo: guardRepo, onDecided: reassessAll }) : undefined;
   // Decisions go through the operator consent flow; the approval service is built later.
   const mcpApprovalsSlot: { current?: ReviewApprovals; stopSweep?: () => void } = {};
   const mcpReviews: McpReviewPort | undefined = mcpReviewService && {
@@ -425,10 +430,10 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   });
 
   const reloadMcpGuard = async () => {
+    flags.invalidate();
     mcpPolicy.invalidate();
     codeModePolicy.invalidate();
     scanPolicyProvider.invalidate();
-    // RefreshService coalesces overlapping triggers with a trailing pass.
     if (config.mcp_guard.enabled) await refreshService.probeOnce();
   };
   const { invalidationBus, cacheSync } = await createCacheSync({
@@ -477,7 +482,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
       store: skillsJudgeSecret, envName: 'SPLICEDOCK_SKILLS_JUDGE_API_KEY', available: Boolean(env[config.server.admin_token_env]),
       onChange: () => publishSharedChange('skills'),
     },
-    onChange: () => refreshService.probeOnce(),
+    onChange: reassessAll,
     onKeyChanged: () => feedLoop?.kick('urlhaus:hosts'),
     warn: (m) => logger.warn(m),
   });

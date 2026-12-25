@@ -1,6 +1,6 @@
 // Runtime feature toggles: a fixed registry of switches an operator may flip from
 // the admin UI without a redeploy. Values persist in the database; reads go through
-// a short TTL cache so sibling replicas converge without an invalidation bus.
+// a short TTL cache, so sibling replicas converge also when a message about the change is lost.
 
 import type { RuntimeSettingsRepository } from '../../contracts/outbound/runtime-settings.js';
 
@@ -98,6 +98,8 @@ export interface RuntimeFlags {
   isEnabled(key: string): Promise<boolean>;
   list(): Promise<readonly FeatureState[]>;
   set(key: string, enabled: boolean, actor: string): Promise<SetResult>;
+  /** Read the switches from the database again: another replica changed one. */
+  invalidate(): void;
 }
 
 export interface RuntimeFlagsDeps {
@@ -150,6 +152,10 @@ export function createRuntimeFlags(d: RuntimeFlagsDeps): RuntimeFlags {
       cache.set(key, { enabled, updatedAt: t, updatedBy: actor, at: t });
       try { await d.onChange?.(key, enabled); } catch { /* best effort: the TTL reconciles */ }
       return { ok: true, enabled };
+    },
+    invalidate() {
+      // Expired, not deleted: the last value still answers when the database cannot be read.
+      for (const [key, hit] of cache) cache.set(key, { ...hit, at: Number.NEGATIVE_INFINITY });
     },
   };
 }

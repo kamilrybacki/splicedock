@@ -454,7 +454,8 @@ created idempotently on start. SQLite must still run as a single replica. Tests:
 
 With 2+ replicas on one Postgres, an admin change to tools, profiles or policy on one replica is
 announced via PostgreSQL notifications. Every other replica
-re-reads from the DB. Delivery is best-effort: listeners resync fully after a reconnect, and a 30s
+re-reads from the DB. A decision about an MCP upstream, a Guard switch and the URLhaus key are announced
+too: every replica then checks its upstreams again, so all of them offer the same tools. Delivery is best-effort: listeners resync fully after a reconnect, and a 30s
 reconcile poll (content fingerprint of tools, profiles, policy overrides and the guard and judge
 policies) reloads anything that drifted. On SQLite
 the bus is a no-op.
