@@ -60,4 +60,15 @@ describe('the card of a held call', () => {
   it('still marks what the rule matched', () => {
     expect(card()).toContain('<mark>pr merge</mark> 1');
   });
+
+  it('marks it inside an argument as well, and tells a flag from the same text there', () => {
+    expect(card({ argv: ['api', 'say "pr merge --x" now', '--method', 'POST'] }))
+      .toContain('gh api &quot;say \\&quot;<mark>pr merge</mark> --x\\&quot; now&quot; <span class="q-flag">--method</span> POST');
+  });
+
+  it('shows a very long argument without a delay', () => {
+    const start = performance.now();
+    expect(card({ argv: [`${'"'.repeat(200_000)}pr merge`] })).toContain('<mark>pr merge</mark>');
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
 });

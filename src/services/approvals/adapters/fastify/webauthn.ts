@@ -1,12 +1,24 @@
 import { decodeAttestationObject, convertCertBufferToPEM, validateCertificatePath } from '@simplewebauthn/server/helpers';
 import { verifyAuthenticationResponse, verifyRegistrationResponse, generateRegistrationOptions, type AuthenticationResponseJSON, type RegistrationResponseJSON } from '@simplewebauthn/server';
-import { randomBytes, randomUUID, createHash } from 'node:crypto';
+import { randomBytes, randomUUID, createHash, X509Certificate } from 'node:crypto';
 import { ConsentStore, type Credential } from '../../consent/store.js';
 /** Rolls back an approval whose credential counter or revocation changed under it. */
 class CounterRaced extends Error {}
 export interface ConsentConfig { enabled:boolean; rp_id?:string; origin?:string; max_attempts:number; rate_limit_per_minute:number; hardware_roots?:string[]; weak?:{enabled:boolean;ttl_seconds:number;max_attempts:number}; }
 /** Minimum spacing between counter_raced events, so a burst of losers is one signal. */
 const RACE_EVENT_INTERVAL_MS=10_000;
+/** A certificate as PEM text, or as base64 without the armour. */
+const certificate=(entry:string):X509Certificate=>new X509Certificate(entry.includes('-----BEGIN') ? entry : Buffer.from(entry,'base64'));
+/** Whether the certificates of a key, its own first, lead to one of the listed ones. A key may send the
+ *  listed one too. Its chain then ends there, so the order of the list does not matter. */
+async function chainsTo(sent:Uint8Array<ArrayBuffer>[],listed:string[]):Promise<boolean> {
+  for(const root of listed.map(certificate)){
+    const at=sent.findIndex(cert=>root.raw.equals(cert));
+    const path=at<0 ? sent : sent.slice(0,at);
+    if(path.length && await validateCertificatePath(path.map(convertCertBufferToPEM),[root.toString()]).catch(()=>false))return true;
+  }
+  return false;
+}
 export class WebAuthnConsent {
   private lastRaceEvent=-Infinity;
   private raced(now:number):void {
@@ -17,6 +29,12 @@ export class WebAuthnConsent {
   private trustPolicy():string|undefined {
     const roots=this.config.hardware_roots;
     return roots?.length ? createHash('sha256').update(JSON.stringify(roots)).digest('hex') : undefined;
+  }
+  /** Why `hardware_roots` lets nobody enroll a key. */
+  trustProblem():string|undefined {
+    const listed=this.config.hardware_roots;
+    if(!listed?.length)return 'hardware_trust_unconfigured';
+    try{listed.forEach(certificate);return undefined;}catch{return 'hardware_trust_unreadable';}
   }
   private async trustedCredentials() {
     const policy=this.trustPolicy();
@@ -77,7 +95,7 @@ export class WebAuthnConsent {
   async registrationOptions(actor:string) {
     const {rp}=this.binding(); const id=randomUUID();
     if(!this.trustPolicy())throw new Error('hardware_trust_unconfigured');
-    const options=await generateRegistrationOptions({rpName:'Splicedock consent',rpID:rp,userName:actor,userID:new TextEncoder().encode('splicedock-operator'),attestationType:'direct',authenticatorSelection:{authenticatorAttachment:'cross-platform',userVerification:'required',residentKey:'discouraged'},excludeCredentials:(await this.trustedCredentials()).map(c=>({id:c.id}))});
+    const options=await generateRegistrationOptions({rpName:'Splicedock consent',rpID:rp,userName:actor,userID:new TextEncoder().encode('splicedock-operator'),timeout:120000,attestationType:'direct',authenticatorSelection:{authenticatorAttachment:'cross-platform',userVerification:'required',residentKey:'discouraged'},excludeCredentials:(await this.trustedCredentials()).map(c=>({id:c.id}))});
     await this.store.challenge(id,actor,options.challenge,'register',Date.now()+120000);
     return {id,...options};
   }
@@ -89,8 +107,7 @@ export class WebAuthnConsent {
       const att=decodeAttestationObject(Buffer.from(response.response.attestationObject,'base64url'));
       // Only manufacturer full packed attestation is supported. Self/none never suffice.
       const chain=att.get('attStmt').get('x5c');
-      if(att.get('fmt')!=='packed' || !chain?.length)return false;
-      await validateCertificatePath(chain.map(convertCertBufferToPEM),this.config.hardware_roots!);
+      if(att.get('fmt')!=='packed' || !chain?.length || !await chainsTo(chain,this.config.hardware_roots!))return false;
       const v=await verifyRegistrationResponse({response,expectedRPID:rp,expectedOrigin:origin,requireUserVerification:true,expectedChallenge:async c=>await this.store.takeChallenge(id,actor,c,'register',Date.now())});
       const info=v.registrationInfo;
       if(!v.verified || !info || info.credentialBackedUp || info.credentialDeviceType!=='singleDevice' || response.authenticatorAttachment!=='cross-platform' || info.credential.counter<1) return false;

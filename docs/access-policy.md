@@ -101,7 +101,7 @@ server:
 - `origin` must be HTTPS, exactly the URL origin (no trailing slash), and its host must equal `rp_id` or be a subdomain of it. Otherwise the load fails with `consent origin must be HTTPS and bound to rp_id`.
 - `rp_id` needs `origin`, or the load fails with `consent rp_id requires origin`.
 - Serve the admin port through that HTTPS origin.
-- `hardware_roots` lists the PEM CA certificates of the key models you accept. With no roots, enrollment fails with `hardware_trust_unconfigured`. Only keys with a `packed` attestation and an increasing signature counter work. Synced passkeys are refused.
+- `hardware_roots` lists the PEM CA certificates of the key models you accept, one per entry. With no roots, enrollment fails with `hardware_trust_unconfigured`. Only keys with a `packed` attestation and an increasing signature counter work. Synced passkeys are refused.
 
 ### 2. Mark the tool
 

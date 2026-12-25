@@ -49,6 +49,8 @@ import { MANIFEST, SERVICE_WORKER, ICON_SIZES, renderIconPng } from './web/pwa.j
 import type { CodeModePolicyView, FeatureSecretsPort, FeatureToggleView, FeatureTogglesPort, McpGuardPolicyView, ScanPolicyView, SkillLinkView, SkillUsageView, SkillsCatalog, WebUiOptions } from './web/types.js';
 
 const EVENT_LOG_LIMIT = 100;
+/** How long after a sign-in the sign-in page may still say that the browser dropped the session. */
+const SIGNED_IN_MARKER_MS = 10_000;
 
 function reviewReasons(findingsJson: string | null): readonly string[] {
   if (findingsJson === null) return [];
@@ -113,12 +115,14 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
         return;
       }
     }
-    const signedIn = req.query.signed_in !== undefined;
-    if (signedIn && authCtx.tokens.identify(readCookie(req, ADMIN_SESSION_COOKIE) ?? '')) {
+    const { signed_in: signedIn } = req.query;
+    if (signedIn !== undefined && authCtx.tokens.identify(readCookie(req, ADMIN_SESSION_COOKIE) ?? '')) {
       reply.redirect('/admin/');
       return;
     }
-    reply.type('text/html').send(renderLoginPage({ notKept: signedIn }));
+    // The address keeps the marker, also when the user goes on to the HTTPS one, so it counts only for a moment.
+    const justNow = Math.abs(Date.now() - Number(signedIn)) < SIGNED_IN_MARKER_MS;
+    reply.type('text/html').send(renderLoginPage({ notKept: justNow }));
   });
 
   // Tight per-IP throttle on the credential endpoint. The app-level
@@ -135,7 +139,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     }
     setSessionCookie(reply, submitted);
     // Not straight to /admin/: a browser that dropped the cookie would land on an empty form without a reason.
-    reply.redirect('/admin/login?signed_in');
+    reply.redirect(`/admin/login?signed_in=${Date.now()}`);
   });
 
   app.post('/admin/logout', async (req, reply) => {

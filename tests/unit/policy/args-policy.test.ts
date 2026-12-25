@@ -298,12 +298,21 @@ describe('a held call on one line', () => {
     expect(cli('rm', 'a\\u202eb')).toBe('rm "a\\\\u202eb"');
     expect(showInvisible('\u{e0041}\u3164\u0007')).toBe('\\udb40\\udc41\\u3164\\u0007');
   });
+  it('writes out every blank that is not an ordinary space', () => {
+    expect(cli('rm', 'a\u2800b')).toBe('rm a\\u2800b');
+    expect(cli('rm', 'a\u00a0b', 'a\u3000b')).toBe('rm "a\\u00a0b" "a\\u3000b"');
+    expect(showInvisible('a b\tc\nd')).toBe('a b\tc\nd');
+  });
   it('leaves JSON arguments and the lines of a script as they are', () => {
     expect(commandText('args_policy', ['{"note":"a \\"b\\""}'])).toBe('{"note":"a \\"b\\""}');
     expect(commandText('args_policy', ['const a = 1;\r\n\treturn a;\u202e'])).toBe('const a = 1;\n\treturn a;\\u202e');
   });
   it('keeps letters of any script and emoji', () => {
     expect(cli('say', 'zażółć', '日本語', '✅')).toBe('say zażółć 日本語 ✅');
+    // Most of these have a joiner, a variation selector or a tag inside.
+    const emoji = ['❤️', '1️⃣', '👩‍💻', '👨‍👩‍👧', '🏳️‍🌈', '👍🏽', '🇵🇱', '🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}'];
+    expect(cli('say', ...emoji)).toBe(`say ${emoji.join(' ')}`);
+    expect(cli('say', '❤\u200d', '✅\u200b')).toBe('say ❤\\u200d ✅\\u200b');
   });
 });
 

@@ -95,7 +95,7 @@ describe('approval approver identity', () => {
     const svc = await build();
     const off = await app!.inject({ method: 'POST', url: `/api/v1/approvals/${ID}/consent-link`, headers: bearer('alice-placeholder') });
     expect(off.statusCode).toBe(409);
-    expect(off.json().error).toEqual({ code: 'consent_disabled', message: 'This call needs a security key, but server.consent.enabled is false.' });
+    expect(off.json().error).toEqual({ code: 'consent_disabled', message: 'server.consent.enabled is false, so nobody can approve with a security key.' });
     const anon = await app!.inject({ method: 'POST', url: `/api/v1/approvals/${ID}/consent-link` });
     expect(anon.statusCode).toBe(401);
     expect(svc.issueConsentLink).not.toHaveBeenCalled();

@@ -40,9 +40,16 @@ describe('admin sign-in', () => {
     expect(next.body).toContain('name="token"');
   });
 
+  it('says so only right after the sign-in, because the address keeps the marker', async () => {
+    const a = await build();
+    const page = async (at: unknown) => (await a.inject({ url: `/admin/login?signed_in=${at}` })).body;
+    expect(await page(Date.now())).toContain(NOT_KEPT);
+    for (const at of [Date.now() - 60_000, '', 'yes']) expect(await page(at)).not.toContain('role="alert"');
+  });
+
   it('does not let a wrong session in', async () => {
     const a = await build();
-    const res = await a.inject({ url: '/admin/login?signed_in', headers: { cookie: `${ADMIN_SESSION_COOKIE}=other` } });
+    const res = await a.inject({ url: `/admin/login?signed_in=${Date.now()}`, headers: { cookie: `${ADMIN_SESSION_COOKIE}=other` } });
     expect(res.statusCode).toBe(200);
     expect(res.headers.location).toBeUndefined();
   });

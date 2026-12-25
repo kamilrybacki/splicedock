@@ -5,18 +5,26 @@ import { escapeHtml, keyPage, type ConsentPage } from './shell.js';
 
 const utc = (ms: number): string => `${new Date(ms).toISOString().slice(0, 19).replace('T', ' ')} UTC`;
 
+/** `ended` aborts when nothing is left to decide here. A key prompt that is still open closes then, and
+ *  only a success may still change the message. */
 const SCRIPT = `
-const why={400:'The gateway did not accept this key. After too many failed checks it rejects the request.',403:'Open this page at the address in server.consent.origin.',404:'This link no longer works. The request was decided or has expired, or a newer link replaced this one.',429:'Too many tries. Wait a minute.'};
-const post=async(path,body)=>{const r=await fetch(location.pathname+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});if(!r.ok)throw Error(why[r.status]??'The gateway answered with HTTP '+r.status+'.');return r.json()};
-const done=text=>{at('approve').disabled=at('reject').disabled=true;show(text)};
-at('approve').onclick=async()=>{show('');try{
-const o=await post('/options');if(!o.allowCredentials.length)return show('No enrolled key can approve this. An administrator enrolls keys at /api/v1/webauthn/enroll.');
+const why={bad_assertion:'The gateway did not accept this key. After too many failed checks it rejects the request.',attempts_exhausted:'Too many checks failed, so the gateway rejected the request.',origin_refused:'Open this page at the address in server.consent.origin.',not_found:'This link no longer works. The request was decided or has expired, or a newer link replaced this one.',429:'Too many tries. Wait a minute.'};
+const ended=new AbortController();
+const end=()=>{ended.abort();at('approve').disabled=at('reject').disabled=true};
+const post=async(path,body)=>{const r=await fetch(location.pathname+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});if(r.ok)return r.json();const code=await reason(r)??r.status;throw Object.assign(Error(why[code]??'The gateway answered with HTTP '+r.status+'.'),{last:code==='not_found'||code==='attempts_exhausted'})};
+const on=(id,action,yes,no)=>{const button=at(id);button.onclick=async()=>{button.disabled=true;show('');try{await action();end();show(yes)}catch(e){if(ended.signal.aborted)return;button.disabled=false;if(e.last)end();show(no+e.message)}}};
+on('approve',async()=>{
+const o=await post('/options');if(!o.allowCredentials.length)throw Error('No enrolled key can approve this. An administrator enrolls keys at /api/v1/webauthn/enroll.');
 const id=o.id;delete o.id;o.challenge=bytes(o.challenge);o.allowCredentials=o.allowCredentials.map(c=>({...c,id:bytes(c.id)}));
-const c=await navigator.credentials.get({publicKey:o});
+const c=await navigator.credentials.get({publicKey:o,signal:ended.signal});
 await post('/verify',{id,response:{id:c.id,rawId:b64(c.rawId),type:c.type,clientExtensionResults:c.getClientExtensionResults(),authenticatorAttachment:c.authenticatorAttachment,response:{clientDataJSON:b64(c.response.clientDataJSON),authenticatorData:b64(c.response.authenticatorData),signature:b64(c.response.signature),userHandle:c.response.userHandle?b64(c.response.userHandle):undefined}}});
-done('Approved. The call runs when the agent sends it again.');}catch(e){show('Not approved. '+e.message)}};
-at('reject').onclick=async()=>{try{await post('/reject');done('Rejected. The call will not run.')}catch(e){show('Not rejected. '+e.message)}};
+},'Approved. The call runs when the agent sends it again.','Not approved. ');
+on('reject',()=>post('/reject'),'Rejected. The call will not run.','Not rejected. ');
 `;
+
+/** In place of a request that cannot be decided here any more, or never could. */
+export const deadLinkPage = (): ConsentPage => keyPage('This link does not work', `<p>The request was decided or has expired, a newer link replaced this one, or approval with security keys is turned off.</p>
+<p>For a new link, open the request in the admin UI and press <b>Approve</b>.</p>`);
 
 /** What a security key approves: the whole call, who asks and until when. */
 export function consentPage(r: ConsentRow): ConsentPage {

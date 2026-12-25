@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import type { FastifyReply } from 'fastify';
 
 export interface ConsentPage { html: string; nonce: string }
 
@@ -40,10 +41,11 @@ const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g,'-')
 const bytes=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
 const at=id=>document.getElementById(id);
 const show=text=>{at('status').textContent=text};
+const reason=async r=>(await r.json().catch(()=>({}))).error?.code;
 `;
 
 /** A page of its own for a security key. `body` is trusted HTML and `script` runs after it. */
-export function keyPage(title: string, body: string, script: string): ConsentPage {
+export function keyPage(title: string, body: string, script = ''): ConsentPage {
   const nonce = randomBytes(24).toString('base64');
   return { nonce, html: `<!doctype html>
 <html lang="en">
@@ -66,5 +68,9 @@ ${body}
 }
 
 /** Everything is refused but this page's own style and script, and requests to the gateway. */
-export const contentPolicy = (nonce: string): string =>
+const contentPolicy = (nonce: string): string =>
   `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`;
+
+export const sendPage = (reply: FastifyReply, page: ConsentPage): FastifyReply =>
+  reply.header('Cache-Control', 'no-store').header('Referrer-Policy', 'no-referrer')
+    .header('Content-Security-Policy', contentPolicy(page.nonce)).type('text/html').send(page.html);

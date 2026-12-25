@@ -1,32 +1,37 @@
 import { hash } from '../../consent/store.js';
 import { WeakConsent } from './weak.js';
 import { enrollmentPage } from './enrollment/page.js';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
 import { WebAuthnConsent } from './webauthn.js';
-import { consentPage } from './page.js';
-import { contentPolicy } from './shell.js';
+import { consentPage, deadLinkPage } from './page.js';
+import { sendPage } from './shell.js';
 /** Rejects an approval through the approval service so grants are revoked and blocked. */
 export type ConsentReject=(id:string,by:string|null)=>Promise<boolean>;
 export function registerConsentRoutes(app:FastifyInstance,c:WebAuthnConsent,reject?:ConsentReject):void {
   app.addHook('onRequest',async(req,reply)=>{
     reply.header('Cache-Control','no-store').header('Referrer-Policy','no-referrer').header('X-Content-Type-Options','nosniff');
-    if(!c.config.enabled) return reply.code(404).send({error:{code:'not_found'}});
+    if(!c.config.enabled) return req.method==='GET' ? sendPage(reply.code(404),deadLinkPage()) : reply.code(404).send({error:{code:'not_found'}});
     if(req.method==='POST' && req.headers.origin!==c.config.origin) return reply.code(403).send({error:{code:'origin_refused'}});
   });
   const config={rateLimit:{max:c.config.rate_limit_per_minute,timeWindow:'1 minute'}};
   app.get<{Params:{link:string}}>('/consent/:link',{config},async(req,reply)=>{
-    const r=await c.store.lookup(req.params.link,Date.now()); if(!r)return reply.code(404).send({error:{code:'not_found'}});
+    const r=await c.store.lookup(req.params.link,Date.now()); if(!r)return sendPage(reply.code(404),deadLinkPage());
     c.event('link_opened');
-    const p=consentPage(r);
-    return reply.header('Content-Security-Policy',contentPolicy(p.nonce)).type('text/html').send(p.html);
+    return sendPage(reply,consentPage(r));
   });
   app.post<{Params:{link:string}}>('/consent/:link/options',{config},async(req,reply)=>{
-    try{return await c.options(req.params.link);}catch{return reply.code(404).send({error:{code:'not_found'}});}
+    try{return await c.options(req.params.link);}
+    catch(error){if((error as Error).message!=='not_found')throw error;return reply.code(404).send({error:{code:'not_found'}});}
   });
   app.post<{Params:{link:string};Body:{id:string;response:AuthenticationResponseJSON}}>('/consent/:link/verify',{config},async(req,reply)=>{
-    if(!await c.store.lookup(req.params.link,Date.now()))return reply.code(404).send({error:{code:'not_found'}});
-    if(!req.body || typeof req.body.id!=='string' || !req.body.response || !await c.verify(req.params.link,req.body.id,req.body.response))return reply.code(400).send({error:{code:'bad_assertion'}});
+    const row=await c.store.lookup(req.params.link,Date.now());
+    if(!row)return reply.code(404).send({error:{code:'not_found'}});
+    if(!req.body || typeof req.body.id!=='string' || !req.body.response || !await c.verify(req.params.link,req.body.id,req.body.response)){
+      const after=await c.store.get(row.id);
+      if(after?.status==='rejected' && after.consent_attempts>=c.config.max_attempts)return reply.code(429).send({error:{code:'attempts_exhausted'}});
+      return reply.code(400).send({error:{code:'bad_assertion'}});
+    }
     return {data:{status:'approved'}};
   });
   app.post<{Params:{link:string}}>('/consent/:link/reject',{config},async(req,reply)=>{
@@ -39,19 +44,19 @@ export function registerConsentRoutes(app:FastifyInstance,c:WebAuthnConsent,reje
   });
 }
 export function registerEnrollmentRoutes(app:FastifyInstance,c:WebAuthnConsent):void {
-  app.get('/api/v1/webauthn/enroll',async(_req,reply)=>{
-    if(!c.config.enabled)return reply.code(403).send({error:{code:'disabled'}});
-    const p=enrollmentPage();
-    return reply.header('Cache-Control','no-store').header('Referrer-Policy','no-referrer').header('Content-Security-Policy',contentPolicy(p.nonce)).type('text/html').send(p.html);
-  });
+  /** Why nobody can enroll a key from where the request comes. A browser always names its origin in a POST. */
+  const obstacle=({headers:{origin}}:FastifyRequest):string|undefined=>
+    !c.config.enabled ? 'disabled' : origin!==undefined && origin!==c.config.origin ? 'origin_refused' : c.trustProblem();
+  app.get('/api/v1/webauthn/enroll',async(_req,reply)=>
+    c.config.enabled ? sendPage(reply,enrollmentPage()) : reply.code(403).send({error:{code:'disabled'}}));
   app.post('/api/v1/webauthn/register/options',async(req,reply)=>{
-    if(!c.config.enabled)return reply.code(403).send({error:{code:'disabled'}});
-    if(!c.config.hardware_roots?.length)return reply.code(403).send({error:{code:'hardware_trust_unconfigured'}});
-    return await c.registrationOptions(req.adminIdentity!);
+    const code=obstacle(req);
+    return code ? reply.code(403).send({error:{code}}) : await c.registrationOptions(req.adminIdentity!);
   });
   app.post<{Body:{id:string;label:string;response:RegistrationResponseJSON}}>('/api/v1/webauthn/register/verify',async(req,reply)=>{
     const b=req.body;
-    if(!c.config.enabled)return reply.code(403).send({error:{code:'disabled'}});
+    const code=obstacle(req);
+    if(code)return reply.code(403).send({error:{code}});
     if(!b || typeof b.id!=='string' || typeof b.label!=='string' || !/^[\w -]{1,64}$/.test(b.label) || !await c.register(req.adminIdentity!,b.id,b.label,b.response))return reply.code(400).send({error:{code:'bad_attestation'}});
     return {data:{id:b.response.id,label:b.label}};
   });

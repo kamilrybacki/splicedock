@@ -303,34 +303,25 @@ function formatCommand({ tool, rule, argv }: ApprovalRowSummary): string {
   return argv.length > 0 ? `${tool} ${commandText(rule, argv)}` : tool;
 }
 
-/** Escapes and styles CLI flags with `.q-flag` without touching untrusted HTML. */
-function highlightFlags(segment: string): string {
-  return segment
-    .split(/("(?:[^"\\]|\\.)*"|\s+)/)
-    .map((tok) => {
-      if (tok.length > 1 && tok.startsWith('-')) {
-        return `<span class="q-flag">${escapeHtml(tok)}</span>`;
-      }
-      return escapeHtml(tok);
-    })
-    .join('');
-}
+/** A quoted argument, which may lack its closing quote, or a gap. What lies between is a plain word.
+ *  A quote always matches, so the time stays proportional to the length. */
+const WORDS = /("(?:[^"\\]|\\[^])*(?:"|\\?$)|\s+)/;
 
-/** Full unwrapped command HTML with rule match highlighted in `<mark>` and flags muted. */
+/** The whole command as HTML, with muted flags and the text that matched the rule in one `<mark>`. */
 function renderCommandHtml(row: ApprovalRowSummary): string {
-  const { matched } = row;
   const cmd = formatCommand(row);
-  if (matched && matched.length > 0) {
-    const idx = cmd.indexOf(matched);
-    if (idx !== -1) {
-      return (
-        highlightFlags(cmd.slice(0, idx)) +
-        `<mark>${escapeHtml(matched)}</mark>` +
-        highlightFlags(cmd.slice(idx + matched.length))
-      );
+  const from = row.matched ? cmd.indexOf(row.matched) : -1;
+  const to = from + (row.matched?.length ?? 0);
+  let end = 0;
+  return cmd.split(WORDS).map((word) => {
+    const start = end;
+    end += word.length;
+    if (from < 0 || end <= from || start >= to) {
+      return word.length > 1 && word.startsWith('-') ? `<span class="q-flag">${escapeHtml(word)}</span>` : escapeHtml(word);
     }
-  }
-  return highlightFlags(cmd);
+    const part = (a: number, b: number): string => escapeHtml(cmd.slice(Math.max(a, start), Math.min(b, end)));
+    return part(start, from) + (from >= start ? '<mark>' : '') + part(from, to) + (to <= end ? '</mark>' : '') + part(to, end);
+  }).join('');
 }
 
 /** What it takes to approve a request, or what approved it. */

@@ -12,6 +12,8 @@ do when one is lost. How to mark a tool, and what the agent sees, is in
 - Get the root certificate that the maker uses for the attestation of your model, from the maker's own
   website. A maker can have several: YubiKeys with firmware 5.7.4 or later have
   [a newer one](https://developers.yubico.com/U2F/Attestation_and_Metadata/) than those before.
+- If the maker has an intermediate certificate for your model as well, get that one too and list both.
+  Some keys send only their own certificate, so the gateway needs the intermediate one from you.
 
 ```yaml
 server:
@@ -27,7 +29,8 @@ server:
 
 `origin` is the address of the admin UI without a slash at the end. `rp_id` is its host name, or a
 domain above it. The gateway does not start without the two, unless you set `enabled: false`.
-`server.consent` is read at the start, so restart the gateway after each change.
+`hardware_roots` takes one certificate per entry. `server.consent` is read at the start, so restart the
+gateway after each change.
 
 Every key that a certificate in `hardware_roots` vouches for can be enrolled. List only certificates
 that stand for hardware keys, and compare the fingerprint with the one the maker publishes:
@@ -59,7 +62,9 @@ The page shows the id of each key. A refusal comes with its reason:
 | Answer | Meaning |
 | --- | --- |
 | `hardware_trust_unconfigured` | `hardware_roots` is empty. |
-| `bad_attestation` | No certificate in `hardware_roots` fits this key, or it is not [a key that works](#which-keys-work). |
+| `hardware_trust_unreadable` | An entry of `hardware_roots` is not a certificate. |
+| `bad_attestation` | No certificate in `hardware_roots` fits this key, for example because the intermediate one is missing, or it is not [a key that works](#which-keys-work). |
+| `origin_refused` | The page is open at another address than `server.consent.origin`. |
 | `disabled` | `server.consent.enabled` is `false`. |
 | A message of the browser | The key was not touched within two minutes, or somebody cancelled. |
 
@@ -127,7 +132,9 @@ Set `server.consent.enabled: false` and restart the gateway. The calls that need
 and nobody can approve them: they never fall back to a normal approval. An approval given with a key
 before the change does not count either. The enrolled keys stay in the database.
 
-To let a tool run with a normal approval, remove `require_strong` from its policy entry.
+To let a tool run with a normal approval, remove `require_strong` from its policy entry. Two cases need a
+key all the same: `gh repo delete`, and CLI passthrough calls while the circuit breaker is open in
+`enforce` mode.
 
 ## One-time credentials for scripts
 

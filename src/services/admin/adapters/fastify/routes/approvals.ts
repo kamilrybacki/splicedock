@@ -113,7 +113,7 @@ export function registerApprovalRoutes(
     }
     if (!authenticatedApprover(req, reply)) return;
     if (!consentOrigin) {
-      reply.code(409).send({ error: { code: 'consent_disabled', message: 'This call needs a security key, but server.consent.enabled is false.' } });
+      reply.code(409).send({ error: { code: 'consent_disabled', message: 'server.consent.enabled is false, so nobody can approve with a security key.' } });
       return;
     }
     const issued = await service.issueConsentLink(req.params.id);

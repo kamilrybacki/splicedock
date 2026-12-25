@@ -148,8 +148,12 @@ All notable changes to this project are recorded here. The format follows
   a space in quotes, and writes out characters that have no visible form.
 - **The pages for security keys work on a phone and give their reasons.** The page that enrolls
   a key says why it refused one, and shows the id of a new key. The page that approves with a key
-  says when no enrolled key can approve or the link no longer works.
-  `GET /api/v1/webauthn/credentials` lists the enrolled keys.
+  says when no enrolled key can approve, the link no longer works, or too many checks failed. A
+  used link opens a page that explains it, not JSON. `GET /api/v1/webauthn/credentials` lists the
+  enrolled keys.
+- The order of the certificates in `server.consent.hardware_roots` no longer decides which keys
+  can be enrolled. A key that sends its intermediate certificate was refused when the list named
+  that one before the root.
 - **An approval for an `args` rule is spent when the call leaves the gateway.** For an
   `http` tool it was spent before the credential was read, so a missing credential cost
   the approval. For CLI tools it was never marked as used, and when a `cli` rule held the same
