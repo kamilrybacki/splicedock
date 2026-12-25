@@ -148,8 +148,8 @@ async function buildRegistries(config: Config): Promise<Registries> {
   return { metrics, availablePassthroughs, toolRegistry, profileRegistry, toolService, profileService, credentials };
 }
 
-/** Upstream discovery: probe once, start the refresh loop, register file tools. */
-async function discoverUpstreams(config: Config, reg: Registries) {
+/** Upstream discovery: start the first check and the refresh loop, register file tools. */
+function discoverUpstreams(config: Config, reg: Registries) {
   const { toolRegistry, toolService, metrics, availablePassthroughs } = reg;
   const proxyConfigs = proxyConfigsOf(config.tools);
   const podResolver = new PodResolver();
@@ -164,13 +164,13 @@ async function discoverUpstreams(config: Config, reg: Registries) {
     cfg => createDiscoveryDriver(cfg, reg.credentials, admissionSlot.service),
   );
   // With MCP Guard nothing can be admitted before the store is open; openPersistence checks then.
-  if (!config.mcp_guard.enabled) await refreshService.probeOnce();
+  const firstCheck = config.mcp_guard.enabled ? undefined : refreshService.probeOnce();
   refreshService.start();
   registerFileTools(config.tools, toolService, toolRegistry, availablePassthroughs);
-  return { proxyConfigs, podResolver, refreshService, admissionSlot };
+  return { proxyConfigs, podResolver, refreshService, admissionSlot, firstCheck };
 }
 
-type Upstream = Awaited<ReturnType<typeof discoverUpstreams>>;
+type Upstream = ReturnType<typeof discoverUpstreams>;
 
 interface SkillUpstreamWiring {
   readonly upstreams: SkillUpstream[];
@@ -317,7 +317,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     extraFacts: gate?.extraFacts,
     capture: gate?.capture,
   }));
-  if (config.mcp_guard.enabled) await refreshService.probeOnce(); // the first check, see discoverUpstreams
+  const firstCheck = up.firstCheck ?? refreshService.probeOnce();
   const feedLoop = config.mcp_guard.enabled ? startFeedLoop({
     repo: dockwatchRepo, built: feeds, intervalMs: config.mcp_guard.feed_refresh_ms,
     intervalOf: (source) => registry.intervalOf(source),
@@ -377,7 +377,8 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   // durable skill_reviews row and creates the short-lived approval requests.
   const skillObserver = createSkillObserver(reg.metrics);
   const skillReviews = new SkillReviewCoordinator({ reviews: store, onDecided: skillObserver.onReviewDecision });
-  const skills = await buildSkillRegistry(config.skills, skillUpstreams.upstreams, {
+  // The start waits once for all servers: for their tools, their skills and those added in the admin UI.
+  const [skills] = await Promise.all([buildSkillRegistry(config.skills, skillUpstreams.upstreams, {
     scan: config.skills.scan,
     reviewStore: repositorySkillReviewStore(store),
     scanPolicy: scanPolicyProvider,
@@ -386,7 +387,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     // Always present: the endpoint is resolved per call (env, else panel + stored key). An
     // unconfigured judge reports "unavailable", so new skills wait in pending_review.
     semanticReview: createSkillSemanticReview(judgeResolver),
-  }, { bundled: true });
+  }, { bundled: true }), upstreams.syncFromStore(), firstCheck]);
   if (skills !== undefined) skillReviews.bindRegistry(skills);
   // Per-skill read counts: persisted hourly buckets shared by every replica.
   const skillUsage = skills === undefined ? undefined : new SkillUsageRecorder({ store, metrics: reg.metrics });
@@ -453,7 +454,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   skillReviews.bindPublisher(invalidationBus);
   // Re-register UI/API-added tools and profiles persisted from previous runs.
   await loadRuntimeTools(store, toolRegistry, toolService, logger, config.server.cli_whitelist);
-  await upstreams.syncFromStore();
+  await upstreams.syncFromStore(); // what another replica changed since the first time
   await loadRuntimeProfiles(store, profileRegistry, logger, yamlManifestCodec);
   const dockwatchPresent = () => config.mcp_guard.enabled || indicatorSources.length > 0 || registry.sources().length > 0;
   const dockwatch: DockwatchStatusPort | undefined = !dockwatchPresent() ? undefined : {
@@ -533,16 +534,12 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
     db.mcpApprovalsSlot.stopSweep = startProposalSweep(db.mcpApprovalsSlot.current, MCP_PROPOSAL_SWEEP_MS);
   }
   db.skillReviews.bindApprovals(approvalService);
-  // The catalog was scanned before the approval service existed; rescan now so
-  // suspicious skills get their first (capped) batch of review requests. A
-  // transient scan failure must not block startup: the first catalog stands.
-  if (db.skills !== undefined) {
-    try {
-      await db.skills.refresh();
-    } catch (err) {
-      logger.warn('skill rescan after approval wiring failed', { error: err instanceof Error ? err.message : String(err) });
-    }
-  }
+  // The catalog was scanned before the approval service existed. Look through it again: suspicious
+  // skills get their first (capped) batch of review requests, and the model is asked about new ones.
+  // The start does not wait for that, and the first catalog stands when it fails.
+  void db.skills?.refresh({ collect: true }).catch((err: unknown) => {
+    logger.warn('skill rescan after approval wiring failed', { error: err instanceof Error ? err.message : String(err) });
+  });
   setApprovalWaitHandler(async (id, timeout, caller, signal) => await approvalService.wait(id, timeout, caller, signal));
   const hookDeps = {
     policyStore, auditBuffer, toolMetrics, metrics, breaker, approvalService,
@@ -658,7 +655,7 @@ async function main(): Promise<void> {
   const stopTracing = otlp ? startTracing(otlp) : async () => {};
   warnIfProfileTokenOptional(config.server);
   const reg = await buildRegistries(config);
-  const up = await discoverUpstreams(config, reg);
+  const up = discoverUpstreams(config, reg);
   const db = await openPersistence(config, env, reg, up);
   const svc = await buildPolicyServices(config, env, reg, db);
   const adminServer = await startAdminServer(config, reg, db, svc);

@@ -256,6 +256,30 @@ describe('buildSkillRegistry: switches', () => {
     await vi.waitFor(() => { expect(namesOf(registry!)).toEqual(['billing', 'refunds']); });
   });
 
+  it('asks each of several slow upstreams once per scan, however late the others answer', async () => {
+    const sleep = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
+    const slow = [60, 90, 120].map((delay, i) => {
+      const upstream = new FakeUpstream();
+      upstream.addSkill(`acme/skill-${i}`, `skill-${i}`);
+      const list = vi.spyOn(upstream, 'listSkills').mockImplementation(async () => { await sleep(delay); return upstream.summaries; });
+      return { upstream, list };
+    });
+    const calls = (): number[] => slow.map(({ list }) => list.mock.calls.length);
+    const registry = await buildSkillRegistry(
+      skillsConfig({ upstreams: true }), slow.map(({ upstream }, i) => upstreamNamed(`up${i}`, upstream)), undefined, { upstreamPatienceMs: 20 },
+    );
+    expect(namesOf(registry!)).toEqual([]);
+    await vi.waitFor(() => { expect(namesOf(registry!)).toEqual(['skill-0', 'skill-1', 'skill-2']); });
+    await sleep(300);
+    expect(calls()).toEqual([1, 1, 1]);
+
+    await registry!.refresh(); // a scan that somebody asks for reaches all of them again
+    expect(calls()).toEqual([2, 2, 2]);
+    await sleep(300);
+    expect(calls()).toEqual([2, 2, 2]);
+    expect(namesOf(registry!)).toEqual(['skill-0', 'skill-1', 'skill-2']);
+  });
+
   it('asks a slow upstream again after its answer was an error', async () => {
     const slow = new FakeUpstream();
     slow.addSkill('acme/refunds', 'refunds');

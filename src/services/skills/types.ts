@@ -107,13 +107,18 @@ export interface SkillSourceDirEntry {
   kind: 'file' | 'directory';
 }
 
+export interface SkillSourceScanOptions {
+  /** Ask no server again. What each of them answered last counts, also when that came late. */
+  readonly collect?: boolean;
+}
+
 /**
  * Port implemented by an adapter (the filesystem adapter in production, fakes
  * in tests). The core never touches the filesystem itself.
  */
 export interface SkillSource {
   /** Enumerate every skill directory under the configured roots. */
-  scan(): Promise<readonly SkillSourceEntry[]>;
+  scan(options?: SkillSourceScanOptions): Promise<readonly SkillSourceEntry[]>;
   /** Read one file under a skill root; `filePath` is relative to that root. */
   readFile(skillPath: string, filePath: string): Promise<Uint8Array>;
   /** List the direct children of a directory; `dirPath` is `''` for the root. */

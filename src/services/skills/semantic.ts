@@ -79,6 +79,8 @@ export async function runSemanticReview(
 
 /** Marker for `semantic-unavailable`, kept for logging by callers. */
 export const SEMANTIC_UNAVAILABLE_FINDING: Finding = finding('semantic-unavailable', 'semantic review unavailable');
+/** The same for a skill that the first scan of a start leaves to the next one. */
+export const SEMANTIC_NOT_ASKED_FINDING: Finding = finding('semantic-not-asked-yet', 'the model is asked right after the start');
 
 /**
  * Concatenate text files under path headers. Binary files are skipped.

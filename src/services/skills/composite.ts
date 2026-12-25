@@ -11,6 +11,7 @@ import {
   type SkillSource,
   type SkillSourceDirEntry,
   type SkillSourceEntry,
+  type SkillSourceScanOptions,
 } from './types.js';
 import { isSafeChildName } from './paths.js';
 
@@ -70,11 +71,11 @@ export function createCompositeSkillSource(
   });
 
   return {
-    async scan(): Promise<readonly SkillSourceEntry[]> {
+    async scan(options?: SkillSourceScanOptions): Promise<readonly SkillSourceEntry[]> {
       const batches = await Promise.all(
         kids.map(async (child): Promise<readonly SkillSourceEntry[]> => {
           try {
-            const entries = await child.source.scan();
+            const entries = await child.source.scan(options);
             return entries.map((entry) => ({
               path: prefixPath(child.namespace, entry.path),
               frontmatter: entry.frontmatter,

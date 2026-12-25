@@ -134,7 +134,7 @@ describe('ToolRefreshService with a server that does not answer', () => {
   const PATIENCE = 40;
 
   /** Servers answer at once, except the ones in `silent`: those wait until `answer(name)`. */
-  function setup(names: string[], silent: string[]) {
+  function setup(names: string[], silent: string[], patience = PATIENCE) {
     const configs = names.map(upstream);
     const found: string[] = [];
     const opened: string[] = [];
@@ -152,7 +152,7 @@ describe('ToolRefreshService with a server that does not answer', () => {
         listTools: async () => [],
         disconnect: async () => undefined,
       }),
-      PATIENCE,
+      patience,
     );
     return { svc, configs, found, opened, answer: (name: string) => { waiting.get(name)!(); } };
   }
@@ -175,13 +175,48 @@ describe('ToolRefreshService with a server that does not answer', () => {
     const { svc, opened, found, answer } = setup(['silent', 'works'], ['silent']);
     await svc.probeOnce();
     expect(await elapsed(svc.probeOnce())).toBeLessThan(PATIENCE - 10);
-    expect(opened).toEqual(['silent', 'works', 'works']); // no second check beside the first
+    expect(opened).toEqual(['silent', 'works', 'silent', 'works']); // the server is asked again all the same
     expect(found).toEqual(['works', 'works']);
-    answer('silent'); // the second request is not lost: one more check follows
-    await vi.waitFor(() => { expect(opened).toEqual(['silent', 'works', 'works', 'silent']); });
+    answer('silent');
+    await vi.waitFor(() => { expect(found).toEqual(['works', 'works', 'silent']); });
   });
 
-  it('checks one upstream at a time, also when it is asked for alone', async () => {
+  it('gives a call that needs a new check its answer although an older one hangs', async () => {
+    const silent = ['a'];
+    const { svc, configs, found, opened } = setup(['a'], silent, 400);
+    void svc.probeOnce();
+    await vi.waitFor(() => { expect(opened).toEqual(['a']); });
+    silent.pop(); // its connection is dead, but the server answers a new one
+    expect(await elapsed(svc.refreshOne(configs[0] as never))).toBeLessThan(350);
+    expect(found).toEqual(['a']);
+    // Now nothing waits for the dead one any more.
+    expect(await elapsed(svc.refreshOne(configs[0] as never))).toBeLessThan(150);
+    expect(found).toEqual(['a', 'a']);
+  });
+
+  it('keeps the newest answer when an older one comes last', async () => {
+    const lists: Array<(tools: string[]) => void> = [];
+    const registered: string[][] = [];
+    const configs = [upstream('a')];
+    const svc = new ToolRefreshService(
+      configs as never,
+      { replaceToolsForUpstream: (_: unknown, tools: string[]) => { registered.push(tools); } } as never,
+      { resolve: async () => ['10.0.0.1'] } as never,
+      mockMetrics as never, mockLogger as never, 600_000,
+      () => ({ connect: async () => undefined, listTools: () => new Promise((resolve) => { lists.push(resolve as never); }), disconnect: async () => undefined }),
+      PATIENCE,
+    );
+    await svc.probeOnce();
+    const second = svc.refreshOne(configs[0] as never);
+    await vi.waitFor(() => { expect(lists).toHaveLength(2); });
+    lists[1]!(['new']);
+    await second;
+    lists[0]!(['old']);
+    await new Promise((resolve) => { setTimeout(resolve, 5); });
+    expect(registered).toEqual([['new']]);
+  });
+
+  it('checks one upstream at a time while it is not late, also when it is asked for alone', async () => {
     const { svc, configs, opened, answer } = setup(['a', 'b'], ['a']);
     void svc.probeOnce();
     await vi.waitFor(() => { expect(opened).toEqual(['a', 'b']); });
@@ -197,24 +232,29 @@ describe('ToolRefreshService with a server that does not answer', () => {
     const { svc, configs, found, opened, answer } = setup(['old', 'works'], ['old']);
     await svc.probeOnce();
     void svc.probeOnce(); // asks for one more check of the old settings
+    await vi.waitFor(() => { expect(opened).toEqual(['old', 'works', 'old', 'works']); });
     configs[0] = upstream('old');
     answer('old');
     await new Promise((resolve) => { setTimeout(resolve, 5); });
     expect(found).toEqual(['works', 'works']);
-    expect(opened).toEqual(['old', 'works', 'works']);
   });
 
-  it('goes on with the timer, but leaves out an upstream that is being checked', async () => {
+  it('goes on with the timer, but leaves out an upstream whose check has just begun', async () => {
     const { svc, opened } = setup(['silent', 'works'], ['silent']);
-    await svc.probeOnce();
     vi.useFakeTimers();
     try {
       svc.start();
-      vi.advanceTimersByTime(600_001);
+      vi.advanceTimersByTime(599_990);
+      void svc.probeOnce();
+      await vi.advanceTimersByTimeAsync(5);
+      expect(opened).toEqual(['silent', 'works']);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(opened).toEqual(['silent', 'works', 'works']);
+      await vi.advanceTimersByTimeAsync(600_000); // a check that hangs does not end the refreshes
+      expect(opened).toEqual(['silent', 'works', 'works', 'silent', 'works']);
     } finally {
       svc.stop();
       vi.useRealTimers();
     }
-    await vi.waitFor(() => { expect(opened).toEqual(['silent', 'works', 'works']); });
   });
 });

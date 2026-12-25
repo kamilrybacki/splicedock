@@ -73,6 +73,27 @@ describe('createPatientSkillSource', () => {
     expect(await names()).toEqual(['b']);
   });
 
+  it('asks no server again when only late answers are collected', async () => {
+    const { source, scans, inTime, names } = setup();
+    const collect = async (): Promise<string[]> => (await source.scan({ collect: true })).map(({ path }) => path);
+    await inTime(['a']);
+    expect(await collect()).toEqual(['a']);
+    expect(scans).toHaveLength(1);
+
+    expect(await names()).toEqual(['a']); // slow
+    expect(await collect()).toEqual(['a']); // still no answer
+    scans[1]!.answer(['b']);
+    await vi.waitFor(async () => { expect(await collect()).toEqual(['b']); });
+    expect(await collect()).toEqual(['b']);
+    expect(scans).toHaveLength(2);
+
+    const failing = names();
+    scans[2]!.fail('connection refused');
+    await expect(failing).rejects.toThrow('connection refused');
+    await expect(collect()).rejects.toThrow('connection refused');
+    expect(scans).toHaveLength(3);
+  });
+
   it('drops the skills when the slow scan ends with an error, and does not ask again by itself', async () => {
     const { names, scans, onLate, inTime } = setup();
     await inTime(['a']);

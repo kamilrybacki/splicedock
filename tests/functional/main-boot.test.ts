@@ -7,8 +7,10 @@
 // hand. This keeps the run inside v8 coverage, unlike a child process.
 
 import { mkdir, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { SplicedockStore } from '../../src/services/database/adapters/store.js';
@@ -117,6 +119,36 @@ describe('main.ts boot', () => {
     const dockwatch = await fetch(`${b.adminUrl}/api/v1/dockwatch`, { headers: { authorization: `Bearer ${ADMIN_TOKEN}` } });
     expect(dockwatch.status).toBe(200);
     expect(await b.shutdown()).toBe(0);
+  });
+
+  it('starts although the model that reviews new skills does not answer', async () => {
+    let asked = 0;
+    const model = createServer(() => { asked += 1; });
+    await new Promise<void>((resolve) => { model.listen(0, '127.0.0.1', resolve); });
+    try {
+      const b = await boot({
+        config: { profiles: SKILL_PROFILES },
+        env: {
+          SPLICEDOCK_SKILLS_JUDGE_BASE_URL: `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1`,
+          SPLICEDOCK_SKILLS_JUDGE_MODEL: 'silent',
+        },
+        prepare: async ({ dir }) => {
+          const skills = join(dir, 'skills');
+          await mkdir(join(skills, 'alpha'), { recursive: true });
+          await writeFile(join(skills, 'alpha', 'SKILL.md'), '---\nname: alpha\ndescription: Alpha skill\n---\nbody\n');
+          return { skills: { enabled: true, dirs: [skills], scan: { enabled: true, semantic: true } } };
+        },
+      });
+      await waitReady(b); // sooner than one request to the model gives up
+      await vi.waitFor(() => { expect(asked).toBe(1); });
+      const client = await connect(b);
+      expect(client.getInstructions() ?? '').not.toContain('alpha'); // it waits for the model
+      await client.close();
+      expect(await b.shutdown()).toBe(0);
+    } finally {
+      model.closeAllConnections();
+      model.close();
+    }
   });
 
   it('serves the admin UI pages with skills and the guard enabled, and rescans skills', async () => {

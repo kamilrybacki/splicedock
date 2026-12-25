@@ -153,8 +153,8 @@ export async function buildSkillRegistry(
   const rejectionsByUpstream = new Map<string, SkillRejection[]>();
   // Until the registry exists, the second scan at startup takes the late answer.
   const catalog: { current?: SkillRegistry } = {};
-  const rescan = (): void => {
-    void catalog.current?.refresh().catch((err: unknown) => {
+  const takeLateAnswer = (): void => {
+    void catalog.current?.refresh({ collect: true }).catch((err: unknown) => {
       logger.warn('skill rescan failed', { error: err instanceof Error ? err.message : String(err) });
     });
   };
@@ -179,7 +179,7 @@ export async function buildSkillRegistry(
       namespace: upstream.name,
       source: createPatientSkillSource(
         trackedSource(source, () => rejectionsByUpstream.delete(upstream.name)),
-        { patienceMs: patience, onLate: rescan },
+        { patienceMs: patience, onLate: takeLateAnswer },
       ),
       label: `upstream:${upstream.name}`,
     });
@@ -206,7 +206,8 @@ export async function buildSkillRegistry(
       : { scan: review.scan, reviewStore: review.reviewStore, onReviewNeeded: review.onReviewNeeded,
           ...(review.onScanOutcome === undefined ? {} : { onScanOutcome: review.onScanOutcome }),
           ...(review.scanPolicy === undefined ? {} : { scanPolicy: review.scanPolicy }),
-          ...(review.semanticReview === undefined ? {} : { semanticReview: review.semanticReview }) }),
+          // The start does not wait for the model: main.ts refreshes the catalog again right after it.
+          ...(review.semanticReview === undefined ? {} : { semanticReview: review.semanticReview, semanticReviewLater: true }) }),
   });
   catalog.current = registry;
   for (const rejection of registry.rejections) {

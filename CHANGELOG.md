@@ -55,8 +55,12 @@ All notable changes to this project are recorded here. The format follows
   during a start. With one silent server the start took 61 seconds, 121 with MCP Guard and
   241 with `skills.upstreams` as well, longer than the liveness probe of the documented
   Kubernetes manifest allows. It now asks all servers at once and waits at most ten seconds
-  for their tools and ten for their skills. Admin requests that check a server have the same
+  for all their tools and skills together. Admin requests that check a server have the same
   limit. The tools and skills of a slower server are added when it has answered.
+- **The start does not wait for the model that reviews skills.** The gateway asked it about up
+  to 40 new skills, one after another, before it served anything. With a model that does not
+  answer that took up to ten minutes. The model is now asked right after the start, and new
+  skills appear when it has answered.
 - **All tools of an MCP server are listed.** A server may send its tools in pages. Without
   MCP Guard the gateway read only the first page, and the other tools were missing without
   a word.

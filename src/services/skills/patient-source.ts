@@ -1,11 +1,12 @@
 // A SkillSource on another server must not hold up the start of the gateway or a rescan.
 
-import type { SkillSource, SkillSourceEntry } from './types.js';
+import type { SkillSource, SkillSourceEntry, SkillSourceScanOptions } from './types.js';
 
 export interface PatientSkillSourceOptions {
   /** Longest a scan waits for the source. */
   readonly patienceMs: number;
-  /** Called when a slower scan has ended: the next scan returns its result at once. */
+  /** Called when a slower scan has ended: the next scan returns its result at once. That one should
+   *  only `collect`. If it asked other slow sources again, their late answers would cause the next one. */
   readonly onLate: () => void;
 }
 
@@ -16,29 +17,27 @@ type Outcome = { readonly entries: readonly SkillSourceEntry[] } | { readonly er
  * Until it ends, scans return the entries of the last complete one, or fail when there is none.
  */
 export function createPatientSkillSource(source: SkillSource, options: PatientSkillSourceOptions): SkillSource {
-  let last: readonly SkillSourceEntry[] | undefined;
+  let last: Outcome | undefined;
   let slow: { outcome?: Outcome } | undefined;
 
   const meanwhile = (reason: string): readonly SkillSourceEntry[] => {
-    if (last === undefined) throw new Error(reason);
-    return last;
+    if (last === undefined || 'error' in last) throw new Error(reason);
+    return last.entries;
   };
   const complete = (outcome: Outcome): readonly SkillSourceEntry[] => {
-    if ('error' in outcome) {
-      last = undefined;
-      throw outcome.error;
-    }
-    last = outcome.entries;
-    return last;
+    last = outcome;
+    if ('error' in outcome) throw outcome.error;
+    return outcome.entries;
   };
 
-  const scan = async (): Promise<readonly SkillSourceEntry[]> => {
+  const scan = async (scanOptions?: SkillSourceScanOptions): Promise<readonly SkillSourceEntry[]> => {
     if (slow !== undefined) {
       const { outcome } = slow;
       if (outcome === undefined) return meanwhile('still no answer');
       slow = undefined;
       return complete(outcome);
     }
+    if (scanOptions?.collect && last !== undefined) return complete(last);
     const work = source.scan().then((entries): Outcome => ({ entries }), (error: unknown): Outcome => ({ error }));
     let timer: ReturnType<typeof setTimeout> | undefined;
     const patience = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), options.patienceMs); });

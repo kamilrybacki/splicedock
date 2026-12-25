@@ -13,6 +13,7 @@ import {
   DEFAULT_TTL_MS,
   SKILL_DISPLAY_NAME_META,
   SKILL_FILE_NAME,
+  SkillIntegrityError,
   SkillInvalidCursorError,
   SkillNotFoundError,
   SkillRegistryNotReadyError,
@@ -24,6 +25,7 @@ import {
   type SkillRejection,
   type SkillSource,
   type SkillSourceDirEntry,
+  type SkillSourceScanOptions,
 } from './types.js';
 import { logger } from '../../common/logger.js';
 import type { ServedSkill } from './hints/types.js';
@@ -36,6 +38,7 @@ import { activeCriteria, effectiveRules, isExempt } from './scan-policy/effectiv
 import { EMPTY_POLICY, type ScanPolicy } from './scan-policy/types.js';
 import {
   DEFAULT_SEMANTIC_BUDGET_PER_REFRESH,
+  SEMANTIC_NOT_ASKED_FINDING,
   SEMANTIC_UNAVAILABLE_FINDING,
   isWorse,
   keepSemantic,
@@ -129,6 +132,8 @@ export interface SkillRegistryOptions {
   semanticReview?: SemanticReview;
   /** Semantic calls one refresh may make; default 20. Skills beyond it stay pending. */
   maxSemanticReviewsPerRefresh?: number;
+  /** The first scan asks no model, so a slow one cannot hold up a start. New skills stay pending until the next refresh. */
+  semanticReviewLater?: boolean;
   /**
    * Operator scan policy (custom rules, rule overrides, exemptions). One snapshot
    * is taken per refresh. A failing provider falls back to the shipped rules.
@@ -197,6 +202,7 @@ interface HeldSkill {
 interface RefreshBudget {
   readonly held: HeldSkill[];
   semanticCalls: number;
+  readonly maxSemanticCalls: number;
   epoch: number;
   /** Rules and policy are one snapshot for the whole refresh. */
   rules: readonly ScanRule[];
@@ -230,6 +236,7 @@ export class SkillRegistry {
   private readonly semanticReview?: SemanticReview;
   private readonly semanticAlways: boolean;
   private readonly maxSemanticPerRefresh: number;
+  private readonly semanticLater: boolean;
   /** Refresh counter and semantic failures, for back-off between refreshes. */
   private refreshEpoch = 0;
   private readonly semanticFailures = new Map<string, { count: number; retryAtEpoch: number }>();
@@ -249,6 +256,7 @@ export class SkillRegistry {
   /** The scan running now, the one follow-up queued behind it, and the newest of either. */
   private inFlight: Promise<readonly SkillRejection[]> | undefined;
   private followUp: Promise<readonly SkillRejection[]> | undefined;
+  private followUpCollects = false;
   private latest: Promise<readonly SkillRejection[]> | undefined;
   private refreshedAt: number | undefined;
   private readonly catalogListeners = new Set<() => void>();
@@ -288,6 +296,7 @@ export class SkillRegistry {
       DEFAULT_SEMANTIC_BUDGET_PER_REFRESH,
       'maxSemanticReviewsPerRefresh',
     );
+    this.semanticLater = options.semanticReviewLater === true;
     this.onReviewNeeded = options.onReviewNeeded;
     this.maxReviewRequestsPerRefresh = positiveInteger(
       options.maxReviewRequestsPerRefresh,
@@ -421,19 +430,21 @@ export class SkillRegistry {
    * newer catalog. A call made while a refresh is running joins at most ONE
    * follow-up refresh that starts after it, so a change made mid-scan is still
    * picked up. Every caller resolves with the last refresh's rejections, and a
-   * failure rejects without wedging later calls.
+   * failure rejects without wedging later calls. A follow-up only collects when
+   * nobody asked for a scan of the servers.
    */
-  refresh(): Promise<readonly SkillRejection[]> {
+  refresh({ collect = false }: SkillSourceScanOptions = {}): Promise<readonly SkillRejection[]> {
     // A queued follow-up counts as busy: `inFlight` clears a few microtasks
     // before the follow-up starts, and a call landing in that gap must join it.
-    if (this.inFlight === undefined && this.followUp === undefined) return this.settle(this.startRefresh());
+    if (this.inFlight === undefined && this.followUp === undefined) return this.settle(this.startRefresh(collect));
+    this.followUpCollects = collect && (this.followUp === undefined || this.followUpCollects);
     if (this.followUp === undefined) {
       // A failed earlier scan must not cancel the follow-up: it rescans anyway.
       const queued: Promise<readonly SkillRejection[]> = (this.inFlight ?? Promise.resolve([]))
         .then(() => undefined, () => undefined)
         .then(() => {
           this.followUp = undefined;
-          return this.startRefresh();
+          return this.startRefresh(this.followUpCollects);
         });
       this.followUp = queued;
       this.latest = queued;
@@ -448,8 +459,8 @@ export class SkillRegistry {
     return newest === undefined || newest === run ? result : this.settle(newest);
   }
 
-  private startRefresh(): Promise<readonly SkillRejection[]> {
-    const run: Promise<readonly SkillRejection[]> = this.scanAndSwap().finally(() => {
+  private startRefresh(collect: boolean): Promise<readonly SkillRejection[]> {
+    const run: Promise<readonly SkillRejection[]> = this.scanAndSwap(collect).finally(() => {
       if (this.inFlight === run) this.inFlight = undefined;
     });
     this.inFlight = run;
@@ -457,15 +468,16 @@ export class SkillRegistry {
     return run;
   }
 
-  private async scanAndSwap(): Promise<readonly SkillRejection[]> {
+  private async scanAndSwap(collect: boolean): Promise<readonly SkillRejection[]> {
     // Counters are local to this refresh so overlapping refreshes cannot reset each other.
     // The scan starts synchronously (callers rely on it); the policy is read after it.
-    const scanning = this.source.scan();
+    const scanning = this.source.scan({ collect });
     scanning.catch(() => undefined); // awaited below; avoids an unhandled-rejection window
     const policy = await this.policySnapshot();
     const budget: RefreshBudget = {
       held: [],
       semanticCalls: 0,
+      maxSemanticCalls: this.semanticLater && !this.loaded ? 0 : this.maxSemanticPerRefresh,
       epoch: ++this.refreshEpoch,
       rules: effectiveRules(policy),
       policy,
@@ -576,10 +588,16 @@ export class SkillRegistry {
 
     const bytes: Array<{ path: string; bytes: Uint8Array }> = [];
     let readFailed = false;
-    for (const [filePath] of files) {
+    for (const [filePath, resource] of files) {
       try {
-        bytes.push({ path: filePath, bytes: await this.source.readFile(entry.path, filePath) });
-      } catch {
+        const content = await this.source.readFile(entry.path, filePath);
+        verifyResourceBytes(resource, content);
+        bytes.push({ path: filePath, bytes: content });
+      } catch (error) {
+        // The verdict would be stored for the files of the scan, which these are not.
+        if (error instanceof SkillIntegrityError) {
+          return { path: entry.path, uri: entry.skill.uri, reason: 'unreadable', message: 'its files changed while they were checked; the next scan checks them again' };
+        }
         readFailed = true;
         break;
       }
@@ -626,9 +644,11 @@ export class SkillRegistry {
       row === null && !readFailed && verdict !== 'dangerous' && this.semanticReview !== undefined &&
       (this.semanticAlways || criteria.length > 0)
     ) {
+      // No outcome yet, so nothing to report: the next scan follows at once.
+      if (budget.maxSemanticCalls === 0) return this.scanRejection(entry, digest, 'pending_review', [...findings, SEMANTIC_NOT_ASKED_FINDING]);
       const failureKey = `${entry.path}\0${digest}`;
       const failure = this.semanticFailures.get(failureKey);
-      if (budget.semanticCalls >= this.maxSemanticPerRefresh || (failure !== undefined && failure.retryAtEpoch > budget.epoch)) {
+      if (budget.semanticCalls >= budget.maxSemanticCalls || (failure !== undefined && failure.retryAtEpoch > budget.epoch)) {
         return refuse('pending_review', [...findings, SEMANTIC_UNAVAILABLE_FINDING]);
       }
       // Reserve the slot before awaiting so the budget holds under any ordering.

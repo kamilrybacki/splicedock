@@ -148,9 +148,9 @@ added at runtime: **Centralize → Tools → Add tool → MCP server**, or `POST
 (`name`, `service_dns`, optional `port` (default 8000), `transport`, `auth`). Tools are discovered
 automatically and appear as `<name>__<tool>`; add them to a profile to use them.
 The gateway asks every upstream for its tools at start, every `refresh_interval_ms` (default 10
-minutes) and when you add or change one. It waits at most ten seconds for the answers, so an
-upstream that does not answer holds up neither the start nor an admin request. The tools of a
-slower one appear when it has answered; until then the log has a line `refresh_slow`.
+minutes) and when you add or change one. It waits at most ten seconds for all of them together, so
+an upstream that does not answer holds up neither the start nor an admin request for longer. The
+tools of a slower one appear when it has answered; until then the log has a line `refresh_slow`.
 With MCP Guard on, they appear only after you approve the `mcp_review` request in
 **Guard → Approvals**. Runtime upstreams persist in the DB and sync across replicas.
 
@@ -350,9 +350,12 @@ shared judge connection. Without a valid one, new skills stay held, without an a
 
 Two additional sections on `/admin/dockwatch` manage the other runtime planes: *MCP guard rules* edits built-in check overrides and pattern toggles, custom manifest regex rules, scoring thresholds/weights/caps, and the escalate-only manifest LLM judge criteria; *Code Mode judge* edits the script gate mode, the model for Code Mode, appended script/trace prompts, criteria, and execution limits. Both sections support restoring shipped defaults and reuse the shared judge connection configured under *Skill scanning*.
 
-A refresh makes at most 20 semantic calls. If the endpoint is down, affected skills stay `pending_review`. The
-gateway asks again at the second scan after a failure, and waits longer after each further one (4, 8, 16, then
-32 scans). **Rescan**, a saved judge setting or a restart retries at once.
+The start does not wait for the model. It is asked right afterwards, and new skills appear when it has
+answered. A refresh makes at most 20 semantic calls, so press **Rescan** when more new skills wait.
+
+If the endpoint is down, affected skills stay `pending_review`. The gateway asks again at the second scan
+after a failure, and waits longer after each further one (4, 8, 16, then 32 scans). **Rescan**, a saved judge
+setting or a restart retries at once.
 
 Static pre-check: before the model is consulted, the script is parsed (never executed) and must be
 provably read-only. The model can only tighten this, never loosen it: it may skip human approval only
