@@ -115,15 +115,15 @@ ${selectOptions(MODES, mode)}
 </select>
 <ul class="mt-1.5 space-y-1 text-xs text-muted-foreground">
 <li><code class="font-mono text-primary">off</code> — judge disabled.</li>
-<li><code class="font-mono text-primary">observe</code> — log escalations without holding scripts.</li>
+<li><code class="font-mono text-primary">observe</code> — count verdicts in the metrics without holding scripts.</li>
 <li><code class="font-mono text-primary">enforce</code> — hold escalated scripts for human approval.</li>
 <li><span class="font-mono">unset</span> = environment default.</li>
 </ul>
 </div>
 <div>
-<div class="flex items-center justify-between gap-2"><label for="cm-model" class="${LABEL}">Model override (shared across all planes)</label>${clearBtn('cm-model', 'model override')}</div>
+<div class="flex items-center justify-between gap-2"><label for="cm-model" class="${LABEL}">Model for Code Mode</label>${clearBtn('cm-model', 'model for Code Mode')}</div>
 <input id="cm-model" type="text" value="${model}" maxlength="120" placeholder="Inherit default model" autocomplete="off" spellcheck="false" class="${FIELD} font-mono text-xs">
-<p class="mt-1 text-xs text-muted-foreground">Overrides the shared judge model used by skills, MCP manifests and Code Mode. OpenAI-compatible Base URL and API key are managed in <a href="/admin/guard/settings#llm-judge-connection" class="text-primary hover:underline">Guard → Guard settings</a>.</p>
+<p class="mt-1 text-xs text-muted-foreground">Used instead of the shared judge model for Code Mode scripts and traces. Skills and MCP manifests keep the shared model. OpenAI-compatible Base URL and API key are managed in <a href="/admin/guard/settings#llm-judge-connection" class="text-primary hover:underline">Guard → Guard settings</a>.</p>
 </div>
 </div>
 

@@ -83,6 +83,60 @@ describe('renderDockwatchPage', () => {
   });
 });
 
+describe('renderDockwatchPage admission gate', () => {
+  const on = { guard: 'on', feedsBlock: true, allFeedsOff: false } as const;
+  const stale = { source: 'cert', revision: 1, publishedAt: NOW - 10_000_000, fresh: false, indicatorCounts: {} };
+  const custom = { source: 'custom:mine', revision: null, publishedAt: null, fresh: false, indicatorCounts: {} };
+  /** Value and hint of the "Admission gate" card. */
+  const gate = (html: string): string =>
+    html.slice(html.indexOf('Admission gate')).replace(/<[^>]*>/g, '|').split('|').map((t) => t.trim()).filter(Boolean).slice(1, 3).join(' / ');
+
+  it.each([
+    ['fresh feeds, everything on', { switches: on }, 'Enforced / required feeds fresh'],
+    ['a stale feed', { switches: on, sources: [stale] }, '1 blocking / stale feed holds admission'],
+    ['MCP guard off', { switches: { ...on, guard: 'off' }, sources: [stale] }, 'Off / MCP guard is off'],
+    ['MCP guard only audits', { switches: { ...on, guard: 'audit' }, sources: [stale] }, 'Audit only / findings do not hide an upstream'],
+    ['Dockwatch only audits', { switches: { ...on, feedsBlock: false }, sources: [stale] }, 'On / threat matches are only logged'],
+    ['no feed at all', { switches: on, sources: [] }, 'On / no built-in feeds configured'],
+    ['every feed switched off', { switches: { ...on, allFeedsOff: true }, sources: [] }, 'On / every built-in feed is switched off'],
+    ['unknown switches', { sources: [stale] }, '1 blocking / stale feed holds admission'],
+  ] as const)('%s', (_name, over, expected) => {
+    expect(gate(renderDockwatchPage(ok(over)))).toBe(expected);
+  });
+
+  it('says that a stale feed holds something only when it does', () => {
+    const holding = renderDockwatchPage(ok({ switches: on, sources: [stale] }));
+    expect(holding).toContain('Blocks remote MCP proxies');
+    expect(holding).toContain('MCP upstreams stay hidden until it is fresh');
+    for (const switches of [{ ...on, guard: 'off' }, { ...on, guard: 'audit' }, { ...on, feedsBlock: false }] as const) {
+      const html = renderDockwatchPage(ok({ switches, sources: [stale] }));
+      expect(html).toContain('Degraded');
+      expect(html).not.toContain('Blocks remote MCP proxies');
+      expect(html).not.toContain('may be on hold');
+      expect(html).not.toContain('stay hidden');
+    }
+  });
+
+  it('says that MCP guard is off even when all feeds are fresh', () => {
+    expect(renderDockwatchPage(ok({ switches: { ...on, guard: 'off' } }))).toContain('no MCP upstream is checked');
+    expect(renderDockwatchPage(ok({ switches: on }))).not.toContain('no MCP upstream is checked');
+  });
+
+  it('does not call a gateway without sources degraded', () => {
+    const html = renderDockwatchPage(ok({ switches: on, sources: [] }));
+    expect(html).toContain('No threat source is configured');
+    expect(html).not.toContain('Degraded');
+  });
+
+  it('says what a custom source without data does', () => {
+    const loaded = { ...custom, source: 'custom:other', revision: 1, publishedAt: NOW, fresh: true };
+    expect(renderDockwatchPage(ok({ switches: on, sources: [custom] }))).toContain('calls to MCP upstreams are refused');
+    const html = renderDockwatchPage(ok({ switches: on, sources: [custom, loaded] }));
+    expect(html).toContain('It does not hold an upstream');
+    expect(html).not.toContain('calls to MCP upstreams are refused');
+  });
+});
+
 describe('renderDockwatchPage event log', () => {
   const events = [
     { at: NOW - 60_000, level: 'warn' as const, category: 'guard' as const, subject: 'mcp_proxy:vault', message: 'held: awaiting-review', count: 3 },

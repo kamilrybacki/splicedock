@@ -111,7 +111,7 @@ function judgeStatusLine(judge: ScanPolicyView['judge']): string {
   if (judge.source === 'panel' && judge.configured) {
     return `${tag('healthy', 'panel')} <span class="text-sm text-muted-foreground">configured in panel</span>`;
   }
-  return `${tag('degraded', 'not configured')} <span class="text-sm text-muted-foreground">not configured — new skills stay pending_review until it is</span>`;
+  return `${tag('degraded', 'not configured')} <span class="text-sm text-muted-foreground">only needed when semantic scanning or an LLM judge rule is on: new skills then stay pending_review until it is set</span>`;
 }
 
 type JudgeCriterion = ScanPolicyShape['judge']['criteria'][number];

@@ -991,7 +991,7 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
         var next = String(el.value);
         var prev = el.getAttribute('data-mode') || 'audit';
         if (!id) return;
-        if ((next === 'review' || next === 'block') && !window.confirm('Promote ' + id + ' to ' + next + '? Findings will be enforced.')) {
+        if ((next === 'review' || next === 'block') && !window.confirm('Promote ' + id + ' to ' + next + '? Findings take effect at the next check of each upstream, not at once.')) {
           el.value = prev;
           return;
         }

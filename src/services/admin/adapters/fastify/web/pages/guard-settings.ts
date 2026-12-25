@@ -32,12 +32,14 @@ const TOGGLE_SCRIPT = `(function(){
 })();`;
 
 function featureRow(f: FeatureToggleView): string {
-  const on = f.enabled;
+  // A switch that cannot act on this gateway protects nothing, whatever its stored value.
+  const on = f.enabled && f.available;
+  const label = f.available ? (on ? 'On' : 'Off') : 'Not running';
   const meta = f.updatedAt === null ? 'default' : `changed ${new Date(f.updatedAt).toISOString()} by ${f.updatedBy ?? 'unknown'}`;
   const na = f.available ? '' : ` ${tag('', 'not available here')}`;
   const tipId = f.warning ? `feature-warn-${escapeHtml(f.key.replace(/[^a-zA-Z0-9_-]/g, '-'))}` : '';
   const warnIcon = !on && f.warning ? icon('alertTriangle', 'size-3.5 text-warning') : '';
-  const switchBtn = `<button type="button" role="switch" aria-checked="${on}" aria-label="${escapeHtml(f.label)}"${tipId ? ` aria-describedby="${tipId}"` : ''} data-feature-key="${escapeHtml(f.key)}" data-warning="${escapeHtml(f.warning ?? '')}"${f.available ? '' : ' disabled'} class="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors disabled:opacity-40 ${on ? 'border-success/40 bg-success/15 text-success hover:border-success' : 'border-border-strong bg-secondary text-muted-foreground hover:border-foreground/50 hover:text-foreground'}"><span class="size-1.5 rounded-full ${on ? 'bg-success' : 'bg-faint'}" aria-hidden="true"></span><span>${on ? 'On' : 'Off'}</span>${warnIcon}</button>`;
+  const switchBtn = `<button type="button" role="switch" aria-checked="${on}" aria-label="${escapeHtml(f.label)}"${tipId ? ` aria-describedby="${tipId}"` : ''} data-feature-key="${escapeHtml(f.key)}" data-warning="${escapeHtml(f.warning ?? '')}"${f.available ? '' : ' disabled'} class="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors disabled:opacity-40 ${on ? 'border-success/40 bg-success/15 text-success hover:border-success' : 'border-border-strong bg-secondary text-muted-foreground hover:border-foreground/50 hover:text-foreground'}"><span class="size-1.5 rounded-full ${on ? 'bg-success' : 'bg-faint'}" aria-hidden="true"></span><span>${label}</span>${warnIcon}</button>`;
   const switchWithTip = f.warning
     ? `<span class="group relative inline-flex shrink-0 items-center">${switchBtn}<span id="${tipId}" role="tooltip" class="pointer-events-none invisible absolute bottom-full right-0 z-50 mb-2 w-72 max-w-[80vw] rounded-[3px] border border-warning/60 bg-popover p-2.5 text-left font-sans text-xs normal-case leading-relaxed tracking-normal text-muted-foreground opacity-0 transition-opacity group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"><span class="flex items-center gap-1.5 font-semibold text-warning">${icon('alertTriangle', 'size-3.5 shrink-0')}${on ? 'If turned off' : 'Protection is off'}</span><span class="mt-1 block text-foreground">${escapeHtml(f.warning)}</span></span></span>`
     : switchBtn;

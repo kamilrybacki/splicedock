@@ -31,7 +31,7 @@ import { renderMetricsPage } from './web/pages/metrics.js';
 import { renderConfigPage } from './web/pages/config.js';
 import { renderGuardSettingsPage } from './web/pages/guard-settings.js';
 import { renderSkillsPage } from './web/pages/skills.js';
-import { parseDockwatchTab, renderDockwatchPage, type DockwatchPageReview, type DockwatchPageState, type DockwatchPoliciesSection } from './web/pages/dockwatch.js';
+import { parseDockwatchTab, renderDockwatchPage, type DockwatchPageReview, type GuardSwitches, type DockwatchPageState, type DockwatchPoliciesSection } from './web/pages/dockwatch.js';
 import { registerSkillsUploadRoute } from './web/skills-upload-route.js';
 import { registerSkillsContentsRoutes } from './web/skills-contents-route.js';
 import { registerFeatureToggleRoute } from './web/features-route.js';
@@ -46,7 +46,7 @@ import { escapeHtml } from './web/components.js';
 import { pageHead, panel } from './web/ui.js';
 import { renderApprovalsPage, renderApprovalDetail } from './web/pages/approvals.js';
 import { MANIFEST, SERVICE_WORKER, ICON_SIZES, renderIconPng } from './web/pwa.js';
-import type { CodeModePolicyView, FeatureSecretsPort, FeatureTogglesPort, McpGuardPolicyView, ScanPolicyView, SkillLinkView, SkillUsageView, SkillsCatalog, WebUiOptions } from './web/types.js';
+import type { CodeModePolicyView, FeatureSecretsPort, FeatureToggleView, FeatureTogglesPort, McpGuardPolicyView, ScanPolicyView, SkillLinkView, SkillUsageView, SkillsCatalog, WebUiOptions } from './web/types.js';
 
 const EVENT_LOG_LIMIT = 100;
 
@@ -58,6 +58,21 @@ function reviewReasons(findingsJson: string | null): readonly string[] {
   } catch {
     return [];
   }
+}
+
+/** What the Guard switches mean for the page. The keys mirror services/runtime-settings (admin must not import it). */
+function guardSwitches(features: readonly FeatureToggleView[]): GuardSwitches | undefined {
+  const find = (key: string): FeatureToggleView | undefined => features.find((f) => f.key === key);
+  const guard = find('mcp_guard.enabled');
+  if (!guard) return undefined;
+  const isOn = (key: string): boolean => find(key)?.enabled !== false;
+  const feeds = features.filter((f) => f.key.startsWith('dockwatch.feed.'));
+  const running = guard.available && guard.enabled;
+  return {
+    guard: !running ? 'off' : isOn('mcp_guard.blocking') ? 'on' : 'audit',
+    feedsBlock: isOn('dockwatch.blocking'),
+    allFeedsOff: feeds.length > 0 && feeds.every((f) => !f.enabled),
+  };
 }
 
 function toPageReview(r: { subjectKey: string; subjectDigest: string; findingsDigest: string; findingsJson: string | null; createdAt: number }): DockwatchPageReview {
@@ -317,9 +332,10 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     }
     if (state.kind === 'ok' && opts.featureToggles) {
       try {
-        // Literal mirrors DOCKWATCH_ENFORCEMENT in services/runtime-settings (admin must not import it).
-        const enforcement = (await opts.featureToggles.list()).find((f) => f.key === 'dockwatch.enforcement');
-        if (enforcement && !enforcement.enabled) state = { kind: 'disabled' };
+        const features = await opts.featureToggles.list();
+        const switches = guardSwitches(features);
+        if (features.some((f) => f.key === 'dockwatch.enforcement' && !f.enabled)) state = { kind: 'disabled' };
+        else if (switches) state = { ...state, switches };
       } catch (error) {
         logger.warn('feature toggles unavailable', { error: error instanceof Error ? error.message : String(error) });
       }

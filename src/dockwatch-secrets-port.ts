@@ -62,8 +62,8 @@ export function createFeatureSecretsPort(d: FeatureSecretsDeps): FeatureSecretsP
   if (judge) {
     fields.push({
       id: SKILLS_JUDGE_ID,
-      label: 'Skills LLM-judge API key',
-      description: 'Bearer key for the OpenAI-compatible endpoint that runs the LLM-judge skill-scan criteria. Write-only; an environment value wins over a stored one.',
+      label: 'Shared LLM judge API key',
+      description: 'Bearer key for the shared judge endpoint. Skill scan, MCP Guard and Code Mode use it. Write-only; an environment value wins over a stored one.',
       spec: judge,
       changed: judgeChanged,
     });

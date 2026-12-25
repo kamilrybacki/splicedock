@@ -27,6 +27,15 @@ All notable changes to this project are recorded here. The format follows
 - The **Overview** page no longer says "Everything is protected". It said so whenever no
   approval was waiting, even with MCP Guard off. The heading now tells how many calls
   wait for an approval, or that none do, and points to Guard for the protections.
+- The **Guard** pages show what is running. On a gateway without `mcp_guard` every switch
+  read "On" and the admission gate "Enforced", although nothing was checked. A switch that
+  cannot act on this gateway now says "Not running". The admission gate says when MCP Guard
+  is off, only audits, or has no built-in feed, and a stale feed is only called blocking
+  when it holds something.
+- The texts on the Guard pages match the code: which upstreams wait for a decision and what
+  an approval releases, when a changed source mode takes effect, that calls to MCP upstreams
+  are refused until a first threat source has loaded, that the model in the Code Mode policy
+  is used for Code Mode only, and that the judge key belongs to the shared connection.
 - The Dockwatch switches in **Guard settings** no longer mention packages. Only the host
   of an MCP server is compared with the threat feeds.
 - The skill pages of the admin UI say what the scan does: suspicious skills can be held

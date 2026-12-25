@@ -395,7 +395,7 @@ ${pipelineStrip}
   <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/50 bg-accent/35 p-3">
     <div class="min-w-0">
       <div class="text-xs font-semibold text-foreground">Starts in Audit mode</div>
-      <p class="mt-0.5 text-xs text-muted-foreground">New sources log matches without blocking. Switch to Review or Block anytime after saving.</p>
+      <p class="mt-0.5 text-xs text-muted-foreground">New sources log matches without blocking. Switch to Review or Block anytime after saving. If this is your first active source, calls to MCP upstreams are refused until it has loaded once, so run Test live before you activate it.</p>
     </div>
     ${tag('audit', 'audit')}
   </div>
@@ -438,7 +438,7 @@ ${pipelineStrip}
 }
 
 const NOTE =
-  '<p class="mb-3 text-xs text-muted-foreground">New sources start in <strong>Audit</strong> mode (log-only). Secrets are referenced by name, never entered here.</p>';
+  '<p class="mb-3 text-xs text-muted-foreground">New sources start in <strong>Audit</strong> mode: matches are only logged. While no active source has loaded its data yet, calls to MCP upstreams are refused, so run Test live before you activate the first one. Secrets are referenced by name, never entered here.</p>';
 
 export function renderCustomSourcesSection(
   view: CustomSourcesView | undefined,

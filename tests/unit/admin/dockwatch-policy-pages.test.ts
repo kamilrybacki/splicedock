@@ -303,7 +303,7 @@ describe('renderCodeModePolicySection', () => {
     expect(html).toContain('Unset (environment default)');
     expect(html).toContain('<option value="enforce" selected>enforce</option>');
     expect(html).toContain('judge disabled');
-    expect(html).toContain('log escalations without holding scripts');
+    expect(html).toContain('count verdicts in the metrics without holding scripts');
     expect(html).toContain('hold escalated scripts for human approval');
     expect(html).toContain('gpt-judge-mini');
     expect(html).toContain('fixed system scaffold');

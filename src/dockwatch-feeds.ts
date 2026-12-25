@@ -136,7 +136,7 @@ export function startFeedLoop(d: FeedLoopDeps): FeedLoopHandle {
       });
       if (out.status === 'published') await d.onPublished().catch(() => undefined);
       if (out.status === 'skipped' && out.reason === 'no-auth-key') {
-        logger.warn('dockwatch feed idle: no auth key (set the env var or add it in Config → Features)', { source: provider.source });
+        logger.warn('dockwatch feed idle: no auth key (set the env var or add it in Guard → Guard settings)', { source: provider.source });
         return Math.min(interval, NOT_CONFIGURED_RECHECK_MS);
       }
       // Another replica is mid-run (e.g. a key was just saved here): look again soon rather than after a full interval.

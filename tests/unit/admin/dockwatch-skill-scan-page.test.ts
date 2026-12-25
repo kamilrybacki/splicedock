@@ -157,7 +157,7 @@ describe('renderSkillScanSection', () => {
     expect(panelHtml).toContain('configured in panel');
 
     const noneHtml = renderSkillScanSection(makeView({ judge: { configured: false, source: 'none' } }));
-    expect(noneHtml).toContain('not configured — new skills stay pending_review until it is');
+    expect(noneHtml).toContain('new skills then stay pending_review until it is set');
 
     expect(noneHtml).toContain('href="/admin/guard/settings"');
     expect(noneHtml).toContain('Guard → Guard settings');

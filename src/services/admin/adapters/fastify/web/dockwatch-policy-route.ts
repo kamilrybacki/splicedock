@@ -5,7 +5,7 @@
 // MCP fields: builtins (check ids -> {enabled?,severity?,weight?}; pattern ids -> {enabled?}),
 // custom [{id,description,pattern,flags,scope,category,effect,weight?,enabled}],
 // scoring {reviewThreshold?,weights?,categoryCaps?}, judge {enabled,required,criteria,maxChars?,cacheTtlMs?}.
-// Code Mode fields: mode, model (shared model override), scriptPrompt, tracePrompt,
+// Code Mode fields: mode, model (for Code Mode only), scriptPrompt, tracePrompt,
 // criteria, timeoutMs, maxScriptChars, maxStaticCalls. Absent fields inherit defaults/env.
 // Criteria: [{id,name,prompt,severity,enabled}]. No URL or API key in these documents.
 // PUT returns {ok:true} or {ok:false,error:{code,message,details?}} (422 for invalid policy).

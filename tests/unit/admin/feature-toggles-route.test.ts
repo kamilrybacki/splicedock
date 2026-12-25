@@ -88,6 +88,12 @@ describe('Guard → Guard settings features panel', () => {
     expect(res.body).not.toContain('<script>alert(1)</script>');
     expect(res.body).toContain('not available here');
   });
+  it('never shows a switch as On that cannot act on this gateway', async () => {
+    const res = await getConfig(await build({ list: async () => [view({ enabled: true, available: false })], set: async () => ({ ok: true }) }));
+    expect(res.body).toContain('<span>Not running</span>');
+    expect(res.body).not.toContain('<span>On</span>');
+    expect(res.body).not.toContain('aria-checked="true"');
+  });
   it('shows the warning while ON too and wires a confirm for switching off', async () => {
     const res = await getConfig(await build({ list: async () => [view({ enabled: true, warning: 'Off = fail-open "x"' })], set: async () => ({ ok: true }) }));
     expect(res.body).toContain('Off = fail-open');
@@ -109,6 +115,25 @@ describe('Dockwatch page when enforcement is off', () => {
     const res = await getPage(await build({ list: async () => [view({ enabled: false })], set: async () => ({ ok: true }) }, dw));
     expect(res.body).toContain('enforcement is off');
     expect(res.body).not.toContain('Degraded');
+  });
+  it.each([
+    ['configured off', [view({ key: 'mcp_guard.enabled', available: false })], 'MCP guard is off'],
+    ['switched off', [view({ key: 'mcp_guard.enabled', enabled: false })], 'MCP guard is off'],
+    ['blocking off', [view({ key: 'mcp_guard.enabled' }), view({ key: 'mcp_guard.blocking', enabled: false })], 'findings do not hide an upstream'],
+    ['Dockwatch blocking off', [view({ key: 'mcp_guard.enabled' }), view({ key: 'dockwatch.blocking', enabled: false })], 'threat matches are only logged'],
+    ['all on', [view({ key: 'mcp_guard.enabled' }), view({ key: 'mcp_guard.blocking' }), view({ key: 'dockwatch.blocking' })], 'stale feed holds admission'],
+  ] as const)('reads the MCP guard switches: %s', async (_name, features, hint) => {
+    const res = await getPage(await build({ list: async () => features, set: async () => ({ ok: true }) }, dw));
+    expect(res.body).toContain(hint);
+  });
+  it('tells switched-off feeds from missing ones', async () => {
+    const none: DockwatchWebPort = { maxAgeMs: 1000, sources: async () => [] };
+    const guard = view({ key: 'mcp_guard.enabled' });
+    const off = await getPage(await build({ list: async () => [guard, view({ key: 'dockwatch.feed.urlhaus_hosts', enabled: false })], set: async () => ({ ok: true }) }, none));
+    expect(off.body).toContain('every built-in feed is switched off');
+    await app?.close();
+    const missing = await getPage(await build({ list: async () => [guard], set: async () => ({ ok: true }) }, none));
+    expect(missing.body).toContain('no built-in feeds configured');
   });
   it('still shows health when enforcement is on', async () => {
     const res = await getPage(await build({ list: async () => [view()], set: async () => ({ ok: true }) }, dw));
