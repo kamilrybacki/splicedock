@@ -25,8 +25,9 @@ Secrets stay out of the configuration file. Pass `SPLICEDOCK_ADMIN_TOKEN` (and, 
 
 Serve the admin port over HTTPS before you open it to anything other than `localhost`.
 
-- The admin session cookie is always `Secure`. A browser does not send it back over plain HTTP, so
-  logging in to a remote admin UI over `http://` does not work.
+- The admin session cookie is always `Secure`. A browser does not keep it over plain HTTP, so signing
+  in to a remote admin UI over `http://` does not work. Chrome, Edge and Firefox make an exception for
+  `localhost` and `127.0.0.1`. Safari may not: use another browser there, or HTTPS.
 - WebAuthn (strong approval, key enrollment) only works on an HTTPS origin, and
   `server.consent.origin` must be exactly that origin.
 

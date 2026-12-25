@@ -204,6 +204,8 @@ All notable changes to this project are recorded here. The format follows
   instead of "active".
 - The admin port opens the admin UI at `/` and `/admin` too. Only `/admin/` worked, and neither
   the README nor the quickstart named it. They do now.
+- **The sign-in page says why a browser did not keep the session.** Over plain HTTP a browser
+  drops the session cookie, and the right token led back to an empty form without a word.
 - The Overview says that its deny rate counts held calls.
 - The **Overview** page no longer says "Everything is protected". It said so whenever no
   approval was waiting, even with MCP Guard off. The heading now tells how many calls

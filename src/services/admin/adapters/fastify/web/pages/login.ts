@@ -4,9 +4,14 @@ import { BRAND, HEAD, FOOT } from '../layout.js';
 import { escapeHtml } from '../components.js';
 import { FIELD, btnCls, icon } from '../ui.js';
 
-export function renderLoginPage(opts: { error?: boolean } = {}): string {
-  const errorHtml = opts.error
-    ? `<p role="alert" class="mt-4 border border-destructive/50 bg-destructive/10 px-3 py-2 font-mono text-xs text-destructive">Invalid token.</p>\n`
+const WRONG_TOKEN = 'Invalid token.';
+const NOT_KEPT = 'The token is right, but your browser did not keep the session. It takes the session cookie only over HTTPS, so open the admin UI over HTTPS. On the machine of the gateway, Chrome, Edge and Firefox also take it from http://localhost.';
+
+/** `notKept`: the token was right, but the browser came back without the session cookie. */
+export function renderLoginPage(opts: { error?: boolean; notKept?: boolean } = {}): string {
+  const message = opts.error ? WRONG_TOKEN : opts.notKept ? NOT_KEPT : undefined;
+  const errorHtml = message
+    ? `<p role="alert" class="mt-4 border border-destructive/50 bg-destructive/10 px-3 py-2 font-mono text-xs text-destructive">${escapeHtml(message)}</p>\n`
     : '';
   const envVar = escapeHtml(process.env['SPLICEDOCK_ADMIN_TOKEN_ENV'] ?? 'SPLICEDOCK_ADMIN_TOKEN');
   return `${HEAD('Login')}

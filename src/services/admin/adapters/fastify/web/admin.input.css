@@ -410,7 +410,7 @@ nav[aria-label="Main"] a[aria-current="page"] { background: var(--sidebar-accent
 /* Active request directly on the canvas */
 .q-req { padding-top: 22px; }
 .q-req-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.q-tool { font: 700 22px/1 var(--mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.q-tool { font: 700 22px/1.25 var(--mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .q-timer { display: flex; align-items: baseline; gap: 6px; flex-shrink: 0; }
 .q-timer-v { font: 700 22px/1 var(--mono); color: var(--warning); font-variant-numeric: tabular-nums; }
 .q-timer-v.is-urgent { color: var(--destructive); }
@@ -459,7 +459,7 @@ nav[aria-label="Main"] a[aria-current="page"] { background: var(--sidebar-accent
 .q-reject:hover { background: color-mix(in oklch, var(--destructive) 12%, transparent); border-color: var(--destructive); }
 .q-approve { background: var(--primary); color: var(--primary-foreground); }
 .q-approve:hover { background: color-mix(in oklch, var(--primary) 86%, var(--background)); }
-.q-approve svg:last-child { width: 15px; height: 15px; opacity: .6; margin-left: 2px; }
+.q-approve svg + svg { width: 15px; height: 15px; opacity: .6; margin-left: 2px; }
 
 .q-next { margin-top: 28px; padding-top: 16px; }
 .q-next h3,.q-sheet h3 { font: 600 11px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--faint); }

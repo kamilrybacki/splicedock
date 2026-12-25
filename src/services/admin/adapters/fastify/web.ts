@@ -104,7 +104,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
   });
   registerSourcesEditorRoutes(app, authCtx);
 
-  app.get('/admin/login', async (req, reply) => {
+  app.get<{ Querystring: { signed_in?: string } }>('/admin/login', async (req, reply) => {
     if (opts.autheliaBypassSecret) {
       const bypass = req.headers[AUTHELIA_HEADER];
       if (typeof bypass === 'string' && verifyBypassSecret(bypass, opts.autheliaBypassSecret)) {
@@ -113,7 +113,12 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
         return;
       }
     }
-    reply.type('text/html').send(renderLoginPage());
+    const signedIn = req.query.signed_in !== undefined;
+    if (signedIn && authCtx.tokens.identify(readCookie(req, ADMIN_SESSION_COOKIE) ?? '')) {
+      reply.redirect('/admin/');
+      return;
+    }
+    reply.type('text/html').send(renderLoginPage({ notKept: signedIn }));
   });
 
   // Tight per-IP throttle on the credential endpoint. The app-level
@@ -129,7 +134,8 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
       return;
     }
     setSessionCookie(reply, submitted);
-    reply.redirect('/admin/');
+    // Not straight to /admin/: a browser that dropped the cookie would land on an empty form without a reason.
+    reply.redirect('/admin/login?signed_in');
   });
 
   app.post('/admin/logout', async (req, reply) => {
