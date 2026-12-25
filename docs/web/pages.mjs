@@ -172,7 +172,7 @@ export function makePages(config, quickstart) {
         ['List tokens', '<code>GET /api/v1/profile-tokens</code>'],
         ['Rotate', '<code>POST /api/v1/profile-tokens/:id/rotate</code>'],
         ['Revoke', '<code>POST /api/v1/profile-tokens/:id/revoke</code> with reason <code>manual</code> or <code>compromised</code>'],
-      ]) + paragraph('Rotation returns HTTP 201. The new token gets the default lifetime from <a href="policies.html#token-policy"><code>server.token_policy</code></a>, not the lifetime of the old one. Save the new <code>data.token</code> in your client’s secret store and reconnect. Keep <code>data.id</code> for the next rotation or revocation. Send <code>{"reason":"manual"}</code> to revoke a token. HTTP 204 confirms revocation. Admin UI mutations using a session cookie require <code>X-Splicedock-CSRF</code>.')],
+      ]) + paragraph('Rotation returns HTTP 201. The new token gets the default lifetime from <a href="policy-mechanisms.html#token-policy"><code>server.token_policy</code></a>, not the lifetime of the old one. Save the new <code>data.token</code> in your client’s secret store and reconnect. Keep <code>data.id</code> for the next rotation or revocation. Send <code>{"reason":"manual"}</code> to revoke a token. HTTP 204 confirms revocation. Admin UI mutations using a session cookie require <code>X-Splicedock-CSRF</code>.')],
     ]),
     page('profiles', 'Profiles and YAML', 'Configure the tool catalog, Code Mode, and access policy.', 'Give each agent a tool catalog.', 'filter-40.svg',
       'A profile limits the names a client can discover and call. Tool policies still apply to individual calls.', [
