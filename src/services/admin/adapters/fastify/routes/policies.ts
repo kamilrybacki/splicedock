@@ -27,6 +27,16 @@ function invalidPolicy(reply: FastifyReply, message: string): void {
   reply.code(400).send({ error: { code: 'invalid_policy', message } });
 }
 
+/** Reads a full access policy ({cli?, args?, require_strong?}) or its bare `cli` part. */
+function readPolicy(raw: unknown): { policy: ToolAccessPolicy } | { error: string } {
+  const full = toolAccessPolicySchema.safeParse(raw);
+  if (full.success) return { policy: full.data };
+  const bare = cliToolPolicySchema.safeParse(raw);
+  if (bare.success) return { policy: { cli: bare.data } };
+  const meantFull = typeof raw === 'object' && raw !== null && ['cli', 'args', 'require_strong'].some(key => key in raw);
+  return { error: (meantFull ? full : bare).error.message };
+}
+
 export function registerPolicyRoutes(
   app: FastifyInstance,
   tools: PolicyRouteTools,
@@ -102,8 +112,9 @@ export function registerPolicyRoutes(
   /**
    * Dry-run an argv of a cli_passthrough tool against its policy: the effective
    * one for ?profile=, or a caller-supplied inline policy ("preview before
-   * save"), which may be a bare cli policy or a full access policy. The reply
-   * has `ok` (it would run now) and `decision`: allow, approval or deny.
+   * save"), which may be a bare cli policy or a full access policy and has to
+   * pass the check of a save. The reply has `ok` (it would run now) and
+   * `decision`: allow, approval or deny.
    */
   app.post<{
     Params: { name: string };
@@ -123,27 +134,25 @@ export function registerPolicyRoutes(
       return;
     }
 
-    let access: ToolAccessPolicy | undefined;
-    if (req.body?.policy !== undefined) {
-      const full = toolAccessPolicySchema.safeParse(req.body.policy);
-      const bare = full.success ? null : cliToolPolicySchema.safeParse(req.body.policy);
-      if (full.success) access = full.data;
-      else if (bare?.success) access = { cli: bare.data };
-      else { invalidPolicy(reply, bare?.error.message ?? full.error.message); return; }
-    } else {
-      access = await policyStore.effective(tool.name, scope);
-    }
-
     try {
+      let access: ToolAccessPolicy | undefined;
+      if (req.body?.policy !== undefined) {
+        const read = readPolicy(req.body.policy);
+        if ('error' in read) { invalidPolicy(reply, read.error); return; }
+        access = read.policy;
+        policyStore.validate(tool.name, access);
+      } else {
+        access = await policyStore.effective(tool.name, scope);
+      }
       const profile = cliProfiles.profileFor(tool.command);
       const compiled = compilePolicy(access?.cli, {
         profile,
         knownSubcommands: tool.known_subcommands,
         flags: { value_flags: tool.value_flags, boolean_flags: tool.boolean_flags },
       });
-      reply.send({ data: previewCall(argv as string[], compiled, profile, access?.args) });
+      reply.send({ data: previewCall(`${tool.name}__run`, argv as string[], compiled, profile, access?.args) });
     } catch (err) {
-      if (err instanceof PolicyCompileError) { invalidPolicy(reply, err.message); return; }
+      if (err instanceof AccessPolicyError || err instanceof PolicyCompileError) { invalidPolicy(reply, err.message); return; }
       throw err;
     }
   });

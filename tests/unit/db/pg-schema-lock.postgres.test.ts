@@ -13,8 +13,9 @@ async function freshDsn(): Promise<string> {
   return s.dsn;
 }
 
+/** Migration locks of this schema's own sessions: other suites migrate in the same database at the same time. */
 async function advisoryHeld(db: PgDb): Promise<number> {
-  const row = await db.prepare("SELECT count(*)::int AS n FROM pg_locks WHERE locktype='advisory' AND objid=? AND granted").get(LOCK_KEY) as { n: number };
+  const row = await db.prepare("SELECT count(*)::int AS n FROM pg_locks JOIN pg_stat_activity USING (pid) WHERE locktype='advisory' AND objid=? AND granted AND application_name=current_setting('application_name')").get(LOCK_KEY) as { n: number };
   return row.n;
 }
 

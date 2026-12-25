@@ -397,6 +397,26 @@ describe('admin policy routes', () => {
       expect(errOf(res).message).toMatch(/cannot set both allow_subcommands and deny_subcommands/);
     });
 
+    it.each([
+      ['a rule with a tool glob', { args: { rules: [{ tool: 'echoer__*', when: { path: 'args', exists: true }, action: 'deny' }] } }, 'a tool glob applies to mcp_proxy tools only'],
+      ['an args rule that does not compile', { args: { rules: [{ when: { path: 'args[0]', regex: '(' }, action: 'deny' }] } }, 'regex'],
+      ['cli rules that do not compile', { cli: { allow_subcommands: ['a'], deny_subcommands: ['b'] } }, 'cli: '],
+    ])('refuses an unsaved policy like a save does: %s', async (_label, policy, reason) => {
+      const preview = await dry('echoer', { argv: ['ls'], policy });
+      const save = await put('echoer', { policy });
+      expect(preview.statusCode).toBe(400);
+      expect(errOf(preview).message).toContain(reason);
+      expect({ status: save.statusCode, error: errOf(save) }).toEqual({ status: preview.statusCode, error: errOf(preview) });
+    });
+
+    it('matches the tool glob of a rule in force against the name that agents call', async () => {
+      const rules = (tool: string) => access({ args: { rules: [{ name: 'run', tool, when: { path: 'args', exists: true }, action: 'deny' }] } });
+      filePolicies['echoer'] = rules('echoer__run');
+      expect(dataOf(await dry('echoer', { argv: ['ls'] }))).toMatchObject({ decision: 'deny', rule: 'args_policy.run' });
+      filePolicies['echoer'] = rules('other__*');
+      expect(dataOf(await dry('echoer', { argv: ['ls'] }))).toEqual({ ok: true, decision: 'allow' });
+    });
+
     it('400 invalid_policy when a file policy that is already in force does not compile', async () => {
       filePolicies['echoer'] = { cli: { max_args: 256, audit: false, allow_subcommands: ['a'], deny_subcommands: ['b'] } };
       const res = await dry('echoer', { argv: ['ls'] });

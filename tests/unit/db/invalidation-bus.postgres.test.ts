@@ -75,8 +75,11 @@ describe.skipIf(!TEST_PG_DSN)(TEST_PG_DSN ? 'invalidation bus (Postgres)' : `inv
       await store.notify('splicedock_invalidate', 'not json');
       await store.notify('splicedock_invalidate', '{"kind":"evil","origin":"x"}');
       await store.notify('splicedock_invalidate', JSON.stringify({ kind: 'profiles', origin: 'outsider' }));
-      await until(() => a.received.length >= 1);
-      expect(a.received).toEqual([{ kind: 'profiles', origin: 'outsider' }]);
+      await until(() => a.received.some((m) => m.origin === 'outsider'));
+      // Only the messages of this test: another suite may publish on the same channel at the same time.
+      const own = a.received.filter((m) => ['x', 'outsider'].includes(String(m.origin)));
+      expect(own).toEqual([{ kind: 'profiles', origin: 'outsider' }]);
+      expect(a.received.every((m) => typeof m.kind === 'string')).toBe(true);
     } finally {
       await a.bus.stop();
       await store.close();

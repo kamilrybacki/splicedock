@@ -198,7 +198,7 @@ All notable changes to this project are recorded here. The format follows
   match nothing.
 - The dry run of a policy gives the answer of a real call. It says `allow`, `approval` or
   `deny`, and covers the `args` rules, the credential-print denies, `gh api` and
-  `gh repo delete`.
+  `gh repo delete`. A draft that cannot be saved gets the reason that saving gives.
 - **Guard → Automatic approvals** states the limits the gateway enforces, three days or
   20 uses. It used to say seven days. A grant without uses left is listed as "used up"
   instead of "active".

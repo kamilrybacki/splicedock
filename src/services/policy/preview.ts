@@ -36,16 +36,18 @@ function previewCli(argv: readonly string[], compiled: CompiledCliPolicy, profil
   return { ok: false, decision: 'deny', rule, message, ...(matched === undefined ? {} : { matched }) };
 }
 
-function previewArgs(argv: readonly string[], rules: ToolAccessPolicy['args']): CallPreview {
+function previewArgs(tool: string, argv: readonly string[], rules: ToolAccessPolicy['args']): CallPreview {
   if (!rules) return { ok: true, decision: 'allow' };
-  const result = evaluateArgsPolicy(compileArgsPolicy(rules), '', { args: argv });
+  const result = evaluateArgsPolicy(compileArgsPolicy(rules), tool, { args: argv });
   if (result.decision === 'allow') return { ok: true, decision: 'allow' };
   const rule = `args_policy.${result.rule}`;
   return result.decision === 'approval' ? approval(rule, result.rule) : deny(rule, `the args rule '${result.rule}' denies it`);
 }
 
-/** The stricter of the `cli` rules (with the CLI's built-in refusals) and the `args` rules. */
+/** The stricter of the `cli` rules (with the CLI's built-in refusals) and the `args` rules.
+ *  `tool` is the name that agents call, for example gh__run. */
 export function previewCall(
+  tool: string,
   argv: readonly string[],
   compiled: CompiledCliPolicy,
   profile: CliProfile | undefined,
@@ -53,6 +55,6 @@ export function previewCall(
 ): CallPreview {
   const rank = { allow: 0, approval: 1, deny: 2 } as const;
   const cli = previewCli(argv, compiled, profile);
-  const byArgs = previewArgs(argv, args);
+  const byArgs = previewArgs(tool, argv, args);
   return rank[byArgs.decision] > rank[cli.decision] ? byArgs : cli;
 }

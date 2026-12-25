@@ -46,7 +46,8 @@ export class PolicyStore {
   constructor(
     private readonly db: PolicyOverrideRepository,
     private readonly file: FilePolicySource,
-    private readonly validate: AccessPolicyValidator = () => {},
+    /** The check that every saved override has to pass. */
+    readonly validate: AccessPolicyValidator = () => {},
   ) {}
 
   onChange(fn: PolicyInvalidator): void {
