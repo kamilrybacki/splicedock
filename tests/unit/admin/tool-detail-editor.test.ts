@@ -22,6 +22,8 @@ interface Editor {
   addGroup(field: string): void;
   removeGroup(field: string, i: number): void;
   addGroupTag(field: string, gi: number, key: string): void;
+  handleTagKey(e: unknown, field: string, key: string): void;
+  handleGroupTagKey(e: unknown, field: string, gi: number, key: string): void;
   applyOverride(): Promise<void>;
   runDryRun(): Promise<void>;
   importJson(ev: unknown): void;
@@ -99,6 +101,34 @@ describe('policy editor of the tool page', () => {
     expect(plain(requests[0]?.body.policy)).toEqual({ cli: {
       deny_subcommands: ['auth'], approval_subcommands: ['release'], approval_subcommand_paths: [['pr', 'merge']], max_args: 256, audit: false,
     } });
+  });
+
+  it('ends the name of a subcommand at a comma, and keeps the comma in arguments and patterns', () => {
+    const { editor } = open({});
+    /** Types into a field as a browser does: a key adds its character unless the page prevents it. */
+    const type = (field: string, text: string, group?: number): void => {
+      const key = group === undefined ? `in_${field}` : `${field}_g_${group}`;
+      for (const char of [...text, 'Enter']) {
+        let prevented = false;
+        const event = { key: char, preventDefault: () => { prevented = true; } };
+        if (group === undefined) editor.handleTagKey(event, field, key); else editor.handleGroupTagKey(event, field, group, key);
+        if (!prevented && char !== 'Enter') editor.inputs[key] = (editor.inputs[key] ?? '') + char;
+      }
+    };
+    type('deny_subcommands', 'delete,apply');
+    type('deny_args', '-o=name,json');
+    type('deny_args_regex', '^.{1,40}-prod$');
+    type('deny_argv_regex', '^delete .{1,40}-prod$');
+    type('require_args', '--fields=id,name');
+    editor.addGroup('deny_subcommand_paths');
+    type('deny_subcommand_paths', 'pr,merge', 0);
+    editor.addGroup('require_any_of');
+    type('require_any_of', '--only=a,b', 0);
+    expect(plain(editor.policy)).toMatchObject({
+      deny_subcommands: ['delete', 'apply'], deny_args: ['-o=name,json'], deny_args_regex: ['^.{1,40}-prod$'],
+      deny_argv_regex: ['^delete .{1,40}-prod$'], require_args: ['--fields=id,name'],
+      deny_subcommand_paths: [['pr', 'merge']], require_any_of: [['--only=a,b']],
+    });
   });
 
   it('sends a key it does not know, so that the server can refuse it', async () => {

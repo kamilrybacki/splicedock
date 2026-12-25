@@ -1,7 +1,11 @@
 /** Redacted views of the canonical args JSON of a held call. */
 const SECRET_KEY = /pass|secret|token|key|auth|credential|cookie|session|signature|bearer/i;
 /** Names that only look like one and say which object the call is about. Their values are still checked. */
-const PLAIN_KEY = /^((issue|project|object|primary|foreign|sort|partition|cache|row)[_-]?)?keys?$|^key[_-]?names?$|^keywords?$|^authors?$/i;
+const PLAIN_KEY = /^(issue|project|object|primary|foreign|sort|partition|cache|row)[_-]?keys?$|^key[_-]?names?$|^keywords?$|^authors?$/i;
+/** Just `key` names an object in one tool and holds a credential in another. Its value is shown,
+ *  but there a token is hidden from half the usual length on. */
+const BARE_KEY = /^keys?$/i;
+const SHORT_TOKEN = /[A-Za-z0-9]{16,}/g;
 const SECRET_VALUE = /\bbearer\s+\S+|\bsk-[\w-]{16,}|\beyJ[\w-]{10,512}\.[\w.-]{0,4096}|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/gi;
 const LONG_TOKEN = /[A-Za-z0-9_-]{32,}/g;
 /** Kubernetes object names and UUIDs: short lowercase parts joined by hyphens. */
@@ -11,21 +15,25 @@ const MAX_AGENT_CHARS = 1000;
 const MASK = '[redacted]';
 
 const isToken = (text: string): boolean => /\d/.test(text) && /[A-Za-z]/.test(text) && !OBJECT_NAME.test(text);
+const hideTokens = (text: string, shape: RegExp): string => text.replace(shape, part => (isToken(part) ? MASK : part));
 
 /** Hides the words that look like a secret and keeps the rest readable. */
 function redactText(text: string): string {
   return text.replace(SECRET_VALUE, MASK).replace(/\S{32,}/g, word => {
-    const masked = word.replace(LONG_TOKEN, part => (isToken(part) ? MASK : part));
+    const masked = hideTokens(word, LONG_TOKEN);
     return masked === word || PATH_OR_URL.test(word) ? masked : MASK;
   });
 }
 
-function redact(value: unknown): unknown {
-  if (typeof value === 'string') return redactText(value);
+function redact(value: unknown, bareKey = false): unknown {
+  if (typeof value === 'string') return redactText(bareKey ? hideTokens(value, SHORT_TOKEN) : value);
   if (value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.map(redact);
+  if (Array.isArray(value)) return value.map(item => redact(item, bareKey));
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value)) out[k] = SECRET_KEY.test(k) && !PLAIN_KEY.test(k) ? MASK : redact(v);
+  for (const [k, v] of Object.entries(value)) {
+    const bare = BARE_KEY.test(k);
+    out[k] = SECRET_KEY.test(k) && !bare && !PLAIN_KEY.test(k) ? MASK : redact(v, bare);
+  }
   return out;
 }
 

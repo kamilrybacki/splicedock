@@ -252,6 +252,13 @@ describe('what the approver sees of a held call', () => {
     expect(JSON.parse(shown(args))).toEqual(args);
     expect(shown({ key: 'abcdef0123456789abcdef0123456789abcd', api_key: 'k1', keyfile: 'k2', authorization: 'k3', author_token: 'k4' })).not.toMatch(/abcdef|k[1-4]/);
   });
+  it('shows an object named by `key`, but not a credential given as `key`', () => {
+    const names = { key: 'reports/2026/summary-07.csv', keys: ['session:81', 'cart:9'], n: { key: 'OPS-12' } };
+    expect(JSON.parse(shown(names))).toEqual(names);
+    const token = 'aaaaaaaa11111111';
+    expect(JSON.parse(shown({ key: token, keys: [`id_${token}`], note: token })))
+      .toEqual({ key: '[redacted]', keys: ['id_[redacted]'], note: token });
+  });
   it('masks at any depth that canonical JSON allows', () => {
     let deep: unknown = { password: 'hunter2' };
     for (let i = 0; i < 28; i++) deep = { a: deep };

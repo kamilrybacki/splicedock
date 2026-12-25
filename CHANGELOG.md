@@ -31,8 +31,9 @@ All notable changes to this project are recorded here. The format follows
   uses (ADR 0009).
 - **A skill review counts only for the files it was made for.** The request now names the
   digest of the skill's files, and a decision applies to that digest only. When the files
-  change, the open request ends and a new one is created. When a request expires, the next
-  catalog scan or **Rescan** creates a new one; until now that took a restart.
+  change and need a review again, a new request replaces the open one. When a request
+  expires, the next catalog scan or **Rescan** creates a new one; until now that took a
+  restart.
 - A saved scan rule or judge setting makes every replica scan its skills again at once, and
   **Rescan** asks a judge again that did not answer before, without the back-off.
 - The Skills page shows the findings of the version it holds, not of a newer or older one,
@@ -65,8 +66,8 @@ All notable changes to this project are recorded here. The format follows
   that has only custom sources, every call was refused with `evidence-stale` until one of
   them had loaded, also in `audit` mode. A custom source without data now has no effect, as
   documented.
-- A changed mode of a threat source takes effect at once. Admitted servers used to keep the
-  old mode until their next check.
+- A changed mode of a threat source takes effect at once, on every replica. Admitted servers
+  used to keep the old mode until their next check.
 - The Sources page can show a version before you activate it, with the name of who saved it.
   For a source in `review` or `block` mode an agent can only save a draft, and that draft
   could not be read there. Save refuses code that cannot be loaded, and the page says when
@@ -88,6 +89,9 @@ All notable changes to this project are recorded here. The format follows
   until the next restart. Too deep recursion now ends only that script, with
   `stack overflow`. The stack limit is 320 KiB instead of 512 KiB, which the sandbox could
   never use.
+- **The code of each threat source has a sandbox of its own, too.** A classifier or processor
+  that recursed too deeply could stop all other sources until the next restart. Now only
+  its own fetch fails, and its last snapshot stays in use.
 - **A profile made with "New profile" or "Duplicate" stays after a restart.** Its saved
   manifest kept the `name` line, which the gateway refused when it started, so the
   profile and its tokens stopped working. Profiles that disappeared this way come back
@@ -96,7 +100,9 @@ All notable changes to this project are recorded here. The format follows
   for a tool named `undefined` and failed. What the page saves is now what it loaded plus
   what you edited: `approval_subcommands` and `approval_subcommand_paths` have fields of
   their own, where the page would have dropped them. It refuses to save while a typed value
-  is not added yet, and shows no subcommand fields for tools that take named arguments.
+  is not added yet, and shows no subcommand fields for tools that take named arguments. A
+  comma no longer splits an argument or a pattern: `^.{1,40}-prod$` became two patterns that
+  match nothing.
 - The dry run of a policy gives the answer of a real call. It says `allow`, `approval` or
   `deny`, and covers the `args` rules, the credential-print denies, `gh api` and
   `gh repo delete`.

@@ -78,8 +78,11 @@ document.addEventListener('alpine:init', () => {
       const a = this.policy[field]; if (!a.includes(v)) a.push(v); this.inputs[key] = '';
     },
     removeTag(field, i) { this.policy[field].splice(i, 1); },
+    // A comma ends the name of a subcommand. In every other field it belongs to an argument
+    // or a pattern: split at it, {1,40} would become two rules that match nothing.
+    endsTag(e, field) { return e.key === 'Enter' || (e.key === ',' && field.includes('subcommand')); },
     handleTagKey(e, field, key) {
-      if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); this.addTag(field, key); }
+      if (this.endsTag(e, field)) { e.preventDefault(); this.addTag(field, key); }
       else if (e.key === 'Backspace' && !this.inputs[key] && this.policy[field].length) this.policy[field].pop();
     },
     addGroup(field) { this.policy[field].push([]); },
@@ -93,7 +96,7 @@ document.addEventListener('alpine:init', () => {
       const g = this.policy[field][gi]; if (g && !g.includes(v)) g.push(v); this.inputs[key] = '';
     },
     removeGroupTag(field, gi, ti) { this.policy[field][gi].splice(ti, 1); },
-    handleGroupTagKey(e, field, gi, key) { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); this.addGroupTag(field, gi, key); } },
+    handleGroupTagKey(e, field, gi, key) { if (this.endsTag(e, field)) { e.preventDefault(); this.addGroupTag(field, gi, key); } },
     isValidRegex(pat) { try { new RegExp(pat); return true; } catch (_) { return false; } },
     setMsg(text, isError) { this.msg = text || ''; this.msgError = !!isError; },
     async applyOverride() {
