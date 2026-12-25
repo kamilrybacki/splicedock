@@ -45,11 +45,12 @@ describe('Code Mode preflight with argument rules', () => {
   let records: ToolCallRecord[];
   let audit: string[];
   let review: boolean;
+  let policyMs: number;
   let run: (code: string) => Promise<{ isError: boolean; text: string }>;
   let close: () => Promise<void>;
 
   beforeEach(async () => {
-    sent = []; records = []; audit = []; review = true;
+    sent = []; records = []; audit = []; review = true; policyMs = 0;
     vi.stubEnv('SPLICEDOCK_CODE_MODE_PREFLIGHT', 'enforce');
     vi.stubEnv('SPLICEDOCK_CODE_MODE_PREFLIGHT_PROFILES', 'ops');
     vi.stubEnv('SPLICEDOCK_CODE_MODE_MOCK_URL', MOCK);
@@ -71,7 +72,10 @@ describe('Code Mode preflight with argument rules', () => {
     profiles.addRuntimeProfile('ops', { tools: ['pay__*'], enable_code_mode: true });
     const guard = createArgsGuard({
       profile: () => 'ops',
-      accessPolicy: async () => policy,
+      accessPolicy: async () => {
+        if (policyMs) await new Promise(resolve => setTimeout(resolve, policyMs));
+        return policy;
+      },
       approve: (tool, strong) => approvals.makeArgsHook(tool, undefined, strong),
       settler: approvals,
       audit: entry => { audit.push(`${entry.decision} ${entry.rule ?? ''}`); },
@@ -156,6 +160,20 @@ describe('Code Mode preflight with argument rules', () => {
     expect(refused.text).toContain('nothing sent upstream');
     expect((await approvals.list({})).map(row => row.status)).toEqual(['approved']);
     expect(sent).toEqual([]);
+  });
+
+  it('gives the approval back when it was found only after the script had failed', async () => {
+    await run(pay('100'));
+    await approveAll();
+    policyMs = 30;
+    const release = vi.spyOn(store, 'releaseApproval');
+    const failed = await run('tools.call("pay__send", {amount: "100"}); throw new Error("typo");');
+    expect(failed.text).toContain('typo');
+    await vi.waitFor(() => { expect(release).toHaveBeenCalled(); });
+    expect((await approvals.list({})).map(row => row.status)).toEqual(['approved']);
+    policyMs = 0;
+    expect(await run(pay('100'))).toMatchObject({ isError: false });
+    expect(sent).toEqual(['100']);
   });
 
   it('records the calls it sent, not the simulated ones', async () => {

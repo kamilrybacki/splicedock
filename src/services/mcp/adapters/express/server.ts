@@ -601,8 +601,15 @@ export function buildMcpServer(
       // The simulation reserves each approval it needs, so two equal calls need two of them.
       // They go back before the review: the real run reserves and uses them itself.
       const held: ArgsSettle[] = [];
+      let simulating = true;
       const giveBack = async (): Promise<void> => {
+        simulating = false;
         for (const settle of held.splice(0)) await settle.preSendFailure();
+      };
+      const hold = (settle: ArgsSettle): void => {
+        held.push(settle);
+        // A script can fail while the approval of a call it did not await is still being looked up.
+        if (!simulating) void giveBack().catch(() => undefined);
       };
       const result = await executeWithPreflight({
         executeCode,
@@ -611,7 +618,7 @@ export function buildMcpServer(
         profile,
         catalog: () => profileService.getToolsForProfile(profile).filter(tool => ['http', 'mcp_proxy', 'cli', 'cli_passthrough'].includes(toolRegistry?.getTool(tool.name)?.driver ?? '')),
         dispatch: (tool, input, phase, exchange, sig, operation) =>
-          dispatch(tool, input, sig, { phase, mode: mode === 'enforce' ? 'enforce' : 'observe', exchange, operation, hold: settle => { held.push(settle); } }),
+          dispatch(tool, input, sig, { phase, mode: mode === 'enforce' ? 'enforce' : 'observe', exchange, operation, hold }),
         services: {
           ...services,
           review: async (input, sig) => {
