@@ -122,7 +122,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     }
     // The address keeps the marker, also when the user goes on to the HTTPS one, so it counts only for a moment.
     const justNow = Math.abs(Date.now() - Number(signedIn)) < SIGNED_IN_MARKER_MS;
-    reply.type('text/html').send(renderLoginPage({ notKept: justNow }));
+    reply.type('text/html').send(renderLoginPage({ tokenEnv: opts.tokenEnv, notKept: justNow }));
   });
 
   // Tight per-IP throttle on the credential endpoint. The app-level
@@ -134,7 +134,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
   }, async (req, reply) => {
     const submitted = (req.body && typeof req.body.token === 'string') ? req.body.token : '';
     if (!authCtx.tokens.identify(submitted)) {
-      reply.type('text/html').code(401).send(renderLoginPage({ error: true }));
+      reply.type('text/html').code(401).send(renderLoginPage({ tokenEnv: opts.tokenEnv, error: true }));
       return;
     }
     setSessionCookie(reply, submitted);

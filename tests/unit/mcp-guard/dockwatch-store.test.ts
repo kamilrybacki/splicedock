@@ -4,6 +4,8 @@ import { sqliteDb } from '../../helpers/sqlite.js';
 import { migrateSqlite } from '../../../src/services/database/adapters/sqlite/schema/index.js';
 import { createDockwatchStore } from '../../../src/services/database/adapters/dockwatch-store.js';
 import type { DockwatchRepository, PublishInput } from '../../../src/contracts/outbound/dockwatch.js';
+import type { SqlDb } from '../../../src/contracts/outbound/sql/database.js';
+import { registerOldRowsCases } from './old-rows-cases.js';
 
 const pub = (over: Partial<PublishInput> = {}): PublishInput => ({
   source: 'osv', holder: 'a', runId: 'r1', now: 10,
@@ -106,15 +108,8 @@ describe('dockwatch store (sqlite)', () => {
     expect((await repo.changesSince('osv', 2, 10)).map((c) => c.revision)).toEqual([3]);
   });
 
-  it('prunes old snapshots but keeps the change log and the newest', async () => {
-    await repo.acquireLease('osv', 'a', 1000, 0);
-    for (let i = 0; i < 4; i++) await repo.publishSnapshot(pub({ now: 10 + i }), 1000);
-    expect(await repo.pruneSnapshots('osv', 2)).toBe(2);
-    expect(await repo.listIndicators('osv', 1)).toHaveLength(0);
-    expect(await repo.listIndicators('osv', 4)).toHaveLength(1);
-    expect((await repo.currentSnapshot('osv'))?.revision).toBe(4);
-    expect(await repo.changesSince('osv', 0, 10)).toHaveLength(4);
-    expect(await repo.pruneSnapshots('none', 2)).toBe(0);
+  it('prunes nothing while no source has a snapshot', async () => {
+    expect(await repo.pruneSnapshots(2)).toBe(0);
   });
 
   it('tracks runs without storing credentials', async () => {
@@ -131,4 +126,16 @@ describe('dockwatch store (sqlite)', () => {
     expect(await repo.getMetadata('k', 100)).toBeNull();
     expect(await repo.getMetadata('absent', 1)).toBeNull();
   });
+});
+
+describe('old rows (sqlite)', () => {
+  let raw: Database.Database;
+  let db: SqlDb;
+  beforeEach(async () => {
+    raw = new Database(':memory:');
+    db = sqliteDb(raw);
+    await migrateSqlite(db);
+  });
+  afterEach(() => raw.close());
+  registerOldRowsCases(() => db);
 });

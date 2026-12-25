@@ -20,7 +20,7 @@ export function registerPushRoutes(
   app.post('/api/v1/push/subscribe', async (req, reply) => {
     if (!notifier) return reply.code(404).send(DISABLED);
     const sub = parseSubscription(req.body);
-    if (!sub) return reply.code(400).send({ error: 'invalid subscription' });
+    if (!sub) return reply.code(400).send({ error: { code: 'bad_request', message: 'Not a push subscription of a known push service' } });
     await store.upsert(sub);
     return reply.send({ ok: true });
   });
@@ -28,7 +28,7 @@ export function registerPushRoutes(
   app.post<{ Body: { endpoint?: unknown } }>('/api/v1/push/unsubscribe', async (req, reply) => {
     if (!notifier) return reply.code(404).send(DISABLED);
     const endpoint = req.body?.endpoint;
-    if (typeof endpoint !== 'string' || endpoint.length === 0 || endpoint.length > 2048) return reply.code(400).send({ error: 'invalid endpoint' });
+    if (typeof endpoint !== 'string' || endpoint.length === 0 || endpoint.length > 2048) return reply.code(400).send({ error: { code: 'bad_request', message: "'endpoint' is required" } });
     await store.remove(endpoint);
     return reply.send({ ok: true });
   });

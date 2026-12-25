@@ -54,7 +54,8 @@ describe('tool routes persist runtime tools to the store', () => {
     registry.replaceToolsForUpstream({ type: 'mcp_proxy', name: 'myapi' } as never, [{ name: 'myapi__get_user', inputSchema: { type: 'object' } }]);
     const post = await app.inject({ method: 'POST', url: '/api/v1/tools', payload: httpBody });
     expect([post.statusCode, post.json().error.message]).toEqual([409, "Tool 'myapi__get_user' comes from the MCP server 'myapi' and cannot be overridden via API"]);
-    expect((await app.inject({ method: 'PUT', url: '/api/v1/tools/myapi__get_user', payload: httpBody })).statusCode).toBe(400);
+    const put = await app.inject({ method: 'PUT', url: '/api/v1/tools/myapi__get_user', payload: httpBody });
+    expect([put.statusCode, put.json().error.message]).toEqual([409, "Tool 'myapi__get_user' comes from the MCP server 'myapi' and cannot be updated via API"]);
     const del = await app.inject({ method: 'DELETE', url: '/api/v1/tools/myapi__get_user' });
     expect([del.statusCode, del.json().error.message]).toEqual([409, "Tool 'myapi__get_user' comes from the MCP server 'myapi' and cannot be deleted"]);
     expect(await store.listRuntimeTools()).toEqual([]);

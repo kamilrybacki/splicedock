@@ -274,6 +274,20 @@ docker start splicedock
 In Kubernetes, scale the Deployment to 0, copy the volume contents with a short-lived pod that
 mounts the claim, then scale back to 1.
 
+### Make an SQLite file smaller
+
+An SQLite file keeps its size when the gateway deletes old data, and new data fills the free space.
+To give that space back, compact the file while the gateway is stopped. Make a backup first. The
+command needs free disk space for a second copy of the data.
+
+```bash
+docker stop splicedock
+docker run --rm -v splicedock-data:/var/splicedock/data --user 1000:1000 --entrypoint node \
+  ghcr.io/kamilrybacki/splicedock:v7.7.2 \
+  -e "new (require('better-sqlite3'))('/var/splicedock/data/splicedock.db').exec('VACUUM')"
+docker start splicedock
+```
+
 ### Postgres
 
 ```bash

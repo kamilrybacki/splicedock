@@ -457,6 +457,24 @@ Set `SPLICEDOCK_DB_DSN` to a `postgres://` / `postgresql://` URL to use Postgres
 created idempotently on start. SQLite must still run as a single replica. Tests: set
 `SPLICEDOCK_TEST_PG_DSN` to also run the real-Postgres concurrency suite (skipped otherwise).
 
+### What the database keeps
+
+| Data | Kept |
+|---|---|
+| Audit log | The latest 2,000 entries. For a longer history collect the [logs](observability.md#logs). |
+| Usage of each tool | Totals since the first call, the last hour by minute and the last day by hour. |
+| Reads of skills | 30 days. |
+| Lists of threat sources | The last three copies of each list. |
+| Results of threat source fetches, checks of MCP servers | 30 days. |
+| History of the circuit breaker | The latest 10,000 entries. |
+| Profiles, tools and policies | Until you delete them. |
+| Profile tokens, approvals, grants, reviews and tool proposals | For good, also after they ended. Of a token only a hash is stored. |
+
+Up to version 7.7.2 the gateway kept every copy of every threat list and every check of an MCP server. After an
+update it deletes the old ones step by step: up to 100 copies with each refresh of a list, and 200 checks with each
+new check. An SQLite file does not get smaller by itself, but the gateway uses the free space again. To give the
+space back to the system, [compact the file](self-hosting.md#make-an-sqlite-file-smaller) afterwards.
+
 ### Multi-replica cache invalidation (Postgres)
 
 With 2+ replicas on one Postgres, an admin change to tools, profiles or policy on one replica is

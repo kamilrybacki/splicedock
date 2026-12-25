@@ -59,8 +59,10 @@ export class StandingGrants {
     if(add){await this.db.prepare('INSERT INTO grant_exceptions VALUES (?,?,?,?) ON CONFLICT(tool,verb_path) DO UPDATE SET added_at=excluded.added_at,added_by=excluded.added_by').run(tool,verb,this.now(),actor);await this.db.prepare("UPDATE standing_grants SET revoked_at=?,revoked_by=? WHERE tool=? AND (?='*' OR verb_path=?) AND revoked_at IS NULL").run(this.now(),actor,tool,verb,verb);}
     else await this.db.prepare('DELETE FROM grant_exceptions WHERE tool=? AND verb_path=?').run(tool,verb);
   }
-  async revoke(id:string|undefined,actor:string):Promise<void> {
+  /** Without `id` it revokes every grant. False when there is no grant with this id. */
+  async revoke(id:string|undefined,actor:string):Promise<boolean> {
     await this.db.prepare(`UPDATE standing_grants SET revoked_at=?,revoked_by=? WHERE revoked_at IS NULL ${id?'AND id=?':''}`).run(this.now(),actor,...(id?[id]:[]));
+    return !id || !!await this.db.prepare('SELECT 1 FROM standing_grants WHERE id=?').get(id);
   }
   private async blocked(key:string):Promise<boolean> {return !!await this.db.prepare('SELECT 1 FROM grant_blocks WHERE shape_key=? AND until>?').get(key,this.now());}
   /** Block key of a whole caller/tool/verb scope, written by ambiguous rejections. */

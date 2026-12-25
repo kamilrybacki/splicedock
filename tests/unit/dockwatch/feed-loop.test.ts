@@ -23,16 +23,40 @@ describe('startFeedLoop', () => {
 
   it('retries after retryAfterMs when rate limited, then stops without rescheduling', async () => {
     let calls = 0;
-    const provider = { source: 's', fetchFeed: async () => { calls++; throw new RateLimitedError(5_000); } } as unknown as FeedProvider;
+    const provider = { source: 's', fetchFeed: async () => { calls++; throw new RateLimitedError(90_000); } } as unknown as FeedProvider;
     const stop = startFeedLoop({ repo, built: builtFeeds([provider]), intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined });
     await vi.advanceTimersByTimeAsync(0);
-    const first = calls;
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(calls).toBeGreaterThan(first);
+    await vi.advanceTimersByTimeAsync(89_000);
+    expect(calls).toBe(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(calls).toBe(2);
     stop();
     const after = calls;
     await vi.advanceTimersByTimeAsync(7_200_000);
     expect(calls).toBe(after);
+  });
+
+  it.each([
+    ['a second', 1_000, 60_000],
+    ['forty days, more than a timer can wait', 40 * 24 * 3_600_000, 3_600_000],
+  ])('waits between a minute and an hour when a source asks for %s', async (_label, asked, waited) => {
+    let calls = 0;
+    const provider = { source: 's', fetchFeed: async () => { calls++; throw new RateLimitedError(asked); } } as unknown as FeedProvider;
+    const stop = startFeedLoop({ repo, built: builtFeeds([provider]), intervalMs: 3_600_000, holder: 'h', onPublished: async () => undefined });
+    await vi.advanceTimersByTimeAsync(waited - 1);
+    expect(calls).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls).toBe(2);
+    stop();
+  });
+
+  it('does not fetch again and again when the interval is longer than a timer can wait', async () => {
+    let calls = 0;
+    const provider = { source: 's', fetchFeed: async () => { calls++; throw new Error('nope'); } } as unknown as FeedProvider;
+    const stop = startFeedLoop({ repo, built: builtFeeds([provider]), intervalMs: 40 * 24 * 3_600_000, holder: 'h', onPublished: async () => undefined });
+    await vi.advanceTimersByTimeAsync(24 * 3_600_000);
+    expect(calls).toBe(1);
+    stop();
   });
 
   it('skips runs while disabled, re-checks within 15s and resumes when re-enabled', async () => {

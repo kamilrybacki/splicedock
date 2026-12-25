@@ -6,17 +6,41 @@ import type {
   AssertionInput, ChangeRow, DockwatchRepository, FeedRunRow, IndicatorInput, SnapshotRow,
 } from '../../../contracts/outbound/dockwatch.js';
 import type { SqlDb } from '../base.js';
+import { runSweepExclusive } from '../sweep/lock.js';
 
 type N = number | string;
 const num = (v: N): number => Number(v);
 const FIND_CHUNK = 500;
 /** Bound parameters per bulk INSERT: under Postgres' 65535 and SQLite's 32766 (3.32+) variable limits. */
 const MAX_PARAMS = 30_000;
+/** Results of feed runs older than this are deleted. */
+const RUN_HISTORY_MS = 30 * 24 * 3_600_000;
+/** Snapshots removed per call: a database that never deleted any is cleaned over several refreshes. */
+const PRUNE_SNAPSHOTS = 100;
+/** Rows per DELETE, with a pause in between: a statement on SQLite stops the whole process while it runs. */
+const PRUNE_ROWS = 5_000;
+const PRUNE_PAUSE_MS = 20;
+const PRUNED_TABLES = [
+  ['dockwatch_indicators', 'source, revision, kind, value'],
+  ['dockwatch_assertions', 'source, revision, advisory_id, package_key'],
+] as const;
 
 interface SnapRaw { source: string; revision: N; run_id: string; published_at: N }
 const toSnap = (r: SnapRaw): SnapshotRow => ({
   source: r.source, revision: num(r.revision), runId: r.run_id, publishedAt: num(r.published_at),
 });
+
+/** Deletes the rows of one snapshot in steps, then the snapshot: a cleanup that was cut short finds it again. */
+async function deleteSnapshot(db: SqlDb, source: string, revision: N, step: (rows: number) => Promise<void>): Promise<void> {
+  for (const [table, key] of PRUNED_TABLES) {
+    const some = db.prepare(`DELETE FROM ${table} WHERE (${key}) IN (SELECT ${key} FROM ${table} WHERE source = ? AND revision = ? LIMIT ?)`);
+    for (let removed = PRUNE_ROWS; removed === PRUNE_ROWS;) {
+      removed = (await some.run(source, revision, PRUNE_ROWS)).changes;
+      await step(removed);
+    }
+  }
+  await db.prepare('DELETE FROM dockwatch_snapshots WHERE source = ? AND revision = ?').run(source, revision);
+}
 
 export function createDockwatchStore(db: SqlDb): DockwatchRepository {
   const currentSnapshot = async (source: string): Promise<SnapshotRow | null> => {
@@ -71,6 +95,7 @@ export function createDockwatchStore(db: SqlDb): DockwatchRepository {
     },
 
     async startRun(r) {
+      await db.prepare('DELETE FROM dockwatch_feed_runs WHERE started_at < ?').run(r.startedAt - RUN_HISTORY_MS);
       await db
         .prepare('INSERT INTO dockwatch_feed_runs (id, source, url_template, started_at) VALUES (?, ?, ?, ?)')
         .run(r.id, r.source, r.urlTemplate, r.startedAt);
@@ -163,18 +188,26 @@ export function createDockwatchStore(db: SqlDb): DockwatchRepository {
       return out;
     },
 
-    async pruneSnapshots(source, keep) {
-      const cur = await currentSnapshot(source);
-      if (!cur) return 0;
-      const cutoff = cur.revision - keep; // revisions <= cutoff are dropped
-      if (cutoff <= 0) return 0;
-      return db.transaction(async () => {
-        for (const t of ['dockwatch_indicators', 'dockwatch_assertions']) {
-          await db.prepare(`DELETE FROM ${t} WHERE source = ? AND revision <= ?`).run(source, cutoff);
-        }
-        const res = await db.prepare('DELETE FROM dockwatch_snapshots WHERE source = ? AND revision <= ?').run(source, cutoff);
-        return res.changes;
-      })();
+    async pruneSnapshots(keep) {
+      const removed = await runSweepExclusive(db, 'oldFeedSnapshots', async () => {
+        const old = (await db
+          .prepare(
+            `SELECT s.source, s.revision FROM dockwatch_snapshots s
+              WHERE s.revision <= (SELECT MAX(m.revision) FROM dockwatch_snapshots m WHERE m.source = s.source) - ?
+              ORDER BY s.source, s.revision LIMIT ?`,
+          )
+          .all(keep, PRUNE_SNAPSHOTS)) as { source: string; revision: N }[];
+        let sincePause = 0;
+        const step = async (rows: number): Promise<void> => {
+          sincePause += rows;
+          if (sincePause < PRUNE_ROWS) return;
+          sincePause = 0;
+          await new Promise<void>((resolve) => { setTimeout(resolve, PRUNE_PAUSE_MS); });
+        };
+        for (const { source, revision } of old) await deleteSnapshot(db, source, revision, step);
+        return old.length;
+      });
+      return removed ?? 0;
     },
 
     async putMetadata(key, valueJson, fetchedAt, expiresAt) {

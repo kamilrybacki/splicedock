@@ -45,5 +45,5 @@ Requests authenticated with `Authorization: Bearer ...` are exempt.
 
 Known limits: the form post `POST /admin/login` is outside the authenticated
 scope and is not covered. The admin API has no Origin check, to avoid breaking
-reverse-proxy setups; the consent page does check the Origin of its posts. The
-session cookie is SameSite=Strict.
+reverse-proxy setups. Only the pages for security keys have one: their requests
+must come from `server.consent.origin`. The session cookie is SameSite=Strict.

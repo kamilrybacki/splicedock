@@ -164,6 +164,19 @@ All notable changes to this project are recorded here. The format follows
   documented.
 - A changed mode of a threat source takes effect at once, on every replica. Admitted servers
   used to keep the old mode until their next check.
+- **A threat list that gets shorter is accepted in the end.** When more than 10% of the entries
+  were missing, the gateway refused the new list, and went on refusing it as long as the source
+  stayed that short. New entries never arrived, and MCP Guard hid every MCP server once the list
+  in use was a day old, if the source was a built-in feed. The gateway now accepts such a list
+  after three refresh intervals, or shortly before the one in use gets too old. It accepts it at
+  once after you change the source. An empty list never replaces one with entries.
+- **The database does not keep every threat list it has ever loaded.** A list with 60,000 entries
+  added about 8 MB with each hourly refresh. Three copies of a list are kept now. The results of
+  refreshes and the checks of MCP servers are deleted after 30 days. An existing SQLite file
+  keeps its size until you compact it, see [operations](docs/operations.md#storage-backend).
+- The event log on the Guard page lists a threat source that could not be fetched, with the
+  reason. Only the log of the gateway named it. A source that answers `429` is asked again after
+  at least a minute and at most an hour.
 - The Sources page can show a version before you activate it, with the name of who saved it.
   For a source in `review` or `block` mode an agent can only save a draft, and that draft
   could not be read there. Save refuses code that cannot be loaded, and the page says when
@@ -209,7 +222,14 @@ All notable changes to this project are recorded here. The format follows
 - The admin port opens the admin UI at `/` and `/admin` too. Only `/admin/` worked, and neither
   the README nor the quickstart named it. They do now.
 - **The sign-in page says why a browser did not keep the session.** Over plain HTTP a browser
-  drops the session cookie, and the right token led back to an empty form without a word.
+  drops the session cookie, and the right token led back to an empty form without a word. The
+  page also names the variable that `server.admin_token_env` sets, not always the default one.
+- **Guard → Automatic approvals** says why a change was refused. A failed **Revoke** or **Add**
+  used to do nothing that you could see.
+- Every error of the admin API has a `code` and a `message`. Revoking a grant that does not
+  exist answers `404` instead of `ok`. Changing a tool that does not exist answers `404`, and one
+  from the YAML file or an MCP server `409`; both were `400`. A change that cannot be saved no
+  longer stays in use until the next restart.
 - The Overview says that its deny rate counts held calls.
 - The **Overview** page no longer says "Everything is protected". It said so whenever no
   approval was waiting, even with MCP Guard off. The heading now tells how many calls

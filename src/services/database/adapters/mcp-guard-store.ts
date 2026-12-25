@@ -20,6 +20,10 @@ interface ReviewRaw {
 
 const num = (v: number | string): number => Number(v);
 
+/** Assessments older than this are deleted, a few with each new one, so no single write has to clear a long history. */
+const ASSESSMENT_HISTORY_MS = 30 * 24 * 3_600_000;
+const ASSESSMENT_TRIM_ROWS = 200;
+
 function toGen(r: GenRaw): GenerationRow {
   return {
     subjectKey: r.subject_key,
@@ -209,6 +213,13 @@ export function createMcpGuardStore(db: SqlDb): McpGuardRepository {
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(a.id, a.subjectKey, a.subjectDigest, a.generation, a.verdict, a.action, a.findingsJson, a.createdAt);
+      await db
+        .prepare(
+          `DELETE FROM mcp_assessments WHERE id IN (
+             SELECT id FROM mcp_assessments WHERE created_at < ? ORDER BY created_at, id LIMIT ?${db.rowLock('skip_locked')})`,
+        )
+        .run(a.createdAt - ASSESSMENT_HISTORY_MS, ASSESSMENT_TRIM_ROWS)
+        .catch(() => undefined); // the assessment counts; the next one clears what is left
     },
 
     openReview: async (subjectKey, subjectDigest, findingsDigest, now, findingsJson) => {

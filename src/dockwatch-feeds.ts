@@ -71,11 +71,20 @@ export interface FeedLoopDeps {
   readonly fetchTimeoutMs?: number;
   /** Per-source interval; falls back to `intervalMs` when it returns undefined. */
   readonly intervalOf?: (source: string) => number | undefined;
+  /** Age at which the list of a source counts as too old. */
+  readonly maxAgeOf?: (source: string) => number | undefined;
 }
 
+/** Copies of a list that stay in the database: the one in use, and two that a check in progress may still read. */
+export const KEPT_SNAPSHOTS = 3;
 export const DISABLED_RECHECK_MS = 15_000;
 /** A feed with no credential is re-checked this often, so a key set in the admin UI is picked up quickly. */
 export const NOT_CONFIGURED_RECHECK_MS = 60_000;
+/** Bounds for the pause that a rate-limited source asks for: the shortest refresh time there is, and an hour. */
+const MIN_RETRY_MS = 60_000;
+const MAX_RETRY_MS = 3_600_000;
+/** The longest delay of a Node.js timer. A longer one would fire at once. */
+const MAX_TIMER_MS = 2_147_483_647;
 
 /** Stop function that also lets the caller run feeds immediately (e.g. after the API key changed). */
 export type FeedLoopHandle = (() => void) & {
@@ -97,6 +106,7 @@ function safeRunProvider(provider: FeedProvider): FeedProvider {
   return {
     source: provider.source,
     ...(provider.maxVanishFraction !== undefined ? { maxVanishFraction: provider.maxVanishFraction } : {}),
+    ...(provider.definition !== undefined ? { definition: provider.definition } : {}),
     async fetchFeed(req) {
       try {
         return await provider.fetchFeed(req);
@@ -120,6 +130,7 @@ export function startFeedLoop(d: FeedLoopDeps): FeedLoopHandle {
 
   const tick = async (provider: FeedProvider): Promise<number> => {
     const interval = intervalFor(provider.source);
+    const maxAge = d.maxAgeOf?.(provider.source);
     try {
       if (d.enabled && !(await d.enabled(provider.source).catch(() => true))) return Math.min(interval, DISABLED_RECHECK_MS);
       const out = await runFeed({
@@ -133,8 +144,15 @@ export function startFeedLoop(d: FeedLoopDeps): FeedLoopHandle {
         signal: ac.signal,
         ...(d.fetchTimeoutMs !== undefined ? { fetchTimeoutMs: d.fetchTimeoutMs } : {}),
         ...(provider.maxVanishFraction !== undefined ? { maxVanishFraction: provider.maxVanishFraction } : {}),
+        intervalMs: interval,
+        ...(maxAge !== undefined ? { maxAgeMs: maxAge } : {}),
       });
-      if (out.status === 'published') await d.onPublished().catch(() => undefined);
+      if (out.status === 'published') {
+        await d.onPublished().catch(() => undefined);
+        await d.repo.pruneSnapshots(KEPT_SNAPSHOTS).catch((e: unknown) => {
+          if (!ac.signal.aborted) logger.warn('dockwatch old lists not deleted', { error: e instanceof Error ? e.message : String(e) });
+        });
+      }
       if (out.status === 'skipped' && out.reason === 'no-auth-key') {
         logger.warn('dockwatch feed idle: no auth key (set the env var or add it in Guard → Guard settings)', { source: provider.source });
         return Math.min(interval, NOT_CONFIGURED_RECHECK_MS);
@@ -142,7 +160,9 @@ export function startFeedLoop(d: FeedLoopDeps): FeedLoopHandle {
       // Another replica is mid-run (e.g. a key was just saved here): look again soon rather than after a full interval.
       if (out.status === 'skipped' && out.reason === 'lease-held') return Math.min(interval, NOT_CONFIGURED_RECHECK_MS);
       if (out.status === 'failed' || out.status === 'aborted') logger.warn('dockwatch feed run did not publish', { source: provider.source, status: out.status, reason: out.reason });
-      return out.status === 'rate-limited' ? out.retryAfterMs : interval;
+      if (out.status === 'aborted') return Math.min(interval, out.retryAfterMs ?? interval);
+      if (out.status === 'rate-limited') return Math.min(Math.max(out.retryAfterMs, MIN_RETRY_MS), MAX_RETRY_MS);
+      return interval;
     } catch (e) {
       logger.warn('dockwatch feed run threw', { source: provider.source, error: e instanceof Error ? e.message : String(e) });
       return interval;
@@ -157,7 +177,7 @@ export function startFeedLoop(d: FeedLoopDeps): FeedLoopHandle {
       if (dead || ac.signal.aborted) return;
       const old = timers.get(provider.source);
       if (old) clearTimeout(old);
-      const t = setTimeout(() => { timers.delete(provider.source); void run(); }, next);
+      const t = setTimeout(() => { timers.delete(provider.source); void run(); }, Math.min(next, MAX_TIMER_MS));
       t.unref();
       timers.set(provider.source, t);
     };

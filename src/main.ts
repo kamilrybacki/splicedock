@@ -321,6 +321,11 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const feedLoop = config.mcp_guard.enabled ? startFeedLoop({
     repo: dockwatchRepo, built: feeds, intervalMs: config.mcp_guard.feed_refresh_ms,
     intervalOf: (source) => registry.intervalOf(source),
+    // A source that must always be fresh follows the guard's limit, like the built-in feeds.
+    maxAgeOf: (source) => {
+      const own = config.mcp_guard.indicator_sources.includes(source) ? undefined : registry.maxAgeOf(source);
+      return own ?? config.mcp_guard.indicator_max_age_ms;
+    },
     enabled: async (source) => (await flags.isEnabled(DOCKWATCH_FEEDS))
       && (source.startsWith('custom:') || (await flags.isEnabled(feedFeatureKey(source)))),
     holder: `${hostname()}:${process.pid}`, onPublished: () => refreshService.probeOnce(),

@@ -161,6 +161,12 @@ docker run --rm -v splicedock-data:/data -v "$PWD":/backup alpine \\
   sh -c 'rm -rf /data/* && tar xzf /backup/splicedock-data-2026-11-30.tgz -C /data && chown -R 1000:1000 /data'
 docker start splicedock`;
 
+const SQLITE_COMPACT = `docker stop splicedock
+docker run --rm -v splicedock-data:/var/splicedock/data --user 1000:1000 --entrypoint node \\
+  ghcr.io/kamilrybacki/splicedock:v7.7.2 \\
+  -e "new (require('better-sqlite3'))('/var/splicedock/data/splicedock.db').exec('VACUUM')"
+docker start splicedock`;
+
 const PG_BACKUP = `pg_dump --format=custom --file splicedock-$(date +%F).dump "$SPLICEDOCK_DB_DSN"
 pg_restore --clean --if-exists --dbname "$SPLICEDOCK_DB_DSN" splicedock-2026-11-30.dump`;
 
@@ -211,6 +217,8 @@ export function selfHostingSections({ terminal, table, paragraph }) {
       terminal('SQLite backup', SQLITE_BACKUP) +
       terminal('SQLite restore', SQLITE_RESTORE) +
       paragraph('In Kubernetes, scale the Deployment to 0, copy the volume contents with a short-lived pod that mounts the claim, then scale back to 1.') +
+      paragraph('An SQLite file keeps its size when the gateway deletes old data, and new data fills the free space. To give that space back, compact the file while the gateway is stopped. Make a backup first. The command needs free disk space for a second copy of the data.') +
+      terminal('Make an SQLite file smaller', SQLITE_COMPACT) +
       terminal('Postgres', PG_BACKUP) +
       paragraph('Stop the gateway replicas before a Postgres restore. After any restore, check <code>/api/v1/health</code>, sign in to the admin UI and confirm that your profiles, tools and approval history are there and that one existing profile token still connects. Run a restore into a scratch environment now and then, so you know the backup works before you need it.')],
     ['migrate', 'Move SQLite to Postgres from the container',

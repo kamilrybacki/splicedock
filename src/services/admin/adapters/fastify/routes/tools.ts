@@ -136,22 +136,21 @@ export function registerToolRoutes(
     if (buildId(config) !== id) {
       return reply.code(400).send({ error: { code: 'bad_request', message: `Body resolves to id '${buildId(config)}' but path is '${id}'; rename is not supported — delete and re-create instead` } });
     }
+    const current = toolRegistry.getTool(id);
+    if (!current) return reply.code(404).send({ error: { code: 'not_found', message: `Tool '${id}' not found` } });
+    const fixed = whyFixed(current);
+    if (fixed) return reply.code(409).send({ error: { code: 'conflict', message: `Tool '${id}' ${fixed} and cannot be updated via API` } });
     const mcpDef = config.type === 'http'
       ? toolService.buildMcpDefForHttpTool(config)
       : toolService.buildMcpDefForCliTool(config);
-    const updatedEntry: RegistryEntry = { id, driver: config.type, source: 'runtime', config, mcpDef };
-    try {
-      // updateRuntimeTool throws for not-found / file-defined ids BEFORE the
-      // store write, so no phantom row is ever persisted.
-      const entry = toolRegistry.updateRuntimeTool(id, updatedEntry);
-      if (await store?.upsertRuntimeTool(id, config.type, config, 'admin-ui') === false) {
-        throw new Error(`An MCP server is called '${id}' already`);
-      }
-      await invalidation?.publish('tools', id);
-      return reply.send({ data: toApiEntry(entry) });
-    } catch (err: unknown) {
-      return reply.code(400).send({ error: { code: 'bad_request', message: (err as Error).message } });
+    const entry: RegistryEntry = { id, driver: config.type, source: 'runtime', config, mcpDef };
+    // Persist first, as for a new tool: after a failed write the gateway goes on with the tool as it was.
+    if (await store?.upsertRuntimeTool(id, config.type, config, 'admin-ui') === false) {
+      return reply.code(409).send({ error: { code: 'conflict', message: `An MCP server is called '${id}' already` } });
     }
+    toolRegistry.addRuntimeTool(entry);
+    await invalidation?.publish('tools', id);
+    return reply.send({ data: toApiEntry(entry) });
   });
 
   app.delete('/api/v1/tools/:id', async (req, reply) => {

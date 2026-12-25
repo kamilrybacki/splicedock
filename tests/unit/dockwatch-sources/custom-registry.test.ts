@@ -199,12 +199,27 @@ describe('createCustomSourceRegistry', () => {
     expect((await reg.active()).size).toBe(0);
   });
 
-  it('exposes the definition fetch interval', async () => {
+  it('exposes the fetch interval and the maximum age of the definition', async () => {
     const { repo } = makeRepo();
-    await activeSource(repo, 'my-list', defJson('my-list', { fetch: { url: 'https://example.org/feed.txt', intervalMs: 120_000 } }));
+    await activeSource(repo, 'my-list', defJson('my-list', { fetch: { url: 'https://example.org/feed.txt', intervalMs: 120_000, maxAgeMs: 600_000 } }));
     const reg = createCustomSourceRegistry(registryDeps(repo));
     await reg.reconcile();
     expect(reg.intervalOf('custom:my-list')).toBe(120_000);
+    expect(reg.maxAgeOf('custom:my-list')).toBe(600_000);
+    expect(reg.maxAgeOf('custom:other')).toBeUndefined();
+  });
+
+  it('tells the scheduler which version a list comes from', async () => {
+    const { repo } = makeRepo();
+    await activeSource(repo, 'my-list', defJson('my-list', { classify: CLASSIFY }));
+    const reg = createCustomSourceRegistry(registryDeps(repo));
+    await reg.reconcile();
+    const [first] = reg.providers();
+    await activeSource(repo, 'my-list', defJson('my-list'));
+    await reg.reconcile();
+    const [second] = reg.providers();
+    expect(first?.definition).toBe('1');
+    expect(second?.definition).toBe('2');
   });
 
   it('uses a fresh sandbox per fetch and disposes it every time', async () => {

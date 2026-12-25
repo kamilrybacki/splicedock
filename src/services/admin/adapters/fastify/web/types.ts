@@ -433,6 +433,8 @@ export interface WebUiOptions {
   /** Dockwatch feed health; absent when no feeds are configured. */
   dockwatch?: DockwatchWebPort;
   expectedToken: string;
+  /** Name of the variable that holds `expectedToken`, for the sign-in page. */
+  tokenEnv: string;
   /** All accepted admin tokens (legacy + named). Defaults to just `expectedToken`. */
   tokens?: AdminTokenSet;
   /** Shared secret injected by Caddy after Authelia validates. Enables SSO auto-login. */

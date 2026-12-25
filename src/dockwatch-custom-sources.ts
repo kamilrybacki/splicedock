@@ -40,6 +40,8 @@ export interface CustomSourceRegistry {
   active(): Promise<ReadonlyMap<string, SourceMode>>;
   /** The definition's fetch interval, when a provider exists for the source. */
   intervalOf(source: string): number | undefined;
+  /** The definition's maximum age of a list, when a provider exists for the source. */
+  maxAgeOf(source: string): number | undefined;
 }
 
 const PREFIX = 'custom:';
@@ -61,20 +63,21 @@ function parseDefinition(json: string): SourceDefinition | null {
 export function createCustomSourceRegistry(d: CustomSourceRegistryDeps): CustomSourceRegistry {
   const providers = new Map<string, FeedProvider>();
   const identities = new Map<string, number>();
-  const intervals = new Map<string, number>();
+  const timings = new Map<string, { readonly intervalMs: number; readonly maxAgeMs: number }>();
   /** The active sources as of the last reconcile. */
   let known: ReadonlyMap<string, SourceMode> = new Map();
 
-  const build = (source: string, definition: SourceDefinition): FeedProvider => {
-    const vanishOpt = definition.fetch.maxVanishFraction !== undefined
-      ? { maxVanishFraction: definition.fetch.maxVanishFraction }
-      : {};
+  const build = (source: string, definition: SourceDefinition, version: number): FeedProvider => {
+    const options = {
+      definition: String(version),
+      ...(definition.fetch.maxVanishFraction !== undefined ? { maxVanishFraction: definition.fetch.maxVanishFraction } : {}),
+    };
     const processSource = definition.process?.source;
     if (processSource !== undefined && d.compileProcessor !== undefined) {
       const compileProc = d.compileProcessor;
       return {
         source,
-        ...vanishOpt,
+        ...options,
         async fetchFeed(req) {
           const compiled = await compileProc(processSource);
           if (!compiled.ok) throw new Error('processor failed to load');
@@ -90,11 +93,11 @@ export function createCustomSourceRegistry(d: CustomSourceRegistryDeps): CustomS
     const classifySource = definition.classify?.source;
     if (classifySource === undefined) {
       const inner = createCustomSourceProvider({ definition, fetchText: d.fetchText });
-      return { source, ...vanishOpt, fetchFeed: (req) => inner.fetchFeed(req) };
+      return { source, ...options, fetchFeed: (req) => inner.fetchFeed(req) };
     }
     return {
       source,
-      ...vanishOpt,
+      ...options,
       async fetchFeed(req) {
         // One sandbox per fetch: its budget is total, so it must not be reused across runs.
         const compiled = await d.compile(classifySource);
@@ -131,16 +134,16 @@ export function createCustomSourceRegistry(d: CustomSourceRegistryDeps): CustomS
         d.onIssue?.(state.id, 'invalid-definition');
         continue; // rollback safety: keep the last good provider
       }
-      providers.set(source, build(source, definition));
+      providers.set(source, build(source, definition, state.activeVersion));
       identities.set(source, state.activeVersion);
-      intervals.set(source, definition.fetch.intervalMs);
+      timings.set(source, definition.fetch);
       changed = true;
     }
     for (const source of [...providers.keys()]) {
       if (known.has(source)) continue;
       providers.delete(source);
       identities.delete(source);
-      intervals.delete(source);
+      timings.delete(source);
     }
     return { changed };
   };
@@ -156,7 +159,8 @@ export function createCustomSourceRegistry(d: CustomSourceRegistryDeps): CustomS
         return known;
       }
     },
-    intervalOf: (source) => intervals.get(source),
+    intervalOf: (source) => timings.get(source)?.intervalMs,
+    maxAgeOf: (source) => timings.get(source)?.maxAgeMs,
   };
 }
 

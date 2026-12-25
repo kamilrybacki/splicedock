@@ -4,7 +4,7 @@ export function guardSections({ terminal, table, paragraph, demo }) {
     ['overview', 'What Guard checks', paragraph('<strong>Guard</strong> checks upstream MCP servers (<code>mcp_proxy</code> tools). Before it offers their tools, it compares the host of the server with your threat sources and scans the tool descriptions. On each call it looks for credentials in the arguments and in the result.') +
       paragraph('Guard is off by default: set <code>mcp_guard.enabled: true</code> in the gateway YAML and restart. From then on each new or changed server stays hidden until you approve it. Guard does not check HTTP and CLI tools. Skills have their own scanner, which does not need this setting.') +
       demo('guardSources')],
-    ['categories', 'Threat source categories', paragraph('A threat source belongs to one of three categories, depending on how it delivers its data. Add your own under <strong>Guard → Protections → Sources &amp; Wizard</strong>, or start with two prepared sources: <code>mcp_guard.starter_pack: true</code>.') +
+    ['categories', 'Threat source categories', paragraph('A threat source belongs to one of three categories, depending on how it delivers its data. Add your own under <strong>Guard → Protections → Sources &amp; Wizard</strong>, switch on a <a href="guard.html#feeds">built-in feed</a>, or do both.') +
       table(['Category', 'Transport & format', 'Typical use'], [
         ['<code>static-dataset</code>', 'HTTPS plain text or CSV snapshots', 'Blocklists of hosts and domains, one per line or as CSV columns.'],
         ['<code>api</code>', 'Authenticated HTTPS JSON REST endpoints', 'An API of your own or of a partner, with a key from <code>secretRef</code> if it needs one.'],
@@ -23,8 +23,28 @@ export function guardSections({ terminal, table, paragraph, demo }) {
         ['<code>block</code>', 'The server is denied', 'The server is hidden until you approve it'],
       ]) +
       paragraph('<code>informational</code> has no effect in any mode. A source that you add in the admin UI starts in <code>audit</code> mode, and the UI asks you to confirm <code>review</code> and <code>block</code>. A source under <code>mcp_guard.custom_sources</code> in the gateway YAML starts in the mode set there.') +
-      paragraph('A custom source that cannot be loaded blocks nothing, in every mode. The table shows it as stale.') +
-      paragraph('The built-in feeds <code>certpl</code>, <code>threatcafe</code> and <code>urlhaus</code> (<code>mcp_guard.feeds</code>) work differently. They have no mode: a match denies the server, and while a feed has no fresh data every upstream MCP server stays hidden.')],
+      paragraph('A custom source that has never been loaded blocks nothing, in every mode. When a later fetch fails, its last list stays in use, and the table shows the source as stale once that list is older than <code>fetch.maxAgeMs</code>.')],
+    ['feeds', 'Built-in feeds', paragraph('Three feeds come with the gateway. List the ones you want under <code>mcp_guard.feeds</code>, each at most once:') +
+      table(['Type', 'What it delivers', 'What it needs'], [
+        ['<code>certpl</code>', 'Phishing hosts from the warning list of CERT Polska.', 'Nothing.'],
+        ['<code>urlhaus</code>', 'Hosts that spread malware, from abuse.ch.', 'An Auth-Key of abuse.ch: in the variable <code>SPLICEDOCK_URLHAUS_AUTH_KEY</code>, in another one that <code>auth_key_env</code> names, or saved under <strong>Guard → Guard settings</strong>. Without a key the feed stays idle and holds nothing back.'],
+        ['<code>threatcafe</code>', 'Malicious npm and PyPI packages. Guard does not compare packages yet, so this feed never matches a server.', '<code>key_id</code> and <code>public_key_pem</code> of the Ed25519 key that signs the feed.'],
+      ]) +
+      terminal('splicedock.yaml', [
+        'mcp_guard:',
+        '  enabled: true',
+        '  feeds:',
+        '    - type: certpl',
+        '    - type: urlhaus',
+        '  feed_refresh_ms: 3600000       # one hour, the default; at least one minute',
+        '  indicator_max_age_ms: 86400000 # one day, the default',
+      ].join('\n')) +
+      paragraph('A built-in feed has no mode: a match denies the server. While a feed has no list, or only one that is older than <code>indicator_max_age_ms</code>, every upstream MCP server stays hidden. This holds for <code>threatcafe</code> too. If you run a mirror of a feed, set its address as <code>base_url</code>.') +
+      paragraph('To demand the same of a source of your own, name it in <code>mcp_guard.indicator_sources</code>, for example <code>[custom:rest-threat-api]</code>. From then on each match denies the server, whatever the mode and the label, and all servers stay hidden while the source has no fresh list. A name that nothing delivers hides them for good.') +
+      paragraph('<code>mcp_guard.starter_pack: true</code> adds two custom sources in <code>audit</code> mode, which you can change like your own: <code>certpl-domains</code> with the hosts of CERT Polska and <code>threatcafe</code> with the packages. A list such as <code>[certpl-domains]</code> adds only those that it names. The variable <code>SPLICEDOCK_DOCKWATCH_STARTER_PACK=true</code> adds both.')],
+    ['refresh', 'How a list stays up to date', paragraph('The gateway fetches a source when it starts and then once per interval: <code>fetch.intervalMs</code> for a custom source, <code>mcp_guard.feed_refresh_ms</code> for a built-in feed. When a fetch fails, the last list stays in use, and the <strong>Event log</strong> under <strong>Guard → Protections</strong> gives the reason. A source that answers <code>429</code> or <code>503</code> is asked again after the time in its <code>Retry-After</code> header, but not sooner than after a minute and not later than after an hour.') +
+      paragraph('A broken download often looks like a short list. So the gateway refuses a new list at first when more than 10% of the entries are missing. If the source stays that short, the list is accepted after three intervals, or shortly before the one in use gets too old. After you change a source, its next list is accepted at once. An empty list never replaces one with entries. For a custom source, <code>fetch.maxVanishFraction</code> sets another share.') +
+      paragraph('The database keeps the last three copies of each list, and the results of the fetches for 30 days.')],
     ['custom-source', 'Add a custom source', paragraph('You do not need a manifest to add a source. Under <strong>Guard → Protections → Sources &amp; Wizard</strong>, open the wizard: give the source an id and a category, enter the HTTPS URL, pick a parser and paste a sample of the response to preview the parsed rows. Then write the <code>process(row)</code> function in TypeScript, check it with <strong>Validate</strong> and run it on the real data with <strong>Test live</strong>. <strong>Save</strong> refuses a definition with errors and code that cannot be loaded.') +
       paragraph('<strong>Save (Audit)</strong> stores the source as an inactive version in <code>audit</code> mode. Click <strong>Activate</strong> to use it. The gateway fetches active sources only when <code>mcp_guard.enabled</code> is <code>true</code>. Once the first snapshot has arrived, the row shows the source as fresh with its number of indicators.') +
       paragraph('When you trust the source, change its mode to <code>review</code> or <code>block</code>. The gateway then checks the admitted servers again at once.') +
@@ -58,6 +78,46 @@ export function guardSections({ terminal, table, paragraph, demo }) {
       ].join('\n')) +
       paragraph('The <code>process(row)</code> function runs in a QuickJS sandbox without access to files, the network or the environment. Return an array of indicators (<code>{ kind, value, label }</code>), or an empty array to skip a row.') +
       paragraph('Besides the ECMAScript built-ins, the sandbox ships a small library: <code>URL</code> and <code>URLSearchParams</code>, <code>atob</code>/<code>btoa</code>, UTF-8 <code>TextEncoder</code>/<code>TextDecoder</code>, a <code>console</code> whose output goes nowhere, and <code>dw</code> helpers (<code>dw.host(row.url)</code>, <code>dw.pkg(ecosystem, name, version)</code>, <code>dw.refang</code>, <code>dw.isIP</code>, <code>dw.str</code>, <code>dw.list</code>). <code>dw.host</code>, <code>dw.pkg</code> and <code>dw.str</code> return <code>null</code> for a value they cannot use, <code>dw.isIP</code> returns 4, 6 or 0, and <code>dw.list</code> always returns an array. There is no <code>fetch</code>, timers, <code>crypto</code> or <code>Buffer</code>, and no <code>import</code>/<code>require</code> or <code>async</code>. Keep <code>process</code> deterministic: avoid <code>Math.random()</code>, <code>Date.now()</code> and <code>new Date()</code> without an argument. The wizard editor flags all of these and lists them under <em>What runs in the sandbox</em>.')],
+    ['mapping-example', 'Example: a CSV list without code', paragraph('When each row already holds the value, a <code>mapping</code> replaces <code>process(row)</code>. This one reads the column <code>url</code> of a CSV file and keeps the host:') +
+      terminal('splicedock.yaml', [
+        'mcp_guard:',
+        '  enabled: true',
+        '  custom_sources:',
+        '    - mode: review',
+        '      definition:',
+        '        apiVersion: dockwatch.splicedock/v1',
+        '        id: blocked-hosts',
+        '        title: Blocked hosts',
+        '        fetch:',
+        '          url: https://lists.example.org/hosts.csv',
+        '        parser:',
+        '          type: csv',
+        '          delimiter: ";"',
+        '        mapping:',
+        '          kind: host',
+        '          value: $.url',
+        '          transform: url-host',
+        '        defaultLabel: malicious',
+      ].join('\n'))],
+    ['definition', 'All fields of a source', table(['Field', 'Meaning', 'Default'], [
+      ['<code>apiVersion</code>', 'Always <code>dockwatch.splicedock/v1</code>.', 'required'],
+      ['<code>id</code>', 'Up to 40 lower-case letters, digits and dashes. The gateway calls the source <code>custom:&lt;id&gt;</code>.', 'required'],
+      ['<code>title</code>', 'Name in the admin UI, up to 80 characters.', 'required'],
+      ['<code>category</code>', 'One of the three categories. It only helps you to sort your sources.', 'none'],
+      ['<code>fetch.url</code>', 'HTTPS address on a public host. Redirects are refused.', 'required'],
+      ['<code>fetch.secretRef</code>, <code>fetch.secretHeader</code>', 'Name of the key, and the header that carries it. In <code>Authorization</code> a key without a scheme gets <code>Bearer</code> in front. The source is not fetched while the key is missing.', 'no key; <code>Authorization</code>'],
+      ['<code>fetch.signature</code>', 'Address and key of an Ed25519 signature: <code>algorithm: ed25519</code>, <code>url</code>, <code>keyId</code>, <code>publicKeyPem</code>. A list without a valid signature is refused. The file at <code>url</code> is JSON with <code>algorithm: "Ed25519"</code>, <code>key_id</code>, <code>signature_b64</code> over the bytes of the list and, if you like, their <code>sha256</code>.', 'none'],
+      ['<code>fetch.intervalMs</code>', 'Time between two fetches, from one minute to seven days.', '1 hour'],
+      ['<code>fetch.maxAgeMs</code>', 'Age from which the list counts as stale. At least <code>intervalMs</code>.', '1 day'],
+      ['<code>fetch.timeoutMs</code>', 'Time for one fetch, from 1 to 60 seconds.', '15 seconds'],
+      ['<code>fetch.maxBytes</code>', 'Size of the response, up to 16 MiB.', '5 MiB'],
+      ['<code>fetch.maxVanishFraction</code>', 'Share of the entries that may be missing before a new list is <a href="guard.html#refresh">refused at first</a>, from 0 to 1.', '0.1'],
+      ['<code>parser</code>', '<code>type: json</code> with the <code>path</code> to an array (<code>$</code> is the whole document), <code>jsonl</code>, <code>csv</code> with a <code>delimiter</code> and the column names in the first row, or <code>text</code> with one entry per line, where lines that start with <code>#</code> are skipped. At most 200,000 rows.', 'required; <code>$</code> and <code>,</code>'],
+      ['<code>process</code>', 'Your function <code>process(row)</code>: <code>language: ts</code> and its <code>source</code>, up to 20,000 characters.', 'required without <code>mapping</code>'],
+      ['<code>mapping</code>', '<code>kind</code> (<code>host</code> or <code>package</code>), <code>value</code> with the path to the value in a row (<code>$</code> for a text line) and <code>transform</code>: <code>none</code>, <code>lowercase</code> or <code>url-host</code>, which takes the host of a URL. For <code>classify</code> you can also read <code>externalId</code> and up to eight <code>attributes</code>, each with a path of its own.', 'required without <code>process</code>'],
+      ['<code>classify</code>', 'With a <code>mapping</code>: a function <code>classify(record)</code> that returns the label. It gets <code>kind</code>, <code>value</code>, <code>externalId</code> and <code>attributes</code>. The label <code>ignore</code> drops the entry.', '<code>defaultLabel</code> for all'],
+      ['<code>defaultLabel</code>', '<code>malicious</code>, <code>suspicious</code> or <code>informational</code>.', '<code>suspicious</code>'],
+    ])],
     ['feed-example', 'Example: a feed of package advisories (JSONL)', paragraph('A feed of package advisories arrives as JSONL and gives <code>package</code> indicators in the form <code>ecosystem:name</code>. Guard stores them but does not compare them yet, so such a source has no effect on admission:') +
       terminal('Package feed manifest (YAML)', [
         'apiVersion: dockwatch.splicedock/v1',
@@ -110,7 +170,7 @@ export function guardSections({ terminal, table, paragraph, demo }) {
       paragraph('The judge is an extra look, not an allowlist: the fixed checks run first. What a failed or unclear answer does depends on the check. A Code Mode script in <code>enforce</code> mode waits for your approval; in <code>observe</code> mode it runs. A new skill is not served until the judge answers. For a tool manifest the failure is ignored, unless you tick <strong>Required</strong>.')],
     ['bundled-skills', 'Authoring new sources with an agent', paragraph('Splicedock bundles a <code>dockwatch-authoring</code> skill (see <a href="skills.html">Skills</a>) and <code>dockwatch__*</code> tools, so an agent can draft a threat source. The profile needs <code>dockwatch__*</code> in <code>tools</code> (<code>*</code> covers it too), and for the skill <code>skills.enabled: true</code> and <code>splicedock/**</code> in <code>skills</code>. A regex rule the agent only writes as text; you paste it into the admin UI:') +
       '<ul>' +
-      '<li>The agent can check a draft with <code>dockwatch__validate_source</code> and run it on a sample with <code>dockwatch__test_source</code>. A test is not required before it submits the draft.</li>' +
+      '<li>The agent lists the sources with <code>dockwatch__list_sources</code> and reads one with <code>dockwatch__get_source</code>. It can check a draft with <code>dockwatch__validate_source</code> and run it on a sample with <code>dockwatch__test_source</code>, and submits it with <code>dockwatch__propose_source</code>. A test is not required before that.</li>' +
       '<li>A new source, or a change to a source in <code>audit</code> mode, is active at once in <code>audit</code> mode. A change to a source in <code>review</code> or <code>block</code> mode stays inactive until an operator activates it. An agent cannot change the mode. Secrets in known formats are refused, but not every key is found.</li>' +
       '<li>The operator reads the new version with <strong>View</strong>, activates it or changes the mode in the admin UI. The page shows who saved a version and its full definition, but does not mark what changed. A <code>secretRef</code> reads the environment variable <code>SPLICEDOCK_SOURCE_SECRET_&lt;NAME&gt;</code>, which you set on the gateway.</li>' +
       '</ul>'],

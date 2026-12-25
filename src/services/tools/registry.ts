@@ -54,20 +54,6 @@ export class ToolRegistry {
     this.runtimeTools = new Map(entries.map((e) => [e.id, e] as const));
   }
 
-  /** Updates an existing runtime tool. Throws if not found or if it is file-defined. */
-  updateRuntimeTool(id: string, entry: RegistryEntry): RegistryEntry {
-    if (this.fileTools.has(id)) {
-      throw new Error(`Tool '${id}' is file-defined and cannot be updated via API`);
-    }
-    if (!this.runtimeTools.has(id)) {
-      throw new Error(`Tool '${id}' not found`);
-    }
-    this.mutationCount += 1;
-    this.revisionCount += 1;
-    this.runtimeTools.set(id, entry);
-    return entry;
-  }
-
   getTool(id: string): RegistryEntry | undefined {
     return this.runtimeTools.get(id) ?? this.fileTools.get(id) ?? this.upstreamTools.get(id);
   }

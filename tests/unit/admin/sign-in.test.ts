@@ -10,7 +10,7 @@ let app: ReturnType<typeof Fastify> | undefined;
 
 async function build() {
   app = Fastify({ logger: false });
-  registerWebUiRoutes(app, { expectedToken: TOKEN } as unknown as WebUiOptions);
+  registerWebUiRoutes(app, { expectedToken: TOKEN, tokenEnv: 'SPLICEDOCK_ADMIN_TOKEN' } as unknown as WebUiOptions);
   await app.ready();
   return app;
 }

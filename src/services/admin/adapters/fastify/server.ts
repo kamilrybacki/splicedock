@@ -199,10 +199,10 @@ export async function createAdminServer(
     if(extras?.breaker){
       authed.get('/api/v1/breaker',async()=>await extras.breaker!.list());
       authed.post<{Params:{scope:string;action:string}}>('/api/v1/breaker/:scope/:action',async(req,reply)=>{
-        if(!['reset','trip'].includes(req.params.action))return reply.code(404).send();
+        if(!['reset','trip'].includes(req.params.action))return reply.code(404).send({error:{code:'not_found',message:"The action is 'trip' or 'reset'"}});
         // Identity is established by the admin auth hook; reasons are fixed codes, never request text.
         const ok=await extras.breaker!.control(req.params.scope,req.params.action==='trip',req.adminIdentity ?? 'admin');
-        return ok?{ok:true}:reply.code(404).send();
+        return ok?{ok:true}:reply.code(404).send({error:{code:'not_found',message:`The breaker has not seen the scope '${req.params.scope}' yet`}});
       });
     }
     if(consent) registerEnrollmentRoutes(authed,consent);
@@ -245,6 +245,7 @@ export async function createAdminServer(
   if (extras) {
     registerWebUiRoutes(app, {
       expectedToken: adminToken,
+      tokenEnv: config.server.admin_token_env,
       tokens: adminTokens,
       autheliaBypassSecret: process.env['SPLICEDOCK_AUTHELIA_SECRET'] || undefined,
       snapshot: async () => {
