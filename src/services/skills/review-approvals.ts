@@ -11,6 +11,7 @@
 import type {
   SkillReviewDecision,
   SkillReviewRepository,
+  SkillReviewRow,
 } from '../../contracts/outbound/repositories.js';
 import type { InvalidationPublisher } from '../../contracts/outbound/invalidation/bus.js';
 import { logger } from '../../common/logger.js';
@@ -84,6 +85,8 @@ export class SkillReviewCoordinator {
   private approvals: SkillReviewApprovals | undefined;
   private registry: SkillRegistry | undefined;
   private publisher: InvalidationPublisher | undefined;
+  /** Digest of the content that this replica held last, per skill path. */
+  private readonly held = new Map<string, string>();
 
   constructor(options: SkillReviewCoordinatorOptions) {
     this.reviews = options.reviews;
@@ -130,12 +133,14 @@ export class SkillReviewCoordinator {
    * exists (`'open'`). The durable skill_reviews row holds the decision; its
    * approval_id is the dedupe key, so an expired request is replaced, not
    * duplicated. A request belongs to one digest: when the files change, the
-   * open request for the older content ends and a new one is created.
+   * open request for the replaced content ends and a new one is created.
    */
   async requestReview(path: string, digest: string, findings: readonly Finding[]): Promise<boolean | 'open'> {
     const approvals = this.approvals;
     if (approvals === undefined) return false;
     const now = this.now();
+    const previous = this.held.get(path);
+    this.held.set(path, digest);
 
     let row;
     try {
@@ -156,7 +161,11 @@ export class SkillReviewCoordinator {
         // Treat an unreadable approval as absent and request a fresh one.
       }
       if (existing !== null && isAbout(existing, digest)) {
-        if (existing.status === 'pending' && existing.expires_at > now) return 'open';
+        if (existing.status === 'pending' && existing.expires_at > now) {
+          // Another replica had these files first and asked. The request for the replaced ones can end now.
+          if (previous !== undefined && previous !== digest) await this.withdrawReplaced(approvals, row, previous);
+          return 'open';
+        }
         if (existing.status === 'approved' || existing.status === 'rejected') {
           // A decision that never reached the decision hook still stands.
           const decision = existing.status;
@@ -182,7 +191,7 @@ export class SkillReviewCoordinator {
         approvalContext: `skill review: ${trim(path, 160)}`,
       });
       await this.reviews.setSkillReviewApprovalId(path, digest, created.id);
-      await this.withdrawOlder(approvals, path, created.id);
+      await this.withdrawReplaced(approvals, row, previous);
       return true;
     } catch (err) {
       logger.warn('skill review approval request failed', { skill_path: path, error: (err as Error).message });
@@ -190,15 +199,21 @@ export class SkillReviewCoordinator {
     }
   }
 
-  /** End the open requests for other content of the same skill; deciding them would change nothing. */
-  private async withdrawOlder(approvals: SkillReviewApprovals, path: string, currentId: string): Promise<void> {
+  /**
+   * End the open requests for content that `current` replaced: older content, and what this replica
+   * held before. Deciding them would change nothing. Any other request belongs to newer content that
+   * another replica holds. It stays open, because two replicas that end each other's requests would
+   * leave the operator none to answer.
+   */
+  private async withdrawReplaced(approvals: SkillReviewApprovals, current: SkillReviewRow, previous: string | undefined): Promise<void> {
     try {
       for (const row of await this.reviews.listSkillReviews({ status: 'pending' })) {
-        if (row.skill_path !== path || row.approval_id === null || row.approval_id === currentId) continue;
+        if (row.skill_path !== current.skill_path || row.aggregate_digest === current.aggregate_digest || row.approval_id === null) continue;
+        if (row.created_at >= current.created_at && row.aggregate_digest !== previous) continue;
         await approvals.withdrawSystemApproval(row.approval_id);
       }
     } catch (err) {
-      logger.warn('skill review: older request not closed', { skill_path: path, error: (err as Error).message });
+      logger.warn('skill review: replaced request not closed', { skill_path: current.skill_path, error: (err as Error).message });
     }
   }
 

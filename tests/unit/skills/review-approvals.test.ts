@@ -132,6 +132,25 @@ describe('SkillReviewCoordinator', () => {
       expect(pending.map((row) => row.argv[1])).toEqual([DIGEST]);
     });
 
+    it('leaves a request open for each version while two replicas hold different ones', async () => {
+      const updated = new SkillReviewCoordinator({ reviews: store, now: () => nowValue });
+      updated.bindApprovals(service);
+      const scan = async () => {
+        await updated.requestReview('alpha', NEXT, NEXT_FINDINGS);
+        await coord.requestReview('alpha', DIGEST, FINDINGS); // still has the old files
+      };
+      await scan();
+      const open = (await service.list({ status: 'pending' })).map((row) => row.id).sort();
+      expect(open).toHaveLength(2);
+      const asked = requested.length;
+      for (let i = 0; i < 3; i += 1) await scan();
+      expect((await service.list({ status: 'pending' })).map((row) => row.id).sort()).toEqual(open);
+      expect(requested).toHaveLength(asked);
+
+      expect(await coord.requestReview('alpha', NEXT, NEXT_FINDINGS)).toBe('open'); // now it has the new files too
+      expect((await service.list({ status: 'pending' })).map((row) => row.argv[1])).toEqual([NEXT]);
+    });
+
     it('applies a decision only to the content the request names', async () => {
       const [first] = await service.list({ status: 'pending' });
       // Rows written by an earlier version may share one request.

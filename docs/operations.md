@@ -272,8 +272,8 @@ files before you decide. It expires after 10 minutes by default; the skill then 
 asks again at the next catalog scan. Press **Rescan** on the Skills page to get a new request.
 
 A request and its decision count for exactly the files they were made for, by a digest of all of them.
-Unchanged content keeps its decision. When the files change, an open request ends and the skill is scanned
-again: if it is clean it is served at once, and if it is suspicious a new request is created. Skills from
+Unchanged content keeps its decision. When the files change, the skill is scanned again: if it is clean it is
+served at once, and if it is suspicious a new request replaces the older one. Skills from
 `skills.import.dir` and `skills.learn.dir` always wait for a review. If the scanner or review store is
 unavailable the skill is not served.
 

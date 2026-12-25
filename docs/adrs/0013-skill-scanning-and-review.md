@@ -73,7 +73,8 @@ happens on a positive finding, not the rule set.
    review cannot reappear as pending. The scanner reports a held skill on every
    refresh, so an expired request is replaced by the next one. A request names the
    digest it is about, and its decision applies to that digest only. When the files
-   change, the open request for the older content ends.
+   change and need a review again, the new request replaces the open one. While two
+   replicas hold different versions, each version keeps its own request.
 
 7. **Per-refresh cap.** A single catalog refresh issues at most 20 fresh review
    requests (`DEFAULT_MAX_REVIEW_REQUESTS_PER_REFRESH`). Undecided skills beyond

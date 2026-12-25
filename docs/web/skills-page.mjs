@@ -63,7 +63,7 @@ export function skillsSections({ terminal, table, paragraph, demo }) {
       ].join('\n'))],
     ['review', 'Reviewing a held skill', paragraph('A suspicious skill creates an approval of kind <code>skill_review</code>. Approve it to serve the skill, reject it to keep it blocked. The request shows the findings, not the files, so read the files before you decide.') +
       paragraph('The request expires after 10 minutes by default. The skill then stays held, and the gateway asks again at the next catalog scan: press <strong>Rescan</strong> on the Skills page.') +
-      paragraph('A request and its decision count for exactly the files they were made for, by a digest of all of them. Unchanged content keeps its decision. When the files change, an open request ends and the skill is scanned again: if it is clean it is served at once, and if it is suspicious a new request is created.')],
+      paragraph('A request and its decision count for exactly the files they were made for, by a digest of all of them. Unchanged content keeps its decision. When the files change, the skill is scanned again: if it is clean it is served at once, and if it is suspicious a new request replaces the older one.')],
     ['client', 'Client usage', demo('skillSlash') + '<ul>' +
       '<li>Read skills with <code>resources/list</code> and <code>resources/read</code> at <code>skill://&lt;path&gt;/SKILL.md</code>.</li>' +
       '<li><code>skills/list</code> returns the catalog; <code>skills/get</code> returns frontmatter and a manifest of uri, digest and size.</li>' +

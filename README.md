@@ -479,9 +479,9 @@ The approval request expires after 10 minutes by default
 (`server.consent.approval_ttl_seconds`). The skill then stays held, and the gateway
 asks again at the next catalog scan: press **Rescan** on the Skills page. A request and
 its decision count for exactly the files they were made for, by a digest over all of
-them. Unchanged content keeps its decision. When the files change, an open request ends
-and the skill is scanned again: if it is clean it is served at once, and if it is
-suspicious a new request is created. Skills from `skills.import.dir` and `skills.learn.dir` always wait
+them. Unchanged content keeps its decision. When the files change, the skill is scanned
+again: if it is clean it is served at once, and if it is suspicious a new request replaces
+the older one. Skills from `skills.import.dir` and `skills.learn.dir` always wait
 for a review, even when the scan finds nothing. A read re-checks the digest against the
 manifest. A skill is not served when the gateway cannot scan it or reach the review store.
 `skills.scan.enabled: false` turns scanning off.
