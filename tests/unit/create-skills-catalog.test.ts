@@ -109,6 +109,17 @@ describe('createSkillsCatalog', () => {
     expect(rejections[0]?.findings[0]?.ruleId).toBe('r2');
   });
 
+  it('shows the review of the content that was held, not of a newer version', async () => {
+    const rows = [
+      review({ skill_path: 'p', aggregate_digest: 'D2', status: 'pending', findings_json: other, approval_id: 'apr-d2', created_at: 20 }),
+      review({ skill_path: 'p', aggregate_digest: 'D1', status: 'pending', approval_id: 'apr-d1', created_at: 10 }),
+    ];
+    const held = { path: 'p', reason: 'pending_review', message: 'm' };
+    const { rejections } = await supplierFor([{ ...held, digest: 'D1' }, { ...held, digest: 'unseen' }], rows)();
+    expect(rejections.map((r) => r.approvalId)).toEqual(['apr-d1', null]);
+    expect(rejections[1]?.findings).toEqual([]);
+  });
+
   it('a pending_review rejection shows the newest pending row, not a newer decided one', async () => {
     const rows = [
       review({ skill_path: 'p', aggregate_digest: 'D3', status: 'rejected', findings_json: other, approval_id: 'apr-d3', created_at: 30 }),

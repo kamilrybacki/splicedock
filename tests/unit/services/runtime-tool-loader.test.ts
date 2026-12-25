@@ -59,6 +59,17 @@ describe('loadRuntimeTools', () => {
     expect(registry.getTool('myapi__get_user')?.source).toBe('file');
   });
 
+  it('logs that a stored tool takes the name of a tool that an MCP server offers', async () => {
+    const warnings: unknown[] = [];
+    const log = { info() {}, warn: (event: string, fields?: Record<string, unknown>) => { warnings.push([event, fields]); } };
+    registry.replaceToolsForUpstream({ type: 'mcp_proxy', name: 'myapi' } as ToolConfig, [{ name: 'myapi__get_user', inputSchema: { type: 'object' } }]);
+    await store.upsertRuntimeTool('myapi__get_user', 'http', httpConfig);
+    await store.upsertRuntimeTool('fs__ls', 'cli', cliConfig);
+    await loadRuntimeTools(store, registry, toolService, log);
+    expect(warnings).toEqual([['refresh_names_taken', { upstream: 'myapi', tools: ['myapi__get_user'] }]]);
+    expect(registry.getTool('myapi__get_user')?.driver).toBe('http');
+  });
+
   it('skips a shape-invalid persisted row without throwing (no startup crash)', async () => {
     // A JSON-valid but schema-invalid config (e.g. config drift / manual edit).
     await store.upsertRuntimeTool('bad__tool', 'http', { type: 'http', name: 'bad' } as never);

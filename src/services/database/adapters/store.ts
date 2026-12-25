@@ -104,6 +104,15 @@ export class SplicedockStore
       logger.info('db open', { backend: 'postgres' });
       return new SplicedockStore(pg);
     }
+    try {
+      return await SplicedockStore.openFile(path);
+    } catch (error) {
+      // SQLite does not say which file it means.
+      throw new Error(`cannot use the SQLite file ${path}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    }
+  }
+
+  private static async openFile(path: string): Promise<SplicedockStore> {
     if (path !== ':memory:') {
       mkdirSync(dirname(path), { recursive: true });
     }
@@ -312,21 +321,23 @@ export class SplicedockStore
     return out;
   }
 
-  async upsertRuntimeTool(id: string, driver: 'http' | 'cli' | 'mcp_proxy', config: ToolConfig, createdBy: string | null = null): Promise<void> {
-    await this.db
+  async upsertRuntimeTool(id: string, driver: 'http' | 'cli' | 'mcp_proxy', config: ToolConfig, createdBy: string | null = null): Promise<boolean> {
+    const info = await this.db
       .prepare(
         `INSERT INTO runtime_tools (id, driver, config_json, created_at, created_by)
          VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            driver      = excluded.driver,
            config_json = excluded.config_json,
-           created_by  = excluded.created_by`,
+           created_by  = excluded.created_by
+         WHERE (runtime_tools.driver = 'mcp_proxy') = (excluded.driver = 'mcp_proxy')`,
       )
       .run(id, driver, JSON.stringify(config), Date.now(), createdBy);
+    return info.changes > 0;
   }
 
-  async deleteRuntimeTool(id: string): Promise<boolean> {
-    const info = await this.db.prepare('DELETE FROM runtime_tools WHERE id = ?').run(id);
+  async deleteRuntimeTool(id: string, driver?: 'mcp_proxy'): Promise<boolean> {
+    const info = await this.db.prepare(`DELETE FROM runtime_tools WHERE id = ? AND driver ${driver ? '=' : '<>'} 'mcp_proxy'`).run(id);
     return info.changes > 0;
   }
 
@@ -694,9 +705,7 @@ export class SplicedockStore
   async getApproval(id: string): Promise<ApprovalRow | null> {
     const row = await this.db
       .prepare(
-        `SELECT id, tool, argv_hash, argv_json, rule, matched, status,
-                requested_at, expires_at, approved_at, approved_by, consumed_at, profile, cwd, approval_context, consent_method
-           FROM pending_approvals WHERE id = ?`,
+        `SELECT ${APPROVAL_COLUMNS} FROM pending_approvals WHERE id = ?`,
       )
       .get(id) as ApprovalRowRaw | undefined;
     return row ? mapApproval(row) : null;
@@ -707,8 +716,7 @@ export class SplicedockStore
     const rows = (opts.status
       ? await this.db
           .prepare(
-            `SELECT id, tool, argv_hash, argv_json, rule, matched, status,
-                    requested_at, expires_at, approved_at, approved_by, consumed_at, profile, cwd, approval_context, consent_method
+            `SELECT ${APPROVAL_COLUMNS}
                FROM pending_approvals
               WHERE status = ?
               ORDER BY requested_at DESC LIMIT ?`,
@@ -716,8 +724,7 @@ export class SplicedockStore
           .all(opts.status, limit)
       : await this.db
           .prepare(
-            `SELECT id, tool, argv_hash, argv_json, rule, matched, status,
-                    requested_at, expires_at, approved_at, approved_by, consumed_at, profile, cwd, approval_context, consent_method
+            `SELECT ${APPROVAL_COLUMNS}
                FROM pending_approvals
               ORDER BY requested_at DESC LIMIT ?`,
           )
@@ -973,6 +980,9 @@ export class SplicedockStore
   }
 }
 
+const APPROVAL_COLUMNS = `id, tool, argv_hash, argv_json, rule, matched, status, requested_at, expires_at,
+  approved_at, approved_by, consumed_at, profile, cwd, approval_context, level, consent_method`;
+
 interface ApprovalRowRaw {
   id: string;
   tool: string;
@@ -989,6 +999,7 @@ interface ApprovalRowRaw {
   profile: string | null;
   cwd: string | null;
   approval_context?: string | null;
+  level: 'weak' | 'strong';
   consent_method?: string | null;
 }
 
@@ -1073,6 +1084,7 @@ function mapApproval(r: ApprovalRowRaw): ApprovalRow {
     profile: r.profile,
     cwd: r.cwd,
     approval_context: r.approval_context,
+    level: r.level,
     consent_method: r.consent_method,
   };
 }

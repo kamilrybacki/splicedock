@@ -8,6 +8,7 @@ import {
   SkillRegistryNotReadyError,
   parseFindings,
   type SkillRegistry,
+  type SkillRejection,
 } from "./services/skills/base.js";
 import type {
   SkillsCatalog,
@@ -56,16 +57,20 @@ async function reviewsByPath(
 }
 
 /**
- * The review row that explains a rejection. Only scanner rejections have one:
- * `pending_review` shows the newest pending row, `blocked` the newest row.
- * Structural rejections (bad frontmatter, oversized, duplicate uri, ...) never
- * carry a review, even if an older one exists for the same path.
+ * The review row that explains a rejection: the one for the content that was
+ * held. Without a digest, `pending_review` shows the newest pending row and
+ * `blocked` the newest row. Structural rejections (bad frontmatter, oversized,
+ * duplicate uri, ...) never carry a review, even if an older one exists for the
+ * same path.
  */
 function reviewFor(
-  reason: string,
+  { reason, digest }: SkillRejection,
   rows: readonly SkillReviewRow[] | undefined,
 ): SkillReviewRow | undefined {
   if (rows === undefined || !SCANNER_REASONS.has(reason)) return undefined;
+  if (digest !== undefined) {
+    return rows.find((row) => row.aggregate_digest === digest);
+  }
   return reason === "pending_review"
     ? rows.find((row) => row.status === "pending")
     : rows[0];
@@ -103,7 +108,7 @@ export function createSkillsCatalog(
     const rejections: SkillsCatalogRejection[] = [...skills.rejections]
       .sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0))
       .map((r) => {
-        const review = reviewFor(r.reason, reviews.get(r.path));
+        const review = reviewFor(r, reviews.get(r.path));
         return {
           path: r.path,
           reason: r.reason,

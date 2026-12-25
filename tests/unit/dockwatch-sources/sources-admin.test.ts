@@ -4,6 +4,7 @@ import { createCustomSourcesPort } from '../../../src/dockwatch-sources-admin.js
 import { createDockwatchSourcesStore } from '../../../src/services/database/adapters/dockwatch-sources-store.js';
 import { migrateDockwatchSources } from '../../../src/services/database/adapters/sqlite/schema/dockwatch-sources.js';
 import { parseSourceDefinition } from '../../../src/services/dockwatch-sources/definition.js';
+import { FeedNotConfiguredError, RateLimitedError } from '../../../src/contracts/outbound/dockwatch/provider.js';
 import { sqliteDb } from '../../helpers/sqlite.js';
 
 const definition = {
@@ -22,7 +23,7 @@ describe('custom Dockwatch sources admin port', () => {
   const makePort = (overrides: Partial<Parameters<typeof createCustomSourcesPort>[0]> = {}) => {
     const onChanged = vi.fn(async () => {});
     const port = createCustomSourcesPort({
-      repo, onChanged, maxAgeMs: 180_000, now: () => 100,
+      repo, onChanged, maxAgeMs: 180_000, polling: true, now: () => 100,
       fetchText: async () => 'first.example\nsecond.example\nfirst.example\n',
       compile: async () => ({ ok: false, error: 'fake classifier failure' }),
       ...overrides,
@@ -45,6 +46,23 @@ describe('custom Dockwatch sources admin port', () => {
     expect(JSON.stringify(result)).not.toContain('fake-value.example');
     expect(await repo.listStates()).toEqual([]);
     expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it('refuses code that cannot be loaded, and frees the sandbox of code that can', async () => {
+    const dispose = vi.fn();
+    const { port, onChanged } = makePort({
+      compile: async source => source.includes('broken') ? { ok: false, error: 'syntax error' } : { ok: true, sandbox: { classify: () => 'suspicious', dispose } },
+      compileProcessor: async () => ({ ok: false, error: 'process function missing' }),
+    });
+    const broken = { ...definition, classify: { language: 'ts', source: 'function classify(row) { broken' } };
+    expect(await port.save(broken, 'alice')).toEqual({ ok: false, errors: ['classify.source: syntax error'] });
+    const processed = { ...definition, mapping: undefined, process: { language: 'ts', source: 'function other() {}' } };
+    expect(await port.save(JSON.parse(JSON.stringify(processed)), 'alice'))
+      .toEqual({ ok: false, errors: ['process.source: process function missing'] });
+    expect(await repo.listStates()).toEqual([]);
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(await port.save(classified, 'alice')).toMatchObject({ ok: true });
+    expect(dispose).toHaveBeenCalledOnce();
   });
 
   it('saves inactive drafts and reconciles each successful change exactly once', async () => {
@@ -81,11 +99,13 @@ describe('custom Dockwatch sources admin port', () => {
       snapshot: { fetchedAt: null, indicators: 0, stale: true },
     });
     expect(await port.get('my-feed')).toEqual({
-      ...summary, definition: expect.objectContaining({ title: 'My feed' }),
+      ...summary, definition: expect.objectContaining({ title: 'My feed' }), definitionVersion: 1,
       versions: [{ version: 2, author: 'bob', createdAt: 200 }, { version: 1, author: 'alice', createdAt: 100 }],
     });
+    expect(await port.get('my-feed', 2)).toMatchObject({ activeVersion: 1, definitionVersion: 2, definition: { title: 'New draft' } });
+    expect(await port.get('my-feed', 3)).toBeUndefined();
     await port.deactivate('my-feed', 'bob');
-    expect(await port.get('my-feed')).toMatchObject({ definition: { title: 'New draft' } });
+    expect(await port.get('my-feed')).toMatchObject({ definitionVersion: 2, definition: { title: 'New draft' } });
     expect(await port.get('missing')).toBeUndefined();
   });
 
@@ -140,9 +160,23 @@ describe('custom Dockwatch sources admin port', () => {
   it('rejects invalid previews before fetch and keeps compile failures private', async () => {
     const fetchText = vi.fn();
     const { port } = makePort({ fetchText });
-    expect(await port.test({})).toEqual({ ok: false, error: 'Invalid source definition' });
-    expect(await port.test(classified)).toEqual({ ok: false, error: 'Source test failed' });
+    expect(await port.test({})).toEqual({ ok: false, error: 'Invalid source definition', details: expect.arrayContaining(['apiVersion: invalid value']) });
+    expect(await port.test(classified)).toEqual({ ok: false, error: 'Source test failed', reason: 'Classifier failed to load' });
     expect(fetchText).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, Error | string, string | undefined]>([
+    ['the status of the server', new Error('http 404'), 'http 404'],
+    ['an address that is not allowed', Object.assign(new Error('blocked address'), { code: 'EBLOCKED' }), 'blocked address'],
+    ['a name that does not exist', Object.assign(new Error('getaddrinfo ENOTFOUND lists.example'), { code: 'ENOTFOUND' }), 'no connection (ENOTFOUND)'],
+    ['a key that is not set', new FeedNotConfiguredError('no-auth-key'), 'the key that fetch.secretRef names is not set'],
+    ['a server that asks to wait', new RateLimitedError(60_000), 'the server asks to wait (HTTP 429 or 503)'],
+    ['an answer that is not JSON', '<html>private text</html>', 'the answer is not valid JSON'],
+    ['nothing it does not know', new Error('private text'), undefined],
+  ])('tells the person in the admin UI why a test failed: %s', async (_name, answer, reason) => {
+    const { port } = makePort({ fetchText: async () => { if (answer instanceof Error) throw answer; return answer; } });
+    const result = await port.test({ ...port.template() as object, parser: { type: 'json', path: '$' } });
+    expect(result).toEqual({ ok: false, error: 'Source test failed', ...(reason ? { reason } : {}) });
   });
 
   it('provides a valid template that maps a text feed', async () => {

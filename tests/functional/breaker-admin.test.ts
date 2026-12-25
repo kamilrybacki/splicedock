@@ -1,4 +1,4 @@
-import {it,expect} from 'vitest';
+import {it,expect,vi} from 'vitest';
 import {createAdminServer} from '../../src/services/admin/adapters/fastify/server.js';
 import {builtinCliProfiles} from '../helpers/cli-profiles.js';
 import {splicedockConfigSchema} from '../../src/config/schema.js';
@@ -25,4 +25,32 @@ it('breaker controls require trusted admin authentication',async()=>{
  }
  expect((await store.consentDatabase().prepare('SELECT actor FROM breaker_audit ORDER BY id DESC LIMIT 1').get() as {actor:string}).actor).toBe('admin');
  }finally{await server.close();await store.close();if(previous===undefined)delete process.env[env];else process.env[env]=previous;}
+});
+
+it('offers the policy of a CLI whose name an MCP server has as well', async () => {
+  vi.stubEnv('SPLICEDOCK_ADMIN_TOKEN', 'local-test-admin');
+  const config = splicedockConfigSchema.parse({
+    server: { cli_whitelist: ['gh'] },
+    tools: [{ type: 'cli_passthrough', name: 'gh', description: 'GitHub', command: 'gh' }, { type: 'mcp_proxy', name: 'gh', service_dns: 'gh.svc', port: 8000 }],
+  });
+  const [cli, server] = config.tools;
+  const tools = new ToolRegistry();
+  for (const id of ['gh__help', 'gh__run']) tools.addFileTool({ id, driver: 'cli_passthrough', source: 'file', config: cli!, mcpDef: { name: id, inputSchema: { type: 'object' } } });
+  tools.replaceToolsForUpstream(server!, [{ name: 'gh__search', inputSchema: { type: 'object' } }]);
+  const store = await SplicedockStore.open(':memory:');
+  const profiles = new ProfileRegistry();
+  const admin = await createAdminServer(tools, profiles, new ToolService(tools), new ProfileService(profiles, tools), new Map(), config, undefined, {
+    store, policyStore: new PolicyStore(store, () => undefined), auditBuffer: new AuditBuffer(), toolMetrics: new ToolMetrics(store), cliProfiles: builtinCliProfiles,
+  });
+  try {
+    const headers = { authorization: 'Bearer local-test-admin' };
+    const tried = await admin.inject({ method: 'POST', url: '/api/v1/policies/gh/dry-run', headers, payload: { argv: ['pr', 'list'], policy: { cli: { deny_subcommands: ['pr'] } } } });
+    expect([tried.statusCode, tried.json().data?.decision]).toEqual([200, 'deny']);
+    const all = (await admin.inject({ method: 'GET', url: '/api/v1/policies', headers })).json().data;
+    expect(all.map(({ tool }: { tool: string }) => tool)).toEqual(['gh']);
+  } finally {
+    await admin.close();
+    await store.close();
+    vi.unstubAllEnvs();
+  }
 });

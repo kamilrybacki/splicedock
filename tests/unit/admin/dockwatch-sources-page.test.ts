@@ -84,6 +84,23 @@ describe('custom sources section', () => {
     expect(html.match(/data-source-row/g) ?? []).toHaveLength(3);
   });
 
+  it('offers to read a newer version before it is activated', () => {
+    const newer = renderCustomSourcesSection({ sources: [source({ mode: 'block' })] });
+    expect(newer).toContain('data-source-edit="my-blocklist" data-source-version="3"');
+    expect(newer).toContain('View #3');
+    expect(newer).toContain('data-latest-version="3" data-mode="block"');
+    // Without an active version "Edit" already loads the newest one.
+    const off = renderCustomSourcesSection({ sources: [source({ activeVersion: null })] });
+    expect(off).not.toContain('data-source-version="');
+    expect(off).toContain('Activate #3');
+    expect(renderCustomSourcesSection({ sources: [source({ activeVersion: 3 })] })).not.toMatch(/View #|Activate #/);
+  });
+
+  it('says when the gateway does not fetch the sources', () => {
+    expect(renderCustomSourcesSection({ sources: [source()], polling: false })).toContain('does not fetch active sources');
+    expect(renderCustomSourcesSection({ sources: [source()], polling: true })).not.toContain('does not fetch active sources');
+  });
+
   it('escapes operator-controlled fields', () => {
     const xss = '<script>alert(1)</script>';
     const html = renderCustomSourcesSection({

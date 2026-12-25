@@ -149,7 +149,7 @@ describe('Guard → Guard settings secrets panel', () => {
     expect(body).toContain('SPLICEDOCK_URLHAUS_AUTH_KEY');
   });
   it('shows the four states', async () => {
-    expect(await render({ state: 'missing' })).toContain('No auth key');
+    expect(await render({ state: 'missing' })).toContain('No key saved');
     expect(await render({ state: 'unreadable', uiStored: 'unreadable' })).toContain('stored key unreadable, re-enter');
     const env = await render({ state: 'env', envSet: true });
     expect(env).toContain('set by env (overrides)');

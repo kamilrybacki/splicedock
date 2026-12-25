@@ -13,22 +13,24 @@ import {
 } from '@modelcontextprotocol/server';
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import type { ToolResult } from '../../../../contracts/outbound/tool-result.js';
+import type { OnSend } from '../../../../contracts/outbound/on-send.js';
 import type { ProfileAccess } from '../../../profiles/base.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
-import type { ToolRegistry } from '../../../tools/registry.js';
+import { originOf, type McpToolDef, type ToolRegistry } from '../../../tools/registry.js';
 import type { ToolCallObserver } from '../../../tools/hooks.js';
-import { spillResultFiles, removeSpilledFiles } from '../../../upstreams/adapters/mcp/result-files.js';
+import { withoutNulls } from '../../../tools/params.js';
+import { spillResultFiles } from '../../../upstreams/adapters/mcp/result-files.js';
 import { McpProxyDriver, proxyDriverKey, usesMintedCredential } from '../../../upstreams/adapters/mcp/driver.js';
-import { executeWithPreflight } from '../../../code-mode/preflight.js';
+import { executeWithPreflight, type ReplayPhase } from '../../../code-mode/preflight.js';
 import { projectEntry } from '../../../mcp-guard/projection.js';
 import type { Projection, ReplayProjectionRepository } from '../../../../contracts/outbound/replay-projection.js';
 import { localPreflightServices } from '../../../code-mode/adapters/http/preflight.js';
 import type { TraceReview } from '../../../code-mode/trace-review.js';
-import { callHttpTool, type HttpExchange } from '../../../tools/adapters/http/driver.js';
-import { callCliTool } from '../../../tools/adapters/cli/static.js';
-import { callCliPassthrough, callReviewedCliPassthrough } from '../../../tools/adapters/cli/passthrough.js';
+import { callHttpTool, httpProblem, type HttpExchange } from '../../../tools/adapters/http/driver.js';
+import { callCliTool, cliProblem } from '../../../tools/adapters/cli/static.js';
+import { callCliPassthrough, callReviewedCliPassthrough, commandRefusal } from '../../../tools/adapters/cli/passthrough.js';
 import { logger } from '../../../../common/logger.js';
-import type { ArgsGuard, ArgsGuardOutcome, ArgsSettle } from '../../../policy/args/guard.js';
+import { INVALID_ARGUMENTS, type ArgsGuard, type ArgsGuardOutcome, type ArgsSettle, type CallRefusal } from '../../../policy/args/guard.js';
 import { PACKAGE_VERSION } from '../../../../version.js';
 import { createQueryFallbackWarner, type ProfileSelectionSource } from './profiles/selection.js';
 import { randomUUID } from 'node:crypto';
@@ -39,6 +41,7 @@ import type { MetricsPort } from '../../../../contracts/outbound/metrics.js';
 import { resolveBoundProfile, type ProfileTokenLookup } from '../../base.js';
 import { clientLogFields } from './client/info.js';
 import { LEGACY_QUERY_TOKEN_ID, currentCaller, runWithCaller } from '../../../../common/request/context.js';
+import { UnansweredCallError } from '../../../../common/unanswered.js';
 import type { SkillRegistry } from '../../../skills/base.js';
 import type { SkillReadEvent } from '../../../skills/usage.js';
 import { registerSkillHandlers, SKILLS_CAPABILITY, SKILLS_EXTENSION_ID } from './skills.js';
@@ -65,6 +68,16 @@ export function setApprovalWaitHandler(handler: ApprovalWaitHandler | undefined)
 
 type DriverMap = Map<string, McpProxyDriver>;
 
+/** One call of a Code Mode run under preflight, simulated (`preview`) or sent (`live`). */
+interface PreflightCall {
+  readonly phase: ReplayPhase;
+  readonly mode: 'observe' | 'enforce';
+  readonly exchange: HttpExchange;
+  readonly operation: OperationExchange;
+  /** Takes the approval a simulated call reserved, to give it back before the real run. */
+  readonly hold: (settle: ArgsSettle) => void;
+}
+
 /** Strip non-printable and control characters to prevent log injection. */
 function sanitizeForLog(value: string): string {
   return value.replace(/[^\x20-\x7E]/g, '');
@@ -84,8 +97,9 @@ async function admittedTools<T extends { name: string }>(
   const verdicts = new Map<string, boolean>();
   const keep: T[] = [];
   for (const tool of profileTools) {
-    if (toolRegistry?.getTool(tool.name)?.driver !== 'mcp_proxy') { keep.push(tool); continue; }
-    const key = `mcp_proxy:${tool.name.split('__')[0] ?? ''}`;
+    const entry = toolRegistry?.getTool(tool.name);
+    if (entry?.driver !== 'mcp_proxy') { keep.push(tool); continue; }
+    const key = `mcp_proxy:${originOf(entry)}`;
     if (!verdicts.has(key)) verdicts.set(key, await callGuard.isAdmitted(key).catch(() => false));
     if (verdicts.get(key)) keep.push(tool);
   }
@@ -216,8 +230,14 @@ export function buildMcpServer(
     skillImport: profileService.isSkillImportEnabled?.(profile) === true,
     skillLearn: profileService.isSkillLearnEnabled?.(profile) === true,
   };
+  /** `corp` stands for the namespaces that begin with `corp__` as well. */
+  const isSensitive = (namespace: string): boolean =>
+    sensitiveNamespaces.some((name) => namespace === name || namespace.startsWith(`${name}__`));
+  // The gateway answers calls to its own names itself, and clients refuse a list with a name in it twice.
+  const callableTools = (): McpToolDef[] => profileService.getToolsForProfile(profile)
+    .filter((tool) => !builtinTool(tool.name) && tool.name !== codeModeDef.name);
   server.setRequestHandler('tools/list', async () => {
-    const visible = await admittedTools(profileService.getToolsForProfile(profile), toolRegistry, callGuard);
+    const visible = await admittedTools(callableTools(), toolRegistry, callGuard);
     // ADR 0019: pointers go on copies of registry tools only, and only when the
     // profile has the skills fallback tools and the toggle is on.
     const pointers = skills && skillHints && builtinAccess.hasSkills
@@ -242,20 +262,15 @@ export function buildMcpServer(
     } as ListToolsResult;
   });
 
-  const dispatch = async (toolName: string, rawArgs: Record<string, unknown>, signal?: AbortSignal, exchange?: HttpExchange, operation?: OperationExchange): Promise<ToolResult> => {
+  const dispatch = async (toolName: string, callArgs: Record<string, unknown>, signal?: AbortSignal, preflight?: PreflightCall): Promise<ToolResult> => {
+    const { exchange, operation } = preflight ?? {};
+    const simulated = preflight?.phase === 'preview';
     const requestId = randomUUID().slice(0, 12);
     const safeName = sanitizeForLog(toolName);
 
-    // Preserve native types (arrays, objects, numbers, booleans) for MCP proxy drivers.
-    // Only stringify for legacy HTTP/CLI drivers that require string values.
-    const stringArgs = Object.fromEntries(
-      // Structured values (for `format: json` params) are serialised, not String()-ed to "[object Object]".
-      Object.entries(rawArgs).map(([k, v]) => [k, typeof v === 'string' ? v : typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v)])
-    );
-
     const builtin = builtinTool(toolName);
     // Built-ins are never registry-backed, so Code Mode preflight refuses them too.
-    if (exchange && (builtin ||
+    if (preflight && (builtin ||
         !['http', 'mcp_proxy', 'cli', 'cli_passthrough'].includes(toolRegistry?.getTool(toolName)?.driver ?? ''))) {
       return { content: [{ type: 'text', text: 'Code Mode preflight does not support this tool' }], isError: true };
     }
@@ -268,7 +283,7 @@ export function buildMcpServer(
       } as ToolResult;
     }
 
-    if (builtin) return builtin.call(rawArgs, { signal });
+    if (builtin) return builtin.call(callArgs, { signal });
 
     // In production, toolRegistry is always provided; missing it is a misconfiguration.
     if (!toolRegistry) {
@@ -282,51 +297,87 @@ export function buildMcpServer(
     }
 
     const entry = found;
+    // Policy, approval card and driver get the same arguments, with native types (arrays, objects, numbers, booleans).
+    const rawArgs = entry.driver === 'http' || entry.driver === 'cli'
+      ? withoutNulls((entry.config as HttpToolConfig | CliToolConfig).params ?? [], callArgs)
+      : callArgs;
+    // Only the HTTP and CLI drivers need text. Structured values (for `format: json` params) are
+    // serialised, not String()-ed to "[object Object]".
+    const stringArgs = Object.fromEntries(
+      Object.entries(rawArgs).map(([k, v]) => [k, typeof v === 'string' ? v : typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v)])
+    );
+    /** What the driver would answer without sending or starting anything. */
+    const refusal = async (): Promise<CallRefusal | undefined> => {
+      if (toolName.endsWith('__run') && entry.driver === 'cli_passthrough') return commandRefusal(entry.config as CliPassthroughToolConfig, rawArgs);
+      const text = entry.driver === 'http' ? httpProblem(entry.config as HttpToolConfig, stringArgs)
+        : entry.driver === 'cli' ? cliProblem(entry.config as CliToolConfig, stringArgs) : undefined;
+      return text === undefined ? undefined : { rule: INVALID_ARGUMENTS, text };
+    };
     let settle: ArgsSettle | undefined;
     if (argsGuard) {
-      const gate = await argsGuard({ tool: toolName, configName: entry.config.name, args: rawArgs, dryRun: exchange !== undefined });
+      const gate = await argsGuard({
+        tool: toolName, configName: entry.config.name, args: rawArgs, refusal, ...(simulated ? { simulated: preflight.mode } : {}),
+      });
       if (gate.kind === 'blocked') return { content: [{ type: 'text', text: gate.message }], isError: true } as ToolResult;
-      settle = gate.settle;
+      if (simulated) preflight.hold(gate.settle);
+      else settle = gate.settle;
     }
-    let sent = false;
-    const markSent = async (): Promise<void> => { sent = true; await settle?.dispatched(); };
+    // An approval is spent when the call leaves the gateway. Until then a failure gives it back.
+    let sending: Promise<void> | undefined;
+    const onSend: OnSend = () => (sending ??= settle?.dispatched() ?? Promise.resolve());
+    /** Never throws: a call that ran must not look failed because its approval could not be updated. */
+    const settleCall = async (success: boolean): Promise<void> => {
+      if (!settle) return;
+      try {
+        if (!sending) return await settle.preSendFailure();
+        await sending;
+        await settle.result(success);
+      } catch (err) {
+        logger.error('approval settle failed', { tool: safeName, error: err instanceof Error ? err.message : String(err) });
+      }
+    };
 
     const start = Date.now();
     // Bounded labels only: the registered tool name and its config namespace, never arguments.
-    const upstream = toolName.split('__')[0] ?? toolName;
+    const upstream = originOf(entry);
     let errorKind: 'tool_error' | 'exception' | undefined;
-    let guardDeniedRule: string | undefined;
+    /** Set when the gateway refused the call, or withheld its result. */
+    let deniedRule: string | undefined;
     // Generation the call was admitted under; release must still be on it.
     let callGeneration: number | undefined;
     const span = trace.getTracer('splicedock').startSpan('tool.call', {
-      attributes: { 'splicedock.tool': safeName, 'splicedock.profile': profile, 'splicedock.driver': entry.driver, 'splicedock.request_id': requestId },
+      attributes: {
+        'splicedock.tool': safeName, 'splicedock.profile': profile, 'splicedock.driver': entry.driver, 'splicedock.request_id': requestId,
+        ...(simulated ? { 'splicedock.simulated': true } : {}),
+      },
     });
     try {
       const result = await route();
-      await settle?.result(!result.isError);
+      await settleCall(!result.isError);
       if (result.isError) errorKind = 'tool_error';
       return result;
     } catch (err) {
       errorKind = 'exception';
       span.recordException(err instanceof Error ? err : String(err));
-      if (!sent) await settle?.preSendFailure();
-      else await settle?.result(false);
+      await settleCall(false);
+      if (err instanceof UnansweredCallError) return { content: [{ type: 'text', text: err.message }], isError: true };
       throw err;
     } finally {
       const durationMs = Date.now() - start;
-      metrics?.toolCallDuration.observe({ upstream, tool: safeName }, durationMs / 1000);
+      if (!simulated) metrics?.toolCallDuration.observe({ upstream, tool: safeName }, durationMs / 1000);
       if (errorKind) {
-        metrics?.toolCallErrors.inc({ upstream, tool: safeName, kind: errorKind });
+        if (!simulated) metrics?.toolCallErrors.inc({ upstream, tool: safeName, kind: errorKind });
         span.setStatus({ code: SpanStatusCode.ERROR });
       }
-      if (onToolCall && entry.driver !== 'cli_passthrough' && exchange === undefined) {
+      // A simulated call reached nothing. Only a refusal is worth a record: it ends the run.
+      if (onToolCall && entry.driver !== 'cli_passthrough' && (!simulated || deniedRule !== undefined)) {
         const configName = entry.config.name;
         const argc = Object.keys(rawArgs).length;
-        if (guardDeniedRule !== undefined) {
+        if (deniedRule !== undefined) {
           onToolCall({
             tool: configName,
             decision: 'deny',
-            rule: guardDeniedRule,
+            rule: deniedRule,
             argv_len: argc,
             duration_ms: durationMs,
             request_id: requestId,
@@ -347,7 +398,7 @@ export function buildMcpServer(
         }
       }
       span.end();
-      logger.info('tool call', {
+      logger.info(simulated ? 'tool call simulated' : 'tool call', {
         request_id: requestId,
         tool: safeName,
         profile,
@@ -366,7 +417,7 @@ export function buildMcpServer(
       // Inspect BEFORE spilling: a blocked result must never reach disk or the caller.
       const blocked = (await callGuard?.checkResult(r)) ?? null;
       if (blocked) {
-        guardDeniedRule = `mcp_guard.${blocked}`;
+        deniedRule = `mcp_guard.${blocked}`;
         logger.warn('mcp guard blocked result', { tool: safeName, reason: blocked });
         return { content: [{ type: 'text', text: `Result blocked by MCP Guard: ${blocked}` }], isError: true } as ToolResult;
       }
@@ -378,10 +429,10 @@ export function buildMcpServer(
       // The spill awaits too: a revoke that landed during it must not leave artifacts or references behind.
       const lateAfterSpill = await withheld();
       if (lateAfterSpill) {
-        await removeSpilledFiles(spilled);
+        await spilled.discard();
         return lateAfterSpill;
       }
-      return spilled;
+      return spilled.release();
     }
 
     /**
@@ -390,10 +441,10 @@ export function buildMcpServer(
      * can also answer locally (a reconnect that lost its admission) without sending anything.
      */
     async function withheld(): Promise<ToolResult | null> {
-      const subject = `mcp_proxy:${toolName.split('__')[0] ?? ''}`;
+      const subject = `mcp_proxy:${upstream}`;
       const cause = (await callGuard?.releaseDenial(subject, callGeneration)) ?? null;
       if (cause === null) return null;
-      guardDeniedRule = `mcp_guard.not_admitted:${cause} ${subject}`;
+      deniedRule = `mcp_guard.not_admitted:${cause} ${subject}`;
       logger.warn('mcp guard discarded late result', { tool: safeName, reason: 'not-admitted', cause, subject });
       const text = `Result blocked by MCP Guard: not-admitted (${cause}): ${RELEASE_DENIAL_TEXT[cause]}. ` +
         'The call may already have reached the upstream and taken effect even though no result is returned, ' +
@@ -405,14 +456,13 @@ export function buildMcpServer(
       if (callGuard) {
         const caller = currentCaller();
         const guardCaller = { profile, agent: agent ?? null, authenticated: caller?.authenticated === true, tokenId: caller?.tokenId ?? null };
-        const ns = toolName.split('__')[0] ?? '';
         // Mark BEFORE the sensitive read runs so no interleaving lets both through.
-        if (entry.driver !== 'mcp_proxy' && sensitiveNamespaces.includes(ns)) await callGuard.recordSensitiveRead(guardCaller);
+        if (entry.driver !== 'mcp_proxy' && isSensitive(upstream)) await callGuard.recordSensitiveRead(guardCaller);
         if (entry.driver === 'mcp_proxy') {
-          const verdict = await callGuard.checkCall({ caller: guardCaller, subjectKey: `mcp_proxy:${ns}`, args: rawArgs });
+          const verdict = await callGuard.checkCall({ caller: guardCaller, subjectKey: `mcp_proxy:${upstream}`, args: rawArgs });
           if (!verdict.allowed) {
-            const subject = `mcp_proxy:${ns}`;
-            guardDeniedRule = verdict.ruleIds?.length ? `mcp_guard.${verdict.ruleIds[0]}`
+            const subject = `mcp_proxy:${upstream}`;
+            deniedRule = verdict.ruleIds?.length ? `mcp_guard.${verdict.ruleIds[0]}`
               : verdict.reason === 'not-admitted' ? `mcp_guard.not_admitted ${subject}` : `mcp_guard.${verdict.reason}`;
             logger.warn('mcp guard denied call', {
               tool: safeName,
@@ -430,7 +480,7 @@ export function buildMcpServer(
         }
       }
       if (entry.driver === 'mcp_proxy') {
-        const namespace = toolName.split('__')[0];
+        const namespace = upstream;
         // A minted credential is per caller: a driver carries one credential
         // set, so mixing callers would send one's calls under another's
         // identity. Key the cache by profile/agent for minted auth; every
@@ -441,11 +491,6 @@ export function buildMcpServer(
           usesMintedCredential(backendConfig?.auth) ? { profile, agent: agent ?? null } : undefined,
         );
         let driver = proxyDrivers.get(driverKey);
-        if (operation) {
-          if (!driver || !signal) throw Error('No connected MCP upstream for guarded Code Mode');
-          await markSent();
-          return await spillFor(backendConfig ?? entry.config as McpProxyToolConfig, await driver.callReviewedTool(toolName, rawArgs, operation, signal));
-        }
         if (!driver && proxyConfigs && resolver) {
           const cfg = proxyConfigs.find(c => c.name === namespace);
           if (cfg) {
@@ -492,18 +537,22 @@ export function buildMcpServer(
           }
         }
         if (!driver) throw new Error(`No proxy driver for namespace '${namespace}'`);
-        await markSent();
-        return await spillFor(backendConfig ?? entry.config as McpProxyToolConfig, await driver.callTool(toolName, rawArgs) as ToolResult);
+        const result = operation && signal
+          ? await driver.callReviewedTool(toolName, rawArgs, operation, signal, onSend)
+          : await driver.callTool(toolName, rawArgs, onSend) as ToolResult;
+        return await spillFor(backendConfig ?? entry.config as McpProxyToolConfig, result);
       }
 
       if (entry.driver === 'http') {
         const httpConfig = entry.config as HttpToolConfig;
-        await markSent();
-        return await callHttpTool(httpConfig, stringArgs, broker, exchange) as ToolResult;
+        return await callHttpTool(httpConfig, stringArgs, broker, exchange, onSend) as ToolResult;
       }
 
       if (entry.driver === 'cli') {
-        return await callCliTool(entry.config as CliToolConfig, stringArgs, cliWhitelist, operation, signal) as ToolResult;
+        const cliConfig = entry.config as CliToolConfig;
+        // The driver refuses it. Without a rule the audit log would show the call as allowed.
+        if (!cliWhitelist.includes(cliConfig.command)) deniedRule = 'cli_whitelist';
+        return await callCliTool(cliConfig, stringArgs, cliWhitelist, operation, signal, onSend) as ToolResult;
       }
 
       if (entry.driver === 'cli_passthrough') {
@@ -512,8 +561,8 @@ export function buildMcpServer(
         if (!kind) {
           return { content: [{ type: 'text', text: `Unknown passthrough variant for '${safeName}'` }], isError: true } as ToolResult;
         }
-        if (operation && signal) return callReviewedCliPassthrough(entry.config as CliPassthroughToolConfig, kind, rawArgs, cliWhitelist, broker, operation, signal);
-        return await callCliPassthrough(entry.config as CliPassthroughToolConfig, kind, rawArgs, cliWhitelist, broker) as ToolResult;
+        if (operation && signal) return callReviewedCliPassthrough(entry.config as CliPassthroughToolConfig, kind, rawArgs, cliWhitelist, broker, operation, signal, onSend);
+        return await callCliPassthrough(entry.config as CliPassthroughToolConfig, kind, rawArgs, cliWhitelist, broker, undefined, onSend) as ToolResult;
       }
 
       return { content: [{ type: 'text', text: 'Unknown driver type' }], isError: true } as ToolResult;
@@ -551,9 +600,9 @@ export function buildMcpServer(
   }
 
   async function runCodeMode(code: string, signal: AbortSignal | undefined): Promise<ToolResult> {
-    const mode = process.env.SPLICEDOCK_CODE_MODE_PREFLIGHT;
+    const mode = process.env.SPLICEDOCK_CODE_MODE_PREFLIGHT?.trim();
     const preflightProfiles = process.env.SPLICEDOCK_CODE_MODE_PREFLIGHT_PROFILES?.split(',').map(name => name.trim()) ?? [];
-    if (mode !== undefined && preflightProfiles.includes(profile)) {
+    if (mode && mode !== 'off' && preflightProfiles.includes(profile)) {
       const mock = process.env.SPLICEDOCK_CODE_MODE_MOCK_URL;
       const review = process.env.SPLICEDOCK_CODE_MODE_REVIEW_URL;
       const caller = currentCaller();
@@ -563,19 +612,42 @@ export function buildMcpServer(
       }
       const projections: Projection[] = [];
       let capturedRun = '';
+      // A configured sidecar wins; otherwise the in-process judge reviews the trace.
+      const services = review || !traceReview
+        ? localPreflightServices(mock, review ?? '')
+        : { ...localPreflightServices(mock, ''), review: traceReview };
+      // The simulation reserves each approval it needs, so two equal calls need two of them.
+      // They go back before the review: the real run reserves and uses them itself.
+      const held: ArgsSettle[] = [];
+      let simulating = true;
+      const giveBack = async (): Promise<void> => {
+        simulating = false;
+        for (const settle of held.splice(0)) await settle.preSendFailure();
+      };
+      const hold = (settle: ArgsSettle): void => {
+        held.push(settle);
+        // A script can fail while the approval of a call it did not await is still being looked up.
+        if (!simulating) void giveBack().catch(() => undefined);
+      };
       const result = await executeWithPreflight({
         executeCode,
         capture: replayProjections ? ({ runId, phase, seq, entry }) => { capturedRun = runId; projections.push(projectEntry(entry, phase, seq)); } : undefined,
         code,
         profile,
-        catalog: () => profileService.getToolsForProfile(profile).filter(tool => ['http', 'mcp_proxy', 'cli', 'cli_passthrough'].includes(toolRegistry?.getTool(tool.name)?.driver ?? '')),
-        dispatch: (tool, input, _phase, exchange, sig, operation) => dispatch(tool, input, sig, exchange, operation),
-        // A configured sidecar wins; otherwise the in-process judge reviews the trace.
-        services: review || !traceReview
-          ? localPreflightServices(mock, review ?? '')
-          : { ...localPreflightServices(mock, ''), review: traceReview },
+        catalog: () => callableTools().filter(tool => ['http', 'mcp_proxy', 'cli', 'cli_passthrough'].includes(toolRegistry?.getTool(tool.name)?.driver ?? '')),
+        dispatch: (tool, input, phase, exchange, sig, operation) =>
+          dispatch(tool, input, sig, { phase, mode: mode === 'enforce' ? 'enforce' : 'observe', exchange, operation, hold }),
+        services: {
+          ...services,
+          review: async (input, sig) => {
+            await giveBack();
+            return await services.review(input, sig);
+          },
+        },
         signal,
         allowLive: mode === 'enforce',
+      }).finally(async () => {
+        await giveBack().catch(() => undefined); // An unsettled reservation expires on its own.
       });
       if (replayProjections && projections.length) {
         // Best-effort audit trail: a storage failure never changes the run's outcome.
@@ -583,7 +655,7 @@ export function buildMcpServer(
       }
       return result;
     }
-    return executeCode(code, () => profileService.getToolsForProfile(profile), (tool, input, runSignal) => dispatch(tool, input, runSignal ?? signal), signal);
+    return executeCode(code, callableTools, (tool, input, runSignal) => dispatch(tool, input, runSignal ?? signal), signal);
   }
 
   return server;

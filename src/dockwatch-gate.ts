@@ -3,7 +3,9 @@
 // switch changes the token and every bound admission is re-assessed.
 //
 // Custom (optional) sources are matched with a per-source mode and never fail closed: a missing or
-// errored one is skipped, and only the ones that HAVE a snapshot enter the evidence token.
+// errored one is skipped, and only the ones that HAVE a snapshot enter the evidence token. Their
+// mode is part of it, so a changed mode also re-assesses every bound admission. The token is
+// compared across replicas, so nothing in it may come from the memory of one replica.
 
 import type { DockwatchRepository } from './contracts/outbound/dockwatch.js';
 import { indicatorEvidenceToken, indicatorSnapshotFacts, staleSnapshotSources } from './services/mcp-guard/snapshot-facts.js';
@@ -14,18 +16,19 @@ import {
 
 export const DISABLED_EVIDENCE = 'dockwatch:disabled';
 export const AUDIT_EVIDENCE = 'dockwatch:audit';
+/** Only custom sources are in use and none has data yet, so there is nothing to compare with. */
+export const UNLOADED_EVIDENCE = 'dockwatch:not-loaded';
 
 type GateRepo = Pick<DockwatchRepository, 'currentSnapshot' | 'findIndicators'>;
 type SnapshotRow = Awaited<ReturnType<GateRepo['currentSnapshot']>>;
+type OptionalSources = ReadonlyMap<string, IndicatorMode>;
 
 export interface GateDeps {
   readonly repo: GateRepo;
   /** Required indicator sources; a function lets runtime switches drop individual feeds. */
   readonly sources: readonly string[] | (() => Promise<readonly string[]>);
-  /** Optional custom sources: matched when they have a snapshot, skipped otherwise. */
-  readonly optionalSources?: () => Promise<readonly string[]>;
-  /** Per-source enforcement mode for custom sources; undefined means `audit` (a safe default). */
-  readonly modeOf?: (source: string) => IndicatorMode | undefined;
+  /** Optional custom sources and their modes: matched when they have a snapshot, skipped otherwise. */
+  readonly optionalSources?: () => Promise<OptionalSources>;
   /** Called (ids and labels only, never the matched value) for every match that has no effect. */
   readonly onSourceAudit?: (info: { readonly source: string; readonly kind: string; readonly label: string; readonly mode: string }) => void;
   readonly maxAgeMs: number;
@@ -59,21 +62,21 @@ export function gateIndicatorHooks(d: GateDeps): GatedHooks {
   const on = (): Promise<boolean> => d.enabled().catch(() => true); // unknown state keeps enforcing
   const blocking = (): Promise<boolean> => (d.blocking ? d.blocking().catch(() => true) : Promise.resolve(true));
   const sources = async (): Promise<readonly string[]> => (typeof d.sources === 'function' ? d.sources() : d.sources);
-  const optionalSources = async (): Promise<readonly string[]> => (d.optionalSources ? d.optionalSources() : []);
+  const optionalSources = async (): Promise<OptionalSources> => (d.optionalSources ? d.optionalSources() : new Map());
   // Off wins over audit; audit wins over enforce.
   const mode = async (): Promise<'off' | 'audit' | 'enforce'> => (!(await on()) ? 'off' : !(await blocking()) ? 'audit' : 'enforce');
   type Facts = Parameters<GatedHooks['extraFacts']>[0];
-  const liveOver = async (repo: GateRepo, required: readonly string[], optional: readonly string[], facts: Facts) => ({
+  const liveOver = async (repo: GateRepo, required: readonly string[], optional: OptionalSources, facts: Facts) => ({
     indicatorMatches: await indicatorMatchFacts(repo, required, subjectFromFacts(facts), {
-      optionalSources: optional,
-      modeOf: (src) => d.modeOf?.(src) ?? 'audit',
+      optionalSources: [...optional.keys()],
+      modeOf: (src) => optional.get(src),
     }),
     indicatorSnapshot: await indicatorSnapshotFacts(repo, required, d.maxAgeMs, now()),
   });
   // Reads every required snapshot strictly and every optional one leniently, once, into one scope.
-  const scope = async (required: readonly string[], optional: readonly string[]): Promise<{ readonly repo: GateRepo; readonly evidence: string | null }> => {
+  const scope = async (required: readonly string[], optional: OptionalSources): Promise<{ readonly repo: GateRepo; readonly evidence: string | null }> => {
     const req = [...new Set(required)];
-    const opt = [...new Set(optional)].filter(s => !req.includes(s));
+    const opt = [...optional].filter(([src]) => !req.includes(src));
     const rows = new Map<string, SnapshotRow>();
     let failure: unknown;
     let failed = false;
@@ -82,7 +85,7 @@ export function gateIndicatorHooks(d: GateDeps): GatedHooks {
       catch (e) { failure = e; failed = true; break; }
     }
     if (!failed) {
-      for (const src of opt) {
+      for (const [src] of opt) {
         try { rows.set(src, await d.repo.currentSnapshot(src)); }
         catch { /* optional: treated as no snapshot */ }
       }
@@ -91,15 +94,15 @@ export function gateIndicatorHooks(d: GateDeps): GatedHooks {
       currentSnapshot: async (src) => { if (failed) throw failure; return rows.get(src) ?? null; },
       findIndicators: (src, rev, kind, values) => d.repo.findIndicators(src, rev, kind, values),
     };
-    const optParts = [...opt].sort().flatMap((src) => {
+    const optParts = opt.flatMap(([src, srcMode]) => {
       const row = rows.get(src);
-      return row ? [`${src}@${row.revision}`] : [];
-    });
-    // With no required sources there is no base token: the optional parts stand alone (or null).
+      return row ? [`${src}@${row.revision}:${srcMode}`] : [];
+    }).sort();
+    // With no required sources there is no base token: the optional parts stand alone.
     // With required sources nothing changes: a missing required snapshot keeps the token null.
     let evidence: string | null;
     if (req.length === 0) {
-      evidence = optParts.length ? optParts.join(',') : null;
+      evidence = optParts.length ? optParts.join(',') : opt.length ? UNLOADED_EVIDENCE : null;
     } else {
       const base = await indicatorEvidenceToken(repo, req);
       evidence = base === null ? null : optParts.length ? `${base};${optParts.join(',')}` : base;

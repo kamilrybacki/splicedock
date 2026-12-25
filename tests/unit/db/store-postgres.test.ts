@@ -28,7 +28,7 @@ describe('SplicedockStore on Postgres (PGlite, functional parity)', () => {
       id: 'p1', tool: 'kubectl', argv_hash: 'h', argv_json: '["get"]', rule: 'r', matched: null,
       requested_at: now, expires_at: now + 60_000, profile: 'p', token_id: 't', cwd: '/tmp',
     });
-    expect((await store.getApproval('p1'))!.status).toBe('pending');
+    expect(await store.getApproval('p1')).toMatchObject({ status: 'pending', level: 'weak' });
     expect(await store.approveApproval('p1', 'me', now)).toBe(true);
     expect(await store.approveApproval('p1', 'me', now)).toBe(false);
     expect(await store.rejectApproval('p1', 'me', now)).toBe(false);

@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { Server } from 'node:http';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLogSink } from '../../src/common/logger.js';
 import { runWithCaller, type CallerIdentity } from '../../src/common/request/context.js';
 import { parseConfig } from '../../src/config-file.js';
@@ -208,6 +208,96 @@ describe('buildSkillRegistry: switches', () => {
     const warn = logs.find((line) => line.message === 'skill source unavailable, skipping');
     expect(warn).toMatchObject({ level: 'warn', source: 'upstream:alpha' });
     expect(String(warn?.error)).toContain('ECONNREFUSED');
+  });
+
+  it('does not wait for an upstream that is slow to answer, and adds its skills when it has', async () => {
+    await writeSkill(root, 'local-one', 'local-one');
+    const slow = new FakeUpstream();
+    slow.addSkill('acme/refunds', 'refunds');
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    const list = vi.spyOn(slow, 'listSkills').mockImplementation(async () => { await answered; return slow.summaries; });
+
+    const registry = await buildSkillRegistry(
+      skillsConfig({ upstreams: true }), [upstreamNamed('alpha', slow)], undefined, { upstreamPatienceMs: 400 },
+    );
+    expect(namesOf(registry!)).toEqual(['local-one']);
+    expect(logs.filter((line) => line.message === 'skill source unavailable, skipping')).toHaveLength(1);
+
+    const start = performance.now();
+    await registry!.refresh(); // still silent: not waited for again, and not asked again
+    expect(performance.now() - start).toBeLessThan(300);
+    expect(list).toHaveBeenCalledTimes(1);
+
+    answer();
+    await vi.waitFor(() => { expect(namesOf(registry!)).toEqual(['local-one', 'refunds']); });
+    expect(list).toHaveBeenCalledTimes(1);
+    await registry!.refresh(); // from here on as usual
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(namesOf(registry!)).toEqual(['local-one', 'refunds']);
+  });
+
+  it('keeps the skills of an upstream, and serves them, while a later scan of it is slow', async () => {
+    const upstream = new FakeUpstream();
+    upstream.addSkill('acme/refunds', 'refunds');
+    const registry = await buildSkillRegistry(
+      skillsConfig({ upstreams: true }), [upstreamNamed('alpha', upstream)], undefined, { upstreamPatienceMs: 20 },
+    );
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    upstream.addSkill('acme/billing', 'billing');
+    vi.spyOn(upstream, 'listSkills').mockImplementationOnce(async () => { await answered; return upstream.summaries; });
+
+    await registry!.refresh();
+    expect(namesOf(registry!)).toEqual(['refunds']);
+    const served = await registry!.readFile(skillUri('alpha/acme/refunds'), 'SKILL.md');
+    expect(new TextDecoder().decode(served.bytes)).toContain('refunds from upstream');
+    answer();
+    await vi.waitFor(() => { expect(namesOf(registry!)).toEqual(['billing', 'refunds']); });
+  });
+
+  it('asks each of several slow upstreams once per scan, however late the others answer', async () => {
+    const sleep = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
+    const slow = [60, 90, 120].map((delay, i) => {
+      const upstream = new FakeUpstream();
+      upstream.addSkill(`acme/skill-${i}`, `skill-${i}`);
+      const list = vi.spyOn(upstream, 'listSkills').mockImplementation(async () => { await sleep(delay); return upstream.summaries; });
+      return { upstream, list };
+    });
+    const calls = (): number[] => slow.map(({ list }) => list.mock.calls.length);
+    const registry = await buildSkillRegistry(
+      skillsConfig({ upstreams: true }), slow.map(({ upstream }, i) => upstreamNamed(`up${i}`, upstream)), undefined, { upstreamPatienceMs: 20 },
+    );
+    expect(namesOf(registry!)).toEqual([]);
+    await vi.waitFor(() => { expect(namesOf(registry!)).toEqual(['skill-0', 'skill-1', 'skill-2']); });
+    await sleep(300);
+    expect(calls()).toEqual([1, 1, 1]);
+
+    await registry!.refresh(); // a scan that somebody asks for reaches all of them again
+    expect(calls()).toEqual([2, 2, 2]);
+    await sleep(300);
+    expect(calls()).toEqual([2, 2, 2]);
+    expect(namesOf(registry!)).toEqual(['skill-0', 'skill-1', 'skill-2']);
+  });
+
+  it.each([
+    ['a slow upstream again after its answer was an error', 20],
+    ['an upstream again that could not be reached', 0],
+  ])('asks %s, without a rescan', async (_what, delay) => {
+    const upstream = new FakeUpstream();
+    upstream.addSkill('acme/refunds', 'refunds');
+    const list = vi.spyOn(upstream, 'listSkills').mockImplementationOnce(async () => {
+      if (delay > 0) await new Promise((resolve) => { setTimeout(resolve, 50 + delay); });
+      throw new Error('connect ECONNREFUSED');
+    });
+    const registry = await buildSkillRegistry(
+      skillsConfig({ upstreams: true }), [upstreamNamed('alpha', upstream)], undefined, { upstreamPatienceMs: 50 },
+    );
+    expect(namesOf(registry!)).toEqual([]);
+    await vi.waitFor(() => { expect(namesOf(registry!)).toEqual(['refunds']); });
+    const errors = logs.filter((line) => line.message === 'skill source unavailable, skipping').map(({ error }) => String(error));
+    expect(errors).toEqual([...(delay > 0 ? [expect.stringContaining('no answer within 50 ms')] : []), expect.stringContaining('ECONNREFUSED')]);
+    expect(list).toHaveBeenCalledTimes(2);
   });
 });
 

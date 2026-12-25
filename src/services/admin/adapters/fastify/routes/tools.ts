@@ -92,8 +92,9 @@ export function registerToolRoutes(
 
     const id = buildId(config);
 
-    if (toolRegistry.isFileDefined(id)) {
-      reply.code(409).send({ error: { code: 'conflict', message: `Tool '${id}' is file-defined and cannot be overridden via API` } });
+    const fixed = whyFixed(toolRegistry.getTool(id));
+    if (fixed) {
+      reply.code(409).send({ error: { code: 'conflict', message: `Tool '${id}' ${fixed} and cannot be overridden via API` } });
       return;
     }
 
@@ -105,7 +106,9 @@ export function registerToolRoutes(
     // Persist first: if the store write throws (e.g. disk full) the request
     // fails 5xx with nothing registered, rather than a registry entry that
     // vanishes on restart. addRuntimeTool is an in-memory Map.set and won't throw.
-    await store?.upsertRuntimeTool(id, config.type, config, 'admin-ui');
+    if (await store?.upsertRuntimeTool(id, config.type, config, 'admin-ui') === false) {
+      return reply.code(409).send({ error: { code: 'conflict', message: `An MCP server is called '${id}' already` } });
+    }
     toolRegistry.addRuntimeTool(entry);
     await invalidation?.publish('tools', id);
 
@@ -133,20 +136,21 @@ export function registerToolRoutes(
     if (buildId(config) !== id) {
       return reply.code(400).send({ error: { code: 'bad_request', message: `Body resolves to id '${buildId(config)}' but path is '${id}'; rename is not supported — delete and re-create instead` } });
     }
+    const current = toolRegistry.getTool(id);
+    if (!current) return reply.code(404).send({ error: { code: 'not_found', message: `Tool '${id}' not found` } });
+    const fixed = whyFixed(current);
+    if (fixed) return reply.code(409).send({ error: { code: 'conflict', message: `Tool '${id}' ${fixed} and cannot be updated via API` } });
     const mcpDef = config.type === 'http'
       ? toolService.buildMcpDefForHttpTool(config)
       : toolService.buildMcpDefForCliTool(config);
-    const updatedEntry: RegistryEntry = { id, driver: config.type, source: 'runtime', config, mcpDef };
-    try {
-      // updateRuntimeTool throws for not-found / file-defined ids BEFORE the
-      // store write, so no phantom row is ever persisted.
-      const entry = toolRegistry.updateRuntimeTool(id, updatedEntry);
-      await store?.upsertRuntimeTool(id, config.type, config, 'admin-ui');
-      await invalidation?.publish('tools', id);
-      return reply.send({ data: toApiEntry(entry) });
-    } catch (err: unknown) {
-      return reply.code(400).send({ error: { code: 'bad_request', message: (err as Error).message } });
+    const entry: RegistryEntry = { id, driver: config.type, source: 'runtime', config, mcpDef };
+    // Persist first, as for a new tool: after a failed write the gateway goes on with the tool as it was.
+    if (await store?.upsertRuntimeTool(id, config.type, config, 'admin-ui') === false) {
+      return reply.code(409).send({ error: { code: 'conflict', message: `An MCP server is called '${id}' already` } });
     }
+    toolRegistry.addRuntimeTool(entry);
+    await invalidation?.publish('tools', id);
+    return reply.send({ data: toApiEntry(entry) });
   });
 
   app.delete('/api/v1/tools/:id', async (req, reply) => {
@@ -162,11 +166,12 @@ export function registerToolRoutes(
       return;
     }
 
-    if (toolRegistry.isFileDefined(id)) {
+    const fixed = whyFixed(toolRegistry.getTool(id));
+    if (fixed) {
       // Can't delete the registry entry, but prune any orphaned runtime row
       // that was shadowed by the file definition on reload.
       if (await store?.deleteRuntimeTool(id)) await invalidation?.publish('tools', id);
-      reply.code(409).send({ error: { code: 'conflict', message: `Tool '${id}' is file-defined and cannot be deleted` } });
+      reply.code(409).send({ error: { code: 'conflict', message: `Tool '${id}' ${fixed} and cannot be deleted` } });
       return;
     }
     // Delete the persisted row first: if it threw AFTER the registry removal,
@@ -176,6 +181,12 @@ export function registerToolRoutes(
     await invalidation?.publish('tools', id);
     reply.code(204).send();
   });
+}
+
+/** Why the API cannot change this tool. Undefined for a tool that was added at runtime. */
+function whyFixed(tool: RegistryEntry | undefined): string | undefined {
+  if (tool?.source !== 'file') return undefined;
+  return tool.driver === 'mcp_proxy' ? `comes from the MCP server '${tool.config.name}'` : 'is file-defined';
 }
 
 /** Returns an error message if `config` is a cli tool whose command is not in

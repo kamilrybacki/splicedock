@@ -32,7 +32,7 @@ export function registerProfileTokenRoutes(app: FastifyInstance, store: Splicedo
     const agent = body.agent ?? null;
     const ttl = body.expires_in_seconds;
     if (!Number.isInteger(ttl) || !ttl || ttl < 1 || ttl > policy.max_ttl_seconds) {
-      return reply.code(400).send({ error: { code: 'invalid_ttl' } });
+      return reply.code(400).send({ error: { code: 'invalid_ttl', message: `'expires_in_seconds' must be a whole number from 1 to ${policy.max_ttl_seconds}` } });
     }
     const id = randomUUID();
     const token = generateProfileToken();
@@ -70,10 +70,10 @@ export function registerProfileTokenRoutes(app: FastifyInstance, store: Splicedo
   app.post('/api/v1/profile-tokens/:id/revoke', async (req, reply) => {
     const id = (req.params as { id: string }).id;
     const reason = (req.body as RevokeProfileTokenRequest | undefined)?.reason;
-    if (!reason || !['manual', 'compromised'].includes(reason)) return reply.code(400).send({ error: { code: 'invalid_reason' } });
+    if (!reason || !['manual', 'compromised'].includes(reason)) return reply.code(400).send({ error: { code: 'invalid_reason', message: "'reason' must be 'manual' or 'compromised'" } });
     const row = (await store.listProfileTokens()).find(t => t.id === id);
-    if (!row) return reply.code(404).send({ error: { code: 'not_found' } });
-    if (!await store.deleteProfileToken(id, req.adminIdentity, reason)) return reply.code(409).send({ error: { code: 'already_revoked' } });
+    if (!row) return reply.code(404).send({ error: { code: 'not_found', message: `Token '${id}' not found` } });
+    if (!await store.deleteProfileToken(id, req.adminIdentity, reason)) return reply.code(409).send({ error: { code: 'already_revoked', message: `Token '${id}' was revoked before` } });
     return reply.code(204).send();
   });
 

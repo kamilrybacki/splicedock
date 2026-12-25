@@ -36,7 +36,7 @@ import { logger } from '../../common/logger.js';
 import type { ApprovalVerdict, AsyncApprovalHook } from '../policy/cli/rules.js';
 import { currentCaller, type CallerIdentity } from '../../common/request/context.js';
 import { opDigest, canonicalizeArgv } from '../policy/operation.js';
-import { ARGS_APPROVAL_CWD, ARGS_POLICY_RULE, displayArgv } from '../policy/args/index.js';
+import { agentArgv, ARGS_APPROVAL_CWD, ARGS_POLICY_RULE } from '../policy/args/index.js';
 
 export class ApprovalWaitLimitError extends Error {
   constructor() {
@@ -304,7 +304,7 @@ export class ApprovalService {
   private async payload(id:string) {
     const r=(await this.consent.get(id))!;
     const op_hash=(r.op_digest ?? opDigest({tool:r.tool,argv:JSON.parse(r.argv_json),cwd:r.cwd,profile:r.profile,tokenId:r.token_id},Math.floor(r.expires_at/1000),r.level,r.id)).slice(0,16);
-    if(r.rule===ARGS_POLICY_RULE)return {approval_id:r.id,op_hash,canonical_argv:displayArgv(r.rule,r.argv_json,r.tool),cwd:r.cwd,level:r.level,expires_at:r.expires_at,retry_hint:'Retry the SAME arguments with the same profile token after operator approval; any change to the arguments needs a new approval'};
+    if(r.rule===ARGS_POLICY_RULE)return {approval_id:r.id,op_hash,canonical_argv:agentArgv(r.argv_json),cwd:r.cwd,level:r.level,expires_at:r.expires_at,retry_hint:'Retry the SAME arguments with the same profile token after operator approval; any change to the arguments needs a new approval'};
     return {approval_id:r.id,op_hash,canonical_argv:canonicalizeArgv(JSON.parse(r.argv_json)),cwd:r.cwd,level:r.level,expires_at:r.expires_at,retry_hint:'Retry the SAME argv and cwd with the same profile token after operator approval; an approved request stays executable until its own expires_at'};
   }
 
@@ -320,12 +320,13 @@ export class ApprovalService {
     return ok;
   }
 
-  /** reserved → approved, only after a confirmed pre-spawn failure. */
+  /** reserved → approved, only when the call was certainly not sent: a failure before the
+   *  child was spawned, or a call that Code Mode preflight only simulated. */
   async release(id: string): Promise<boolean> {
     const grant = await this.store.consentDatabase().prepare('SELECT grant_id FROM pending_approvals WHERE id=? AND grant_id IS NOT NULL').get(id);
     const ok = grant ? (await this.store.consentDatabase().prepare("UPDATE pending_approvals SET status='expired' WHERE id=? AND status='reserved'").run(id)).changes===1 : await this.store.releaseApproval(id);
     if (ok) {
-      logger.info('approval released after pre-spawn failure', { id });
+      logger.info('approval released, nothing was sent', { id });
       await this.emitFor(id, 'released');
     }
     return ok;
@@ -435,6 +436,19 @@ export class ApprovalService {
       logger.warn('approval onRequested hook failed', { tool: input.tool, error: (err as Error).message });
     }
     return { id, expires_at };
+  }
+
+  /**
+   * End an open request of the server itself because its subject changed. This is
+   * not a decision, so no decision hook runs. False when it was no longer open.
+   */
+  async withdrawSystemApproval(id: string): Promise<boolean> {
+    const now = this.now();
+    const { changes } = await this.store.consentDatabase()
+      .prepare("UPDATE pending_approvals SET expires_at=? WHERE id=? AND status='pending' AND expires_at>?")
+      .run(now, id, now);
+    if (changes > 0) await this.expireAll(now);
+    return changes > 0;
   }
 
   private async emitFor(id: string, event: ApprovalEvent): Promise<void> {

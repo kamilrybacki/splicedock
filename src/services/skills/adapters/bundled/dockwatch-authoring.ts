@@ -158,7 +158,7 @@ const SANDBOX_MD = [
 
 const POLICIES_MD = `# Dockwatch Defense Policies Authoring Guide
 
-All runtime defense policies live under **Admin UI → Dockwatch → Defense Policies** (\`/admin/dockwatch?tab=policies\`).
+All runtime defense policies live under **Admin UI → Guard → Protections → Defense Policies** (\`/admin/dockwatch?tab=policies\`).
 Agents should prepare validated rule proposals and test cases for operator review; operators apply changes directly in the Admin UI (propagated across replicas within ~5 s).
 
 ## 1. MCP Guard Rules

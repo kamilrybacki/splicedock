@@ -37,6 +37,12 @@ function authenticatedApprover(req: FastifyRequest, reply: FastifyReply): string
   return null;
 }
 
+function exceptionProblem(tool: unknown, verbPath: unknown, remove: unknown): string | undefined {
+  if (typeof tool !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(tool)) return "'tool' must be the name of a tool: up to 100 letters, digits, '-' or '_'";
+  if (typeof verbPath !== 'string' || !/^[a-zA-Z0-9_ *-]{1,100}$/.test(verbPath)) return "'verb_path' must be a verb such as 'rollout restart', or '*' for all";
+  return typeof remove === 'boolean' ? undefined : "'remove' must be true or false";
+}
+
 export function registerApprovalRoutes(
   app: FastifyInstance,
   service: ApprovalService,
@@ -46,12 +52,14 @@ export function registerApprovalRoutes(
   app.get('/api/v1/grants', async (_req,reply) => reply.send({enabled:service.grants.enabled,data:await service.listGrants(),exceptions:await service.grants.exceptions(),built_in:BUILT_IN_GRANT_EXCEPTION_LABELS}));
   app.post<{Params:{id:string}}>('/api/v1/grants/:id/revoke',async(req,reply)=>{
     const actor=authenticatedApprover(req,reply);if(!actor)return;
-    await service.grants.revoke(req.params.id==='all'?undefined:req.params.id,actor);return reply.send({ok:true});
+    if(await service.grants.revoke(req.params.id==='all'?undefined:req.params.id,actor))return reply.send({ok:true});
+    return reply.code(404).send({error:{code:'not_found',message:`Grant '${req.params.id}' not found`}});
   });
-  app.post<{Body:{tool?:unknown;verb_path?:unknown;remove?:unknown}}>('/api/v1/grant-exceptions',async(req,reply)=>{
+  app.post<{Body:{tool?:string;verb_path?:string;remove?:boolean}}>('/api/v1/grant-exceptions',async(req,reply)=>{
     const actor=authenticatedApprover(req,reply);if(!actor)return;
-    const {tool,verb_path='*',remove=false}=req.body ?? {};
-    if(typeof tool!=='string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(tool) || typeof verb_path!=='string' || !/^[a-zA-Z0-9_ *-]{1,100}$/.test(verb_path) || typeof remove!=='boolean')return reply.code(400).send({error:'invalid exception'});
+    const {tool='',verb_path='*',remove=false}=req.body ?? {};
+    const problem=exceptionProblem(tool,verb_path,remove);
+    if(problem)return reply.code(400).send({error:{code:'bad_request',message:problem}});
     await service.grants.setException(tool,verb_path,!remove,actor);return reply.send({ok:true});
   });
   app.get<{ Querystring: { status?: string; limit?: string } }>(
@@ -113,7 +121,7 @@ export function registerApprovalRoutes(
     }
     if (!authenticatedApprover(req, reply)) return;
     if (!consentOrigin) {
-      reply.code(409).send({ error: { code: 'consent_disabled', message: 'strong consent is not configured (server.consent.rp_id and origin)' } });
+      reply.code(409).send({ error: { code: 'consent_disabled', message: 'server.consent.enabled is false, so nobody can approve with a security key.' } });
       return;
     }
     const issued = await service.issueConsentLink(req.params.id);

@@ -29,7 +29,12 @@ const decisionBody = z.object({
   decision: z.enum(['approved', 'rejected']),
 });
 
-const STATUS = { requested: 202, 'already-decided': 409, stale: 409, 'not-found': 404 } as const;
+/** The answer to a decision that opens no approval. */
+export const REVIEW_REFUSALS = {
+  'already-decided': { status: 409, message: 'This subject was already decided.' },
+  stale: { status: 409, message: 'The subject changed since it was listed. List the reviews again.' },
+  'not-found': { status: 404, message: 'No such pending review.' },
+} as const;
 
 export function registerMcpReviewRoutes(app: FastifyInstance, port: McpReviewPort): void {
   app.get('/api/v1/mcp-reviews', async (_req, reply) => {
@@ -53,6 +58,10 @@ export function registerMcpReviewRoutes(app: FastifyInstance, port: McpReviewPor
       subjectKey: b.subject_key, subjectDigest: b.subject_digest,
       findingsDigest: b.findings_digest, status: b.decision, by: req.adminIdentity,
     });
-    return reply.code(STATUS[outcome]).send(approvalId === undefined ? { outcome } : { outcome, approval_id: approvalId });
+    if (outcome !== 'requested') {
+      const { status, message } = REVIEW_REFUSALS[outcome];
+      return reply.code(status).send({ outcome, error: { code: outcome, message } });
+    }
+    return reply.code(202).send({ outcome, approval_id: approvalId });
   });
 }

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { setLogSink } from '../../../src/common/logger.js';
 import { createArgsGuard, type ArgsGuardDeps } from '../../../src/services/policy/args/guard.js';
 import type { ToolAccessPolicy } from '../../../src/config/types.js';
 import type { ArgsPolicyConfig } from '../../../src/services/policy/args/schema.js';
@@ -36,12 +37,28 @@ describe('args guard', () => {
     expect(JSON.stringify(d.audit.mock.calls)).not.toContain('password');
   });
 
+  it('logs a denial with the rule and no argument values, and no line for a held call', async () => {
+    const lines: string[] = [];
+    setLogSink(line => lines.push(line));
+    try {
+      const guard = createArgsGuard(deps().base);
+      await guard({ tool: 'mail__send', configName: 'send', args: { body: 'my password' } });
+      await guard({ tool: 'mail__send', configName: 'send', args: { amount: 500 } });
+    } finally {
+      setLogSink(() => {});
+    }
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0]!)).toMatchObject({ level: 'warn', message: 'args policy deny', tool: 'mail__send', rule: 'args_policy.secret', argv_len: 1 });
+    expect(lines[0]).not.toContain('my password');
+  });
+
   it('returns approval required with the approval id', async () => {
     const d = deps();
     const out = await createArgsGuard(d.base)({ tool: 't', configName: 't', args: { amount: 500 } });
     expect(out.kind).toBe('blocked');
     expect((out as { message: string }).message).toMatch(/^Approval required: .*approval id: a1\)\.$/);
     expect(d.decision).toHaveBeenCalledWith(expect.objectContaining({ decision: 'approval_required', rule: 'args_policy.big' }));
+    expect(d.audit).toHaveBeenCalledWith({ tool: 't', decision: 'approval', rule: 'args_policy.big', argv_len: 1 });
   });
 
   it('proceeds on an approved reservation and settles it', async () => {
@@ -63,19 +80,49 @@ describe('args guard', () => {
     expect(out).toEqual({ kind: 'blocked', message: 'Denied by policy.args_policy.big' });
   });
 
+  it.each([
+    ['by the other rules of its tool', { rule: 'hard_deny', text: 'Denied by policy.hard_deny: a reason' }, 'securityDenial'],
+    ['because of its arguments', { rule: 'invalid_arguments', text: "Missing required parameter 'id'" }, 'record'],
+  ] as const)('asks nobody about a call that is refused anyway %s', async (_name, refusal, counted) => {
+    const breaker = { securityDenial: vi.fn(async () => undefined), record: vi.fn(async () => undefined), config: { mode: 'observe' } };
+    const d = deps({ breaker: breaker as never });
+    const call = { tool: 't__run', configName: 't', refusal: async () => refusal };
+    expect(await createArgsGuard(d.base)({ ...call, args: { amount: 500 } })).toEqual({ kind: 'blocked', message: refusal.text });
+    expect(d.approve).not.toHaveBeenCalled();
+    expect(d.audit).toHaveBeenCalledWith({ tool: 't', decision: 'deny', rule: refusal.rule, argv_len: 1 });
+    expect(breaker[counted]).toHaveBeenCalledTimes(1);
+    // A rule that denies comes first, and a call that no rule holds is the driver's.
+    expect(await createArgsGuard(d.base)({ ...call, args: { body: 'password' } })).toEqual({ kind: 'blocked', message: 'Denied by policy.args_policy.secret' });
+    expect((await createArgsGuard(d.base)({ ...call, args: { amount: 5 } })).kind).toBe('proceed');
+  });
+
   it('refuses callers without a profile token', async () => {
     const d = deps({ approve: vi.fn(() => vi.fn(async () => ({ approved: false as const, refused: 'approval_requires_profile_token' as const }))) });
     const out = await createArgsGuard(d.base)({ tool: 't', configName: 't', args: { amount: 500 } });
     expect(out).toEqual({ kind: 'blocked', message: 'Denied by policy.args_policy.big' });
   });
 
-  it('dry run denies but never reserves an approval', async () => {
+  it('a simulated call that nothing follows is denied by rules but asks for no approval', async () => {
     const d = deps();
-    const ok = await createArgsGuard(d.base)({ tool: 't', configName: 't', args: { amount: 500 }, dryRun: true });
+    const ok = await createArgsGuard(d.base)({ tool: 't', configName: 't', args: { amount: 500 }, simulated: 'observe' });
     expect(ok.kind).toBe('proceed');
     expect(d.approve).not.toHaveBeenCalled();
-    const no = await createArgsGuard(d.base)({ tool: 't', configName: 't', args: { body: 'password' }, dryRun: true });
+    const no = await createArgsGuard(d.base)({ tool: 't', configName: 't', args: { body: 'password' }, simulated: 'observe' });
     expect(no.kind).toBe('blocked');
+  });
+
+  it('a simulated call before a real run needs its approval, and can give it back', async () => {
+    const waiting = deps();
+    const held = await createArgsGuard(waiting.base)({ tool: 't', configName: 't', args: { amount: 500 }, simulated: 'enforce' });
+    expect(held.kind).toBe('blocked');
+
+    const d = deps({ approve: vi.fn(() => vi.fn(async () => ({ approved: true as const, id: 'a9' }))) });
+    const out = await createArgsGuard(d.base)({ tool: 't', configName: 't', args: { amount: 500 }, simulated: 'enforce' });
+    if (out.kind !== 'proceed') throw new Error('expected the call to proceed');
+    expect(d.audit).not.toHaveBeenCalled();
+    await out.settle.preSendFailure();
+    expect(d.settler.release).toHaveBeenCalledWith('a9');
+    expect(d.settler.finalize).not.toHaveBeenCalled();
   });
 
   it('fails closed when the breaker is unavailable and releases the reservation', async () => {
@@ -86,10 +133,13 @@ describe('args guard', () => {
     expect(d.settler.release).toHaveBeenCalledWith('a3');
   });
 
-  it('denies unevaluable args', async () => {
+  it.each([['no JSON', Number.NaN], ['too long', 'x'.repeat(65_536)]])('denies arguments that are %s, and says so', async (_name, amount) => {
     const d = deps();
-    const out = await createArgsGuard(d.base)({ tool: 't', configName: 't', args: { amount: Number.NaN, body: 'x' } });
-    expect(out.kind).toBe('blocked');
+    const out = await createArgsGuard(d.base)({ tool: 't', configName: 't', args: { amount, body: 'x' } });
+    expect(out).toEqual({
+      kind: 'blocked',
+      message: 'Denied by policy.args_policy.unevaluable: the arguments are longer than 65536 characters as JSON, nested deeper than 32 levels, or no JSON',
+    });
   });
 
   it('reads the access policy of the called tool by its config name', async () => {

@@ -54,6 +54,13 @@ interface ManifestFile {
   size: number;
 }
 
+interface Scanned {
+  /** skillPath -> filePath -> manifest (uri, locally computed digest and size). */
+  readonly manifests: Map<string, Map<string, ManifestFile>>;
+  /** skillPath -> filePath -> bytes, filled when caching is on. */
+  readonly content: Map<string, Map<string, Uint8Array>>;
+}
+
 function positiveInteger(value: number | undefined, fallback: number, name: string): number {
   if (value === undefined) return fallback;
   if (!Number.isSafeInteger(value) || value <= 0) throw new RangeError(`${name} must be a positive integer`);
@@ -71,10 +78,8 @@ export class UpstreamSkillSource implements SkillSource {
   private readonly maxTotalBytes: number;
   private readonly cacheContent: boolean;
   private readonly onSkip?: (skillPath: string, reason: UpstreamSkillSkipReason) => void;
-  /** skillPath -> filePath -> manifest (uri, locally computed digest and size). */
-  private readonly manifests = new Map<string, Map<string, ManifestFile>>();
-  /** skillPath -> filePath -> bytes, filled during scan when caching is on. */
-  private readonly content = new Map<string, Map<string, Uint8Array>>();
+  /** What the last complete scan found. A scan replaces it at its end, so skills stay readable meanwhile. */
+  private scanned: Scanned = { manifests: new Map(), content: new Map() };
 
   constructor(
     private readonly client: UpstreamSkillClient,
@@ -87,15 +92,14 @@ export class UpstreamSkillSource implements SkillSource {
   }
 
   async scan(): Promise<readonly SkillSourceEntry[]> {
-    this.manifests.clear();
-    this.content.clear();
-
     const summaries = await this.client.listSkills();
+    const found: Scanned = { manifests: new Map(), content: new Map() };
     const entries: SkillSourceEntry[] = [];
     for (const summary of summaries) {
-      const entry = await this.buildEntry(summary);
+      const entry = await this.buildEntry(summary, found);
       if (entry) entries.push(entry);
     }
+    this.scanned = found;
     return entries;
   }
 
@@ -103,12 +107,13 @@ export class UpstreamSkillSource implements SkillSource {
     if (!isSafeRelativePath(skillPath) || !isSafeRelativePath(filePath)) {
       throw new Error(`unsafe upstream skill path: ${JSON.stringify(`${skillPath}/${filePath}`)}`);
     }
-    const manifest = this.manifests.get(skillPath);
+    const { manifests, content } = this.scanned;
+    const manifest = manifests.get(skillPath);
     if (!manifest) throw new Error(`unknown upstream skill: ${skillPath}`);
     const file = manifest.get(filePath);
     if (!file) throw new Error(`unknown upstream skill file: ${skillUri(skillPath, filePath)}`);
 
-    const cached = this.content.get(skillPath)?.get(filePath);
+    const cached = content.get(skillPath)?.get(filePath);
     if (cached !== undefined) return new Uint8Array(cached);
 
     const bytes = await this.client.readSkillFile(file.uri);
@@ -119,7 +124,7 @@ export class UpstreamSkillSource implements SkillSource {
         `digest mismatch for ${skillUri(skillPath, filePath)}`,
       );
     }
-    this.content.get(skillPath)?.set(filePath, bytes);
+    content.get(skillPath)?.set(filePath, bytes);
     return bytes;
   }
 
@@ -127,7 +132,7 @@ export class UpstreamSkillSource implements SkillSource {
     if (!isSafeRelativePath(skillPath) || !isSafeDirectoryPath(dirPath)) {
       throw new Error(`unsafe upstream skill path: ${JSON.stringify(`${skillPath}/${dirPath}`)}`);
     }
-    const manifest = this.manifests.get(skillPath);
+    const manifest = this.scanned.manifests.get(skillPath);
     if (!manifest) throw new Error(`unknown upstream skill: ${skillPath}`);
 
     const prefix = dirPath === '' ? '' : `${dirPath}/`;
@@ -144,7 +149,7 @@ export class UpstreamSkillSource implements SkillSource {
   }
 
   /** Fetch, hash and manifest one skill; undefined means it was skipped. */
-  private async buildEntry(summary: UpstreamSkillSummary): Promise<SkillSourceEntry | undefined> {
+  private async buildEntry(summary: UpstreamSkillSummary, found: Scanned): Promise<SkillSourceEntry | undefined> {
     const skillPath = this.skillPathOf(summary.uri);
     if (skillPath === undefined) {
       this.skip(summary.uri, 'invalid-path');
@@ -220,8 +225,8 @@ export class UpstreamSkillSource implements SkillSource {
       return undefined;
     }
 
-    this.manifests.set(skillPath, manifest);
-    if (this.cacheContent) this.content.set(skillPath, bytesByPath);
+    found.manifests.set(skillPath, manifest);
+    if (this.cacheContent) found.content.set(skillPath, bytesByPath);
     // Third-party content (ADR 0019): served, never described or linked by discovery hints.
     return { path: skillPath, frontmatter: parseSkillFrontmatter(skillMd), files, thirdParty: true };
   }

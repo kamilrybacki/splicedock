@@ -9,7 +9,7 @@ import { indicatorEvidenceToken, indicatorSnapshotFacts } from '../../../src/ser
 import { gateIndicatorHooks } from '../../../src/dockwatch-gate.js';
 import { startFeedLoop } from '../../../src/dockwatch-feeds.js';
 import { runFeed } from '../../../src/services/dockwatch/index.js';
-import { RateLimitedError } from '../../../src/contracts/outbound/dockwatch/provider.js';
+import { FeedNotConfiguredError, RateLimitedError } from '../../../src/contracts/outbound/dockwatch/provider.js';
 import type { FeedProvider, FeedResult } from '../../../src/contracts/outbound/dockwatch/provider.js';
 
 const snap = (source: string, publishedAt: number, revision = 1): SnapshotRow => ({ source, revision, runId: 'r', publishedAt });
@@ -228,7 +228,7 @@ describe('feed loop: provider failure keeps the last snapshot', () => {
     const provider = scripted([
       async () => full(hosts(10)),
       async () => { throw new Error('upstream 500'); },
-      async () => { throw new RateLimitedError(1_000); },
+      async () => { throw new RateLimitedError(60_000); },
       async () => { throw 'not an error'; },
     ]);
     const onPublished = vi.fn(async () => undefined);
@@ -240,8 +240,8 @@ describe('feed loop: provider failure keeps the last snapshot', () => {
     expect((await repo.currentSnapshot('s'))?.revision).toBe(1);
 
     await vi.advanceTimersByTimeAsync(5_000); // throws
-    await vi.advanceTimersByTimeAsync(5_000); // rate limited -> retry in 1s
-    await vi.advanceTimersByTimeAsync(1_000); // non-Error throw
+    await vi.advanceTimersByTimeAsync(5_000); // rate limited -> retry in a minute
+    await vi.advanceTimersByTimeAsync(60_000); // non-Error throw
     expect(provider.calls()).toBeGreaterThanOrEqual(4);
 
     const cur = await repo.currentSnapshot('s');
@@ -292,6 +292,42 @@ describe('feed loop: provider failure keeps the last snapshot', () => {
     expect((await repo.currentSnapshot('s'))?.revision).toBe(1);
     expect(await repo.listIndicators('s', 1)).toHaveLength(20);
     expect(onPublished).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it('a list that stays shorter is published after three intervals, and old copies are deleted', async () => {
+    const provider = scripted([
+      async () => full(hosts(20)),
+      async () => full(hosts(20)),
+      async () => full(hosts(20)),
+      async () => full(hosts(20)),
+      async () => full(hosts(10)), // from now on half of it is gone
+    ]);
+    const stop = startFeedLoop({ repo, built: builtFeeds([provider]), intervalMs: 5_000, holder: 'h', onPublished: async () => undefined });
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect((await repo.currentSnapshot('s'))?.revision).toBe(4);
+    expect(raw.prepare('SELECT DISTINCT revision FROM dockwatch_indicators ORDER BY revision').all()).toEqual([{ revision: 2 }, { revision: 3 }, { revision: 4 }]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect((await repo.currentSnapshot('s'))?.revision).toBe(4);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect((await repo.currentSnapshot('s'))?.revision).toBe(5);
+    expect(await repo.listIndicators('s', 5)).toHaveLength(10);
+    stop();
+  });
+
+  it('looks again before the list in use gets too old, without waiting for the whole interval', async () => {
+    const provider = scripted([async () => full(hosts(20)), async () => full(hosts(10))]);
+    const stop = startFeedLoop({
+      repo, built: builtFeeds([provider]), intervalMs: 12_000_000, holder: 'h', onPublished: async () => undefined, maxAgeOf: () => 24_000_000,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(12_000_000);
+    expect(provider.calls()).toBe(2);
+    expect((await repo.currentSnapshot('s'))?.revision).toBe(1); // refused, although the next regular run would come too late
+    await vi.advanceTimersByTimeAsync(9_601_000);
+    expect(provider.calls()).toBe(3);
+    expect((await repo.currentSnapshot('s'))?.revision).toBe(2);
     stop();
   });
 
@@ -348,6 +384,58 @@ describe('runFeed vanish guard boundary', () => {
     expect((await repo.currentSnapshot('s'))?.revision).toBe(1);
   });
 
+  describe('a list that stays shorter', () => {
+    const HOUR = 3_600_000;
+    const at = (hours: number, provider: FeedProvider, runId: string, maxAgeMs = 24 * HOUR) =>
+      runFeed({ repo, provider, holder: 'h', now: () => hours * HOUR, leaseTtlMs: 10_000, runId, intervalMs: HOUR, maxAgeMs });
+    const details = async (): Promise<string[]> => (await repo.listRecentRuns(10)).map((r) => r.detail);
+
+    it('is refused for three refreshes and then accepted', async () => {
+      await at(0, feed(hosts(100)), 'r0');
+      const first = await at(1, feed(hosts(50)), 'r1');
+      expect(first).toEqual({
+        status: 'aborted', retryAfterMs: 2 * HOUR + 1_000,
+        reason: 'abort: 50 of 100 indicators vanished (> 10%), a list this short is accepted from 1970-01-01T03:00:01.000Z',
+      });
+      expect((await at(2, feed(hosts(50)), 'r2')).status).toBe('aborted');
+      expect(await at(3, feed(hosts(50)), 'r3')).toEqual({ status: 'published', revision: 2 });
+      expect(await repo.listIndicators('s', 2)).toHaveLength(50);
+      expect((await details())[0]).toBe('revision 2, 50 of 100 indicators vanished and did not come back');
+    });
+
+    it('starts from the beginning when the source sent its full list in between', async () => {
+      await at(0, feed(hosts(100)), 'r0');
+      expect((await at(1, feed(hosts(50)), 'r1')).status).toBe('aborted');
+      expect((await at(2, feed(hosts(100)), 'r2')).status).toBe('published');
+      expect((await at(3, feed(hosts(50)), 'r3')).status).toBe('aborted');
+      expect((await at(4, feed(hosts(50)), 'r4')).status).toBe('aborted');
+      expect((await at(5, feed(hosts(50)), 'r5')).status).toBe('published');
+    });
+
+    it('is accepted before the list in use gets too old', async () => {
+      await at(0, feed(hosts(100)), 'r0');
+      expect(await at(1, feed(hosts(50)), 'r1', 2 * HOUR)).toMatchObject({ status: 'aborted', retryAfterMs: 0.8 * HOUR + 1_000 });
+      expect((await at(1.81, feed(hosts(50)), 'r2', 2 * HOUR)).status).toBe('published');
+    });
+
+    it('is never accepted when it is empty', async () => {
+      await at(0, feed(hosts(5)), 'r0');
+      const out = await at(1_000, feed([]), 'r1');
+      expect(out).toEqual({ status: 'aborted', reason: 'abort: 5 of 5 indicators vanished, an empty list is never accepted' });
+      expect((await repo.currentSnapshot('s'))?.revision).toBe(1);
+    });
+
+    it('is accepted at once when the source has a new definition, unless it is empty', async () => {
+      const version = (definition: string, n: number): FeedProvider => ({ ...feed(hosts(n)), definition });
+      await at(0, version('1', 100), 'r0');
+      expect((await at(1, version('1', 50), 'r1')).status).toBe('aborted');
+      expect((await at(1, version('2', 0), 'r2')).status).toBe('aborted');
+      expect((await at(1, version('2', 50), 'r3')).status).toBe('published');
+      expect((await details())).toContain('revision 2, 50 of 100 indicators vanished with the new definition');
+      expect((await at(2, version('2', 20), 'r4')).status).toBe('aborted'); // the same definition again
+    });
+  });
+
   it('honours a stricter maxVanishFraction', async () => {
     await run(feed(hosts(100)), 'r1');
     expect((await run(feed(hosts(97)), 'r2', { maxVanishFraction: 0.02 })).status).toBe('aborted');
@@ -365,6 +453,25 @@ describe('runFeed vanish guard boundary', () => {
     await run(feed(hosts(10)), 'r1');
     expect((await run(feed([], false), 'r2')).status).toBe('published');
     expect(await repo.listIndicators('s', 2)).toHaveLength(10);
+  });
+
+  it('records a download that failed, with the reason and how long it took', async () => {
+    let clock = 1_000;
+    const slow = (error: Error): FeedProvider => ({ source: 's', fetchFeed: async () => { clock += 4_000; throw error; } });
+    const once = (provider: FeedProvider, runId: string, signal?: AbortSignal) =>
+      runFeed({ repo, provider, holder: 'h', now: () => clock, leaseTtlMs: 10_000, runId, secrets: ['s3cr3t-key'], ...(signal ? { signal } : {}) });
+    await once(slow(new Error('HTTP 500 for s3cr3t-key')), 'r1');
+    await once(slow(new RateLimitedError(1_000)), 'r2');
+    expect(await repo.listRecentRuns(10)).toEqual([
+      { id: 'r2', source: 's', startedAt: 5_000, finishedAt: 9_000, status: 'failed', detail: 'rate limited' },
+      { id: 'r1', source: 's', startedAt: 1_000, finishedAt: 5_000, status: 'failed', detail: 'HTTP 500 for [REDACTED]' },
+    ]);
+    // Neither a missing key nor a shutdown is a failure of the source.
+    await once({ source: 's', fetchFeed: async () => { throw new FeedNotConfiguredError('no-auth-key'); } }, 'r3');
+    const stopped = new AbortController();
+    stopped.abort();
+    await once(slow(new Error('never')), 'r4', stopped.signal);
+    expect(await repo.listRecentRuns(10)).toHaveLength(2);
   });
 
   it('a failed run leaves the lease released so the next run can proceed', async () => {

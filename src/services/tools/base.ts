@@ -1,6 +1,9 @@
 import type { ToolRegistry } from './registry.js';
 import type { McpToolDef } from '../../contracts/internal/mcp/tool.js';
 import type { HttpToolConfig, CliToolConfig, CliPassthroughToolConfig } from '../../config/types.js';
+import { namesTarget } from './params.js';
+
+const JSON_TYPES = { string: 'string', number: 'number', boolean: 'boolean', json: 'object' } as const;
 
 export interface ToolDefinitions {
   buildMcpDefForHttpTool(config: HttpToolConfig): McpToolDef;
@@ -16,10 +19,11 @@ export class ToolService implements ToolDefinitions {
     const properties: Record<string, unknown> = {};
     const required: string[] = [];
     for (const param of config.params) {
-      properties[param.name] = param.format === 'json'
-        ? { type: 'object', description: `${param.in} parameter (JSON value)` }
-        : { type: 'string', description: `${param.in} parameter` };
-      if (param.required) required.push(param.name);
+      properties[param.name] = {
+        type: JSON_TYPES[param.format ?? 'string'],
+        description: `${param.in} parameter${param.format === 'json' ? ' (JSON value)' : ''}`,
+      };
+      if (param.required || (param.default === undefined && namesTarget(param, config.method))) required.push(param.name);
     }
     return {
       name: id,
@@ -38,7 +42,7 @@ export class ToolService implements ToolDefinitions {
     const required: string[] = [];
     for (const param of config.params) {
       properties[param.name] = {
-        type: 'string',
+        type: JSON_TYPES[param.format ?? 'string'],
         description: param.default !== undefined ? `(default: ${param.default})` : undefined,
       };
       if (param.required) required.push(param.name);
@@ -86,7 +90,7 @@ export class ToolService implements ToolDefinitions {
             },
             cwd: {
               type: 'string',
-              description: 'Working directory for the command. Pass the current project/repo path so workspace-aware tools (git context, local config, file arguments) resolve correctly. Omit to use the splicedock process cwd.',
+              description: 'Working directory for the command. Pass the current project/repo path so workspace-aware tools (git context, local config, file arguments) resolve correctly. It has to exist where Splicedock runs. Without it, or if it does not exist there, the command runs in the directory of the Splicedock process.',
             },
           },
           required: ['args'],

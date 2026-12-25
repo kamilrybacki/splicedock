@@ -58,6 +58,32 @@ function gatedSource(initial: string[]) {
 const tick = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 describe('SkillRegistry.refresh coalescing', () => {
+  it('passes on that only late answers are wanted, unless somebody asked for a real scan meanwhile', async () => {
+    const src = gatedSource(['alpha']);
+    const asked: Array<boolean | undefined> = [];
+    const registry = new SkillRegistry({
+      source: { ...src.source, scan: (options) => { asked.push(options?.collect); return src.source.scan(); } },
+    });
+    const run = async (index: number, ...calls: Array<{ collect: true } | undefined>): Promise<void> => {
+      const running = registry.refresh();
+      await src.gate(index).reached;
+      const queued = calls.map((options) => registry.refresh(options));
+      await src.releaseNext(index);
+      await tick();
+      await src.releaseNext(index + 1);
+      await Promise.all([running, ...queued]);
+    };
+    await run(0, { collect: true }, { collect: true });
+    await run(2, { collect: true }, undefined);
+    await run(4, undefined, { collect: true });
+    expect(asked.map((collect) => collect === true)).toEqual([false, true, false, false, false, false]);
+
+    const alone = registry.refresh({ collect: true });
+    await src.releaseNext(6);
+    await alone;
+    expect(asked.at(-1)).toBe(true);
+  });
+
   it('never scans concurrently and runs exactly one follow-up for three overlapping calls', async () => {
     const src = gatedSource(['alpha']);
     const registry = new SkillRegistry({ source: src.source });

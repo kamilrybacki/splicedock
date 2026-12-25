@@ -53,8 +53,8 @@ export interface DockwatchRepository {
   listAssertions(source: string, revision: number): Promise<readonly AssertionInput[]>;
   /** Replayable change log, strictly after `afterRevision`. */
   changesSince(source: string, afterRevision: number, limit: number): Promise<readonly ChangeRow[]>;
-  /** Drops all but the newest `keep` snapshots (and their rows). Returns removed count. */
-  pruneSnapshots(source: string, keep: number): Promise<number>;
+  /** Drops all but the newest `keep` snapshots of every source, a limited number per call. Returns removed count. */
+  pruneSnapshots(keep: number): Promise<number>;
   putMetadata(key: string, valueJson: string, fetchedAt: number, expiresAt: number): Promise<void>;
   getMetadata(key: string, now: number): Promise<string | null>;
 }

@@ -32,6 +32,10 @@ describe('changedEvidenceSources', () => {
     expect(changedEvidenceSources('a@1,b@2,c@3', 'a@1,b@5,d@1')).toEqual(['b', 'c', 'd']);
     expect(changedEvidenceSources('a@1', 'a@1')).toEqual([]);
   });
+  it('reads custom sources, which follow a semicolon and carry their mode', () => {
+    expect(changedEvidenceSources('a@1;custom:x@2:audit', 'a@1;custom:x@2:block')).toEqual(['custom:x']);
+    expect(changedEvidenceSources('a@1;custom:x@2:audit', 'a@2;custom:x@2:audit')).toEqual(['a']);
+  });
   it('counts every current source as changed for an unbound admission', () => {
     expect(changedEvidenceSources(null, 'b@1,a@2')).toEqual(['a', 'b']);
     expect(changedEvidenceSources('a@1', null)).toEqual(['a']);

@@ -8,51 +8,44 @@
 //   data-tool         the tool name (used in API URLs)
 //   data-policy       JSON of the active policy (override ?? effective ?? {})
 //   data-file-policy  JSON of the file policy (or null)
+//   data-argv         "true" when the tool takes argv, so cli rules apply to it
 export const TOOL_DETAIL_ALPINE: string = `
 document.addEventListener('alpine:init', () => {
+  // The lists of a cli policy, under their API names. The page keeps them one to one,
+  // so it saves exactly what it loaded plus what was edited.
+  const LISTS = ['allow_subcommands', 'deny_subcommands', 'approval_subcommands',
+    'deny_args', 'deny_args_regex', 'deny_argv_regex', 'require_args'];
+  const GROUPS = ['allow_subcommand_paths', 'deny_subcommand_paths', 'approval_subcommand_paths', 'require_any_of'];
   Alpine.data('policyEditor', () => ({
     policy: {
-      allow_subcommands: [], deny_sc_entries: [],
-      allow_subcommand_paths: [], deny_sp_entries: [],
-      deny_args: [], deny_args_regex: [], deny_argv_regex: [],
-      require_args: [], require_any_of: [],
+      ...Object.fromEntries([...LISTS, ...GROUPS].map(name => [name, []])),
       max_args: 256, audit: false,
     },
-    access: {}, scopeProfile: '', inputs: {}, msg: '', msgError: false, showDiff: false,
+    tool: '', access: {}, other: {}, argv: true, scopeProfile: '', inputs: {}, msg: '', msgError: false, showDiff: false,
     filePolicyJson: '', dryArgv: '', dryResult: null, dryError: '',
     _loadFrom(p) {
-      const denySC = Array.isArray(p.deny_subcommands) ? p.deny_subcommands : [];
-      const approvalSC = new Set(Array.isArray(p.approval_subcommands) ? p.approval_subcommands : []);
-      const denySP = Array.isArray(p.deny_subcommand_paths) ? p.deny_subcommand_paths : [];
-      const approvalSP = Array.isArray(p.approval_subcommand_paths) ? p.approval_subcommand_paths : [];
-      const approvalSPKeys = new Set(approvalSP.map(x => JSON.stringify(x)));
-      this.policy.allow_subcommands = Array.isArray(p.allow_subcommands) ? [...p.allow_subcommands] : [];
-      this.policy.deny_sc_entries = denySC.map(v => ({ value: String(v), approval: approvalSC.has(v) }));
-      this.policy.allow_subcommand_paths = Array.isArray(p.allow_subcommand_paths)
-        ? p.allow_subcommand_paths.map(s => Array.isArray(s) ? [...s] : []) : [];
-      this.policy.deny_sp_entries = denySP.map(x => ({
-        path: Array.isArray(x) ? [...x] : [],
-        approval: approvalSPKeys.has(JSON.stringify(x)),
-      }));
-      this.policy.deny_args = Array.isArray(p.deny_args) ? [...p.deny_args] : [];
-      this.policy.deny_args_regex = Array.isArray(p.deny_args_regex) ? [...p.deny_args_regex] : [];
-      this.policy.deny_argv_regex = Array.isArray(p.deny_argv_regex) ? [...p.deny_argv_regex] : [];
-      this.policy.require_args = Array.isArray(p.require_args) ? [...p.require_args] : [];
-      this.policy.require_any_of = Array.isArray(p.require_any_of)
-        ? p.require_any_of.map(g => Array.isArray(g) ? [...g] : []) : [];
+      this.inputs = {};
+      // A key this page does not know stays in the payload: the server accepts or refuses it.
+      this.other = Object.fromEntries(Object.entries(p).filter(([key]) => !(key in this.policy)));
+      for (const name of LISTS) this.policy[name] = Array.isArray(p[name]) ? [...p[name]] : [];
+      for (const name of GROUPS) this.policy[name] = Array.isArray(p[name]) ? p[name].map(g => Array.isArray(g) ? [...g] : []) : [];
       const n = p.max_args;
       this.policy.max_args = Number.isFinite(n) && n >= 1 ? n : 256;
       this.policy.audit = !!p.audit;
     },
     policyUrl(suffix) {
-      const base = '/api/v1/policies/' + encodeURIComponent(this.$el.dataset.tool) + (suffix || '');
+      const base = '/api/v1/policies/' + encodeURIComponent(this.tool) + (suffix || '');
       return this.scopeProfile ? base + '?profile=' + encodeURIComponent(this.scopeProfile) : base;
     },
     init() {
-      this.scopeProfile = this.$el.dataset.profile || '';
+      // Read everything here: in a click handler $el is the button, not this component's root.
+      const data = this.$root.dataset;
+      this.tool = data.tool;
+      this.scopeProfile = data.profile || '';
+      this.argv = data.argv !== 'false';
       try {
-        const raw = this.$el.dataset.policy || '{}';
-        const fileRaw = this.$el.dataset.filePolicy || 'null';
+        const raw = data.policy || '{}';
+        const fileRaw = data.filePolicy || 'null';
         this.filePolicyJson = JSON.stringify(JSON.parse(fileRaw) || {}, null, 2);
         const p = JSON.parse(raw) || {};
         // The server sends a ToolAccessPolicy {cli?, args?, require_strong?};
@@ -65,69 +58,51 @@ document.addEventListener('alpine:init', () => {
       }
     },
     toApiPayload() {
-      const dE = this.policy.deny_sc_entries.filter(e => e.value);
-      const dSP = this.policy.deny_sp_entries.filter(e => Array.isArray(e.path) && e.path.length > 0);
-      const _n = this.policy.max_args;
-      const out = {
-        max_args: Number.isFinite(_n) && _n >= 1 ? _n : 256,
-        audit: !!this.policy.audit,
-      };
-      if (this.policy.allow_subcommands.length) out.allow_subcommands = [...this.policy.allow_subcommands];
-      const denySC = dE.map(e => e.value);
-      const apprSC = dE.filter(e => e.approval).map(e => e.value);
-      if (denySC.length) out.deny_subcommands = denySC;
-      if (apprSC.length) out.approval_subcommands = apprSC;
-      if (this.policy.allow_subcommand_paths.length) out.allow_subcommand_paths = this.policy.allow_subcommand_paths.map(p => [...p]);
-      const denySP = dSP.map(e => [...e.path]);
-      const apprSP = dSP.filter(e => e.approval).map(e => [...e.path]);
-      if (denySP.length) out.deny_subcommand_paths = denySP;
-      if (apprSP.length) out.approval_subcommand_paths = apprSP;
-      if (this.policy.deny_args.length) out.deny_args = [...this.policy.deny_args];
-      if (this.policy.deny_args_regex.length) out.deny_args_regex = [...this.policy.deny_args_regex];
-      if (this.policy.deny_argv_regex.length) out.deny_argv_regex = [...this.policy.deny_argv_regex];
-      if (this.policy.require_args.length) out.require_args = [...this.policy.require_args];
-      if (this.policy.require_any_of.length) out.require_any_of = this.policy.require_any_of.map(g => [...g]);
+      const n = this.policy.max_args;
+      const out = { ...this.other, max_args: Number.isFinite(n) && n >= 1 ? n : 256, audit: !!this.policy.audit };
+      for (const name of LISTS) if (this.policy[name].length) out[name] = [...this.policy[name]];
+      for (const name of GROUPS) if (this.policy[name].length) out[name] = this.policy[name].map(g => [...g]);
       return out;
     },
-    toAccessPayload() { return { ...this.access, cli: this.toApiPayload() }; },
+    toAccessPayload() { return this.argv ? { ...this.access, cli: this.toApiPayload() } : { ...this.access }; },
+    // Something typed but not added would be missing from the saved policy.
+    unfinished() {
+      const typed = Object.values(this.inputs).map(v => (v || '').trim()).find(Boolean);
+      if (typed) return 'press Enter to add "' + typed + '" first';
+      const empty = GROUPS.find(name => this.policy[name].some(g => g.length === 0));
+      return empty ? 'fill in or remove the empty group in ' + empty : '';
+    },
     get jsonPreview() { return JSON.stringify(this.toAccessPayload(), null, 2); },
     addTag(field, key) {
       const v = (this.inputs[key] || '').trim(); if (!v) return;
       const a = this.policy[field]; if (!a.includes(v)) a.push(v); this.inputs[key] = '';
     },
     removeTag(field, i) { this.policy[field].splice(i, 1); },
+    // A comma ends the name of a subcommand. In every other field it belongs to an argument
+    // or a pattern: split at it, {1,40} would become two rules that match nothing.
+    endsTag(e, field) { return e.key === 'Enter' || (e.key === ',' && field.includes('subcommand')); },
     handleTagKey(e, field, key) {
-      if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); this.addTag(field, key); }
+      if (this.endsTag(e, field)) { e.preventDefault(); this.addTag(field, key); }
       else if (e.key === 'Backspace' && !this.inputs[key] && this.policy[field].length) this.policy[field].pop();
     },
-    addDenyEntry(key) {
-      const v = (this.inputs[key] || '').trim(); if (!v) return;
-      if (!this.policy.deny_sc_entries.some(e => e.value === v)) this.policy.deny_sc_entries.push({ value: v, approval: false });
-      this.inputs[key] = '';
-    },
-    removeDenyEntry(i) { this.policy.deny_sc_entries.splice(i, 1); },
-    handleDenyEntryKey(e, key) { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); this.addDenyEntry(key); } },
     addGroup(field) { this.policy[field].push([]); },
-    removeGroup(field, i) { this.policy[field].splice(i, 1); },
+    removeGroup(field, i) {
+      this.policy[field].splice(i, 1);
+      // Inputs are keyed by position; drop the text typed for the removed group.
+      for (const key of Object.keys(this.inputs)) if (key.startsWith(field + '_g_')) this.inputs[key] = '';
+    },
     addGroupTag(field, gi, key) {
       const v = (this.inputs[key] || '').trim(); if (!v) return;
       const g = this.policy[field][gi]; if (g && !g.includes(v)) g.push(v); this.inputs[key] = '';
     },
     removeGroupTag(field, gi, ti) { this.policy[field][gi].splice(ti, 1); },
-    handleGroupTagKey(e, field, gi, key) { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); this.addGroupTag(field, gi, key); } },
-    addDenyPath() { this.policy.deny_sp_entries.push({ path: [], approval: false }); },
-    removeDenyPath(i) { this.policy.deny_sp_entries.splice(i, 1); },
-    addDenyPathTag(gi, key) {
-      const v = (this.inputs[key] || '').trim(); if (!v) return;
-      const e = this.policy.deny_sp_entries[gi]; if (e && !e.path.includes(v)) e.path.push(v); this.inputs[key] = '';
-    },
-    removeDenyPathTag(gi, ti) { this.policy.deny_sp_entries[gi].path.splice(ti, 1); },
-    handleDenyPathTagKey(e, gi, key) { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); this.addDenyPathTag(gi, key); } },
+    handleGroupTagKey(e, field, gi, key) { if (this.endsTag(e, field)) { e.preventDefault(); this.addGroupTag(field, gi, key); } },
     isValidRegex(pat) { try { new RegExp(pat); return true; } catch (_) { return false; } },
     setMsg(text, isError) { this.msg = text || ''; this.msgError = !!isError; },
     async applyOverride() {
+      const missing = this.unfinished();
+      if (missing) { this.setMsg(missing, true); return; }
       this.setMsg('applying…', false);
-      const tool = this.$el.dataset.tool;
       try {
         const res = await fetch(this.policyUrl(), {
           method: 'PUT', headers: { 'content-type': 'application/json' },
@@ -143,7 +118,6 @@ document.addEventListener('alpine:init', () => {
       } catch (e) { this.setMsg('failed: ' + (e && e.message ? e.message : String(e)), true); }
     },
     async clearOverride() {
-      const tool = this.$el.dataset.tool;
       this.setMsg('clearing…', false);
       try {
         const res = await fetch(this.policyUrl(), { method: 'DELETE' });
@@ -156,7 +130,7 @@ document.addEventListener('alpine:init', () => {
       const blob = new Blob([JSON.stringify(this.toAccessPayload(), null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = url; a.download = (this.$el.dataset.tool || 'policy') + '-policy.json';
+      a.href = url; a.download = (this.tool || 'policy') + '-policy.json';
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     },
@@ -166,18 +140,20 @@ document.addEventListener('alpine:init', () => {
       reader.onload = () => {
         try {
           const data = JSON.parse(String(reader.result));
-          const keys = data && typeof data === 'object' && !Array.isArray(data) ? Object.keys(data) : [];
+          if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('expected an object');
+          const keys = Object.keys(data);
           const isAccess = keys.length > 0 && keys.every(k => k === 'cli' || k === 'args' || k === 'require_strong');
           if (isAccess) { this.access = data; this._loadFrom(data.cli || {}); }
-          else this._loadFrom(data || {});
+          else if (this.argv) this._loadFrom(data);
+          else throw new Error('this tool takes args rules and require_strong only');
           this.setMsg('imported', false);
-        } catch (e) { this.setMsg('invalid JSON: ' + (e && e.message ? e.message : String(e)), true); }
+        } catch (e) { this.setMsg('not imported: ' + (e && e.message ? e.message : String(e)), true); }
       };
       reader.readAsText(f); ev.target.value = '';
     },
     async runDryRun() {
-      this.dryError = ''; this.dryResult = null;
-      const tool = this.$el.dataset.tool;
+      this.dryError = this.unfinished(); this.dryResult = null;
+      if (this.dryError) return;
       const text = (this.dryArgv || '').trim();
       if (!text) { this.dryError = 'enter argv'; return; }
       let argv;
@@ -191,7 +167,7 @@ document.addEventListener('alpine:init', () => {
       try {
         const res = await fetch(this.policyUrl('/dry-run'), {
           method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ argv, policy: this.toApiPayload() }),
+          body: JSON.stringify({ argv, policy: this.toAccessPayload() }),
         });
         const j = await res.json();
         if (!res.ok) { this.dryError = (j && j.error && j.error.message) || ('HTTP ' + res.status); return; }

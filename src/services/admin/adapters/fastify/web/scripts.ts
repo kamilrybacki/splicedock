@@ -289,6 +289,13 @@ export const SHARED_SCRIPTS: string = `
     start();
   }
 
+  // The tabs and the queue scroll sideways on a phone: start with the current entry in view.
+  document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('nav[aria-label="Section navigation"] [aria-current], .q-strip [aria-current]').forEach(function (entry) {
+      entry.scrollIntoView({ block: 'nearest', inline: 'center' });
+    });
+  });
+
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', initAsciiWaveBg, { once: true });
   } else {

@@ -46,12 +46,15 @@ export class ProfileService implements ProfileAccess {
     return this.profiles.getProfile(name)?.skills;
   }
 
+  /** By name: the registry holds upstream tools in the order in which their servers answered, and
+   *  a list that changes its order costs an agent its prompt cache. */
   getToolsForProfile(profileName: string): McpToolDef[] {
     const profile = this.profiles.getProfile(profileName);
     if (!profile) return [];
     return this.tools.getAllTools()
       .filter(entry => profile.tools.some(pattern => minimatch(entry.id, pattern)))
-      .map(entry => entry.mcpDef);
+      .map(entry => entry.mcpDef)
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }
 
   isToolAllowedForProfile(profileName: string, toolId: string): boolean {

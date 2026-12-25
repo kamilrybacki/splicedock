@@ -15,7 +15,7 @@ const httpTool: ToolConfig = toolSchema.parse({
   method: 'GET', url: 'https://api.example.com/users/{id}',
   params: [{ name: 'id', in: 'path', required: true }], auth: { type: 'none' },
 });
-const TOOLS: ToolConfig[] = [cliTool('echoer', 'echo'), cliTool('ktl', 'kubectl'), httpTool];
+const TOOLS: ToolConfig[] = [cliTool('echoer', 'echo'), cliTool('ktl', 'kubectl'), cliTool('ghcli', 'gh'), httpTool];
 const lookup = (name: string): ToolConfig | undefined => TOOLS.find(t => t.name === name);
 
 const access = (raw: object): ToolAccessPolicy => toolAccessPolicySchema.parse(raw);
@@ -83,7 +83,7 @@ describe('admin policy routes', () => {
       const res = await app.inject({ method: 'GET', url: '/api/v1/policies' });
       expect(res.statusCode).toBe(200);
       const views = dataOf<View[]>(res);
-      expect(views.map(v => v.tool)).toEqual(['echoer', 'ktl', 'get_user']);
+      expect(views.map(v => v.tool)).toEqual(['echoer', 'ktl', 'ghcli', 'get_user']);
       expect(views[0]?.file_policy?.cli?.deny_subcommands).toEqual(['rm']);
       expect(views[1]?.effective).toBeUndefined();
       expect(views.every(v => v.profile === null)).toBe(true);
@@ -339,7 +339,7 @@ describe('admin policy routes', () => {
       expect(await store.getPolicyOverride('echoer')).toBeNull();
     });
 
-    it('evaluates only the cli part of an inline full access policy', async () => {
+    it('evaluates the cli rules of an inline full access policy', async () => {
       const res = await dry('echoer', { argv: ['push'], policy: { cli: { allow_subcommands: ['pull'] }, require_strong: true } });
       expect(dataOf<{ ok: boolean; rule?: string }>(res)).toMatchObject({ ok: false, rule: 'allow_subcommands' });
       const ok = await dry('echoer', { argv: ['pull'], policy: { cli: { allow_subcommands: ['pull'] } } });
@@ -397,6 +397,26 @@ describe('admin policy routes', () => {
       expect(errOf(res).message).toMatch(/cannot set both allow_subcommands and deny_subcommands/);
     });
 
+    it.each([
+      ['a rule with a tool glob', { args: { rules: [{ tool: 'echoer__*', when: { path: 'args', exists: true }, action: 'deny' }] } }, 'a tool glob applies to mcp_proxy tools only'],
+      ['an args rule that does not compile', { args: { rules: [{ when: { path: 'args[0]', regex: '(' }, action: 'deny' }] } }, 'regex'],
+      ['cli rules that do not compile', { cli: { allow_subcommands: ['a'], deny_subcommands: ['b'] } }, 'cli: '],
+    ])('refuses an unsaved policy like a save does: %s', async (_label, policy, reason) => {
+      const preview = await dry('echoer', { argv: ['ls'], policy });
+      const save = await put('echoer', { policy });
+      expect(preview.statusCode).toBe(400);
+      expect(errOf(preview).message).toContain(reason);
+      expect({ status: save.statusCode, error: errOf(save) }).toEqual({ status: preview.statusCode, error: errOf(preview) });
+    });
+
+    it('matches the tool glob of a rule in force against the name that agents call', async () => {
+      const rules = (tool: string) => access({ args: { rules: [{ name: 'run', tool, when: { path: 'args', exists: true }, action: 'deny' }] } });
+      filePolicies['echoer'] = rules('echoer__run');
+      expect(dataOf(await dry('echoer', { argv: ['ls'] }))).toMatchObject({ decision: 'deny', rule: 'args_policy.run' });
+      filePolicies['echoer'] = rules('other__*');
+      expect(dataOf(await dry('echoer', { argv: ['ls'] }))).toEqual({ ok: true, decision: 'allow' });
+    });
+
     it('400 invalid_policy when a file policy that is already in force does not compile', async () => {
       filePolicies['echoer'] = { cli: { max_args: 256, audit: false, allow_subcommands: ['a'], deny_subcommands: ['b'] } };
       const res = await dry('echoer', { argv: ['ls'] });
@@ -404,13 +424,42 @@ describe('admin policy routes', () => {
       expect(errOf(res).code).toBe('invalid_policy');
     });
 
-    it('reports an approval-gated subcommand as refused when no approver is wired', async () => {
-      const res = await dry('echoer', { argv: ['deploy'], policy: { approval_subcommands: ['deploy'] } });
-      expect(res.statusCode).toBe(200);
-      const decision = dataOf<{ ok: boolean; rule?: string; message?: string }>(res);
-      expect(decision.ok).toBe(false);
-      expect(decision.rule).toBe('approval_subcommands');
-      expect(decision.message).toContain('no approval hook configured');
+    it('tells a call that waits for a person from a denied one', async () => {
+      const policy = { deny_subcommands: ['rm'], approval_subcommands: ['deploy'], approval_subcommand_paths: [['release', 'cut']] };
+      const decide = async (argv: string[]) => dataOf<{ ok: boolean; decision: string; rule?: string; message?: string }>(await dry('echoer', { argv, policy }));
+      expect(await decide(['ls'])).toEqual({ ok: true, decision: 'allow' });
+      expect(await decide(['rm'])).toMatchObject({ ok: false, decision: 'deny', rule: 'deny_subcommands' });
+      expect(await decide(['deploy', 'x'])).toEqual({
+        ok: false, decision: 'approval', rule: 'approval_subcommands', matched: 'deploy', message: "'deploy' waits for a person's approval",
+      });
+      expect(await decide(['release', 'cut', 'v1'])).toMatchObject({ decision: 'approval', matched: 'release cut' });
+    });
+
+    it('applies the args rules of the policy, and the stricter answer wins', async () => {
+      const args = (action: string) => ({ rules: [{ name: 'prod', when: { path: 'args[1]', equals: 'prod' }, action }] });
+      const decide = async (argv: string[], policy: unknown) =>
+        dataOf<{ decision: string; rule?: string }>(await dry('echoer', { argv, policy }));
+      expect(await decide(['deploy', 'prod'], { args: args('deny') })).toMatchObject({ decision: 'deny', rule: 'args_policy.prod' });
+      expect(await decide(['deploy', 'prod'], { args: args('approval') })).toMatchObject({ decision: 'approval', rule: 'args_policy.prod' });
+      expect(await decide(['deploy', 'dev'], { args: args('deny') })).toEqual({ ok: true, decision: 'allow' });
+      const both = { cli: { deny_subcommands: ['deploy'] }, args: args('approval') };
+      expect(await decide(['deploy', 'prod'], both)).toMatchObject({ decision: 'deny', rule: 'deny_subcommands' });
+    });
+
+    it.each([
+      ['a credential print', ['auth', 'token'], 'deny', 'credential_print'],
+      ['a brokered command', ['api', 'user'], 'deny', 'broker_required'],
+      ['repo delete without an approval rule', ['repo', 'delete', 'x'], 'deny', 'hard_deny'],
+      ['an ordinary command', ['pr', 'list'], 'allow', undefined],
+    ])('gives the same answer as a real gh call for %s', async (_label, argv, decision, rule) => {
+      const answer = dataOf<{ decision: string; rule?: string }>(await dry('ghcli', { argv, policy: { cli: {} } }));
+      expect(answer.decision).toBe(decision);
+      expect(answer.rule).toBe(rule);
+    });
+
+    it('lets an approval rule cover repo delete', async () => {
+      const policy = { cli: { approval_subcommand_paths: [['repo', 'delete']] } };
+      expect(dataOf<{ decision: string }>(await dry('ghcli', { argv: ['repo', 'delete', 'x'], policy })).decision).toBe('approval');
     });
   });
 

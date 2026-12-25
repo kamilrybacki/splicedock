@@ -54,15 +54,16 @@ describe('McpProxyDriver guard hook', () => {
     expect(driver.getToolDefs()).toHaveLength(1);
   });
 
-  it('without a guard discovery is a single unpaginated listTools and never lists prompts', async () => {
-    mockListTools.mockResolvedValue({ tools: [{ name: 'a', inputSchema: { type: 'object' } }], nextCursor: 'more' });
+  it('without a guard discovery reads every page of the tools and never lists prompts', async () => {
+    mockListTools
+      .mockResolvedValueOnce({ tools: [{ name: 'a', inputSchema: { type: 'object' } }], nextCursor: 'more' })
+      .mockResolvedValueOnce({ tools: [{ name: 'b', inputSchema: { type: 'object' } }] });
     mockListPrompts.mockRejectedValue(new Error('prompts unsupported'));
     const driver = new McpProxyDriver(config, unusedBroker(), '10.0.0.5');
     await driver.connect();
-    expect(mockListTools).toHaveBeenCalledTimes(1);
-    expect(mockListTools).toHaveBeenCalledWith();
+    expect(mockListTools.mock.calls).toEqual([[undefined], [{ cursor: 'more' }]]);
     expect(mockListPrompts).not.toHaveBeenCalled();
-    expect(driver.getToolDefs().map(t => t.name)).toEqual(['up__a']);
+    expect(driver.getToolDefs().map(t => t.name)).toEqual(['up__a', 'up__b']);
   });
 
   it('binds endpoint and auth scope (never secret values) into the admission subject', async () => {

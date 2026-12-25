@@ -2,6 +2,7 @@ import {describe,it,expect} from 'vitest';
 import Database from 'better-sqlite3';
 import {CircuitBreaker} from '../../src/services/policy/breaker/index.js';
 import {pendingOf} from '../helpers/approval.js';
+import {setLogSink} from '../../src/common/logger.js';
 describe('durable breaker',()=>{
  it('trips once, persists, isolates tokens and never enforces observe',async ()=>{
  const db=new Database(':memory:');
@@ -79,9 +80,13 @@ it('strengthened tool policy refuses an admin-approved weak row',async ()=>{
 });
 
 it.each(['observe','enforce'] as const)('storage failure semantics %s',async mode=>{
+ const lines:string[]=[];setLogSink(line=>lines.push(line));
+ try{
  const db=new Database(':memory:');const b=await CircuitBreaker.create(sqliteDb(db),{...cfg,mode});db.close();
  if(mode==='observe'){await b.record(caller,true);expect(await b.force(caller,'gh',[])).toBe(false);await b.approved(caller,'approval-1');}
  else await expect(()=>b.force(caller,'gh',[])).rejects.toThrow();
+ }finally{setLogSink(()=>{});}
+ expect(JSON.parse(lines[0]!)).toMatchObject({level:'error',message:'breaker storage failed',mode});
 });
 
 // repo delete is covered with a fake gh in tests/unit/drivers/cli-strong-approval-paths.test.ts.

@@ -21,26 +21,37 @@ export interface StaticCheckOptions {
 }
 
 export type ReadOnlyPredicate = (tool: string) => boolean;
+/** The server, namespace or CLI of a registered tool. Their names may contain `__`, so the name of a tool does not tell. */
+export type OriginLookup = (tool: string) => string | undefined;
 
 // Names that are never read-only, whatever their verb or the operator's patterns say.
 const SECRET_NAME = /(secret|token|credential|password|passwd|private|key|cert|pki)/i;
-const READ_VERB = /^[a-z0-9-]+__(list|get|search|query|find|read)([_-].*)?$/;
+const READ_VERB = /^(list|get|search|query|find|read)([_-].*)?$/;
 // A read verb followed by a compound or mutating word (`get_and_delete_pod`) is not read-only.
-const COMPOUND_OR_MUTATING = /[_-](and|or|then|with|delete|remove|write|create|update|set|put|post|patch|run|exec|execute|sync|restart|kill|drop|destroy|revoke|grant|issue|send|apply|resolve)([_-]|$)/;
-// Documented read-only lookups whose verb is not in READ_VERB.
-const HELP = /^([a-z0-9-]+__help|context7__resolve-library-id)$/;
+const COMPOUND_OR_MUTATING = /[_-](and|or|then|with|delete|remove|write|create|update|set|put|post|patch|run|exec|execute|sync|restart|kill|drop|destroy|revoke|grant|issue|send|apply|resolve|add|append|insert|push|replace|rename|move|clear|reset|purge)([_-]|$)/;
+// A documented read-only lookup whose verb is not in READ_VERB.
+const LOOKUP = 'context7__resolve-library-id';
 
 const globToRegExp = (glob: string): RegExp =>
   new RegExp(`^${glob.split('*').map(part => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
 
+/** What the tool is called at its server or in its namespace. For an unknown tool, everything that this could be. */
+function operationsOf(tool: string, origin: string | undefined): string[] {
+  if (origin !== undefined && tool.startsWith(`${origin}__`)) return [tool.slice(origin.length + 2)];
+  return tool.split('__').slice(1).map((_part, i, parts) => parts.slice(i).join('__'));
+}
+
 /** Read-only means a read verb after the `namespace__` prefix, or `__help`, or an
  *  operator-listed glob. A name that looks like it touches secrets never matches. */
-export function readOnlyMatcher(extraGlobs: readonly string[]): ReadOnlyPredicate {
+export function readOnlyMatcher(extraGlobs: readonly string[], originOf: OriginLookup = () => undefined): ReadOnlyPredicate {
   const extra = extraGlobs.map(globToRegExp);
+  const reads = (operation: string): boolean =>
+    operation === 'help' || (READ_VERB.test(operation) && !COMPOUND_OR_MUTATING.test(operation));
   return tool => {
     if (tool === '' || SECRET_NAME.test(tool)) return false;
-    if (HELP.test(tool) || extra.some(re => re.test(tool))) return true;
-    return READ_VERB.test(tool) && !COMPOUND_OR_MUTATING.test(tool.slice(tool.indexOf('__') + 2));
+    if (tool === LOOKUP || extra.some(re => re.test(tool))) return true;
+    const operations = operationsOf(tool, originOf(tool));
+    return operations.length > 0 && operations.every(reads);
   };
 }
 

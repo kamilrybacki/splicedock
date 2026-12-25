@@ -242,6 +242,14 @@ describe('dockwatch__* built-in MCP authoring tools', () => {
     }
   });
 
+  it('does not tell an agent why a live fetch failed', async () => {
+    const port = makePort({ test: vi.fn(async () => ({ ok: false as const, error: 'Source test failed', reason: 'no connection (ENOTFOUND)' })) });
+    registerDockwatchBuiltinTools(port, {});
+    const res = await builtinTool(DOCKWATCH_TEST_TOOL)!.call({ definition: validDef() }, {});
+    expect(res.isError).toBe(true);
+    expect(jsonOf(res)).toEqual({ ok: false, error: 'Source test failed' });
+  });
+
   it('runs offline sample dry-run in QuickJS sandbox and rate-limits live fetches', async () => {
     let clock = 1_000_000;
     const port = makePort();
@@ -297,6 +305,7 @@ describe('dockwatch__* built-in MCP authoring tools', () => {
         latestVersion: 1,
         mode: 'block' as const,
         updatedAt: 1000,
+        definitionVersion: 1,
         versions: [{ version: 1, author: 'operator', createdAt: 1000 }],
         definition: validDef(),
       })),

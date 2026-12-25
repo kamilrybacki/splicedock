@@ -49,6 +49,19 @@ describe('ProfileService', () => {
     expect(tools.map(t => t.name)).toContain('jira__create_issue');
   });
 
+  it('lists the tools in a fixed order, whichever server answered first', () => {
+    profileRegistry.addFileProfile('all', { tools: ['*'] });
+    const names = () => service.getToolsForProfile('all').map(t => t.name);
+    toolRegistry.addFileTool(makeEntry('jira__get_issue'));
+    toolRegistry.addFileTool(makeEntry('docs__read'));
+    toolRegistry.replaceToolsForUpstream({ name: 'ci' } as never, [{ name: 'ci__run', inputSchema: { type: 'object' } }]);
+    toolRegistry.replaceToolsForUpstream({ name: 'aws' } as never, [{ name: 'aws__list', inputSchema: { type: 'object' } }]);
+    const before = names();
+    expect(before).toEqual(['aws__list', 'ci__run', 'docs__read', 'jira__get_issue']);
+    toolRegistry.replaceToolsForUpstream({ name: 'ci' } as never, [{ name: 'ci__run', inputSchema: { type: 'object' } }]);
+    expect(names()).toEqual(before);
+  });
+
   it('supports multiple patterns in a profile', () => {
     toolRegistry.addFileTool(makeEntry('jira__get_issue'));
     toolRegistry.addFileTool(makeEntry('github__list_prs'));

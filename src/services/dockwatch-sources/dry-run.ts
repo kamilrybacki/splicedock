@@ -10,7 +10,7 @@ import { mappingSchema, parserSchema, type Label } from './definition.js';
 import { mapRow, normalizeHost, normalizePackage, type MappedRecord } from './map.js';
 import { parseRows } from './parse.js';
 import { MAX_SOURCE_CHARS } from './source-rules.js';
-import type { ProcessInspection, ProcessedDropReason, ProcessOutcome } from './processor-results.js';
+import { SandboxBrokenError, type ProcessInspection, type ProcessedDropReason, type ProcessOutcome } from './processor-results.js';
 
 export const DRY_RUN_MAX_SAMPLE_CHARS = 48 * 1024;
 export const DRY_RUN_MAX_ROWS = 50;
@@ -160,7 +160,7 @@ export async function runDryRun(input: unknown, deps: DryRunDeps): Promise<DryRu
         : mapRows(rows, mapping!, () => defaultLabel);
     if (!Array.isArray(result)) return result as DryRunResult;
     return { ok: true, rows: result, totals: totalsOf(result), truncated: allRows.length > rows.length };
-  } catch {
-    return { ok: false, error: ERR_FAILED };
+  } catch (error) {
+    return { ok: false, error: error instanceof SandboxBrokenError ? error.message : ERR_FAILED };
   }
 }

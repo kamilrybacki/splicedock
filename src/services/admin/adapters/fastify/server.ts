@@ -9,7 +9,9 @@ import rateLimit from '@fastify/rate-limit';
 import formbody from '@fastify/formbody';
 import { renderToolMetrics } from '../../../metrics/adapters/prometheus/tool-metrics.js';
 import { buildAdminAuthHook, buildAdminTokenSet } from './auth.js';
+import { answerError, answerErrors } from './errors.js';
 import { resolveNamedAdminTokens } from './tokens.js';
+import { given } from '../../../../common/env.js';
 import { registerMcpUpstreamRoutes } from './routes/mcp/upstreams.js';
 import type { McpUpstreamManager } from '../../../upstreams/base.js';
 import { registerToolRoutes } from './routes/tools.js';
@@ -110,7 +112,7 @@ export async function createAdminServer(
   metrics?: MetricsPort & MetricsExposition,
   extras?: AdminExtras,
 ) {
-  const adminToken = process.env[config.server.admin_token_env];
+  const adminToken = given(process.env[config.server.admin_token_env]);
   if (!adminToken) {
     throw new Error(`Admin token env var '${config.server.admin_token_env}' is not set`);
   }
@@ -118,18 +120,24 @@ export async function createAdminServer(
   // Legacy token → identity "admin"; each named token → its own name (the approver identity).
   const adminTokens = buildAdminTokenSet(adminToken, resolveNamedAdminTokens(config.server.admin_tokens ?? []));
 
-  const app = Fastify({ logger: false });
+  const app = Fastify({ logger: false, frameworkErrors: answerError });
   app.decorateRequest('adminIdentity', undefined);
+  answerErrors(app);
   app.register(sensible);
   // Needed for the /admin/login form (application/x-www-form-urlencoded).
   await app.register(formbody);
+  // A request without a body may still say that it sends JSON, as the admin UI and many clients do.
+  const json = app.getDefaultJsonParser('error', 'error');
+  app.addContentTypeParser<string>('application/json', { parseAs: 'string' }, (req, body, done) => {
+    if (body === '') done(null, undefined); else json(req, body, done);
+  });
 
   // Policy routes and the WebUI address tools by config name; the registry
   // holds one entry per exposed MCP tool (e.g. <name>__help and <name>__run),
   // so collapse them to one config each. Runtime-added tools are included.
   const policyTools: PolicyRouteTools = {
-    list: () => [...new Map(toolRegistry.getAllTools().map(e => [e.config.name, e.config] as const)).values()],
-    get: name => toolRegistry.getAllTools().find(e => e.config.name === name)?.config,
+    list: () => [...toolRegistry.byConfigName().values()].map(e => e.config),
+    get: name => toolRegistry.byConfigName().get(name)?.config,
   };
   // Join skill_review approvals to the findings stored in skill_reviews. The
   // admin layer only receives display-ready (still escaped at render time)
@@ -169,7 +177,7 @@ export async function createAdminServer(
 
   // Optional scrape token: when the env var named by server.metrics_token_env is
   // set, /metrics requires `Authorization: Bearer <token>`; unset keeps it open.
-  const metricsToken = process.env[config.server.metrics_token_env ?? 'SPLICEDOCK_METRICS_TOKEN'] || undefined;
+  const metricsToken = given(process.env[config.server.metrics_token_env ?? 'SPLICEDOCK_METRICS_TOKEN']);
 
   // GET /metrics — Prometheus exposition format (unauthenticated, scraped by Prometheus).
   // Combines the legacy process/registry metrics with splicedock_cli_* counters
@@ -199,10 +207,10 @@ export async function createAdminServer(
     if(extras?.breaker){
       authed.get('/api/v1/breaker',async()=>await extras.breaker!.list());
       authed.post<{Params:{scope:string;action:string}}>('/api/v1/breaker/:scope/:action',async(req,reply)=>{
-        if(!['reset','trip'].includes(req.params.action))return reply.code(404).send();
+        if(!['reset','trip'].includes(req.params.action))return reply.code(404).send({error:{code:'not_found',message:"The action is 'trip' or 'reset'"}});
         // Identity is established by the admin auth hook; reasons are fixed codes, never request text.
         const ok=await extras.breaker!.control(req.params.scope,req.params.action==='trip',req.adminIdentity ?? 'admin');
-        return ok?{ok:true}:reply.code(404).send();
+        return ok?{ok:true}:reply.code(404).send({error:{code:'not_found',message:`The breaker has not seen the scope '${req.params.scope}' yet`}});
       });
     }
     if(consent) registerEnrollmentRoutes(authed,consent);
@@ -245,12 +253,12 @@ export async function createAdminServer(
   if (extras) {
     registerWebUiRoutes(app, {
       expectedToken: adminToken,
+      tokenEnv: config.server.admin_token_env,
       tokens: adminTokens,
-      autheliaBypassSecret: process.env['SPLICEDOCK_AUTHELIA_SECRET'] || undefined,
+      autheliaBypassSecret: given(process.env['SPLICEDOCK_AUTHELIA_SECRET']),
       snapshot: async () => {
-        const byName = new Map(toolRegistry.getAllTools().map(e => [e.config.name, e] as const));
         const policies = await Promise.all(
-          [...byName.values()].map(async (e) => ({
+          [...toolRegistry.byConfigName().values()].map(async (e) => ({
             ...(await extras.policyStore.view(e.config.name)),
             driver: e.driver,
             source: e.source,
@@ -276,7 +284,7 @@ export async function createAdminServer(
         const m = extras.toolMetrics.get(tool);
         const recent = await extras.auditBuffer.recentCluster(20, { tool });
         return {
-          view, profiles, profile, profile_override,
+          view, profiles, profile, profile_override, takes_argv: cfg.type === 'cli_passthrough',
           ...(cfg.description ? { description: cfg.description } : {}),
           metric: m ? {
             total: m.total, allow: m.allow, deny: m.deny,
@@ -329,8 +337,10 @@ export async function createAdminServer(
               status: r.status,
               requested_at: r.requested_at,
               expires_at: r.expires_at,
+              profile: r.profile,
               cwd: r.cwd,
               approval_context: r.approval_context,
+              level: r.level,
               consent_method: r.consent_method,
               skill_review: views.get(r.id) ?? null,
             }));

@@ -12,6 +12,7 @@ import { currentCaller } from './common/request/context.js';
 import { createArgsGuard, type ArgsGuard, type ArgsGuardOutcome } from './services/policy/args/guard.js';
 import { createScriptJudge, type JudgeConfig } from './services/code-mode/judge.js';
 import { createCodeModeGate } from './services/code-mode/judge-gate.js';
+import type { OriginLookup } from './services/code-mode/static-check.js';
 import { createTraceJudge, createTraceReviewer, type TraceReview } from './services/code-mode/trace-review.js';
 
 /** The MCP server is built before the approval service exists, so it gets a
@@ -43,9 +44,10 @@ export function createCodeModeGateSlot(config: JudgeConfig | true | undefined): 
 
 /** The LLM-as-judge gate for `code_mode__execute`, on the same sinks and approval flow as the args guard. */
 export function createJudgeGate(config: JudgeConfig, deps: ToolHooksDeps): CodeModeGate {
-  const { approvalService, auditBuffer, metrics } = deps;
+  const { approvalService, auditBuffer, metrics, originOf } = deps;
   return createCodeModeGate({
     config,
+    originOf,
     judge: createScriptJudge(config),
     profile: () => currentCaller()?.profile ?? 'unknown',
     approve: (tool, requireStrong) => approvalService.makeArgsHook(tool, undefined, requireStrong),
@@ -70,6 +72,7 @@ export function createTraceReviewSlot(config: JudgeConfig | true | undefined): {
 export function createJudgeTraceReviewer(config: JudgeConfig, deps: ToolHooksDeps): TraceReview {
   return createTraceReviewer({
     config,
+    originOf: deps.originOf,
     judge: createTraceJudge(config),
     decision: e => deps.metrics.policyDecisions.inc(e as unknown as Record<string, string>),
   });
@@ -114,6 +117,8 @@ export function createToolArgsGuard(deps: ToolHooksDeps): ArgsGuard {
 }
 
 export interface ToolHooksDeps {
+  /** The server, namespace or CLI of a registered tool. */
+  readonly originOf: OriginLookup;
   readonly policyStore: PolicyStore;
   readonly auditBuffer: AuditBuffer;
   readonly toolMetrics: ToolMetrics;

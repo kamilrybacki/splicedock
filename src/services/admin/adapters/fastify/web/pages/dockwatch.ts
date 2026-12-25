@@ -63,7 +63,18 @@ export type DockwatchPageState =
       readonly reviews?: readonly DockwatchPageReview[];
       /** True when the review queue exists but could not be read. */
       readonly reviewsError?: boolean;
+      /** What the runtime switches make of the checks. Absent when the gateway has no switches. */
+      readonly switches?: GuardSwitches;
     };
+
+export interface GuardSwitches {
+  /** off = no checks run, audit = findings hide nothing, on = holds and denies take effect. */
+  readonly guard: 'off' | 'audit' | 'on';
+  /** False when threat matches and stale feeds are only logged. */
+  readonly feedsBlock: boolean;
+  /** True when the gateway has built-in feeds and every one is switched off. */
+  readonly allFeedsOff: boolean;
+}
 
 export function formatRelativeAge(ms: number): string {
   const s = Math.floor(ms / 1000);
@@ -99,6 +110,13 @@ export function sourceBlocksProxies(s: DockwatchPageSource): boolean {
   return !s.fresh || s.revision === null || s.publishedAt === null;
 }
 
+const isCustomSource = (s: DockwatchPageSource): boolean => s.source.startsWith('custom:');
+
+/** Whether a stale built-in feed really keeps MCP upstreams hidden. */
+function staleFeedHolds(switches: GuardSwitches | undefined): boolean {
+  return switches === undefined || (switches.guard === 'on' && switches.feedsBlock);
+}
+
 const TH = 'px-4 py-2.5 text-left text-[13px] font-medium text-faint whitespace-nowrap';
 const TD = 'px-4 py-3 align-middle';
 
@@ -118,10 +136,11 @@ function sourceRow(
   s: DockwatchPageSource,
   now: number,
   customById: ReadonlyMap<string, CustomSourceSummary>,
+  staleHolds: boolean,
 ): string {
-  const isCustom = s.source.startsWith('custom:');
+  const isCustom = isCustomSource(s);
   const customMeta = isCustom ? customById.get(s.source.slice('custom:'.length)) : undefined;
-  const blocks = !isCustom && sourceBlocksProxies(s);
+  const blocks = staleHolds && !isCustom && sourceBlocksProxies(s);
   const chips = Object.entries(s.indicatorCounts)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([kind, n]) => tag('', `${kind} ${n}`))
@@ -145,7 +164,7 @@ function mobileSourceHealthCard(
   now: number,
   customById: ReadonlyMap<string, CustomSourceSummary>,
 ): string {
-  const isCustom = s.source.startsWith('custom:');
+  const isCustom = isCustomSource(s);
   const customMeta = isCustom ? customById.get(s.source.slice('custom:'.length)) : undefined;
   const total = Object.values(s.indicatorCounts).reduce((a, n) => a + n, 0);
   const modePill = isCustom
@@ -403,13 +422,13 @@ function reviewsPanel(state: Extract<DockwatchPageState, { kind: 'ok' }>): strin
   return panel({
     title: `<span class="inline-flex items-center gap-2">${icon('alertTriangle', 'size-4 text-warning')} Awaiting approval</span>`,
     cls: 'mb-4 border-warning/60',
-    action: tag('held', `${n} held`),
-    body: `<p class="mb-3 text-sm text-muted-foreground">These upstreams passed every check but are new or changed, so the guard exposes <strong>no tools</strong> from them until you approve. Approve or Reject opens a request under <a class="text-primary hover:underline" href="/admin/approvals">Approvals</a>, where you confirm it.</p>${mobileReviews}${table(['Subject', 'Why held', 'Waiting', 'Decision'], state.reviews.map((r) => reviewRow(r, state.now)).join(''), undefined, true)}<p id="review-msg" class="mt-3 text-sm text-destructive" role="status"></p><script>${REVIEW_SCRIPT}</script>`,
+    action: tag('held', `${n} waiting`),
+    body: `<p class="mb-3 text-sm text-muted-foreground">These upstreams are new, changed or have a finding. While MCP guard and its blocking switch are on, they expose <strong>no tools</strong> until you approve. An approval does not release an upstream whose host is on a blocking threat list or that waits for feed data. Approve or Reject opens a request under <a class="text-primary hover:underline" href="/admin/approvals">Approvals</a>, where you confirm it.</p>${mobileReviews}${table(['Subject', 'Why held', 'Waiting', 'Decision'], state.reviews.map((r) => reviewRow(r, state.now)).join(''), undefined, true)}<p id="review-msg" class="mt-3 text-sm text-destructive" role="status"></p><script>${REVIEW_SCRIPT}</script>`,
   });
 }
 
 function head(action?: string): string {
-  return `<div class="sd-page-head mb-4 sm:mb-6 flex flex-col gap-2.5 sm:flex-row sm:items-end sm:justify-between"><div class="min-w-0"><h1 class="text-2xl sm:text-[30px] font-bold leading-tight tracking-tight">Protections</h1><p class="mt-1 text-sm sm:text-[15px] text-muted-foreground">What Splicedock checks before a tool call goes through. Powered by Dockwatch and MCP Guard.</p></div><div class="flex shrink-0 flex-wrap items-center justify-end gap-2">${action ?? ''}</div></div>`;
+  return `<div class="sd-page-head mb-4 sm:mb-6 flex flex-col gap-2.5 sm:flex-row sm:items-end sm:justify-between"><div class="min-w-0"><h1 class="text-2xl sm:text-[30px] font-bold leading-tight tracking-tight">Protections</h1><p class="mt-1 text-sm sm:text-[15px] text-muted-foreground">What Splicedock checks for upstream MCP servers, skills and Code Mode scripts. Powered by Dockwatch and MCP Guard.</p></div><div class="flex shrink-0 flex-wrap items-center justify-end gap-2">${action ?? ''}</div></div>`;
 }
 
 function refreshLink(activeTab: DockwatchTab): string {
@@ -421,9 +440,42 @@ function statusPanel(inner: string): string {
   return panel({ title: 'Status', body: inner });
 }
 
-function summary(state: Extract<DockwatchPageState, { kind: 'ok' }>, healthy: boolean): string {
-  const required = state.sources.filter((s) => !s.source.startsWith('custom:'));
-  const blockingCount = required.filter((s) => sourceBlocksProxies(s)).length;
+type OkState = Extract<DockwatchPageState, { kind: 'ok' }>;
+
+const NO_FEEDS_HINT = { off: 'every built-in feed is switched off', none: 'no built-in feeds configured' } as const;
+
+/** Says whether a hold or a deny takes effect now, not only whether the feeds are fresh. */
+function admissionGateCard(state: OkState): string {
+  const { switches } = state;
+  const required = state.sources.filter((s) => !isCustomSource(s));
+  const stale = required.filter((s) => sourceBlocksProxies(s)).length;
+  const card = (value: string, hint: string, tone?: 'warn' | 'deny'): string =>
+    kpi({ label: 'Admission gate', value, hint, ...(tone ? { tone } : {}) });
+  if (switches?.guard === 'off') return card('Off', 'MCP guard is off', 'warn');
+  if (switches?.guard === 'audit') return card('Audit only', 'findings do not hide an upstream', 'warn');
+  if (switches && !switches.feedsBlock) return card('On', 'threat matches are only logged', 'warn');
+  if (stale > 0) return card(`${stale} blocking`, 'stale feed holds admission', 'deny');
+  if (required.length > 0) return card('Enforced', 'required feeds fresh');
+  return switches?.allFeedsOff ? card('On', NO_FEEDS_HINT.off, 'warn') : card('On', NO_FEEDS_HINT.none);
+}
+
+/** Why the sources are not all healthy, and what that means for calls right now. */
+function sourcesBanner(state: OkState): string {
+  const { switches, sources } = state;
+  const note = (text: string): string => `<p class="mb-4 border border-warning/60 p-3 text-sm text-warning">${text}</p>`;
+  if (switches?.guard === 'off') return note('MCP guard is off: no MCP upstream is checked.');
+  const holds = staleFeedHolds(switches);
+  if (sources.length === 0) {
+    if (switches?.allFeedsOff && holds) return note('Every built-in feed is switched off, so MCP upstreams can stay hidden.');
+    return '<p class="mb-4 text-sm text-muted-foreground">No threat source is configured, so none can hold an upstream.</p>';
+  }
+  if (sources.some((s) => !isCustomSource(s) && sourceBlocksProxies(s))) {
+    return note(`At least one built-in feed is stale or has never been published. ${holds ? 'MCP upstreams stay hidden until it is fresh.' : 'The current switches only log that.'}`);
+  }
+  return note('At least one custom source is stale or has never been published. It does not hold an upstream.');
+}
+
+function summary(state: OkState, healthy: boolean): string {
   const fresh = state.sources.filter((s) => !sourceBlocksProxies(s)).length;
   const newest = state.sources.reduce<number | null>(
     (m, s) => (s.publishedAt !== null && (m === null || s.publishedAt > m) ? s.publishedAt : m),
@@ -431,19 +483,21 @@ function summary(state: Extract<DockwatchPageState, { kind: 'ok' }>, healthy: bo
   );
   const held = state.reviews?.length;
   const cards = [
-    kpi({
-      label: 'Feed health',
-      value: healthy ? 'Healthy' : 'Degraded',
-      hint: `${fresh} of ${state.sources.length} feeds fresh`,
-      ...(healthy ? {} : { tone: 'warn' as const }),
-    }),
+    state.sources.length === 0
+      ? kpi({ label: 'Feed health', value: '—', hint: state.switches?.allFeedsOff ? NO_FEEDS_HINT.off : 'no threat source configured' })
+      : kpi({
+          label: 'Feed health',
+          value: healthy ? 'Healthy' : 'Degraded',
+          hint: `${fresh} of ${state.sources.length} feeds fresh`,
+          ...(healthy ? {} : { tone: 'warn' as const }),
+        }),
     ...(held === undefined
       ? []
       : [
           kpi({
             label: 'Awaiting approval',
             value: held,
-            hint: held === 0 ? 'nothing held' : 'upstreams hidden until approved',
+            hint: held === 0 ? 'nothing held' : 'upstreams waiting for a decision',
             ...(held > 0 ? { tone: 'warn' as const } : {}),
           }),
         ]),
@@ -452,12 +506,7 @@ function summary(state: Extract<DockwatchPageState, { kind: 'ok' }>, healthy: bo
       value: newest === null ? '—' : formatRelativeAge(Math.max(0, state.now - newest)),
       hint: `stale after ${formatDuration(state.maxAgeMs)}`,
     }),
-    kpi({
-      label: 'Admission gate',
-      value: blockingCount > 0 ? `${blockingCount} blocking` : 'Enforced',
-      hint: blockingCount > 0 ? 'stale feed holds admission' : 'required feeds fresh',
-      ...(blockingCount > 0 ? { tone: 'deny' as const } : {}),
-    }),
+    admissionGateCard(state),
   ];
   const gridCls =
     cards.length >= 4
@@ -533,11 +582,11 @@ export function renderDockwatchPage(
 
   if (state.kind === 'not_configured') {
     feedsBody = statusPanel(
-      '<p class="font-semibold">Dockwatch not configured</p><p class="mt-1 text-sm text-muted-foreground">No Dockwatch feeds are configured on this gateway.</p>',
+      '<p class="font-semibold">Dockwatch not configured</p><p class="mt-1 text-sm text-muted-foreground">No threat source is fetched on this gateway. Sources are fetched only with <code>mcp_guard.enabled: true</code>.</p>',
     );
   } else if (state.kind === 'disabled') {
     feedsBody = statusPanel(
-      `<p class="font-semibold text-warning">Dockwatch enforcement is off</p><p class="mt-1 text-sm text-muted-foreground">Remote MCP proxies are admitted without indicator checks.</p><div class="mt-3">${linkBtn('/admin/guard/settings', 'Open Guard settings', 'outline')}</div>`,
+      `<p class="font-semibold text-warning">Dockwatch enforcement is off</p><p class="mt-1 text-sm text-muted-foreground">The hosts of MCP upstreams are not compared with threat sources. This switch does not change the other MCP guard checks.</p><div class="mt-3">${linkBtn('/admin/guard/settings', 'Open Guard settings', 'outline')}</div>`,
     );
   } else if (state.kind === 'error') {
     feedsBody = statusPanel(
@@ -546,11 +595,15 @@ export function renderDockwatchPage(
   } else {
     heldCount = state.reviews?.length ?? 0;
     const healthy = state.sources.length > 0 && state.sources.every((s) => !sourceBlocksProxies(s));
-    const badge = healthy ? tag('healthy', 'Healthy') : tag('degraded', 'Degraded — remote MCP proxies may be on hold');
+    const holds = staleFeedHolds(state.switches);
+    const mayHold = holds && state.sources.some((s) => !isCustomSource(s) && sourceBlocksProxies(s));
+    const badge = healthy
+      ? tag('healthy', 'Healthy')
+      : state.sources.length === 0
+        ? tag('', 'no sources')
+        : tag('degraded', mayHold ? 'Degraded — remote MCP proxies may be on hold' : 'Degraded');
     const meta = `stale after ${formatDuration(state.maxAgeMs)} · ${state.sources.length} source${state.sources.length === 1 ? '' : 's'} · checked ${new Date(state.now).toISOString()}`;
-    const banner = healthy
-      ? ''
-      : '<p class="mb-4 border border-warning/60 p-3 text-sm text-warning">At least one source is stale or has never been published. Remote MCP proxies may remain on hold.</p>';
+    const banner = healthy && state.switches?.guard !== 'off' ? '' : sourcesBanner(state);
     const manageAction = customHtml
       ? `<div class="flex flex-wrap items-center gap-2">${badge}${btn('Sources & Wizard →', { variant: 'outline', compact: true, attrs: 'data-dw-goto="sources"' })}</div>`
       : badge;
@@ -558,7 +611,7 @@ export function renderDockwatchPage(
     const sourcesPanel = panel({
       title: 'Sources',
       action: manageAction,
-      body: `<p class="mb-3 text-xs text-faint">${escapeHtml(meta)}</p>${mobileSources}${table(['Source', 'Mode', 'Status', 'Revision', 'Published', 'Indicators'], state.sources.map((s) => sourceRow(s, state.now, customById)).join(''), undefined, true)}`,
+      body: `<p class="mb-3 text-xs text-faint">${escapeHtml(meta)}</p>${mobileSources}${table(['Source', 'Mode', 'Status', 'Revision', 'Published', 'Indicators'], state.sources.map((s) => sourceRow(s, state.now, customById, holds)).join(''), undefined, true)}`,
     });
     headerAction = `${heldCount > 0 ? tag('held', `${heldCount} awaiting approval`) : ''}${refreshLink(activeTab)}`;
     feedsBody = `${summary(state, healthy)}${banner}${reviewsPanel(state)}${sourcesPanel}${eventLog(state)}`;
@@ -577,14 +630,14 @@ export function renderDockwatchPage(
       label: 'Feeds & Health',
       sub: 'Feed status & reviews',
       icon: 'activity',
-      ...(heldCount > 0 ? { badge: `${heldCount} held`, warnBadge: true } : {}),
+      ...(heldCount > 0 ? { badge: `${heldCount} waiting`, warnBadge: true } : {}),
     },
     {
       id: 'sources',
       label: 'Sources & Wizard',
       sub: 'Threat sources & wizard',
       icon: 'layers',
-      ...(customCount !== undefined ? { badge: `${customCount} active` } : {}),
+      ...(customCount !== undefined ? { badge: `${customCount} source${customCount === 1 ? '' : 's'}` } : {}),
     },
     {
       id: 'policies',

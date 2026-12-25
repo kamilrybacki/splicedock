@@ -94,7 +94,7 @@ describe('create-hooks', () => {
     breaker = await createBreaker(store, config, metrics);
     filePolicies = {};
     policyStore = new PolicyStore(store, (tool, profile) => filePolicies[profile ? `${profile}:${tool}` : tool] ?? filePolicies[tool]);
-    deps = { policyStore, auditBuffer, toolMetrics, metrics, breaker, approvalService: approvals.approvalService };
+    deps = { originOf: () => undefined, policyStore, auditBuffer, toolMetrics, metrics, breaker, approvalService: approvals.approvalService };
   });
 
   afterEach(async () => {
@@ -184,6 +184,24 @@ describe('create-hooks', () => {
       ]);
     });
 
+    it('knows the server of a tool, so that its name does not count as the operation', async () => {
+      const calls = stubJudge('allow');
+      deps = { ...deps, originOf: tool => (tool.startsWith('my__search__') ? 'my__search' : undefined) };
+      const script = (tool: string) => `await tools.call('${tool}', {});`;
+      const trace = (name: string): TraceEntry =>
+        ({ tool: `my__search__${name}`, driver: 'mcp_proxy', url: 'http://up', method: 'tools/call', params: { name, arguments: {} } });
+      await runWithCaller(caller, async () => {
+        const { gate, review } = hooks({ kind: 'active', config: judgeConfig });
+        const reviewed = (name: string) => review({ code: 'c', profile: 'ops', requests: [trace(name)] }, AbortSignal.timeout(1000));
+        expect((await gate(script('my__search__add_note'))).kind).toBe('blocked');
+        expect(await reviewed('add_note')).toBe(false);
+        expect(calls).toEqual([]);
+        expect((await gate(script('my__search__list_notes'))).kind).toBe('proceed');
+        expect(await reviewed('list_notes')).toBe(true);
+        expect(calls).toHaveLength(2);
+      });
+    });
+
     it('sends a script the judge escalates to a human approval', async () => {
       stubJudge('escalate');
       const outcome = await runWithCaller(caller, () => hooks({ kind: 'active', config: judgeConfig }).gate(READ_SCRIPT));
@@ -194,13 +212,13 @@ describe('create-hooks', () => {
       ]);
     });
 
-    it('escalates a statically unclean script without asking the model, and audits the refusal', async () => {
+    it('escalates a statically unclean script without asking the model, and audits that it is held', async () => {
       const calls = stubJudge('allow');
       const outcome = await runWithCaller(caller, () => hooks({ kind: 'active', config: judgeConfig }).gate(WRITE_SCRIPT));
       expect(outcome.kind).toBe('blocked');
       expect(calls).toEqual([]);
       expect(auditBuffer.recent(5)).toMatchObject([
-        { tool: 'code_mode__execute', decision: 'deny', rule: 'static_check', argv_len: 1 },
+        { tool: 'code_mode__execute', decision: 'approval', rule: 'static_check', argv_len: 1 },
       ]);
       expect(typeof auditBuffer.recent(1)[0]?.ts).toBe('number');
     });

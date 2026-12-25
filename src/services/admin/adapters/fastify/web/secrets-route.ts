@@ -28,9 +28,11 @@ function guard(authCtx: SessionCtx) {
 }
 
 /** Parse/size errors: fixed text only, never the framework message (it can quote the body). */
+/** For a body that is no secret. Anything else, such as too many requests, is answered as everywhere. */
 function safeError(error: FastifyError, _req: FastifyRequest, reply: FastifyReply) {
-  const status = error.statusCode === 413 ? 413 : 400;
-  return fail(reply, status, status === 413 ? 'too_large' : 'bad_request', status === 413 ? 'Request body too large' : 'Expected {"value": string}');
+  if (error.statusCode === 413) return fail(reply, 413, 'too_large', 'Request body too large');
+  if (error.statusCode === 400 || error.statusCode === 415) return fail(reply, 400, 'bad_request', 'Expected {"value": string}');
+  return reply.send(error);
 }
 
 const actorOf = (req: FastifyRequest, authCtx: SessionCtx): string => {

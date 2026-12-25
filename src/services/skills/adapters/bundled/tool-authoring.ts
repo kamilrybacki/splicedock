@@ -114,7 +114,7 @@ Use \`type: "mcp_proxy"\` to register an upstream MCP server whose tools appear 
 - \`service_dns\` MUST match \`server.mcp_upstream_allowlist\` (check \`tool_authoring__list_tools\`).
 - \`transport\`: \`"streamable_http"\` (\`/mcp\`) or \`"sse"\` (\`/sse\`).
 - \`result_files\` cannot be set by agent proposals.
-- After operator approval, remote upstreams still pass through Dockwatch MCP Guard admission before exposing tools.
+- With MCP Guard on, a remote upstream exposes its tools only after a second approval, the \`mcp_review\` request in Guard → Approvals.
 `;
 
 const CLI_MD = `# Authoring \`cli\` Fixed-Command Tools

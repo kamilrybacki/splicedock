@@ -54,7 +54,6 @@ interface RuleCount {
 
 const HOURS = 24;
 const TOP_RULES = 8;
-const BAR_WIDTH = 24;
 
 // Constant Alpine expression (no user data interpolated).
 const FILTER_EXPR =
@@ -132,18 +131,14 @@ function kpis(input: MonitorPageInput): string {
 ${kpi({ label: 'Events loaded', value: fmt(input.entries.length), hint: 'latest in audit buffer' })}
 ${kpi({ label: 'Denied', value: fmt(denied), tone: 'deny', hint: 'in loaded events' })}
 ${kpi({ label: 'Sent to approval', value: fmt(approvals), tone: 'warn', hint: 'in loaded events' })}
-${kpi({ label: 'Deny rate', value: percent(deny, allow + deny), hint: 'since metrics start' })}
+${kpi({ label: 'Deny rate', value: percent(deny, allow + deny), hint: 'held calls included' })}
 </div>`;
-}
-
-function ruleBar(count: number, max: number): string {
-  return '█'.repeat(Math.max(1, Math.round((count / Math.max(1, max)) * BAR_WIDTH)));
 }
 
 function ruleItem(r: RuleCount, max: number): string {
   return `<li class="grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)_2.5rem] items-center gap-2">
 <button type="button" data-rule="${escapeHtml(r.name)}" @click="filterRule = $el.dataset.rule" title="Filter the stream by this rule" class="truncate text-left hover:text-primary">${escapeHtml(r.name)}</button>
-<span class="truncate text-destructive" aria-hidden="true">${ruleBar(r.count, max)}</span>
+<span class="h-2.5 bg-destructive" style="width:${Math.max(2, Math.round((r.count / Math.max(1, max)) * 100))}%" aria-hidden="true"></span>
 <span class="text-right tabular-nums">${fmt(r.count)}</span>
 </li>`;
 }

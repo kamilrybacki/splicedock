@@ -127,6 +127,28 @@ describe('tool proposal admin routes', () => {
       expect(await store.getToolProposal('p-http')).toMatchObject({ status: 'rejected', decided_by: 'eve' });
     });
 
+    it.each([
+      ['tool', 'p-http', 'myapi__get_user'],
+      ['MCP server', 'p-mcp', 'docs'],
+    ])('approve leaves no %s behind that was rejected meanwhile', async (_kind, id, toolId) => {
+      await (id === 'p-http' ? seedHttp() : seedMcp());
+      await loseRace(id);
+      expect((await post(`/api/v1/tool-proposals/${id}/approve`)).statusCode).toBe(409);
+      expect(registry.getAllTools()).toEqual([]);
+      expect(upstreamConfigs).toEqual([]);
+      expect(await store.listRuntimeTools()).toEqual([]);
+      expect(published).toEqual([{ kind: 'tools', key: toolId }, { kind: 'tools', key: toolId }]);
+    });
+
+    it('approve keeps the tool when the other decision was an approval as well', async () => {
+      await seedHttp();
+      const stale = await store.getToolProposal('p-http');
+      await store.resolveToolProposal('p-http', 'approved', 'eve', 1, 'first');
+      vi.spyOn(store, 'getToolProposal').mockResolvedValueOnce(stale);
+      expect((await post('/api/v1/tool-proposals/p-http/approve')).statusCode).toBe(409);
+      expect(registry.getTool('myapi__get_user')).toBeDefined();
+    });
+
     it('reject answers 409 already_decided and keeps the winning note', async () => {
       await seedHttp();
       await loseRace('p-http');
@@ -274,6 +296,23 @@ describe('tool proposal admin routes', () => {
       expect(res.statusCode).toBe(409);
       expect(res.json().error).toEqual({ code: 'conflict', message: "Tool 'myapi__get_user' already exists" });
       expect((await store.getToolProposal('p-http-2'))?.status).toBe('pending');
+    });
+
+    it('409s when a tool and an MCP server would share their id, and changes nothing', async () => {
+      const server = { ...MCP_CONFIG, name: 'myapi__get_user' };
+      await store.upsertRuntimeTool('myapi__get_user', 'mcp_proxy', mcpConfig(server));
+      await seedHttp();
+      const tool = await post('/api/v1/tool-proposals/p-http/approve');
+      expect([tool.statusCode, tool.json().error.message]).toEqual([409, "An MCP server is called 'myapi__get_user' already"]);
+      expect(registry.getTool('myapi__get_user')).toBeUndefined();
+
+      await store.deleteRuntimeTool('myapi__get_user', 'mcp_proxy');
+      expect((await post('/api/v1/tool-proposals/p-http/approve')).statusCode).toBe(200);
+      await seed({ id: 'p-server', toolId: 'myapi__get_user', driver: 'mcp_proxy', config: server });
+      const upstream = await post('/api/v1/tool-proposals/p-server/approve');
+      expect([upstream.statusCode, upstream.json().error.message]).toEqual([409, "A tool is called 'myapi__get_user' already"]);
+      expect(upstreamConfigs).toEqual([]);
+      expect((await store.getToolProposal('p-server'))?.status).toBe('pending');
     });
 
     it('409s on an already decided proposal and does not re-register', async () => {

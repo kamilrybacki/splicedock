@@ -227,6 +227,8 @@ export function registerProfileRoutes(
       tools: body.tools ?? existing?.tools,
       skills: body.skills ?? existing?.skills,
       enable_code_mode: body.enable_code_mode ?? existing?.enable_code_mode,
+      skill_import: existing?.skill_import,
+      skill_learn: existing?.skill_learn,
       policy: body.policy ?? existing?.policy,
     });
     if (!parsed.success) { reply.code(422).send({ error: { code: 'validation_error', message: 'Invalid profile', details: parsed.error.issues } }); return; }

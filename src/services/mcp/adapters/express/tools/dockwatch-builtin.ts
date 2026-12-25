@@ -1,7 +1,7 @@
 // Built-in MCP tools for agent-assisted Dockwatch custom source authoring (ADR 0018).
 //
 // Safety invariants enforced here (cannot be bypassed by the calling agent):
-// 1. Profile opt-in: every tool requires explicit `dockwatch__*` / tool allowance in profile.tools.
+// 1. Profile opt-in: every tool needs an entry in profile.tools that matches it (`*` does).
 // 2. No mode promotion & no deactivation: agents can NEVER set mode to `review`/`block` or disable sources.
 // 3. No hardcoded secrets: hard secret patterns in definitions or TS code are rejected before save/test.
 // 4. SSRF & QuickJS isolation: URLs validated statically + enforced at fetch time; TS runs in QuickJS.
@@ -379,7 +379,7 @@ export function registerDockwatchBuiltinTools(
         return errJson({ ok: false, error: 'rate_limited', message: `Live dry-run limit (${LIVE_TEST_LIMIT_PER_MIN}/min) exceeded` });
       }
       const res = await port.test(check.definition);
-      return res.ok ? okJson({ mode: 'live-fetch', ...res }) : errJson(res);
+      return res.ok ? okJson({ mode: 'live-fetch', ...res }) : errJson({ ok: false, error: res.error });
     },
   };
 
@@ -425,7 +425,7 @@ export function registerDockwatchBuiltinTools(
           mode: existing.mode,
           activated: false,
           reason: 'existing_enforced_source_kept_as_inactive_draft',
-          safetyNote: `Saved as an INACTIVE draft (#${saved.version}) because "${saved.id}" is enforced (${existing.mode}). Review and activate manually in Admin UI (/admin/dockwatch?tab=sources).`,
+          safetyNote: `Saved as an INACTIVE draft (#${saved.version}) because "${saved.id}" is enforced (${existing.mode}). An operator can read it with View #${saved.version} and activate it in the Admin UI (/admin/dockwatch?tab=sources).`,
         });
       }
 

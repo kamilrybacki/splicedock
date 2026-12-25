@@ -52,8 +52,11 @@ export class ProfileRegistry {
     return this.profiles.get(name);
   }
 
+  /** By name, so that lists and the exported manifest look the same after a restart. */
   getAllProfiles(): Array<{ name: string } & ProfileEntry> {
-    return Array.from(this.profiles.entries()).map(([name, entry]) => ({ name, ...entry }));
+    return Array.from(this.profiles.entries())
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([name, entry]) => ({ name, ...entry }));
   }
 
   isCodeModeEnabled(name: string): boolean {

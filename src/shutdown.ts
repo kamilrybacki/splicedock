@@ -1,5 +1,5 @@
 import type { Server } from 'node:http';
-import { drainHttpServer } from './common/http/drain.js';
+import { drainHttpServer, type Drainable, type DrainResult } from './common/http/drain.js';
 import { logger } from './common/logger.js';
 
 // How long SIGTERM waits for in-flight MCP requests before force-closing them.
@@ -13,6 +13,20 @@ export function drainTimeoutMs(env: Readonly<Record<string, string | undefined>>
   const raw = Number(value);
   return Number.isFinite(raw) && raw >= 0 ? raw : DEFAULT_DRAIN_TIMEOUT_MS;
 }
+
+/** How long the admin API may finish its requests. A scan can wait for a model for minutes. */
+const ADMIN_CLOSE_MS = 3_000;
+
+interface AdminServer {
+  readonly server: Omit<Drainable, 'close'>;
+  close(): PromiseLike<unknown>;
+}
+
+export const closeAdminServer = (admin: AdminServer, timeoutMs = ADMIN_CLOSE_MS): Promise<DrainResult> => drainHttpServer({
+  close: done => { void admin.close().then(() => done?.(), () => done?.()); },
+  closeIdleConnections: () => admin.server.closeIdleConnections(),
+  closeAllConnections: () => admin.server.closeAllConnections(),
+}, timeoutMs);
 
 export interface ShutdownDeps {
   readonly mcpServer: Server;

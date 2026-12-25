@@ -3,7 +3,7 @@ import type { ArgsGuardOutcome, ArgsSettle } from '../policy/args/guard.js';
 import { canonicalJson } from '../policy/args/canonical.js';
 import type { ApprovalSettler, AuditSink, PolicyDecisionEvent } from '../tools/hooks.js';
 import { DEFAULT_MAX_STATIC_CALLS, type JudgeConfig, type JudgeVerdict, type ScriptJudge } from './judge.js';
-import { analyzeScript, readOnlyMatcher } from './static-check.js';
+import { analyzeScript, readOnlyMatcher, type OriginLookup } from './static-check.js';
 
 export const CODE_MODE_TOOL = 'code_mode__execute';
 const RULE = 'llm_judge';
@@ -16,6 +16,7 @@ const MAX_REASONS_CHARS = 600;
 export interface CodeModeGateDeps {
   readonly config: JudgeConfig;
   readonly judge: ScriptJudge;
+  readonly originOf?: OriginLookup;
   readonly profile: () => string;
   readonly approve?: (tool: string, requireStrong: boolean) => (canonical: string, matched: string) => Promise<ApprovalVerdict>;
   readonly settler?: ApprovalSettler;
@@ -57,7 +58,7 @@ export function createCodeModeGate(deps: CodeModeGateDeps): (code: string) => Pr
     try { return await deps.judge(code); } catch { return { verdict: 'escalate', reason: 'judge_unavailable' }; }
   };
 
-  const isReadOnly = readOnlyMatcher(deps.config.readOnlyTools ?? []);
+  const isReadOnly = readOnlyMatcher(deps.config.readOnlyTools ?? [], deps.originOf);
   const maxCalls = deps.config.maxStaticCalls ?? DEFAULT_MAX_STATIC_CALLS;
 
   return async code => {
@@ -107,7 +108,7 @@ export function createCodeModeGate(deps: CodeModeGateDeps): (code: string) => Pr
       return blocked('Code Mode script needs human review, but no approval can be requested without a profile token');
     }
     emit('approval_required', rule);
-    deps.audit?.({ tool: CODE_MODE_TOOL, decision: 'deny', rule, argv_len: 1 });
+    deps.audit?.({ tool: CODE_MODE_TOOL, decision: 'approval', rule, argv_len: 1 });
     const ttl = Math.max(0, Math.round((verdict.expires_at - now()) / 1000));
     const payload = { ...(verdict.payload ?? { approval_id: verdict.id }), ...detail };
     return blocked(

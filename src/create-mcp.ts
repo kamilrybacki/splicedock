@@ -26,6 +26,7 @@ import { createUpstreamSkillSource } from './services/skills/adapters/upstream/i
 import {
   SkillRegistry,
   createCompositeSkillSource,
+  createPatientSkillSource,
   selectSkillUpstreams,
   type CompositeSkillSourceChild,
   type SkillRejection,
@@ -83,6 +84,11 @@ export interface McpDeps {
   readonly onToolCall?: ToolCallObserver;
 }
 
+/** Longest a catalog scan waits for the skills of one upstream. One that failed is asked again after the same time. */
+const UPSTREAM_SKILLS_PATIENCE_MS = 10_000;
+/** Longest pause before an upstream that keeps failing is asked for its skills again. */
+const UPSTREAM_SKILLS_MAX_PAUSE_MS = 600_000;
+
 /** Wrap a source so each scan first clears that upstream's stale refusals. */
 function trackedSource(source: SkillSource, onScan: () => void): SkillSource {
   return {
@@ -104,15 +110,17 @@ function trackedSource(source: SkillSource, onScan: () => void): SkillSource {
  * With `skills.upstreams` set, the filesystem catalog is composed with one
  * namespaced source per opted-in upstream: paths gain a `<upstream>/` prefix, so
  * an upstream skill reads as `skill://<upstream>/<path>/SKILL.md`. An upstream
- * that is unreachable at scan time is logged and skipped, never fatal.
+ * that is unreachable at scan time is logged and skipped, never fatal, and asked
+ * again later; one that is slow is added when it has answered.
  */
 export async function buildSkillRegistry(
   config: SkillsConfig,
   upstreams: readonly SkillUpstream[] = [],
   review?: SkillReviewWiring,
-  options?: { readonly bundled?: boolean },
+  options?: { readonly bundled?: boolean; readonly upstreamPatienceMs?: number },
 ): Promise<SkillRegistry | undefined> {
   if (!config.enabled) return undefined;
+  const patience = options?.upstreamPatienceMs ?? UPSTREAM_SKILLS_PATIENCE_MS;
 
   const setting = config.upstreams ?? false;
   const selected = new Set(selectSkillUpstreams(setting, upstreams.map((upstream) => upstream.name)));
@@ -145,6 +153,13 @@ export async function buildSkillRegistry(
     });
   }
   const rejectionsByUpstream = new Map<string, SkillRejection[]>();
+  // Until the registry exists, the second scan at startup takes the late answer.
+  const catalog: { current?: SkillRegistry } = {};
+  const takeLateAnswer = (): void => {
+    void catalog.current?.refresh({ collect: true }).catch((err: unknown) => {
+      logger.warn('skill rescan failed', { error: err instanceof Error ? err.message : String(err) });
+    });
+  };
 
   for (const upstream of upstreams) {
     if (!selected.has(upstream.name)) continue;
@@ -164,7 +179,10 @@ export async function buildSkillRegistry(
     });
     children.push({
       namespace: upstream.name,
-      source: trackedSource(source, () => rejectionsByUpstream.delete(upstream.name)),
+      source: createPatientSkillSource(
+        trackedSource(source, () => rejectionsByUpstream.delete(upstream.name)),
+        { patienceMs: patience, maxPauseMs: UPSTREAM_SKILLS_MAX_PAUSE_MS, onLate: takeLateAnswer },
+      ),
       label: `upstream:${upstream.name}`,
     });
   }
@@ -190,8 +208,10 @@ export async function buildSkillRegistry(
       : { scan: review.scan, reviewStore: review.reviewStore, onReviewNeeded: review.onReviewNeeded,
           ...(review.onScanOutcome === undefined ? {} : { onScanOutcome: review.onScanOutcome }),
           ...(review.scanPolicy === undefined ? {} : { scanPolicy: review.scanPolicy }),
-          ...(review.semanticReview === undefined ? {} : { semanticReview: review.semanticReview }) }),
+          // The start does not wait for the model: main.ts refreshes the catalog again right after it.
+          ...(review.semanticReview === undefined ? {} : { semanticReview: review.semanticReview, semanticReviewLater: true }) }),
   });
+  catalog.current = registry;
   for (const rejection of registry.rejections) {
     logger.warn('skill rejected at startup', {
       skill_path: rejection.path,

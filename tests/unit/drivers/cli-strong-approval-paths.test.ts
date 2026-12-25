@@ -9,7 +9,7 @@ import { delimiter, join } from 'node:path';
 import { CircuitBreaker } from '../../../src/services/policy/breaker/index.js';
 import { compilePolicy } from '../../../src/services/policy/cli/rules.js';
 import type { CliToolPolicy } from '../../../src/config/schema.js';
-import { callCliPassthrough, configurePassthrough, type ApprovalHookFactory } from '../../../src/services/tools/adapters/cli/passthrough.js';
+import { callCliPassthrough, commandRefusal, configurePassthrough, type ApprovalHookFactory } from '../../../src/services/tools/adapters/cli/passthrough.js';
 import { runWithCaller } from '../../../src/common/request/context.js';
 import { sqliteDb } from '../../helpers/sqlite.js';
 import { builtinCliProfiles, cliPolicyHooks, cliProfile, useBuiltinCliProfiles } from '../../helpers/cli-profiles.js';
@@ -56,6 +56,26 @@ afterAll(() => {
 describe('gh repo delete as a YAML tool', () => {
   it('the documented policy compiles (approval path not shadowed by a deny)', () => {
     expect(() => compilePolicy(repoDeletePolicy as unknown as CliToolPolicy, { profile: cliProfile('gh') })).not.toThrow();
+  });
+
+  it.each<[string, unknown, object | undefined]>([
+    ['a delete that no approval rule covers', ['repo', 'delete', 'owner/repo'], { rule: 'hard_deny', text: 'Denied by policy.hard_deny: this command runs only when an approval rule covers it' }],
+    ['a command that no rule can allow', ['api', '/user'], { rule: 'broker_required', text: 'Denied by policy.broker_required: the gateway never runs this command' }],
+    ['a command that prints a credential', ['auth', 'token'], { rule: 'credential_print', text: expect.stringMatching(/^Denied: .*credential_print_denied:gh_auth_token/) }],
+    ['arguments that are no list', 'pr list', { rule: 'invalid_arguments', text: "'args' must be an array of strings" }],
+    ['an argument that is too long for the system', ['pr', 'comment', 'ż'.repeat(65_536)], { rule: 'invalid_arguments', text: "'args' item 2 has more than 131071 bytes. The system starts no command with it" }],
+    ['a call that runs', ['pr', 'list'], undefined],
+  ])('tells before anybody is asked that the rules refuse %s', async (_name, args, refusal) => {
+    configurePassthrough({ cliProfiles: builtinCliProfiles });
+    expect(await commandRefusal(tool(), { args })).toEqual(refusal);
+  });
+
+  it('starts nothing with an argument that is too long for the system, and says so', async () => {
+    configurePassthrough({ cliProfiles: builtinCliProfiles });
+    const call = async (length: number) => (await runWithCaller(caller, () =>
+      callCliPassthrough(tool(), 'run', { args: ['pr', 'comment', 'x'.repeat(length)] }, ['gh'], unusedBroker()))).content[0]!.text;
+    expect(await call(131_071)).toMatch(/^fake gh pr comment x+/);
+    expect(await call(131_072)).toContain('more than 131071 bytes');
   });
 
   it('a gh tool whose policy does not route repo delete to approval refuses it and counts a denial', async () => {

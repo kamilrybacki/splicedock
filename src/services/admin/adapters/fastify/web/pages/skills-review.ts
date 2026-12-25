@@ -49,7 +49,7 @@ export function pendingPanel(rejections: ReadonlyArray<SkillsCatalogRejection>):
     .join('');
   return panel({
     title: `Pending review · ${escapeHtml(String(rejections.length))}`,
-    body: `<p class="mb-2 text-xs text-muted-foreground">These skills are held back until an operator decides the review. They are not served by any pod yet.</p><ul class="space-y-2">${cards}</ul>`,
+    body: `<p class="mb-2 text-xs text-muted-foreground">These skills are not served until an operator approves them. A review request expires if nobody answers it in time; press Rescan to get a new one.</p><ul class="space-y-2">${cards}</ul>`,
   });
 }
 

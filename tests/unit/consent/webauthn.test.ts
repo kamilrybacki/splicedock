@@ -1,32 +1,22 @@
 import { isoCBOR } from '@simplewebauthn/server/helpers';
-import { describe,it,expect } from 'vitest';
-import { generateKeyPairSync,createHash,sign } from 'node:crypto';
+import { describe,it,expect,vi } from 'vitest';
+import { createHash,sign } from 'node:crypto';
 import Fastify from 'fastify';
 import rateLimit from '@fastify/rate-limit';
 import { SplicedockStore } from '../../../src/services/database/adapters/store.js';
 import { ConsentStore } from '../../../src/services/approvals/consent/store.js';
 import { WebAuthnConsent } from '../../../src/services/approvals/adapters/fastify/webauthn.js';
 import { registerConsentRoutes } from '../../../src/services/approvals/adapters/fastify/server.js';
-import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
+import { softKey } from '../../helpers/security-key.js';
 async function setup(trusted=true,event:(event:string,latency?:number)=>void=()=>{}) {
   const db=await SplicedockStore.open(':memory:');const store=await ConsentStore.open(db.consentDatabase(),event);
   const now=Date.now();
   await db.insertApproval({id:'op',tool:'repo_delete',argv_hash:'x',argv_json:JSON.stringify(['repo','delete','<script>\n']),rule:'approval_subcommands',matched:'delete',requested_at:now,expires_at:now+600000,profile:'p',token_id:'token-A',cwd:'/tmp'});
   const link=await store.bind('op');
   const c=new WebAuthnConsent(store,{enabled:true,rp_id:'example.com',origin:'https://example.com',max_attempts:3,rate_limit_per_minute:10,hardware_roots:["test-policy-only"]},event);
-  const keys=generateKeyPairSync('ec',{namedCurve:'prime256v1'});const jwk=keys.publicKey.export({format:'jwk'});
-  // A COSE EC2 ES256 fixture; no production CBOR implementation lives here.
-  const cose=Buffer.concat([Buffer.from('a5010203262001215820','hex'),Buffer.from(jwk.x!,'base64url'),Buffer.from('225820','hex'),Buffer.from(jwk.y!,'base64url')]);
-  const id=Buffer.from('fixture-credential').toString('base64url');
+  const {id,cose,assertion}=softKey();
   await store.db.prepare('INSERT INTO webauthn_credentials(id,public_key,sign_count,label,created_at) VALUES(?,?,1,?,?)').run(id,cose,'test',now);
   if(trusted)await store.db.prepare('UPDATE webauthn_credentials SET trust_policy=?').run(createHash('sha256').update(JSON.stringify(['test-policy-only'])).digest('hex'));
-  const assertion=(challenge:string,counter=2,origin='https://example.com',rp='example.com',flags=5):AuthenticationResponseJSON=>{
-    const client=Buffer.from(JSON.stringify({type:'webauthn.get',challenge,origin}));
-    const count=Buffer.alloc(4);count.writeUInt32BE(counter);
-    const auth=Buffer.concat([createHash('sha256').update(rp).digest(),Buffer.from([flags]),count]);
-    const signature=sign('sha256',Buffer.concat([auth,createHash('sha256').update(client).digest()]),keys.privateKey);
-    return {id,rawId:id,type:'public-key',clientExtensionResults:{},response:{clientDataJSON:client.toString('base64url'),authenticatorData:auth.toString('base64url'),signature:signature.toString('base64url')}};
-  };
   return {db,store,c,link,assertion};
 }
 describe('real signed WebAuthn operation consent',()=>{
@@ -91,25 +81,59 @@ it('emits assertion, lockout, approval latency and binding metrics',async()=>{
 import {readFileSync} from 'node:fs';
 import {X509Certificate} from 'node:crypto';
 // Cryptographically valid synthetic manufacturer fixtures, NEVER production roots.
-it.each([true,false])('full packed enrollment trust path: trusted=%s',async trusted=>{
+const fixture=(name:string)=>readFileSync(new URL(`../../fixtures/attestation-only/${name}`,import.meta.url)).toString();
+/** What enrolling a software key gives that sends the certificates `sent`. */
+async function enroll(hardware_roots:string[],sent:string[]):Promise<boolean> {
  const s=await setup();
- const fixture=(name:string)=>readFileSync(new URL(`../../fixtures/attestation-only/${name}`,import.meta.url));
- const root=fixture('root.pem').toString();
- // For the untrusted case, use an unrelated but valid self-signed root.
- s.c.config.hardware_roots=[trusted?root:fixture('unrelated.pem').toString()];
+ s.c.config.hardware_roots=hardware_roots;
  const o=await s.c.registrationOptions('admin');
- const keys=generateKeyPairSync('ec',{namedCurve:'prime256v1'});const jwk=keys.publicKey.export({format:'jwk'});
- const cose=Buffer.concat([Buffer.from('a5010203262001215820','hex'),Buffer.from(jwk.x!,'base64url'),Buffer.from('225820','hex'),Buffer.from(jwk.y!,'base64url')]);
+ const {cose}=softKey();
  const credential=Buffer.from('enrollment-fixture');const length=Buffer.alloc(2);length.writeUInt16BE(credential.length);
  const counter=Buffer.alloc(4);counter.writeUInt32BE(1);
  const auth=Buffer.concat([createHash('sha256').update('example.com').digest(),Buffer.from([0x45]),counter,Buffer.alloc(16),length,credential,cose]);
  const client=Buffer.from(JSON.stringify({type:'webauthn.create',challenge:o.challenge,origin:'https://example.com'}));
  const signature=sign('sha256',Buffer.concat([auth,createHash('sha256').update(client).digest()]),fixture('leaf-key.pem'));
- const stmt=new Map<string,unknown>([['alg',-7],['sig',signature],['x5c',[new X509Certificate(fixture('leaf.pem')).raw]]]);
+ const stmt=new Map<string,unknown>([['alg',-7],['sig',signature],['x5c',sent.map(name=>new X509Certificate(fixture(`${name}.pem`)).raw)]]);
  const encoded=isoCBOR.encode(new Map<string,unknown>([['fmt','packed'],['attStmt',stmt],['authData',auth]]) as never);
  const id=credential.toString('base64url');
  const response={id,rawId:id,type:'public-key',authenticatorAttachment:'cross-platform',clientExtensionResults:{},response:{attestationObject:Buffer.from(encoded).toString('base64url'),clientDataJSON:client.toString('base64url'),transports:['usb']}};
- expect(await s.c.register('admin',o.id,'fixture ONLY',response as never)).toBe(trusted);
- expect((await s.store.credentials()).some(c=>c.id===id)).toBe(trusted);
+ const enrolled=await s.c.register('admin',o.id,'fixture ONLY',response as never);
+ expect((await s.store.credentials()).some(c=>c.id===id)).toBe(enrolled);
  await s.db.close();
+ return enrolled;
+}
+it.each([
+ {listed:['root'],sent:['leaf'],trusted:true},
+ // An unrelated but valid self-signed root.
+ {listed:['unrelated'],sent:['leaf'],trusted:false},
+ // A key may send the listed certificate as well, whatever its place in the list.
+ {listed:['root','unrelated'],sent:['leaf','root'],trusted:true},
+ {listed:['unrelated','root'],sent:['leaf','root'],trusted:true},
+ {listed:['unrelated'],sent:['leaf','root'],trusted:false},
+ // The certificate of the key itself is none that vouches for it.
+ {listed:['leaf'],sent:['leaf'],trusted:false},
+])('full packed enrollment trust path: $listed listed, $sent sent, trusted=$trusted',async ({listed,sent,trusted})=>{
+ expect(await enroll(listed.map(name=>fixture(`${name}.pem`)),sent)).toBe(trusted);
+});
+it.each<[string,(pem:string)=>string]>([
+ ['text before it, as openssl prints it',pem=>`subject=CN = Fixture Root\n${pem}`],
+ ['spaces for line breaks, as YAML folds it',pem=>`root: ${pem.trim().replace(/\n/g,' ')}`],
+ ['base64 alone',pem=>pem.replace(/-----[^-]+-----/g,'')],
+])('reads a certificate with %s',async (_name,written)=>{
+ expect(await enroll([written(fixture('root.pem'))],['leaf'])).toBe(true);
+});
+it('trusts no chain with a certificate that its issuer revoked, even if that one is listed',async()=>{
+ const listed=['revoking-root','intermediate'].map(name=>fixture(`${name}.pem`));
+ const sent=['leaf-of-intermediate','intermediate'];
+ const revocations=vi.fn(async():Promise<Response>=>{throw new TypeError('fetch failed');});
+ vi.stubGlobal('fetch',revocations);
+ try{
+  // The list of revoked certificates cannot be loaded.
+  expect(await enroll(listed,sent)).toBe(true);
+  const der=Buffer.from(fixture('revoking-root.crl.pem').replace(/-----[^-]+-----/g,''),'base64');
+  revocations.mockImplementation(async()=>new Response(der));
+  expect(await enroll(listed,sent)).toBe(false);
+  expect(await enroll([...listed].reverse(),sent)).toBe(false);
+  expect(revocations).toHaveBeenCalledWith('http://crl.example.com/root.crl');
+ }finally{vi.unstubAllGlobals();}
 });

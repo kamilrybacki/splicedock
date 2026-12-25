@@ -57,7 +57,12 @@ export interface AdmissionDeps {
     readonly extraFacts: NonNullable<AdmissionDeps['extraFacts']>;
   }>;
   readonly extraFacts?: (facts: Readonly<Record<string, JsonValue>>) => Promise<Readonly<Record<string, JsonValue>>>;
+  /** Pause between two looks at the verdict of a newer assessment; a timer by default. */
+  readonly pause?: (ms: number) => Promise<void>;
 }
+
+/** Longest a lost allow waits for the newer assessment, which can ask a model first: 19 s together. */
+const VERDICT_PAUSES_MS = [25, 50, 100, 200, 400, 800, 1_600, 3_200, 6_400, 6_400];
 
 export interface AdmissionService {
   admit(input: AdmissionInput): Promise<AdmissionOutcome>;
@@ -132,7 +137,7 @@ async function applyAssessment(deps: AdmissionDeps, result: {
     if (openReview) await repo.openReviewIfLatest(key, digest, assessment.findingsDigest, now, canonicalize(findings), seq);
     if (wasAdmitted && await repo.refreshEvidence(key, digest, seq, evidence)) return true;
     if (await repo.admitIfCurrent(key, digest, seq, deps.newId(), now, evidence)) return true;
-    return admittedByAnother(repo, key, digest);
+    return verdictOfNewer(deps, key, digest);
   }
   if (decision.action === 'hold') {
     await repo.openReviewIfLatest(key, digest, assessment.findingsDigest, now, canonicalize(findings), seq);
@@ -141,13 +146,21 @@ async function applyAssessment(deps: AdmissionDeps, result: {
 }
 
 /**
- * After an allow that could not apply because a newer assessment started: the row carries that one's
- * verdict. Reporting a still-admitted subject as unadmitted would drop its tools from the caller.
+ * After an allow that could not apply because a newer assessment started, often on another replica:
+ * that one decides. Reporting an admitted subject as unadmitted would drop its tools from the caller
+ * until the next refresh, so a subject that is not admitted yet waits for the verdict.
  * The call guard checks the evidence revision separately at dispatch.
  */
-async function admittedByAnother(repo: AdmissionDeps['repo'], key: string, digest: string): Promise<boolean> {
-  const row = await repo.getGeneration(key);
-  return row !== null && row.subjectDigest === digest && row.admittedGeneration === row.generation;
+async function verdictOfNewer(deps: AdmissionDeps, key: string, digest: string): Promise<boolean> {
+  const pause = deps.pause ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); }));
+  for (let look = 0; ; look++) {
+    const row = await deps.repo.getGeneration(key);
+    if (row === null || row.subjectDigest !== digest) return false;
+    if (row.admittedGeneration === row.generation) return true;
+    const ms = VERDICT_PAUSES_MS[look];
+    if (row.appliedSeq >= row.assessmentSeq || ms === undefined) return false;
+    await pause(ms);
+  }
 }
 
 async function isBlocking(deps: AdmissionDeps): Promise<boolean> {

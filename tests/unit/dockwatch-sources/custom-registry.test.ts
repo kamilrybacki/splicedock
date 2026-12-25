@@ -161,8 +161,26 @@ describe('createCustomSourceRegistry', () => {
     const result = await reg.reconcile();
 
     expect(result.changed).toBe(true);
-    expect(reg.modeOf('custom:my-list')).toBe('block');
     expect(reg.providers()[0]).toBe(first);
+  });
+
+  it('reads the active sources and their modes from the database, so replicas agree without a reconcile', async () => {
+    const { repo, setFailListStates } = makeRepo();
+    await activeSource(repo, 'my-list', defJson('my-list'));
+    const [here, there] = [createCustomSourceRegistry(registryDeps(repo)), createCustomSourceRegistry(registryDeps(repo))];
+    await here.reconcile();
+    await there.reconcile();
+
+    await repo.setMode('my-list', 'block', 3);
+    await here.reconcile();
+    for (const replica of [here, there]) expect([...await replica.active()]).toEqual([['custom:my-list', 'block']]);
+    setFailListStates(true); // each replica falls back to what it saw last
+    expect([...await there.active()]).toEqual([['custom:my-list', 'audit']]);
+    setFailListStates(false);
+    expect((await there.reconcile()).changed).toBe(true); // reading does not hide the change
+
+    await repo.deactivate('my-list', 4);
+    expect((await there.active()).size).toBe(0);
   });
 
   it('removes a deactivated source from every view', async () => {
@@ -178,15 +196,30 @@ describe('createCustomSourceRegistry', () => {
     expect(result.changed).toBe(true);
     expect(reg.providers()).toEqual([]);
     expect(reg.sources()).toEqual([]);
-    expect(reg.modeOf('custom:my-list')).toBeUndefined();
+    expect((await reg.active()).size).toBe(0);
   });
 
-  it('exposes the definition fetch interval', async () => {
+  it('exposes the fetch interval and the maximum age of the definition', async () => {
     const { repo } = makeRepo();
-    await activeSource(repo, 'my-list', defJson('my-list', { fetch: { url: 'https://example.org/feed.txt', intervalMs: 120_000 } }));
+    await activeSource(repo, 'my-list', defJson('my-list', { fetch: { url: 'https://example.org/feed.txt', intervalMs: 120_000, maxAgeMs: 600_000 } }));
     const reg = createCustomSourceRegistry(registryDeps(repo));
     await reg.reconcile();
     expect(reg.intervalOf('custom:my-list')).toBe(120_000);
+    expect(reg.maxAgeOf('custom:my-list')).toBe(600_000);
+    expect(reg.maxAgeOf('custom:other')).toBeUndefined();
+  });
+
+  it('tells the scheduler which version a list comes from', async () => {
+    const { repo } = makeRepo();
+    await activeSource(repo, 'my-list', defJson('my-list', { classify: CLASSIFY }));
+    const reg = createCustomSourceRegistry(registryDeps(repo));
+    await reg.reconcile();
+    const [first] = reg.providers();
+    await activeSource(repo, 'my-list', defJson('my-list'));
+    await reg.reconcile();
+    const [second] = reg.providers();
+    expect(first?.definition).toBe('1');
+    expect(second?.definition).toBe('2');
   });
 
   it('uses a fresh sandbox per fetch and disposes it every time', async () => {

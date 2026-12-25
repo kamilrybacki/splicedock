@@ -80,6 +80,17 @@ describe('parseConfig', () => {
     expect(() => parseConfig(bad)).toThrow();
   });
 
+  it.each([
+    ['tools: [{ type: http, name: a, namespace: d, description: x, method: GET, url: "http://127.0.0.1/", params: [], auth: { type: bearer, from: "env:X" } }]', 'tools.a.auth.token: missing, expected object'],
+    ['tools: [{ type: rest, name: a }]', "tools.a.type: Invalid discriminator value. Expected 'mcp_proxy' | 'http' | 'cli' | 'cli_passthrough'"],
+    ['tools: [{ type: cli_passthrough, name: a, description: x, command: gh, env: [5] }]', 'tools.a.env.0: expected string, received number or tools.a.env.0: expected object, received number'],
+    ['tools: [text]', 'tools.0: expected object, received string'],
+    ['{ server: { port: abc }, profiles: { demo: {} } }', 'server.port: expected number, received string; profiles.demo.tools: missing, expected array'],
+    ['just text', 'the file: expected object, received string'],
+  ])('says in one sentence where a mistake is: %s', (yaml, message) => {
+    expect(() => parseConfig(yaml)).toThrow(new Error(message));
+  });
+
   it('throws on empty YAML with a human-readable error', () => {
     expect(() => parseConfig('')).toThrow(/empty or contains only comments/);
     expect(() => parseConfig('# just a comment')).toThrow(/empty or contains only comments/);

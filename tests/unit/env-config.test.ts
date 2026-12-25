@@ -1,11 +1,18 @@
 import { describe, it, expect } from 'vitest';
+import { given } from '../../src/common/env.js';
 import { approvalTtlMsFromEnv, grantNamespacesFromEnv, grantsEnabledFromEnv } from '../../src/env-config.js';
 
 describe('env to config mapping', () => {
-  it('APPROVAL_TTL_SEC: positive integers become ms, everything else defers to config', () => {
+  it('given: an empty value counts as not set, and the line break at the end goes', () => {
+    expect([undefined, '', '\n', '\r\n'].map(given)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(given('value\n')).toBe('value');
+    expect(given(' two\nlines \r\n')).toBe(' two\nlines ');
+  });
+
+  it('APPROVAL_TTL_SEC: whole seconds become ms, everything else defers to config', () => {
     expect(approvalTtlMsFromEnv({ APPROVAL_TTL_SEC: '30' })).toBe(30_000);
-    expect(approvalTtlMsFromEnv({ APPROVAL_TTL_SEC: '12abc' })).toBe(12_000);
-    for (const raw of [undefined, '', '0', '-5', 'abc']) {
+    expect(approvalTtlMsFromEnv({ APPROVAL_TTL_SEC: ' 30\n' })).toBe(30_000);
+    for (const raw of [undefined, '', '0', '-5', 'abc', '10m', '1.5', '9'.repeat(20)]) {
       expect(approvalTtlMsFromEnv({ APPROVAL_TTL_SEC: raw })).toBeUndefined();
     }
   });

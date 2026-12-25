@@ -2,6 +2,7 @@
 
 **Date:** 2026-11-26
 **Status:** Accepted (2026-11-26). Supersedes sections 3, 5 and 6 of ADR 0008. Amended by ADR 0010 (name prefix and namespace allowlist).
+Amended 2026-12-24 (a used-up grant has ended, see the last section).
 
 ## Context
 
@@ -59,3 +60,21 @@ revocation, and the 7-day promotion block after a rejection of the same shape.
 - The escalation rules are a small lexicon and will miss risky purposes phrased in
   other words. That is acceptable because they only add a human check on top of the
   shape boundary; they are never the reason a request runs.
+
+## Amendment (2026-12-24): a used-up grant has ended
+
+Promotion treated a grant with no uses left as active until its three days were over. It
+approved nothing any more, but it also kept the next grant from forming. An operation
+that runs every hour spent its 20 uses within a day and then asked a person each time
+for the remaining two days.
+
+- A grant that has spent its uses no longer blocks promotion. It ends at its last use,
+  the way a revoked or suspended grant ends at that moment.
+- Only manual approvals executed after that last use count as evidence. Automatic runs
+  never count, so each further batch of at most 20 runs still rests on
+  threshold-many new approvals by a person.
+- The rest is unchanged: each grant keeps its three days and 20 uses, one grant per
+  identity is live at a time, and a rejection revokes it and blocks the shape for seven
+  days.
+- If the time of the last use is unknown, the grant holds promotion back until its
+  effective expiry, as before.

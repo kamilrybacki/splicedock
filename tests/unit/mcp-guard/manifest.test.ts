@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { collectManifest } from '../../../src/services/upstreams/adapters/mcp/manifest.js';
+import { collectManifest, listAllTools } from '../../../src/services/upstreams/adapters/mcp/manifest.js';
 
 const tool = (name: string) => ({ name, description: 'd', title: 'T', annotations: { readOnlyHint: true }, outputSchema: { type: 'object' }, _meta: { k: 1 }, inputSchema: { type: 'object' } });
 
@@ -31,5 +31,15 @@ describe('collectManifest', () => {
   it('drops undefined and rejects non-JSON values', async () => {
     const m = await collectManifest({ listTools: async () => ({ tools: [{ name: 'a', x: undefined }] }), hasPrompts: false });
     expect('x' in m.tools[0]!).toBe(false);
+  });
+});
+
+describe('listAllTools', () => {
+  it('cuts a list without an end instead of losing the server', async () => {
+    let page = 0;
+    const endless = async () => ({ tools: [tool(`t${page}`)], nextCursor: `c${page++}` });
+    expect((await listAllTools(endless, 3)).map((t) => t.name)).toEqual(['t0', 't1', 't2']);
+    const repeated = async () => ({ tools: [tool('a')], nextCursor: 'same' });
+    expect((await listAllTools(repeated)).map((t) => t.name)).toEqual(['a', 'a']);
   });
 });

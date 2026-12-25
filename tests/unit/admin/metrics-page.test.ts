@@ -17,7 +17,7 @@ describe('renderMetricsPage', () => {
       metrics: [entry('kubectl', { total: 1200, allow: 1197, deny: 3, rule_denies: { r1: 3 }, last_ts: NOW - 120_000 })],
       now: NOW,
     });
-    expect(html).toContain('CLI calls · cumulative counters · snapshot');
+    expect(html).toContain('Tool calls · cumulative counters · snapshot');
     expect(html).not.toContain('since process start');
     expect(html).toContain('Allowed by policy');
     expect(html).toContain('Denied by policy');

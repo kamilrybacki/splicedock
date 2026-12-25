@@ -57,7 +57,14 @@ describe('resolveDbTarget', () => {
   it('refuses the SQLite fallback when Postgres is required', () => {
     expect(() => resolveDbTarget({ SPLICEDOCK_REQUIRE_POSTGRES: '1', SPLICEDOCK_DB_PATH: '/x.db' })).toThrow(/SPLICEDOCK_DB_DSN is not set/);
     expect(resolveDbTarget({ SPLICEDOCK_REQUIRE_POSTGRES: '1', SPLICEDOCK_DB_DSN: 'postgres://h/db' })).toBe('postgres://h/db');
-    expect(resolveDbTarget({ SPLICEDOCK_REQUIRE_POSTGRES: '0', SPLICEDOCK_DB_PATH: '/x.db' })).toBe('/x.db');
+    expect(() => resolveDbTarget({ SPLICEDOCK_REQUIRE_POSTGRES: 'true' })).toThrow('SPLICEDOCK_REQUIRE_POSTGRES is on but SPLICEDOCK_DB_DSN is not set');
+    for (const off of ['0', 'false', 'Off', '']) {
+      expect(resolveDbTarget({ SPLICEDOCK_REQUIRE_POSTGRES: off, SPLICEDOCK_DB_PATH: '/x.db' })).toBe('/x.db');
+    }
+  });
+
+  it('takes an empty path for a missing one, because SQLite would open a temporary database', () => {
+    expect(resolveDbTarget({ SPLICEDOCK_DB_PATH: '' })).toBe('/var/splicedock/data/splicedock.db');
   });
 
   it('prefers a postgres DSN, falls back to path then default', () => {

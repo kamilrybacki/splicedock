@@ -1,5 +1,6 @@
 // Metrics and audit lines for the skills scanner and review flow.
 
+import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { createPrometheusMetrics } from '../../../src/services/metrics/adapters/prometheus/index.js';
 import {
@@ -19,7 +20,7 @@ function sourceOf(body: string): SkillSource {
   const entry: SkillSourceEntry = {
     path: 'alpha',
     frontmatter: { name: 'alpha', description: 'alpha skill' },
-    files: [{ path: 'SKILL.md', digest: `sha256:${'b'.repeat(64)}`, size: bytes.byteLength }],
+    files: [{ path: 'SKILL.md', digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}`, size: bytes.byteLength }],
   };
   return {
     scan: async () => [entry],

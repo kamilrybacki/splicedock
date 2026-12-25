@@ -51,6 +51,17 @@ describe('resync loaders (cross-replica reload)', () => {
     expect(registry.getTool('myapi__get_user')?.source).toBe('runtime');
   });
 
+  it('keeps a runtime tool whose name an MCP server uses as well', async () => {
+    const registry = new ToolRegistry();
+    const toolService = new ToolService(registry);
+    await store.upsertRuntimeTool('myapi__get_user', 'http', httpConfig);
+    registry.replaceToolsForUpstream({ type: 'mcp_proxy', name: 'myapi' } as ToolConfig, [{ name: 'myapi__get_user', inputSchema: { type: 'object' } }]);
+    for (const load of [loadRuntimeTools, resyncRuntimeTools]) {
+      expect(await load(store, registry, toolService, log)).toMatchObject({ loaded: 1, skipped_file_collision: 0 });
+      expect(registry.getTool('myapi__get_user')?.driver).toBe('http');
+    }
+  });
+
   it('resyncRuntimeProfiles applies updates and deletions made elsewhere, keeping file profiles', async () => {
     const registry = new ProfileRegistry();
     registry.addFileProfile('workspace', { tools: ['vault__*'] });

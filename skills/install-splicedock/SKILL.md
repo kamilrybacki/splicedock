@@ -43,7 +43,8 @@ and connect my agents to it. Interview me first, then do the work.
 8. Which agents to connect: list the MCP clients you find on this machine
    (for example Claude Code, Codex, Cursor, Claude Desktop) and let me pick.
    For each one ask whether to add it for my user or only for one project.
-9. Profile token lifetime for those agents: 1 day, 30 days [default], 90 days.
+9. Profile token lifetime for those agents: 1 day, 7 days, or 30 days [default].
+   30 days is the maximum; the gateway refuses a longer lifetime.
 
 Then show me the plan in a few lines and wait for my OK.
 

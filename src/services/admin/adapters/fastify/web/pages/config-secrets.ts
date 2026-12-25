@@ -45,7 +45,7 @@ function stateTag(f: SecretFieldView): string {
     case 'env': return tag('ok', 'set by env (overrides)');
     case 'ui': return tag('ok', 'set in UI');
     case 'unreadable': return tag('down', 'stored key unreadable, re-enter');
-    default: return tag('down', 'No auth key — feed idle');
+    default: return tag('down', 'No key saved');
   }
 }
 

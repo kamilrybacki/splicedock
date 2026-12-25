@@ -15,6 +15,7 @@ export async function migrateMcpGuard(db: SqlDb): Promise<void> {
     verdict TEXT NOT NULL, action TEXT NOT NULL, findings_json TEXT NOT NULL, created_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS mcp_assessments_subject ON mcp_assessments (subject_key, created_at);
+  CREATE INDEX IF NOT EXISTS mcp_assessments_recent ON mcp_assessments (created_at, id);
   CREATE TABLE IF NOT EXISTS mcp_reviews (
     subject_key TEXT NOT NULL, subject_digest TEXT NOT NULL, findings_digest TEXT NOT NULL, findings_json TEXT,
     status TEXT NOT NULL DEFAULT 'pending', decided_by TEXT, decided_at INTEGER, created_at INTEGER NOT NULL,

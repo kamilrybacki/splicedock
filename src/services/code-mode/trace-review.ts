@@ -1,7 +1,7 @@
 import type { PolicyDecisionEvent } from '../tools/hooks.js';
 import { DEFAULT_MAX_STATIC_CALLS, judgeInstructions, requestVerdict, type JudgeConfig, type JudgeVerdict } from './judge.js';
 import type { ObservedRequest, PreflightServices, TraceEntry } from './preflight.js';
-import { readOnlyMatcher, type ReadOnlyPredicate } from './static-check.js';
+import { readOnlyMatcher, type OriginLookup, type ReadOnlyPredicate } from './static-check.js';
 
 /** Review of the preflight trace: the operations a Code Mode script would
  *  actually make, recorded by simulation, instead of the script source. The
@@ -38,8 +38,8 @@ function checkEntry(entry: TraceEntry, isReadOnly: ReadOnlyPredicate): string | 
     return SAFE_HTTP_METHODS.has(entry.method.toUpperCase()) ? undefined : `http_write:${entry.tool}`;
   }
   if (entry.driver === 'mcp_proxy') {
-    const namespace = entry.tool.split('__')[0] ?? '';
-    const proxied = isReadOnly(entry.tool) && isReadOnly(`${namespace}__${entry.params.name}`);
+    // The name that the agent used must be the one that its server gets.
+    const proxied = entry.tool.endsWith(`__${entry.params.name}`) && isReadOnly(entry.tool);
     return proxied ? undefined : `not_read_only:${entry.tool}`;
   }
   // A shell command is never provable from a name; a human decides.
@@ -115,6 +115,7 @@ export function createTraceJudge(config: JudgeConfig, fetchImpl: typeof fetch = 
 export interface TraceReviewerDeps {
   readonly config: JudgeConfig;
   readonly judge: TraceJudge;
+  readonly originOf?: OriginLookup;
   readonly decision?: (e: PolicyDecisionEvent) => void;
 }
 
@@ -126,7 +127,7 @@ export interface TraceReviewerDeps {
 export function createTraceReviewer(deps: TraceReviewerDeps): TraceReview {
   const { config, judge, decision } = deps;
   const observe = config.mode === 'observe';
-  const isReadOnly = readOnlyMatcher(config.readOnlyTools ?? []);
+  const isReadOnly = readOnlyMatcher(config.readOnlyTools ?? [], deps.originOf);
   const maxEntries = config.maxStaticCalls ?? DEFAULT_MAX_STATIC_CALLS;
   return async ({ profile, requests }) => {
     const emit = (verdict: PolicyDecisionEvent['decision'], rule: string): void => {

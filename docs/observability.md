@@ -4,7 +4,7 @@ Splicedock exposes Prometheus metrics, structured JSON logs and, optionally, Ope
 
 | Signal | Transport | Default | Switch |
 |--------|-----------|---------|--------|
-| Metrics | Prometheus scrape of `GET /metrics` on the admin port (default `8789`) | on | `server.metrics_token_env` for auth |
+| Metrics | Prometheus scrape of `GET /metrics` on the admin port (default `8789`) | on | `SPLICEDOCK_METRICS_TOKEN` for auth |
 | Logs | One JSON object per line on stdout | on, level `info` | `observability.logging`, `SPLICEDOCK_LOG_LEVEL`, `SPLICEDOCK_LOG_FORMAT` |
 | Traces | OTLP/HTTP export | **off** | `observability.otlp.enabled` |
 
@@ -12,7 +12,7 @@ OTLP covers traces only. Metrics stay on Prometheus.
 
 ## Configuration
 
-Everything lives in one optional `observability` block. A config without it behaves as the defaults below.
+The logging and tracing settings live in one optional `observability` block. A config without it behaves as the defaults below.
 
 ```yaml
 observability:
@@ -35,7 +35,7 @@ observability:
 | `observability.otlp.enabled` | `false` | Turns trace export on. Without an endpoint it stays off and logs a warning. |
 | `observability.otlp.endpoint` | unset | Collector base URL. `/v1/traces` is appended unless already present. |
 | `observability.otlp.endpoint_env` | `OTEL_EXPORTER_OTLP_ENDPOINT` | Env var that overrides `endpoint`. |
-| `observability.otlp.headers_env` | `OTEL_EXPORTER_OTLP_HEADERS` | Env var holding headers as `key=value,key=value`. |
+| `observability.otlp.headers_env` | `OTEL_EXPORTER_OTLP_HEADERS` | Env var holding headers as `key=value,key=value`. Values can be percent-encoded, such as `Authorization=Basic%20<token>`. |
 | `observability.otlp.service_name` | `splicedock` | The `service.name` resource attribute. |
 | `observability.otlp.sample_ratio` | `1` | Fraction of root traces sampled; child spans follow their parent. |
 
@@ -43,8 +43,10 @@ Environment overrides for logging, applied over the config file:
 
 | Variable | Values |
 |----------|--------|
-| `SPLICEDOCK_LOG_LEVEL` | `debug`, `info`, `warn`, `error` (case-insensitive; invalid values are ignored) |
-| `SPLICEDOCK_LOG_FORMAT` | `json`, `pretty` (invalid values are ignored) |
+| `SPLICEDOCK_LOG_LEVEL` | `debug`, `info`, `warn`, `error` (case-insensitive) |
+| `SPLICEDOCK_LOG_FORMAT` | `json`, `pretty` (case-insensitive) |
+
+With any other value the config file applies, and a warning at the start says so.
 
 OTLP header values (for example an `Authorization` bearer token) are read **only from the environment**, never from the config file. Keep them in a Kubernetes Secret and inject them as an env var:
 
@@ -53,17 +55,21 @@ export OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector.example.internal:4318
 export OTEL_EXPORTER_OTLP_HEADERS='Authorization=Bearer <token-from-secret>'
 ```
 
+An endpoint must start with `http://` or `https://`. With another one tracing stays off and a warning at the start says so. When the collector refuses the traces or does not answer, the log has `traces do not reach the collector` with the reason, once until they arrive again. The spans of that time are lost.
+
 On shutdown Splicedock flushes pending spans, waiting at most 5 seconds so a dead collector cannot block exit.
 
 ### Spans
 
-Each tool call produces one `tool.call` span. A failed call sets the span status to `ERROR`. Tool arguments and results are never attached.
+Each call that reaches a tool produces one `tool.call` span. In a Code Mode script, each inner call has its own span. Built-in tools and calls that are refused before they reach the tool have none. A failed call sets the span status to `ERROR`.
+
+Arguments and results are not span attributes. When a call throws, the span holds the error message, and an upstream can repeat an argument in that message.
 
 ## Metrics reference
 
 `GET /metrics` is served on the admin port. Process and Node.js runtime metrics (`process_*`, `nodejs_*`) from `prom-client` are included.
 
-Label values are bounded. `tool` is a registered tool name and `upstream` is the tool's namespace, so both come from configuration, not from caller input. Arguments, tokens and request IDs are never labels.
+Label values are bounded. `upstream` is the tool's namespace from the configuration and `tool` is a registered tool name (for `mcp_proxy`, a name from the upstream's tool list). Neither comes from caller input. Arguments, tokens and request IDs are never labels. The `splicedock_cli_*` metrics count calls of every tool type and use the config entry name, for example `notes`.
 
 ### Tool calls and upstreams
 
@@ -74,20 +80,19 @@ Label values are bounded. `tool` is a registered tool name and `upstream` is the
 | `splicedock_upstream_connect_duration_seconds` | histogram | `upstream` |
 | `splicedock_upstream_connect_failures_total` | counter | `upstream` |
 
-`kind` is `tool_error` (the tool returned an error result) or `exception` (the call threw).
+`kind` is `tool_error` (the call returned an error result, which includes CLI calls that policy denied or held for approval) or `exception` (the call failed or got no answer). Calls that an `args` rule denied or held are not counted.
+
+`splicedock_upstream_connect_failures_total` counts only failed first connections. When a connected upstream goes down, its calls count in `splicedock_tool_call_errors_total` and failed refreshes in `splicedock_refresh_failures_total`.
 
 | Metric | Type | Labels |
 |--------|------|--------|
-| `splicedock_upstream_connections_active` | gauge | `upstream` |
 | `splicedock_refresh_success_total` | counter | `upstream` |
 | `splicedock_refresh_failures_total` | counter | `upstream` |
 
-### Sessions, auth and tokens
+### Auth and tokens
 
 | Metric | Type | Labels |
 |--------|------|--------|
-| `splicedock_sessions_active` | gauge | none |
-| `splicedock_sessions_total` | counter | `reason` |
 | `splicedock_profile_selection_total` | counter | `source` |
 | `splicedock_auth_total` | counter | `result` |
 | `splicedock_token_lifecycle_total` | counter | `event` |
@@ -104,6 +109,8 @@ Label values are bounded. `tool` is a registered tool name and `upstream` is the
 | `splicedock_approvals_pending` | gauge | none |
 | `splicedock_skill_events_total` | counter | `event` |
 | `splicedock_skill_reads_total` | counter | `skill`, `profile`, `outcome`, `via` |
+| `splicedock_skill_hints_total` | counter | `surface`, `skill` |
+| `splicedock_mcp_guard_events_total` | counter | `event` |
 | `splicedock_approval_grant_used_total` | counter | `tool`, `verb` |
 | `splicedock_consent_total` | counter | `level`, `event` |
 | `splicedock_consent_latency_seconds` | histogram | `level` |
@@ -131,9 +138,10 @@ per skill content digest, not once per refresh. The deduplication set lives in m
 
 `splicedock_skill_reads_total` counts reads of a skill's `SKILL.md`. `via="resource"` is MCP `resources/read`;
 `via="tool"` is the built-in `skills__get`, `skills__bundle`, or `skills__read` on the `SKILL.md` itself. Reading a
-supporting file, listing a skill directory, or calling `skills/get` does not count. `skill` is the skill's registry path
-(for example `acme/refunds`), so cardinality is bounded by the catalog size. A URI that names no known skill is counted
-under `skill="unknown"`, so a client cannot create new series by guessing paths. `outcome` is one of `ok`, `not_found`,
+supporting file, listing a skill directory, or calling `skills/get` does not count, except that a failed
+`resources/read` of a supporting file does. `skill` is the skill's registry path
+(for example `acme/refunds`), so cardinality is bounded by the catalog size. A URI that names no known skill, and every failed read
+through a tool, is counted under `skill="unknown"`, so a client cannot create new series by guessing paths. `outcome` is one of `ok`, `not_found`,
 `integrity`, `not_ready`. The counter is per pod, so sum it across replicas in the query, for example
 `sum by (skill) (increase(splicedock_skill_reads_total{outcome="ok"}[24h]))`.
 
@@ -156,15 +164,15 @@ Logs go to stdout, one JSON object per line. The key names are stable:
 | `timestamp` | always | ISO-8601 UTC. |
 | `level` | always | `debug`, `info`, `warn`, `error`. |
 | `message` | always | Short event text. |
-| `request_id` | per request | Correlates the lines of one request. |
+| `request_id` | tool calls | One id per tool call. The audit entry of an `http`, `cli` or `mcp_proxy` call has the same id. |
 | `tool` | tool calls | Registered tool name, `namespace__name`. |
 | `profile`, `agent` | tool calls | The caller's profile and agent label. |
 | `driver` | tool calls | `http`, `mcp_proxy`, `cli_passthrough`, and so on. |
 | `duration_ms` | tool calls | Wall time of the call. |
 | `error` | failed calls | `tool_error` or `exception`. |
-| `rule`, `decision` | policy lines | The rule that fired and its outcome. |
+| `rule` | CLI policy lines | The rule that fired. |
 
-Skills write an audit trail as two lines. Retention is your log pipeline's job.
+Skill scans and reviews each write one log line. Retention is your log pipeline's job.
 
 | Message | Fields |
 |---------|--------|
@@ -177,9 +185,24 @@ These warning lines help explain refused MCP requests:
 
 | Message | Fields |
 |---------|--------|
-| `mcp guard denied call` | `tool`, `reason`, `rule_ids`, `subject` (for `reason="not-admitted"` the audit rule is `mcp_guard.not_admitted <subject>`). For `reason="evidence-stale"` also `cause` (`revision`: a required Dockwatch source moved to a new revision since admission; `snapshot`: a source snapshot is missing or older than `indicator_max_age_ms`) and `stale_sources`, the source names involved, when known. |
+| `mcp guard denied call` | `tool`, `reason`, `rule_ids`, `subject` (for `reason="not-admitted"` the audit rule is `mcp_guard.not_admitted <subject>`). For `reason="evidence-stale"` also `cause` (`revision`: since the admission a Dockwatch source moved to a new revision, or a custom source to another mode, and the server could not be checked again; `snapshot`: a source snapshot is missing or older than `indicator_max_age_ms`) and `stale_sources`, the source names involved, when known. |
 | `mcp guard discarded late result` | `tool`, `reason` (`not-admitted`), `cause` (`not-admitted`, `generation-changed`, `evidence-stale` or `guard-unavailable`), `subject` (for example `mcp_proxy:<name>`). The call may already have reached the upstream and taken effect, although no result was returned. The audit rule is `mcp_guard.not_admitted:<cause> <subject>`. |
 | `mcp request failed` | `status`, `error_type`. For a 413 (`entity.too.large`) also `declared_bytes` (the request's `Content-Length`) and `limit_bytes` (`server.max_request_bytes`). |
+
+These lines are about policy and configuration:
+
+| Message | Fields |
+|---------|--------|
+| `cli_passthrough policy deny` | `tool`, `rule`, `argv_len`. A `cli` rule denied the call or held it for approval. |
+| `args policy deny` | `tool`, `rule`, `argv_len`. An `args` rule denied the call. |
+| `approval pending` | `id`, `tool`, `profile`, `rule`, `expires_at`. A new approval waits for a person. |
+| `config keys ignored` | `keys`, for example `tools.gh.require_strong`. The configuration has keys that the gateway does not know, so they have no effect. Look for a typing error or a key in the wrong place. |
+| `traces do not reach the collector` | `error`. The OTLP collector refuses the traces or does not answer. `traces reach the collector again` follows when that is over. |
+| `config tools share a name, the last one is used` | `names`. Two entries under `tools` have the same name. |
+| `refresh_names_taken` | `upstream`, `tools`. These tools of an MCP server are left out, because an `http` or CLI tool has the name, or because it belongs to a server with a longer name. |
+| `breaker storage failed` | `mode`, `error`. The circuit breaker cannot read or write its state. In `enforce` mode CLI passthrough calls are refused. |
+
+`argv_len` is a count. Argument values are not in these lines.
 
 The time key is `timestamp` and the text key is `message`, not `ts` and `msg`. Map them in your collector (see below) if your pipeline expects other names.
 
@@ -206,7 +229,7 @@ scrape_configs:
 
 ### ServiceMonitor
 
-For the Prometheus Operator. The Service must expose the admin port by name, and the Secret holds the same value as `SPLICEDOCK_METRICS_TOKEN`.
+For the Prometheus Operator. The Service must have the label `app.kubernetes.io/name: splicedock`, be in the namespace `splicedock` and expose the admin port by name. The Secret holds the same value as `SPLICEDOCK_METRICS_TOKEN`.
 
 ```yaml
 apiVersion: monitoring.coreos.com/v1
@@ -249,8 +272,8 @@ sum by (upstream) (rate(splicedock_tool_call_errors_total[5m]))
 # Errors by kind
 sum by (kind) (increase(splicedock_tool_call_errors_total[1h]))
 
-# Upstream connect failures
-sum by (upstream) (increase(splicedock_upstream_connect_failures_total[15m]))
+# Upstreams whose tool list could not be refreshed
+sum by (upstream) (increase(splicedock_refresh_failures_total[15m]))
 
 # Policy denials by rule
 sum by (rule) (increase(splicedock_policy_decisions_total{decision="deny"}[1h]))
@@ -329,23 +352,23 @@ loki.write "default" {
 ### Sample LogQL
 
 ```logql
-# All Splicedock errors
-{app="splicedock", level="error"}
+# Gateway warnings and errors (a failed tool call is an `info` line; see the next query)
+{app="splicedock", level=~"warn|error"}
 
 # Failed tool calls
 {app="splicedock"} | json | message="tool call" | error != ""
 
-# One request, end to end
+# One tool call by its id
 {app="splicedock"} | json | request_id="d883bea7-545"
 
 # Slow calls over one second
 {app="splicedock"} | json | message="tool call" | duration_ms > 1000
 
 # Error rate by tool
-sum by (tool) (rate({app="splicedock"} | json | error != "" [5m]))
+sum by (tool) (rate({app="splicedock"} | json | message="tool call" | error != "" [5m]))
 
-# Policy denials
-{app="splicedock"} | json | decision="deny"
+# CLI calls that policy denied or held for approval (`args` rules write no log line; use the metric)
+{app="splicedock"} | json | message="cli_passthrough policy deny"
 ```
 
 ## Minimal dashboard
@@ -356,8 +379,8 @@ sum by (tool) (rate({app="splicedock"} | json | error != "" [5m]))
 | p95 tool latency | `histogram_quantile(0.95, sum by (le, upstream) (rate(splicedock_tool_call_duration_seconds_bucket[5m])))` | time series |
 | Error ratio | errors divided by calls, per upstream | time series, threshold at 5% |
 | Errors by kind | `sum by (kind) (increase(splicedock_tool_call_errors_total[1h]))` | bar gauge |
-| Upstream connect failures | `sum by (upstream) (increase(splicedock_upstream_connect_failures_total[15m]))` | stat |
-| Pending approvals | `splicedock_approvals_pending` | stat, alert above 0 for 10 minutes |
+| Upstream refresh failures | `sum by (upstream) (increase(splicedock_refresh_failures_total[15m]))` | stat |
+| Pending approvals | `splicedock_approvals_pending` | stat, alert above 0 for 5 minutes (a request expires after 10 minutes by default) |
 | Policy denials | `sum by (rule) (increase(splicedock_policy_decisions_total{decision="deny"}[1h]))` | table |
-| Recent errors | `{app="splicedock", level="error"}` | logs |
+| Recent warnings and errors | `{app="splicedock", level=~"warn\|error"}` | logs |
 | Slow calls | `{app="splicedock"} \| json \| duration_ms > 1000` | logs |

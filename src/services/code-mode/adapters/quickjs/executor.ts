@@ -1,4 +1,4 @@
-import { getQuickJS, type QuickJSContext, type QuickJSDeferredPromise, type QuickJSHandle, type QuickJSRuntime } from 'quickjs-emscripten';
+import { newQuickJSWASMModule, type QuickJSContext, type QuickJSDeferredPromise, type QuickJSHandle, type QuickJSRuntime } from 'quickjs-emscripten';
 import type { McpToolDef } from '../../../../contracts/internal/mcp/tool.js';
 import type { ToolResult } from '../../../../contracts/outbound/tool-result.js';
 import { codeModeDef, type CodeDispatch, type CodeExecutor } from '../../base.js';
@@ -28,7 +28,9 @@ export const DEFAULT_LIMITS: Readonly<QuickJsLimits> = {
   cpuBurstMs: 1000,
   cpuTotalMs: 5000,
   memoryBytes: 16 * 1024 * 1024,
-  stackBytes: 512 * 1024,
+  // Low enough that QuickJS notices a runaway recursion itself, as an error the script can
+  // catch. Above about 400 KiB the stack of the host process runs out first.
+  stackBytes: 320 * 1024,
   maxCalls: 50,
   maxConcurrentCalls: 4,
   maxNameBytes: 256,
@@ -64,6 +66,15 @@ const ERROR_TEXT_HELPER = `(() => {
 
 const now = (): number => performance.now();
 
+/** Set when the WebAssembly module itself failed, as opposed to the script in it. Nothing in it
+ *  can be trusted or disposed after that; the module is dropped with the run. */
+interface Sandbox { failure?: string }
+
+const failureOf = (error: unknown): string | undefined => {
+  if (error instanceof RangeError) return 'stack overflow';
+  return error instanceof WebAssembly.RuntimeError ? 'the sandbox failed' : undefined;
+};
+
 interface Budget {
   /** Runs `fn` as guest execution; nested calls join the outer slice. */
   timed<T>(fn: () => T): T;
@@ -73,7 +84,7 @@ interface Budget {
   assertAlive(): void;
 }
 
-function createBudget(runtime: QuickJSRuntime, limits: QuickJsLimits, signal: AbortSignal): Budget {
+function createBudget(runtime: QuickJSRuntime, limits: QuickJsLimits, signal: AbortSignal, sandbox: Sandbox): Budget {
   const wallDeadline = now() + limits.wallMs;
   let reason: Reason | undefined;
   let cpuUsed = 0;
@@ -96,18 +107,26 @@ function createBudget(runtime: QuickJSRuntime, limits: QuickJsLimits, signal: Ab
     throw new Error(REASON_TEXT[why]);
   };
   const timed = <T>(fn: () => T): T => {
-    if (inSlice) return fn();
-    sliceStart = now();
-    burstDeadline = sliceStart + limits.cpuBurstMs;
-    inSlice = true;
+    const outer = !inSlice;
+    if (outer) {
+      sliceStart = now();
+      burstDeadline = sliceStart + limits.cpuBurstMs;
+      inSlice = true;
+    }
     try {
       return fn();
+    } catch (error) {
+      sandbox.failure ??= failureOf(error);
+      throw error;
     } finally {
-      cpuUsed += now() - sliceStart;
-      inSlice = false;
+      if (outer) {
+        cpuUsed += now() - sliceStart;
+        inSlice = false;
+      }
     }
   };
   const assertAlive = (): void => {
+    if (sandbox.failure) throw new Error(sandbox.failure);
     if (signal.aborted) fail('cancelled');
     if (now() >= wallDeadline) fail('timeout');
     if (cpuUsed >= limits.cpuTotalMs) fail('cpu');
@@ -178,14 +197,15 @@ interface RunInput {
   dispatch: CodeDispatch;
   signal: AbortSignal;
   trace: TraceEntry[];
+  sandbox: Sandbox;
 }
 
 /** Runs one script. Every handle created here is disposed before returning, so
  *  the caller can dispose the context and runtime without tripping QuickJS's
  *  leak assertion (which aborts the whole process). */
 async function runScript(input: RunInput): Promise<unknown> {
-  const { vm, runtime, limits, code, catalog, dispatch, signal, trace } = input;
-  const budget = createBudget(runtime, limits, signal);
+  const { vm, runtime, limits, code, catalog, dispatch, signal, trace, sandbox } = input;
+  const budget = createBudget(runtime, limits, signal, sandbox);
   const owned: QuickJSHandle[] = [];
   const own = (handle: QuickJSHandle): QuickJSHandle => { owned.push(handle); return handle; };
   const pending = new Set<QuickJSDeferredPromise>();
@@ -274,6 +294,8 @@ async function runScript(input: RunInput): Promise<unknown> {
       budget.assertAlive();
       const jobs = budget.timed(() => runtime.executePendingJobs());
       if (jobs.error) throw new Error(codec.errorText(jobs.error));
+      // A failure inside a host function reaches the script as an ordinary error. Do not trust its result.
+      if (sandbox.failure) throw new Error(sandbox.failure);
       const state = vm.getPromiseState(promise);
       if (state.type === 'fulfilled') {
         const text = codec.encode(state.value);
@@ -287,13 +309,15 @@ async function runScript(input: RunInput): Promise<unknown> {
     }
   } catch (error) {
     const reason = budget.reason();
-    const message = error instanceof Error ? error.message : 'workflow failed';
+    const message = sandbox.failure ?? (error instanceof Error ? error.message : 'workflow failed');
     throw new Error(reason ? REASON_TEXT[reason] : message.slice(0, limits.maxErrorChars), { cause: error });
   } finally {
     closed = true;
     queue.length = 0;
-    for (const deferred of pending) deferred.dispose();
-    for (const handle of owned.reverse()) handle.dispose();
+    if (!sandbox.failure) {
+      for (const deferred of pending) deferred.dispose();
+      for (const handle of owned.reverse()) handle.dispose();
+    }
   }
 }
 
@@ -318,21 +342,24 @@ export function createQuickJsExecutor(overrides: Partial<QuickJsLimits> = {}): C
     const run = new AbortController();
     const relay = (): void => run.abort();
     if (signal?.aborted) run.abort(); else signal?.addEventListener('abort', relay, { once: true });
+    const sandbox: Sandbox = {};
     try {
-      const module = await getQuickJS();
+      // A module of its own takes a few milliseconds. In a shared one, a script that breaks the
+      // module (a native stack overflow does) would change the results of every later script.
+      const module = await newQuickJSWASMModule();
       const runtime = module.newRuntime();
       try {
         runtime.setMemoryLimit(limits.memoryBytes);
         runtime.setMaxStackSize(limits.stackBytes);
         const vm = runtime.newContext();
         try {
-          const result = await runScript({ vm, runtime, limits, code, catalog, dispatch, signal: run.signal, trace });
+          const result = await runScript({ vm, runtime, limits, code, catalog, dispatch, signal: run.signal, trace, sandbox });
           return envelope(result);
         } finally {
-          vm.dispose();
+          if (!sandbox.failure) vm.dispose();
         }
       } finally {
-        runtime.dispose();
+        if (!sandbox.failure) runtime.dispose();
       }
     } catch (error) {
       return envelope(null, error instanceof Error ? error.message : 'workflow failed');

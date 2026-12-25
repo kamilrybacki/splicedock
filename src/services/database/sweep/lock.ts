@@ -10,6 +10,7 @@ import { logger } from '../../../common/logger.js';
 export const SWEEP_LOCK_KEYS = {
   tokenInactivity: 727281,
   approvalExpiry: 727282,
+  oldFeedSnapshots: 727285,
 } as const;
 
 export type SweepName = keyof typeof SWEEP_LOCK_KEYS;

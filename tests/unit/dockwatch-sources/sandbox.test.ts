@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { compileClassifier, transpileClassifier } from '../../../src/services/dockwatch-sources/adapters/transpile.js';
-import { createClassifierSandbox, type ClassifierSandbox, type SandboxLimits } from '../../../src/services/dockwatch-sources/adapters/sandbox.js';
+import {
+  createClassifierSandbox, createProcessorSandbox, type ClassifierSandbox, type SandboxLimits,
+} from '../../../src/services/dockwatch-sources/adapters/sandbox.js';
+import { SandboxBrokenError } from '../../../src/services/dockwatch-sources/processor-results.js';
 
 async function sandboxFor(source: string, limits?: SandboxLimits): Promise<ClassifierSandbox> {
   const transpiled = transpileClassifier(source);
@@ -185,6 +188,47 @@ describe('createClassifierSandbox memory', () => {
     } finally {
       sandbox.dispose();
     }
+  });
+});
+
+describe('stack limits', () => {
+  const GOOD = 'function classify() { return "malicious"; }';
+  // Recurses in the host's own stack frames, which QuickJS does not count.
+  const NATIVE = 'JSON.parse("[".repeat(100000) + "]".repeat(100000));';
+
+  it('skips only the row in which a script recurses without end', async () => {
+    const sandbox = await sandboxFor('function classify(r) { const f = () => f(); return r.deep ? f() : "malicious"; }');
+    for (let i = 0; i < 20; i += 1) expect(sandbox.classify({ deep: true })).toBe('unknown');
+    expect(sandbox.classify({})).toBe('malicious');
+    sandbox.dispose();
+  });
+
+  it('keeps every other source right after a script broke its own sandbox', async () => {
+    for (let i = 0; i < 15; i += 1) {
+      const bad = await sandboxFor(`function classify() { ${NATIVE} return "ignore"; }`);
+      const parallel = await sandboxFor(GOOD);
+      expect(() => bad.classify({})).toThrow(SandboxBrokenError);
+      expect(parallel.classify({})).toBe('malicious');
+      bad.dispose();
+      parallel.dispose();
+      const later = await sandboxFor(GOOD);
+      expect(later.classify({})).toBe('malicious');
+      later.dispose();
+    }
+  });
+
+  it('gives no more answers from a broken sandbox', async () => {
+    const classifier = await sandboxFor(`function classify(r) { if (r.deep) ${NATIVE} return "malicious"; }`);
+    expect(classifier.classify({})).toBe('malicious');
+    expect(() => classifier.classify({ deep: true })).toThrow(SandboxBrokenError);
+    expect(() => classifier.classify({})).toThrow(SandboxBrokenError);
+    classifier.dispose();
+
+    const processor = await createProcessorSandbox(`function process(r) { if (r.deep) ${NATIVE} return []; }`);
+    expect(processor.inspect({}).outcome).toBe('ok');
+    expect(() => processor.process({ deep: true })).toThrow(SandboxBrokenError);
+    expect(() => processor.inspect({})).toThrow(SandboxBrokenError);
+    processor.dispose();
   });
 });
 

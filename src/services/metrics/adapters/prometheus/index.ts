@@ -6,26 +6,6 @@ export function createPrometheusMetrics() {
   registry.setDefaultLabels({ service: 'splicedock' });
   collectDefaultMetrics({ register: registry });
 
-  const sessionsActive = new Gauge({
-    name: 'splicedock_sessions_active',
-    help: 'Active SSE sessions',
-    registers: [registry],
-  });
-
-  const sessionsTotal = new Counter({
-    name: 'splicedock_sessions_total',
-    help: 'Sessions by reason',
-    labelNames: ['reason'] as const,
-    registers: [registry],
-  });
-
-  const upstreamConnectionsActive = new Gauge({
-    name: 'splicedock_upstream_connections_active',
-    help: 'Active upstream connections',
-    labelNames: ['upstream'] as const,
-    registers: [registry],
-  });
-
   const upstreamConnectFailures = new Counter({
     name: 'splicedock_upstream_connect_failures_total',
     help: 'Connect failures',
@@ -147,9 +127,6 @@ export function createPrometheusMetrics() {
     policyDecisions,
     approvals, approvalGrantUsed, skillEvents, skillReads, skillHints, mcpGuardEvents,
     profileSelection,
-    sessionsActive,
-    sessionsTotal,
-    upstreamConnectionsActive,
     upstreamConnectFailures,
     upstreamConnectDuration,
     toolCallDuration,

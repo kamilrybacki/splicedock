@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { OperationExchange } from '../../../../contracts/outbound/operation/exchange.js';
+import type { OnSend } from '../../../../contracts/outbound/on-send.js';
 import type { ToolResult } from '../../../../contracts/outbound/tool-result.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
@@ -7,15 +8,15 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { ServerCapabilities } from '@modelcontextprotocol/sdk/types.js';
 import { skillsClientCapabilities } from './skills.js';
 import { createHash } from 'node:crypto';
-import { resolveAuthValue } from '../../../secrets/adapters/vault/resolver.js';
-import { resolveCredentialSource } from '../../../secrets/adapters/resolution.js';
+import { resolveBasicAuth, resolveCredentialSource } from '../../../secrets/adapters/resolution.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
 import { agentKeyTag } from '../../../secrets/keys.js';
 import type { McpProxyToolConfig } from '../../../../config/types.js';
 import type { McpToolDef } from '../../../tools/registry.js';
-import { retry } from '../../../../common/retry.js';
 import { currentCaller } from '../../../../common/request/context.js';
-import { collectManifest } from './manifest.js';
+import { UnansweredCallError } from '../../../../common/unanswered.js';
+import { collectManifest, listAllTools } from './manifest.js';
+import { asksForNewSession, callFailure, failureReason, type CallFailure } from './failure.js';
 import type { AdmissionService } from '../../../mcp-guard/admission.js';
 import { PACKAGE_VERSION } from '../../../../version.js';
 import type { McpCallResult, UpstreamCallResult } from '../../../../contracts/internal/mcp/result.js';
@@ -54,11 +55,7 @@ export async function buildAuthHeaders(
   if (auth.type === 'bearer') {
     return { Authorization: `Bearer ${await resolveCredentialSource(auth.token, target, broker)}` };
   }
-  if (auth.type === 'basic') {
-    const username = await resolveAuthValue(auth.username.from);
-    const password = await resolveAuthValue(auth.password.from);
-    return { Authorization: `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}` };
-  }
+  if (auth.type === 'basic') return { Authorization: await resolveBasicAuth(auth) };
   if (auth.type === 'header') {
     return { [auth.name]: await resolveCredentialSource(auth.value, target, broker) };
   }
@@ -110,12 +107,23 @@ export function proxyDriverNamespace(key: string): string {
   return key.split(DRIVER_KEY_SEPARATOR)[0]!;
 }
 
+/** One `tools/call` on its way out. */
+interface OutgoingCall {
+  readonly params: { name: string; arguments: Record<string, unknown> };
+  readonly onSend: OnSend | undefined;
+  /** The URL that Code Mode preflight reviewed: only this request may leave, and only once. */
+  readonly reviewedUrl?: string;
+  /** Whether the request left the gateway. */
+  sent: boolean;
+}
+
 interface ManifestTool { name: string; description?: string; inputSchema: McpToolDef['inputSchema'] }
 
 export class McpProxyDriver {
-  private readonly reviewedCall = new AsyncLocalStorage<{ url: string; params: { name: string; arguments: Record<string, unknown> }; sent: boolean }>();
+  private readonly outgoing = new AsyncLocalStorage<OutgoingCall>();
+  /** Requests running on each session. A replaced session closes after its last one. */
+  private readonly inFlight = new Map<Client, number>();
   private client: Client | null = null;
-  private transport: StreamableHTTPClientTransport | SSEClientTransport | null = null;
   private toolDefs: McpToolDef[] = [];
   private knownTools = new Set<string>();
   // True while the last assessment left this connection unadmitted (a hold, a deny or a lost race).
@@ -169,7 +177,6 @@ export class McpProxyDriver {
       { name: 'splicedock', version: PACKAGE_VERSION },
       { capabilities: skillsClientCapabilities() },
     );
-    const hasAuth = this.config.auth !== undefined && this.config.auth.type !== 'none';
     // The upstream child is spawned per HTTP session and reads its credential
     // from the initialize request, so the session is bound to one credential
     // value. Remember which one, to notice a rotation (see callTool).
@@ -179,20 +186,23 @@ export class McpProxyDriver {
       this.authFingerprint = null;
     }
     // Resolve on every transport request, including reconnects and retries.
-    const authenticatedFetch: typeof fetch = async (input, init) => {
-      const reviewed = this.reviewedCall.getStore();
-      if (reviewed) {
+    const upstreamFetch: typeof fetch = async (input, init) => {
+      const call = this.outgoing.getStore();
+      if (call?.reviewedUrl !== undefined) {
         const destination = input instanceof Request ? input.url : String(input);
         const rpc = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
-        if (reviewed.sent || destination !== reviewed.url || init?.method !== 'POST' ||
-            rpc?.method !== 'tools/call' || JSON.stringify(rpc.params) !== JSON.stringify(reviewed.params)) {
+        if (call.sent || destination !== call.reviewedUrl || init?.method !== 'POST' ||
+            rpc?.method !== 'tools/call' || JSON.stringify(rpc.params) !== JSON.stringify(call.params)) {
           throw Error('Unexpected transport request during Code Mode replay');
         }
-        reviewed.sent = true;
       }
       const headers = new Headers(init?.headers);
       for (const [name, value] of Object.entries(await buildAuthHeaders(this.config.auth, this.mintIdentity(), this.config.name, this.broker))) headers.set(name, value);
-      return fetch(input, { ...init, headers, ...(reviewed ? { redirect: 'error' as const } : {}) });
+      if (call && !call.sent) {
+        await call.onSend?.();
+        call.sent = true;
+      }
+      return fetch(input, { ...init, headers, ...(call?.reviewedUrl !== undefined ? { redirect: 'error' as const } : {}) });
     };
 
     if (this.config.transport === 'sse') {
@@ -202,21 +212,12 @@ export class McpProxyDriver {
       // while the first is still live, crashing supergateway with
       // "Already connected to a transport".
       const sseUrl = new URL(`http://${host}:${this.config.port}/sse`);
-      const transport = hasAuth
-        ? new SSEClientTransport(sseUrl, {
-            fetch: authenticatedFetch,
-            eventSourceInit: { fetch: authenticatedFetch },
-          })
-        : new SSEClientTransport(sseUrl);
-      this.transport = transport;
+      const transport = new SSEClientTransport(sseUrl, { fetch: upstreamFetch, eventSourceInit: { fetch: upstreamFetch } });
       try {
         await client.connect(transport);
-        this.client = client;
-        this.serverCapabilities = client.getServerCapabilities();
-        await this.refreshTools();
+        await this.publishSession(client);
       } catch (err) {
         try { await transport.close(); } catch { /* ignore */ }
-        this.transport = null;
         await new Promise(res => setTimeout(res, 1500));
         throw err;
       }
@@ -224,23 +225,69 @@ export class McpProxyDriver {
     }
 
     const url = new URL(`http://${host}:${this.config.port}/mcp`);
-    this.transport = new StreamableHTTPClientTransport(url, { fetch: authenticatedFetch });
+    const transport = new StreamableHTTPClientTransport(url, { fetch: upstreamFetch });
     try {
-      await client.connect(this.transport);
-      this.client = client;
-      this.serverCapabilities = client.getServerCapabilities();
-      await this.refreshTools();
+      await client.connect(transport);
+      await this.publishSession(client);
     } catch (err) {
-      try { await this.transport.close(); } catch { /* ignore */ }
-      this.transport = null;
+      try { await transport.close(); } catch { /* ignore */ }
       throw err;
     }
+  }
+
+  /** Calls use a session only after its tools are listed and, with a guard, assessed. */
+  private async publishSession(client: Client): Promise<void> {
+    await this.refreshTools(client);
+    this.serverCapabilities = client.getServerCapabilities();
+    this.client = client;
+  }
+
+  /** The current session, opened when there is none. */
+  private async session(): Promise<Client> {
+    if (!this.client) await this.connect();
+    if (!this.client) throw new Error(`Proxy '${this.config.name}' is not connected`);
+    return this.client;
+  }
+
+  /** Runs one request on a session and keeps the session open until it ends. */
+  private async using<T>(client: Client, request: (client: Client) => Promise<T>): Promise<T> {
+    this.inFlight.set(client, (this.inFlight.get(client) ?? 0) + 1);
+    try {
+      return await request(client);
+    } finally {
+      const left = (this.inFlight.get(client) ?? 1) - 1;
+      if (left > 0) this.inFlight.set(client, left);
+      else {
+        this.inFlight.delete(client);
+        if (this.client !== client) this.close(client);
+      }
+    }
+  }
+
+  /**
+   * New calls no longer use this session, and the ones that run on it can finish. Not over SSE:
+   * some of those servers break when a second connection opens, so the first one closes at once.
+   */
+  private retire(client: Client): void {
+    if (this.client === client) {
+      this.client = null;
+      this.serverCapabilities = undefined;
+    }
+    if (this.config.transport === 'sse' || !this.inFlight.has(client)) this.close(client);
+  }
+
+  private close(client: Client): void {
+    void client.close().catch(() => undefined); // Best effort: nothing uses it any more.
+  }
+
+  private async reopen(): Promise<void> {
+    if (this.client) this.retire(this.client);
+    await this.connect();
   }
 
   async disconnect(): Promise<void> {
     try { await this.client?.close(); } catch { /* best-effort */ }
     this.client = null;
-    this.transport = null;
     this.toolDefs = [];
     this.knownTools.clear();
     this.serverCapabilities = undefined;
@@ -259,20 +306,13 @@ export class McpProxyDriver {
    * Mode calls and stay outside the reviewed-call guard.
    */
   async runWithClient<T>(fn: (client: Client) => Promise<T>): Promise<T> {
-    if (!this.client) await this.connect();
+    if (await this.mintedCredentialRotated()) await this.reopen();
+    const client = await this.session();
     try {
-      if (await this.mintedCredentialRotated()) {
-        await this.disconnect();
-        await this.connect();
-      }
-      return await fn(this.client!);
+      return await this.using(client, fn);
     } catch {
-      try { await this.client?.close(); } catch { /* ignore */ }
-      this.client = null;
-      this.transport = null;
-      this.serverCapabilities = undefined;
-      await this.connect();
-      return await fn(this.client!);
+      this.retire(client);
+      return await this.using(await this.session(), fn);
     }
   }
 
@@ -292,13 +332,17 @@ export class McpProxyDriver {
     }
   }
 
-  async callReviewedTool(namespacedName: string, args: Record<string, unknown>, exchange: OperationExchange, signal: AbortSignal): Promise<ToolResult> {
+  async callReviewedTool(
+    namespacedName: string, args: Record<string, unknown>, exchange: OperationExchange, signal: AbortSignal, onSend?: OnSend,
+  ): Promise<ToolResult> {
     this.assertCallerMayUseMintedAuth();
     const name = namespacedName.replace(`${this.config.name}__`, '');
-    const client = this.client;
-    if (this.config.transport === 'sse' || !client || !this.knownTools.has(name)) {
-      return { content: [{ type: 'text', text: 'Code Mode requires a connected Streamable HTTP upstream' }], isError: true };
+    if (this.config.transport === 'sse') {
+      return { content: [{ type: 'text', text: 'Code Mode preflight does not support MCP servers over SSE' }], isError: true };
     }
+    let client: Client;
+    try { client = await this.session(); } catch { return this.notConnected(); }
+    if (!this.knownTools.has(name)) return this.notAdmitted(name);
     const host = this.pinnedPodIp ?? this.config.service_dns;
     const url = new URL(`http://${host}:${this.config.port}/mcp`).href;
     const params = { name, arguments: args };
@@ -307,78 +351,95 @@ export class McpProxyDriver {
       if (this.client !== client || await this.mintedCredentialRotated() || this.client !== client) {
         throw Error('MCP session changed before reviewed call');
       }
-      const context = { url, params, sent: false };
-      const result = await this.reviewedCall.run(context, () => client.callTool(params, undefined, { signal }));
-      if (!context.sent) throw Error('MCP reviewed call did not reach the checked transport');
-      return result as ToolResult;
+      const call: OutgoingCall = { params, onSend, reviewedUrl: url, sent: false };
+      try {
+        const result = await this.using(client, c => this.outgoing.run(call, () => c.callTool(params, undefined, { signal })));
+        if (!call.sent) throw Error('MCP reviewed call did not reach the checked transport');
+        return result as ToolResult;
+      } catch (error) {
+        // Never sent again: the review covers one request.
+        throw this.failed(client, error, call.sent) === 'unknown' ? this.withoutResult(error) : error;
+      }
     });
   }
 
-  async callTool(namespacedName: string, args: Record<string, unknown>): Promise<UpstreamCallResult> {
+  async callTool(namespacedName: string, args: Record<string, unknown>, onSend?: OnSend): Promise<UpstreamCallResult> {
     this.assertCallerMayUseMintedAuth();
     const originalName = namespacedName.replace(`${this.config.name}__`, '');
     if (!this.knownTools.has(originalName) && this.assessmentUnadmitted) {
       // The caller already passed the database guard, so a lost assessment race may have left this cached
       // driver empty although the upstream is admitted: re-assess once before giving up.
-      try { await this.disconnect(); await this.connect(); } catch { /* fall through to not-found */ }
+      try { await this.reopen(); } catch { /* fall through to not-found */ }
     }
     if (!this.knownTools.has(originalName)) return this.notAdmitted(originalName);
     if (!this.client) {
-      // The persistent transport was torn down (e.g. the upstream pod rolled while
-      // this proxy was idle) and nothing re-established it in the background. The
-      // post-error reconnect below only fires once a call has been attempted, so a
-      // null client would otherwise wedge this upstream until the whole process is
-      // restarted. Reconnect on demand; only report "not connected" if that fails.
-      try {
-        await this.connect();
-      } catch {
-        return { content: [{ type: 'text', text: `Proxy '${this.config.name}' is not connected` }], isError: true };
-      }
+      // Nothing reopens a lost session in the background (e.g. the upstream pod rolled while
+      // this proxy was idle), so open it here. Without this the upstream would stay unusable
+      // until the whole process is restarted.
+      try { await this.connect(); } catch { return this.notConnected(); }
     }
     // A minted credential has refreshed since this session opened: the upstream
     // child still holds the old value, so re-open the session before calling.
     if (await this.mintedCredentialRotated()) {
-      await this.disconnect();
-      try {
-        await this.connect();
-      } catch {
-        return { content: [{ type: 'text', text: `Proxy '${this.config.name}' is not connected` }], isError: true };
-      }
-      if (!this.knownTools.has(originalName)) return this.notAdmitted(originalName);
+      try { await this.reopen(); } catch { return this.notConnected(); }
     }
+    return await this.deliver(originalName, args, onSend);
+  }
 
-    const max = this.config.retry?.max_attempts ?? 1;
-    const backoff = this.config.retry?.backoff_ms ?? 500;
-    const used = this.client;
-    const definition = this.toolDefinition(originalName);
-    try {
-      return await retry(max, backoff, async () => {
-        const result = await this.client!.callTool({ name: originalName, arguments: args });
-        return result as UpstreamCallResult;
-      });
-    } catch {
-      // The upstream session can drop out from under the cached client. An idle SSE
-      // EventSource closes silently (next POST → 503 "No active SSE connection"), and a
-      // stateful Streamable HTTP upstream that restarts or expires its session returns
-      // 404 `session_not_found`. Either way the cached client is dead — reconnect once
-      // and retry so a single upstream blip doesn't wedge the tool until the driver is
-      // recreated. Applies to BOTH transports: it was previously SSE-only, which left
-      // `streamable_http` upstreams (e.g. an upstream that hands out per-session ids) permanently stuck on `session_not_found`.
-      // Another call may already have replaced the dead session: only tear down the one this call used.
-      if (this.client === used) {
-        try { await this.client?.close(); } catch { /* ignore */ }
-        this.client = null;
-        this.transport = null;
+  /**
+   * Sends one call. The upstream session can drop out from under the cached client: an idle SSE
+   * EventSource closes silently (next POST → 503 "No active SSE connection"), and a stateful
+   * Streamable HTTP upstream that restarts or expires its session returns 404 `session_not_found`.
+   * It did not take the call then, so the call goes out again on a new session. After any other
+   * failure it can have run, and only `retry` in the config allows a second attempt.
+   */
+  private async deliver(name: string, args: Record<string, unknown>, onSend: OnSend | undefined): Promise<UpstreamCallResult> {
+    const params = { name, arguments: args };
+    const definition = this.toolDefinition(name);
+    const { max_attempts: max = 1, backoff_ms: backoff = 500 } = this.config.retry ?? {};
+    let attempt = 1;
+    let resent = false;
+    let unanswered: { error: unknown } | undefined;
+    for (;;) {
+      // A new session re-assesses the manifest; a hold or deny empties knownTools. Never send
+      // the arguments to an upstream that is no longer admitted, and never against another
+      // definition than the caller wrote them for.
+      let client: Client;
+      try {
+        client = await this.session();
+      } catch (error) {
+        throw unanswered ? this.withoutResult(unanswered.error) : error;
       }
-      if (!this.client) await this.connect();
-      // The reconnect re-assesses the manifest; a hold or deny empties knownTools. Never send
-      // the arguments to an upstream that is no longer admitted.
-      const reconnected = this.client as Client | null;
-      if (!reconnected || !this.knownTools.has(originalName)) return this.notAdmitted(originalName);
-      // Arguments were written for the definition the caller saw: never replay them against a changed one.
-      if (this.toolDefinition(originalName) !== definition) return this.notAdmitted(originalName);
-      return await reconnected.callTool({ name: originalName, arguments: args }) as UpstreamCallResult;
+      if (!this.knownTools.has(name) || this.toolDefinition(name) !== definition) {
+        if (unanswered) throw this.withoutResult(unanswered.error);
+        return this.notAdmitted(name);
+      }
+      const call: OutgoingCall = { params, onSend, sent: false };
+      try {
+        return await this.using(client, c => this.outgoing.run(call, () => c.callTool(params))) as UpstreamCallResult;
+      } catch (error) {
+        const failure = this.failed(client, error, call.sent);
+        if (failure === 'unknown') unanswered = { error };
+        if (failure === 'not_run' && !resent) resent = true;
+        else if (attempt < max) await new Promise(res => setTimeout(res, backoff * 2 ** (attempt++ - 1)));
+        else throw failure !== 'answered' && unanswered ? this.withoutResult(unanswered.error) : error;
+      }
     }
+  }
+
+  /** Classifies a failed call. After an answer the session is fine, otherwise the next call opens a new one. */
+  private failed(client: Client, error: unknown, sent: boolean): CallFailure {
+    const failure = sent ? callFailure(error) : 'not_run';
+    if (failure !== 'answered' || asksForNewSession(error)) this.retire(client);
+    return failure;
+  }
+
+  private withoutResult(error: unknown): UnansweredCallError {
+    return new UnansweredCallError(`Upstream '${this.config.name}'`, failureReason(error), { cause: error });
+  }
+
+  private notConnected(): McpCallResult {
+    return { content: [{ type: 'text', text: `Proxy '${this.config.name}' is not connected` }], isError: true };
   }
 
   private toolDefinition(originalName: string): string | undefined {
@@ -396,19 +457,17 @@ export class McpProxyDriver {
     return current !== this.authFingerprint;
   }
 
-  private async refreshTools(): Promise<void> {
-    if (!this.client) return;
-    const client = this.client;
+  private async refreshTools(client: Client): Promise<void> {
     if (!this.guard) {
-      // Guard off: the original single listTools call, no pagination drain, no prompts.
-      const { tools } = await client.listTools();
+      const tools = await listAllTools(p => client.listTools(p) as never);
       this.publishTools(tools as unknown as ReadonlyArray<ManifestTool>);
       return;
     }
+    const capabilities = client.getServerCapabilities();
     const manifest = await collectManifest({
       listTools: p => client.listTools(p) as never,
       listPrompts: p => client.listPrompts(p) as never,
-      hasPrompts: this.serverCapabilities?.prompts !== undefined,
+      hasPrompts: capabilities?.prompts !== undefined,
     });
     const outcome = await this.guard.admit({
       subjectKey: `mcp_proxy:${this.config.name}`,
@@ -416,7 +475,7 @@ export class McpProxyDriver {
       sections: {
         // Endpoint and auth scope are part of the admitted subject; credential values never are.
         identity: { name: this.config.name, service_dns: this.config.service_dns, port: this.config.port, transport: this.config.transport ?? 'streamable_http' },
-        capabilities: JSON.parse(JSON.stringify(this.serverCapabilities ?? {})),
+        capabilities: JSON.parse(JSON.stringify(capabilities ?? {})),
         execution: {},
         policy: { auth: this.declaredAuth?.type ?? 'none', ...(this.declaredAuth?.type === 'header' ? { authHeader: this.declaredAuth.name } : {}) },
       },

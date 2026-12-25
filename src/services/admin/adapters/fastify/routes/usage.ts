@@ -1,8 +1,5 @@
-// Admin routes for cli_passthrough usage metrics. Two surfaces:
-//   - JSON /api/v1/usage(/:tool)  — consumed by the WebUI
-//   - text /api/v1/usage/prometheus — Prometheus exposition (admin-token-gated
-//     for the JSON endpoints; the unauthenticated /metrics route in server.ts
-//     remains the scraper-facing surface)
+// Usage of the tools as JSON, for the admin UI and scripts: /api/v1/usage and /api/v1/usage/:tool.
+// Prometheus reads /metrics (server.ts).
 
 import type { FastifyInstance } from 'fastify';
 import type { ToolMetrics, ToolMetric } from '../../../../metrics/base.js';

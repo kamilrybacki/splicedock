@@ -23,6 +23,8 @@ export interface FeedProvider {
   readonly source: string;
   /** Optional override for the scheduler's vanished-indicator abort ratio (0..1; default 0.1). */
   readonly maxVanishFraction?: number;
+  /** Changes with what the operator asked the source to deliver. Lists of two definitions are not compared by size. */
+  readonly definition?: string;
   fetchFeed(req: FeedRequest): Promise<FeedResult>;
 }
 

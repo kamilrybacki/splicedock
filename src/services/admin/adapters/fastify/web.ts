@@ -31,7 +31,7 @@ import { renderMetricsPage } from './web/pages/metrics.js';
 import { renderConfigPage } from './web/pages/config.js';
 import { renderGuardSettingsPage } from './web/pages/guard-settings.js';
 import { renderSkillsPage } from './web/pages/skills.js';
-import { parseDockwatchTab, renderDockwatchPage, type DockwatchPageReview, type DockwatchPageState, type DockwatchPoliciesSection } from './web/pages/dockwatch.js';
+import { parseDockwatchTab, renderDockwatchPage, type DockwatchPageReview, type GuardSwitches, type DockwatchPageState, type DockwatchPoliciesSection } from './web/pages/dockwatch.js';
 import { registerSkillsUploadRoute } from './web/skills-upload-route.js';
 import { registerSkillsContentsRoutes } from './web/skills-contents-route.js';
 import { registerFeatureToggleRoute } from './web/features-route.js';
@@ -46,9 +46,11 @@ import { escapeHtml } from './web/components.js';
 import { pageHead, panel } from './web/ui.js';
 import { renderApprovalsPage, renderApprovalDetail } from './web/pages/approvals.js';
 import { MANIFEST, SERVICE_WORKER, ICON_SIZES, renderIconPng } from './web/pwa.js';
-import type { CodeModePolicyView, FeatureSecretsPort, FeatureTogglesPort, McpGuardPolicyView, ScanPolicyView, SkillLinkView, SkillUsageView, SkillsCatalog, WebUiOptions } from './web/types.js';
+import type { CodeModePolicyView, FeatureSecretsPort, FeatureToggleView, FeatureTogglesPort, McpGuardPolicyView, ScanPolicyView, SkillLinkView, SkillUsageView, SkillsCatalog, WebUiOptions } from './web/types.js';
 
 const EVENT_LOG_LIMIT = 100;
+/** How long after a sign-in the sign-in page may still say that the browser dropped the session. */
+const SIGNED_IN_MARKER_MS = 10_000;
 
 function reviewReasons(findingsJson: string | null): readonly string[] {
   if (findingsJson === null) return [];
@@ -60,6 +62,21 @@ function reviewReasons(findingsJson: string | null): readonly string[] {
   }
 }
 
+/** What the Guard switches mean for the page. The keys mirror services/runtime-settings (admin must not import it). */
+function guardSwitches(features: readonly FeatureToggleView[]): GuardSwitches | undefined {
+  const find = (key: string): FeatureToggleView | undefined => features.find((f) => f.key === key);
+  const guard = find('mcp_guard.enabled');
+  if (!guard) return undefined;
+  const isOn = (key: string): boolean => find(key)?.enabled !== false;
+  const feeds = features.filter((f) => f.key.startsWith('dockwatch.feed.'));
+  const running = guard.available && guard.enabled;
+  return {
+    guard: !running ? 'off' : isOn('mcp_guard.blocking') ? 'on' : 'audit',
+    feedsBlock: isOn('dockwatch.blocking'),
+    allFeedsOff: feeds.length > 0 && feeds.every((f) => !f.enabled),
+  };
+}
+
 function toPageReview(r: { subjectKey: string; subjectDigest: string; findingsDigest: string; findingsJson: string | null; createdAt: number }): DockwatchPageReview {
   return { subjectKey: r.subjectKey, subjectDigest: r.subjectDigest, findingsDigest: r.findingsDigest, reasons: reviewReasons(r.findingsJson), since: r.createdAt };
 }
@@ -67,14 +84,16 @@ function toPageReview(r: { subjectKey: string; subjectDigest: string; findingsDi
 export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): void {
   const authCtx = buildSessionCtx(opts);
   let editorBundle: Promise<string> | undefined;
-  // Old bookmarks: authenticate first so unauthenticated users still land on login.
-  const legacy: ReadonlyArray<[string, string]> = [
+  // Short addresses and old bookmarks: authenticate first so unauthenticated users still land on login.
+  const aliases: ReadonlyArray<[string, string]> = [
+    ['/', '/admin/'],
+    ['/admin', '/admin/'],
     ['/admin/profiles', '/admin/config'],
     ['/admin/swipe', '/admin/approvals'],
     ['/admin/centralize', '/admin/tools'],
     ['/admin/guard', '/admin/dockwatch'],
   ];
-  for (const [from, to] of legacy) {
+  for (const [from, to] of aliases) {
     app.get(from, async (req, reply) => {
       if (!requireSession(req, reply, authCtx)) return;
       reply.redirect(to);
@@ -87,7 +106,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
   });
   registerSourcesEditorRoutes(app, authCtx);
 
-  app.get('/admin/login', async (req, reply) => {
+  app.get<{ Querystring: { signed_in?: string } }>('/admin/login', async (req, reply) => {
     if (opts.autheliaBypassSecret) {
       const bypass = req.headers[AUTHELIA_HEADER];
       if (typeof bypass === 'string' && verifyBypassSecret(bypass, opts.autheliaBypassSecret)) {
@@ -96,7 +115,14 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
         return;
       }
     }
-    reply.type('text/html').send(renderLoginPage());
+    const { signed_in: signedIn } = req.query;
+    if (signedIn !== undefined && authCtx.tokens.identify(readCookie(req, ADMIN_SESSION_COOKIE) ?? '')) {
+      reply.redirect('/admin/');
+      return;
+    }
+    // The address keeps the marker, also when the user goes on to the HTTPS one, so it counts only for a moment.
+    const justNow = Math.abs(Date.now() - Number(signedIn)) < SIGNED_IN_MARKER_MS;
+    reply.type('text/html').send(renderLoginPage({ tokenEnv: opts.tokenEnv, notKept: justNow }));
   });
 
   // Tight per-IP throttle on the credential endpoint. The app-level
@@ -108,11 +134,12 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
   }, async (req, reply) => {
     const submitted = (req.body && typeof req.body.token === 'string') ? req.body.token : '';
     if (!authCtx.tokens.identify(submitted)) {
-      reply.type('text/html').code(401).send(renderLoginPage({ error: true }));
+      reply.type('text/html').code(401).send(renderLoginPage({ tokenEnv: opts.tokenEnv, error: true }));
       return;
     }
     setSessionCookie(reply, submitted);
-    reply.redirect('/admin/');
+    // Not straight to /admin/: a browser that dropped the cookie would land on an empty form without a reason.
+    reply.redirect(`/admin/login?signed_in=${Date.now()}`);
   });
 
   app.post('/admin/logout', async (req, reply) => {
@@ -157,6 +184,16 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     } catch (error) {
       logger.warn('skill links unavailable', { error: error instanceof Error ? error.message : String(error) });
       return undefined;
+    }
+  }
+  /** Skills that live in the writable root; none (never throws) when withdrawing is off or the lookup fails. */
+  async function withdrawableSkills(): Promise<ReadonlySet<string>> {
+    if (!opts.skillsWithdraw) return new Set();
+    try {
+      return new Set(await opts.skillsWithdraw.withdrawable());
+    } catch (error) {
+      logger.warn('withdrawable skills unavailable', { error: error instanceof Error ? error.message : String(error) });
+      return new Set();
     }
   }
   /** Overview block; null when skills are not wired or the catalog failed. */
@@ -219,7 +256,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     if (!requireSession(req, reply, authCtx)) return;
     const [d, count, heldCount] = await Promise.all([opts.detail(req.params.name, req.query.profile || undefined), pendingCount(), heldReviewCount()]);
     if (!d) { reply.code(404).type('text/html').send(renderPage({ title: '404', navKey: 'centralize', subKey: 'tools', body: notice('Tool not found', `No tool named ${escapeHtml(req.params.name)} is registered.`, '/admin/tools', 'All tools'), pendingCount: count, dockwatchHeldCount: heldCount })); return; }
-    reply.type('text/html').send(renderPage({ title: d.view.tool as string, navKey: 'centralize', subKey: 'tools', body: renderToolDetail({ tool: req.params.name, ...(d.description ? { description: d.description } : {}), view: d.view, profiles: d.profiles, profile: d.profile, profile_override: d.profile_override, metric: d.metric, recent: d.recent }), pendingCount: count, dockwatchHeldCount: heldCount }));
+    reply.type('text/html').send(renderPage({ title: d.view.tool as string, navKey: 'centralize', subKey: 'tools', body: renderToolDetail({ tool: req.params.name, takesArgv: d.takes_argv, ...(d.description ? { description: d.description } : {}), view: d.view, profiles: d.profiles, profile: d.profile, profile_override: d.profile_override, metric: d.metric, recent: d.recent }), pendingCount: count, dockwatchHeldCount: heldCount }));
   });
 
   app.get<{ Querystring: { decision?: string } }>('/admin/audit', async (req, reply) => {
@@ -317,9 +354,10 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     }
     if (state.kind === 'ok' && opts.featureToggles) {
       try {
-        // Literal mirrors DOCKWATCH_ENFORCEMENT in services/runtime-settings (admin must not import it).
-        const enforcement = (await opts.featureToggles.list()).find((f) => f.key === 'dockwatch.enforcement');
-        if (enforcement && !enforcement.enabled) state = { kind: 'disabled' };
+        const features = await opts.featureToggles.list();
+        const switches = guardSwitches(features);
+        if (features.some((f) => f.key === 'dockwatch.enforcement' && !f.enabled)) state = { kind: 'disabled' };
+        else if (switches) state = { ...state, switches };
       } catch (error) {
         logger.warn('feature toggles unavailable', { error: error instanceof Error ? error.message : String(error) });
       }
@@ -354,7 +392,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     let customSources: CustomSourcesView | undefined;
     if (opts.dockwatchSources) {
       try {
-        customSources = { sources: await opts.dockwatchSources.list(), template: opts.dockwatchSources.template() };
+        customSources = { sources: await opts.dockwatchSources.list(), template: opts.dockwatchSources.template(), polling: opts.dockwatchSources.polling !== false };
       } catch (error) {
         logger.warn('custom dockwatch sources unavailable', { error: error instanceof Error ? error.message : String(error) });
         customSources = { unavailable: true };
@@ -379,9 +417,10 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     } catch (error) {
       logger.warn('skills catalog unavailable', { error: error instanceof Error ? error.message : String(error) });
     }
-    const [usage, links, pending, heldCount] = await Promise.all([
+    const [usage, links, withdraw, pending, heldCount] = await Promise.all([
       catalog?.enabled ? skillUsage() : Promise.resolve(undefined),
       catalog?.enabled ? skillLinks() : Promise.resolve(undefined),
+      withdrawableSkills(),
       pendingCount(),
       heldReviewCount(),
     ]);
@@ -389,7 +428,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
       title: 'Skills · Centralize',
       navKey: 'centralize',
       subKey: 'skills',
-      body: renderSkillsPage({ ...(catalog ? { catalog } : {}), ...(usage ? { usage } : {}), ...(links ? { links } : {}), ...(opts.skillsContents ? { contents: true } : {}), ...(opts.skillsWithdraw ? { withdraw: true } : {}), ...(opts.skillsUpload ? { upload: opts.skillsUpload.limits } : {}) }),
+      body: renderSkillsPage({ ...(catalog ? { catalog } : {}), ...(usage ? { usage } : {}), ...(links ? { links } : {}), ...(opts.skillsContents ? { contents: true } : {}), withdraw, ...(opts.skillsUpload ? { upload: opts.skillsUpload.limits } : {}) }),
       pendingCount: pending,
       dockwatchHeldCount: heldCount,
     }));

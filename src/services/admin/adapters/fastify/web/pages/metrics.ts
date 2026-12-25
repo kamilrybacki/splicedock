@@ -78,7 +78,7 @@ function renderScope(now: number, allow: number, available: boolean): string {
   const allowed = available
     ? ` Allowed by policy: <strong class="nowrap">${escapeHtml(formatNumber(allow))}</strong>.`
     : '';
-  return `<p class="metrics-scope">CLI calls · cumulative counters · snapshot ${renderGeneratedAt(now)}.${allowed}</p>`;
+  return `<p class="metrics-scope">Tool calls · cumulative counters · snapshot ${renderGeneratedAt(now)}.${allowed}</p>`;
 }
 
 function renderCards(view: MetricsPageInput, now: number): string {

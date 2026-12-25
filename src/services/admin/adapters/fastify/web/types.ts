@@ -173,6 +173,8 @@ export type SkillsWithdrawOutcome =
 /** Recoverable withdraw (move to the root's `.trash`). Present only when upload is enabled. */
 export interface SkillsWithdrawPort {
   withdraw(name: string): Promise<SkillsWithdrawOutcome>;
+  /** Paths of the skills that can be withdrawn; bundled skills and other roots are not among them. */
+  withdrawable(): Promise<readonly string[]>;
 }
 
 /** Structural Dockwatch status port (admin layer must not import dockwatch/mcp-guard). */
@@ -354,13 +356,18 @@ export interface CustomSourceSummary {
 /** Full detail for editing one source, including the saved definition. */
 export interface CustomSourceDetail extends CustomSourceSummary {
   versions: { version: number; author: string; createdAt: number }[];
+  /** The version that `definition` belongs to. */
+  definitionVersion: number;
   definition: unknown;
 }
 
 /** Structural port for custom Dockwatch sources (admin layer must not import the service). */
 export interface CustomSourcesPort {
+  /** False when the gateway does not fetch active sources. */
+  readonly polling?: boolean;
   list(): Promise<readonly CustomSourceSummary[]>;
-  get(id: string): Promise<CustomSourceDetail | undefined>;
+  /** Without a version: the active one, or the newest while the source is off. */
+  get(id: string, version?: number): Promise<CustomSourceDetail | undefined>;
   save(
     definition: unknown,
     actor: string,
@@ -370,7 +377,8 @@ export interface CustomSourcesPort {
   setMode(id: string, mode: SourceModeView, actor: string): Promise<boolean>;
   test(definition: unknown): Promise<
     | { ok: true; indicators: number; labels: Record<string, number>; sample: { kind: string; label: string }[] }
-    | { ok: false; error: string }
+    /** `details`: what is wrong in the definition. `reason`: why the fetch failed, only for a person in the admin UI. */
+    | { ok: false; error: string; details?: readonly string[]; reason?: string }
   >;
   /** Runs the processor/classifier over a pasted sample; no network. Never throws. */
   dryRun(input: unknown): Promise<DryRunResultView>;
@@ -426,6 +434,8 @@ export interface WebUiOptions {
   /** Dockwatch feed health; absent when no feeds are configured. */
   dockwatch?: DockwatchWebPort;
   expectedToken: string;
+  /** Name of the variable that holds `expectedToken`, for the sign-in page. */
+  tokenEnv: string;
   /** All accepted admin tokens (legacy + named). Defaults to just `expectedToken`. */
   tokens?: AdminTokenSet;
   /** Shared secret injected by Caddy after Authelia validates. Enables SSO auto-login. */
@@ -455,6 +465,8 @@ export interface WebUiOptions {
   detail: (tool: string, profile?: string) => Promise<{
     /** What the tool does, from its config `description`. */
     description?: string;
+    /** Whether the tool takes an argv, so `cli` rules can apply to it. */
+    takes_argv: boolean;
     profiles: string[];
     profile: string | null;
     profile_override: unknown;
@@ -512,8 +524,10 @@ export interface WebUiOptions {
       status: 'pending' | 'approved' | 'rejected' | 'expired' | 'reserved' | 'consumed' | 'failed';
       requested_at: number;
       expires_at: number;
+      profile: string | null;
       cwd: string | null;
       approval_context?: string | null;
+      level?: 'weak' | 'strong';
       consent_method?: string | null;
       skill_review?: SkillReviewView | null;
     }>
@@ -531,8 +545,10 @@ export interface WebUiOptions {
         approved_at: number | null;
         approved_by: string | null;
         consumed_at: number | null;
+        profile: string | null;
         cwd: string | null;
       approval_context?: string | null;
+      level?: 'weak' | 'strong';
       consent_method?: string | null;
       skill_review?: SkillReviewView | null;
       }

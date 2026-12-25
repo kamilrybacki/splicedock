@@ -52,6 +52,24 @@ describe('runtime flags', () => {
     expect(await b.isEnabled(DOCKWATCH_FEEDS)).toBe(false);
   });
 
+  it('another replica sees the change at once when it is told to look again', async () => {
+    const a = mk();
+    const b = mk();
+    expect(await b.isEnabled(DOCKWATCH_FEEDS)).toBe(true);
+    await a.set(DOCKWATCH_FEEDS, false, 'x');
+    b.invalidate();
+    expect(await b.isEnabled(DOCKWATCH_FEEDS)).toBe(false);
+  });
+
+  it('keeps the last value when it is told to look again and the database does not answer', async () => {
+    const flaky = { ...repo };
+    const f = mk({ repo: flaky });
+    await f.set(DOCKWATCH_ENFORCEMENT, false, 'x');
+    flaky.get = async () => { throw new Error('db down'); };
+    f.invalidate();
+    expect(await f.isEnabled(DOCKWATCH_ENFORCEMENT)).toBe(false);
+  });
+
   it('flips back on and keeps the toggles independent', async () => {
     const f = mk();
     await f.set(DOCKWATCH_FEEDS, false, 'x');

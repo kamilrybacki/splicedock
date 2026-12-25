@@ -12,6 +12,8 @@ import { evaluateChecks } from '../../../src/services/mcp-guard/checks.js';
 import { summarize } from '../../../src/services/mcp-guard/summarize.js';
 import { indicatorMatchFacts } from '../../../src/services/mcp-guard/indicator-match.js';
 import { gateIndicatorHooks } from '../../../src/dockwatch-gate.js';
+import { createCallGuard } from '../../../src/services/mcp-guard/call-guard.js';
+import { createPatternSecretMatcher } from '../../../src/services/mcp-guard/secret-patterns.js';
 
 const T0 = 1_000_000;
 const manifest = { tools: [{ name: 'a', description: 'x' }], prompts: [] };
@@ -133,8 +135,8 @@ describe('dockwatch gate: per-source modes and optional sources', () => {
   afterEach(() => raw.close());
 
   const hooks = () => gateIndicatorHooks({
-    repo: dock, sources: async () => required, optionalSources: async () => optional,
-    modeOf: (s) => modes[s], maxAgeMs: 60_000, now: () => clock,
+    repo: dock, sources: async () => required, optionalSources: async () => new Map(optional.map((s) => [s, modes[s] ?? 'audit'])),
+    maxAgeMs: 60_000, now: () => clock,
     enabled: async () => true, blocking: async () => true,
     onSourceAudit: (info) => sourceAudits.push(info),
   });
@@ -217,5 +219,74 @@ describe('dockwatch gate: per-source modes and optional sources', () => {
     const blocked = await admit('evil.example');
     expect(blocked.admitted).toBe(false);
     expect(blocked.decision?.action).toBe('deny');
+  });
+
+  describe('calls to an admitted upstream', () => {
+    const calls = (host: string) => {
+      const h = hooks();
+      return createCallGuard({
+        repo: guard, enabled: true, now: () => clock, ttlMs: 500, secrets: createPatternSecretMatcher(),
+        evidenceFresh: h.evidenceFresh, currentEvidence: h.evidence, staleSources: h.staleSources,
+        reassess: async () => { await admit(host); },
+      });
+    };
+    const call = (host: string) => calls(host).checkCall({
+      caller: { profile: 'p', agent: 'a', authenticated: true, tokenId: 't' }, subjectKey: 'mcp_proxy:svc', args: {},
+    });
+
+    it('go on while the first custom source has no data yet, in every mode', async () => {
+      required = [];
+      // Custom sources only: the plan has no snapshot check, as in main().
+      const plan = buildDefaultPlan({ matchIndicators: true });
+      const h = hooks();
+      const assess = () => createAdmissionService({
+        repo: guard, enabled: async () => true, plan, now: () => clock + n++, newId: () => `id${n++}`, capture: h.capture,
+      }).admit({
+        subjectKey: 'mcp_proxy:svc', manifest,
+        sections: { identity: { url: 'https://evil.example' }, capabilities: {}, execution: {}, policy: {} }, facts: facts('evil.example'),
+      });
+      const guarded = createCallGuard({
+        repo: guard, enabled: true, now: () => clock, ttlMs: 500, secrets: createPatternSecretMatcher(),
+        evidenceFresh: h.evidenceFresh, currentEvidence: h.evidence, reassess: async () => { await assess(); },
+      });
+      const callIt = () => guarded.checkCall({
+        caller: { profile: 'p', agent: 'a', authenticated: true, tokenId: 't' }, subjectKey: 'mcp_proxy:svc', args: {},
+      });
+      optional = ['custom:feed'];
+      await approve(await assess());
+      expect((await assess()).admitted).toBe(true);
+      for (const mode of ['audit', 'review', 'block'] as const) {
+        modes['custom:feed'] = mode;
+        expect(await callIt(), mode).toMatchObject({ allowed: true });
+      }
+      // The first snapshot is compared at the next call.
+      await publish('custom:feed', T0, [{ kind: 'host', value: 'evil.example', severity: 'malicious' }]);
+      expect(await callIt()).toEqual({ allowed: false, reason: 'not-admitted' });
+    });
+
+    it('meet a changed mode at the next call', async () => {
+      optional = ['custom:feed']; modes['custom:feed'] = 'audit';
+      await publish('custom:feed', T0, [{ kind: 'host', value: 'evil.example', severity: 'malicious' }]);
+      await approve(await admit('evil.example'));
+      await admit('evil.example');
+      expect(await call('evil.example')).toMatchObject({ allowed: true });
+      modes['custom:feed'] = 'block';
+      expect(await call('evil.example')).toEqual({ allowed: false, reason: 'not-admitted' });
+    });
+
+    it('name the source whose mode changed when the upstream cannot be checked again', async () => {
+      optional = ['custom:feed']; modes['custom:feed'] = 'audit';
+      await publish('custom:feed', T0);
+      await approve(await admit('good.example'));
+      await admit('good.example');
+      modes['custom:feed'] = 'review';
+      const h = hooks();
+      const offline = createCallGuard({
+        repo: guard, enabled: true, now: () => clock, ttlMs: 500, secrets: createPatternSecretMatcher(), currentEvidence: h.evidence,
+      });
+      expect(await offline.checkCall({
+        caller: { profile: 'p', agent: 'a', authenticated: true, tokenId: 't' }, subjectKey: 'mcp_proxy:svc', args: {},
+      })).toEqual({ allowed: false, reason: 'evidence-stale', cause: 'revision', staleSources: ['custom:feed'] });
+    });
   });
 });

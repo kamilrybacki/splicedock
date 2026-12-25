@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { logger } from '../../../../../common/logger.js';
 import { ADMIN_SESSION_COOKIE, CSRF_HEADER } from '../auth.js';
+import { REVIEW_REFUSALS } from '../routes/mcp-reviews.js';
 import { readCookie, requireSession } from './session.js';
 import type { buildSessionCtx } from './session.js';
 import type { McpReviewWebPort } from './types.js';
@@ -19,12 +20,6 @@ const bodySchema = z
     decision: z.enum(['approved', 'rejected']),
   })
   .strict();
-
-const FAILURE = {
-  'already-decided': { status: 409, message: 'This subject was already decided.' },
-  stale: { status: 409, message: 'The subject changed since it was listed. Reload the page.' },
-  'not-found': { status: 404, message: 'No such pending review.' },
-} as const;
 
 export function registerDockwatchReviewRoute(app: FastifyInstance, authCtx: SessionCtx, port: McpReviewWebPort | undefined): void {
   app.post(
@@ -58,8 +53,8 @@ export function registerDockwatchReviewRoute(app: FastifyInstance, authCtx: Sess
           by: actor,
         });
         if (result.outcome !== 'requested') {
-          const f = FAILURE[result.outcome];
-          return reply.code(f.status).send({ ok: false, outcome: result.outcome, error: { code: result.outcome, message: f.message } });
+          const { status, message } = REVIEW_REFUSALS[result.outcome];
+          return reply.code(status).send({ ok: false, outcome: result.outcome, error: { code: result.outcome, message } });
         }
         logger.info('MCP review decision requested', { actor, subject: body.data.subject_key, decision: body.data.decision });
         return reply.send({ ok: true, outcome: 'requested', ...(result.approvalId ? { approval_id: result.approvalId } : {}) });

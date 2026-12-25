@@ -50,6 +50,36 @@ describe('tool routes persist runtime tools to the store', () => {
     expect(await store.listRuntimeTools()).toEqual([]);
   });
 
+  it('leaves a tool of an MCP server alone and says where it comes from', async () => {
+    registry.replaceToolsForUpstream({ type: 'mcp_proxy', name: 'myapi' } as never, [{ name: 'myapi__get_user', inputSchema: { type: 'object' } }]);
+    const post = await app.inject({ method: 'POST', url: '/api/v1/tools', payload: httpBody });
+    expect([post.statusCode, post.json().error.message]).toEqual([409, "Tool 'myapi__get_user' comes from the MCP server 'myapi' and cannot be overridden via API"]);
+    const put = await app.inject({ method: 'PUT', url: '/api/v1/tools/myapi__get_user', payload: httpBody });
+    expect([put.statusCode, put.json().error.message]).toEqual([409, "Tool 'myapi__get_user' comes from the MCP server 'myapi' and cannot be updated via API"]);
+    const del = await app.inject({ method: 'DELETE', url: '/api/v1/tools/myapi__get_user' });
+    expect([del.statusCode, del.json().error.message]).toEqual([409, "Tool 'myapi__get_user' comes from the MCP server 'myapi' and cannot be deleted"]);
+    expect(await store.listRuntimeTools()).toEqual([]);
+  });
+
+  it('does not touch a stored MCP server with the same id', async () => {
+    const server = { type: 'mcp_proxy', name: 'myapi__get_user', service_dns: 'users.svc', port: 8000 } as never;
+    await store.upsertRuntimeTool('myapi__get_user', 'mcp_proxy', server);
+    const post = await app.inject({ method: 'POST', url: '/api/v1/tools', payload: httpBody });
+    expect([post.statusCode, post.json().error.message]).toEqual([409, "An MCP server is called 'myapi__get_user' already"]);
+    expect(registry.getTool('myapi__get_user')).toBeUndefined();
+    expect((await app.inject({ method: 'DELETE', url: '/api/v1/tools/myapi__get_user' })).statusCode).toBe(404);
+    expect((await store.listRuntimeTools()).map(({ driver }) => driver)).toEqual(['mcp_proxy']);
+  });
+
+  it('can change and delete a runtime tool whose name an MCP server uses as well', async () => {
+    await app.inject({ method: 'POST', url: '/api/v1/tools', payload: httpBody });
+    registry.replaceToolsForUpstream({ type: 'mcp_proxy', name: 'myapi' } as never, [{ name: 'myapi__get_user', inputSchema: { type: 'object' } }]);
+    const put = await app.inject({ method: 'PUT', url: '/api/v1/tools/myapi__get_user', payload: { ...httpBody, description: 'Updated' } });
+    expect(put.statusCode).toBe(200);
+    expect((await app.inject({ method: 'DELETE', url: '/api/v1/tools/myapi__get_user' })).statusCode).toBe(204);
+    expect(await store.listRuntimeTools()).toEqual([]);
+  });
+
   it('PUT updates the persisted config', async () => {
     await app.inject({ method: 'POST', url: '/api/v1/tools', payload: httpBody });
     const put = await app.inject({

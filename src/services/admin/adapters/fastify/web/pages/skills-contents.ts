@@ -12,8 +12,8 @@ import type { SkillsCatalogServed } from '../types.js';
 export interface SkillsContentsFeatures {
   /** The read-only Contents viewer is wired. */
   contents: boolean;
-  /** The recoverable Withdraw action is wired. */
-  withdraw: boolean;
+  /** Paths of the skills with a (recoverable) Withdraw action. */
+  withdraw: ReadonlySet<string>;
 }
 
 export function contentsShell(skill: SkillsCatalogServed): string {
@@ -103,5 +103,5 @@ const WITHDRAW_JS = `(function () {
 
 /** The inline script for the wired features only; empty when neither is on. */
 export function contentsScript(features: SkillsContentsFeatures): string {
-  return [features.contents ? CONTENTS_JS : '', features.withdraw ? WITHDRAW_JS : ''].filter(Boolean).join('\n');
+  return [features.contents ? CONTENTS_JS : '', features.withdraw.size > 0 ? WITHDRAW_JS : ''].filter(Boolean).join('\n');
 }

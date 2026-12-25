@@ -59,9 +59,10 @@ const paramSchema = z.object({
   in: z.enum(['path', 'query', 'body', 'header']).default('query'),
   required: z.boolean().default(false),
   default: z.string().optional(),
-  // 'json' body params are parsed and sent as JSON values (objects/arrays), for
-  // APIs that take structured bodies. Default is a plain string.
-  format: z.enum(['string', 'json']).optional(),
+  // What the agent is told to send. Default is a plain string. In a body, 'number' and
+  // 'boolean' are sent as such, and 'json' as the parsed value (objects/arrays), for
+  // APIs that take structured bodies.
+  format: z.enum(['string', 'number', 'boolean', 'json']).optional(),
 });
 
 const retrySchema = z.object({
@@ -605,9 +606,9 @@ export const splicedockConfigSchema = z.object({
   // MCP Guard (ADR 0017). Off by default: with it off, behaviour is identical to before.
   mcp_guard: z.object({
     enabled: z.boolean().default(false),
-    /** Upstream namespaces whose tools taint the caller as having read sensitive data. */
+    /** Namespaces of `http` and `cli` tools, or names of CLIs, that read sensitive data. `corp` includes `corp__db`. */
     sensitive_namespaces: z.array(z.string()).default([]),
-    /** How long a sensitive read blocks untrusted dispatch for that caller. */
+    /** How long the caller of such a tool can call no MCP server. */
     sensitivity_ttl_ms: z.number().int().positive().default(3_600_000),
     /** Dockwatch sources that must have a fresh snapshot before any mcp_proxy admission. Empty = gate off. */
     indicator_sources: z.array(z.string().min(1)).default([]),
@@ -701,9 +702,10 @@ export const splicedockConfigSchema = z.object({
         link_ttl_seconds:z.number().int().positive().max(600).default(600),
         max_attempts:z.number().int().positive().max(3).default(3),
         rate_limit_per_minute:z.number().int().positive().default(10),
-        min_human_latency_ms:z.number().int().nonnegative().default(2000),
+        // Never had an effect. It still loads, and `ignoredKeys` names it.
+        min_human_latency_ms:z.unknown().optional(),
         weak:z.object({enabled:z.boolean().default(false),ttl_seconds:z.number().int().positive().default(120),max_attempts:z.number().int().positive().default(3)}).strict().prefault({}),
-      }).strict().refine(c=>!c.origin || (new URL(c.origin).origin===c.origin && new URL(c.origin).protocol==='https:' && !!c.rp_id && (new URL(c.origin).hostname===c.rp_id || new URL(c.origin).hostname.endsWith('.'+c.rp_id))),{message:'consent origin must be HTTPS and bound to rp_id'}).refine(c=>!c.rp_id || !!c.origin,{message:'consent rp_id requires origin'}).prefault({}),
+      }).strict().refine(c=>!c.origin || (new URL(c.origin).origin===c.origin && new URL(c.origin).protocol==='https:' && !!c.rp_id && (new URL(c.origin).hostname===c.rp_id || new URL(c.origin).hostname.endsWith('.'+c.rp_id))),{message:'consent origin must be HTTPS and bound to rp_id'}).refine(c=>!c.rp_id || !!c.origin,{message:'consent rp_id requires origin'}).transform(({min_human_latency_ms:_unused,...consent})=>consent).prefault({}),
       token_policy: z.object({
         max_ttl_seconds: z.number().int().positive().max(2592000).default(2592000),
         default_ttl_seconds: z.number().int().positive().max(2592000).default(2592000),

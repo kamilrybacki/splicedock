@@ -12,9 +12,9 @@ A secret reference is one of:
 |------|---------|
 | `env:NAME` | Read variable `NAME` from the gateway process environment. |
 | `vault:path#field` | Read `field` from the Vault KV v2 secret at `path` (`${VAULT_ADDR}/v1/<path>`). `field` defaults to `value`. |
-| `mint: <provider>` | Ask a `credential_providers` entry for a short-lived credential for the calling profile. Resolved on every call, per caller. |
+| `mint: <provider>` | Ask a `credential_providers` entry for a short-lived credential for the calling profile. Cached per provider, profile, backend and agent. |
 
-`from:` takes `env:` or `vault:`. An unset or empty variable, or a missing or empty Vault field, is `secret_missing`.
+`from:` takes `env:` or `vault:`. An unset or empty variable, or a missing or empty Vault field, is `secret_missing`. A `cli_passthrough` tool reports it as `vault_unavailable`.
 
 ## Matrix
 
@@ -25,17 +25,18 @@ A secret reference is one of:
 | `cli` | `env: [NAME, ...]` bare names read from the gateway environment. `auth` is always `none`. | tool `env` | no |
 | `cli_passthrough` | `env` entries: bare `NAME`, `{name, from}`, or `{name, mint}` | tool `env` | `{name, mint}` |
 
-`basic` takes `username.from` and `password.from` only; it cannot mint. A tool has exactly one authentication method. When profiles need different identities, use `mint` and let the provider issue a credential per profile (the provider receives `{profile}`), or declare a second tool and grant each profile the tool it should use through [access policy](access-policy.md). A `mint:` naming an unknown provider is rejected at load.
+`basic` takes `username.from` and `password.from` only; it cannot mint. A tool has exactly one authentication method. When profiles need different identities, use `mint` and let the provider issue a credential per profile (the provider receives `{profile}`), or declare a second tool and grant each profile the tool it should use through [access policy](access-policy.md). A `mint:` in the config file that names an unknown provider is rejected at load; in a tool added at runtime it fails at the call.
 
-Credentials are never set on a profile; a profile only carries `tools`, `enable_code_mode` and `policy`.
+Credentials are never set on a profile.
 
 ## When secrets are read
 
 - `env:` and `vault:` values are resolved **at call time**, on every call and on every retry attempt, and are never cached by Splicedock ([ADR 0004](adrs/0004-auth-at-call-time.md)). Rotating a Vault secret takes effect on the next call. An `env:` variable changes only when the gateway process environment changes, which needs a restart.
 - Only the Vault **login token** is cached (AppRole and Kubernetes auth, refreshed shortly before expiry).
 - For `mcp_proxy`, headers are built for each upstream request, including reconnects.
+- An `http` tool sends its credential only to the server in its `url`. When that API redirects to another server, the request goes on without the credential. A redirect from `http` to `https` on the same host keeps it.
 - Exception: object-form `{name, from}` entries in a `cli_passthrough` `env` are also resolved once at start-up and exported into the gateway process so install scripts can use them. A failure is logged as `failed to resolve cli_passthrough env var` and the variable is removed. The call-time resolution still applies. `{name, mint}` entries are never resolved at start-up (there is no caller yet), so an install script cannot use a minted variable.
-- Minted credentials are cached per provider, profile, backend and agent, refreshed before expiry (`ttl_seconds` when the helper reports none, capped by `max_ttl_seconds`), and a failed mint backs off (1 s doubling to 60 s).
+- Minted credentials are cached per provider, profile, backend and agent, refreshed before expiry (`ttl_seconds` when the helper reports none, capped by `max_ttl_seconds`), and a failed mint backs off (1 s doubling to 60 s). A helper that prints JSON reports the expiry in one of two fields: `output.expires_in_field` names the one with the seconds that are left, `output.expires_at_field` the one with the time as a Unix timestamp in seconds or milliseconds. If you name both, the first counts.
 
 ### Reload (SIGHUP)
 
@@ -43,7 +44,9 @@ SIGHUP reloads only the circuit breaker and `policy_defaults`. `server.consent` 
 
 ### Fail closed
 
-A secret that cannot be resolved fails the call; Splicedock never sends the request without the credential. Vault reads are bounded by `server.vault.timeout_ms` (default 3000). Result codes: `vault_unavailable`, `vault_timeout`, `secret_missing`. There is no read cache and `fail_closed_auth` cannot be turned off.
+A `from:` or `mint:` credential that cannot be resolved fails the call: Splicedock does not send the request or start the command without it. A bare name in `env` is not checked. If that variable is unset, the command starts without it.
+
+Vault reads are bounded by `server.vault.timeout_ms` (default 3000). Reads and writes of the minted credential store have a fixed limit of 3 seconds. An `http` tool returns `secret_missing`, `secret_invalid`, `vault_unavailable` or `vault_timeout`. A `cli_passthrough` tool returns `vault_unavailable` for a value that it cannot read, whatever the reason. An `mcp_proxy` tool mostly shows a connection error; see [Troubleshooting](#troubleshooting). There is no read cache and `fail_closed_auth` cannot be turned off.
 
 ## Vault access
 
@@ -54,7 +57,7 @@ Splicedock needs `VAULT_ADDR` and finds a Vault token in this order:
 3. `~/.vault-token`
 4. Kubernetes auth with the pod service-account token (`SPLICEDOCK_SA_TOKEN_PATH`, default `/var/run/secrets/kubernetes.io/serviceaccount/token`; Vault role `SPLICEDOCK_VAULT_K8S_ROLE`, default `splicedock`)
 
-Grant the Vault policy read access to only the paths the config references.
+Grant the Vault policy read access to only the paths the config references. If you use `mint:` with `credential_storage: vault` (the default), also grant `create`, `update` and `read` on `<prefix>/*`, and `list` and `delete` on the same path with `metadata` in place of `data`.
 
 ## Examples
 
@@ -196,11 +199,11 @@ tools:
       - { name: AWS_REGION, from: "env:AWS_REGION" }
 ```
 
-For `gcloud`, pass `CLOUDSDK_AUTH_ACCESS_TOKEN` the same way, or point `GOOGLE_APPLICATION_CREDENTIALS` at an absolute file path on the gateway. The command must also be in `server.cli_whitelist`. These variables are ordinary env passthrough; Splicedock has no cloud-specific handling for them.
+For `gcloud`, pass `CLOUDSDK_AUTH_ACCESS_TOKEN` the same way, or point `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE` at the absolute path of a service account key file on the gateway. The command must also be in `server.cli_whitelist`. These variables are ordinary env passthrough; Splicedock has no cloud-specific handling for them.
 
 ### ssh
 
-Environment variables cannot carry an SSH private key, and Splicedock has no ssh-specific credential handling. The practical options are a key file the gateway user can read, referenced from the command's own arguments, or an agent socket passed as `SSH_AUTH_SOCK` in `env`. If the command needs `~/.ssh` (config, known_hosts), set `isolate_config: false`, which makes that home shared by every profile. Keep the key scoped to the one account the tool is meant to use.
+Environment variables cannot carry an SSH private key, and Splicedock has no ssh-specific credential handling. The practical options are a key file the gateway user can read, referenced from the command's own arguments, or an agent socket passed as `SSH_AUTH_SOCK` in `env`. OpenSSH takes the home directory from the user account and not from `HOME`, so `isolate_config` does not change where `ssh` looks: it uses the `~/.ssh` of the gateway user (config, known_hosts, default keys) for every profile. To use other files, name them in the command with `-F`, `-i` and `-o UserKnownHostsFile=`. Keep the key scoped to the one account the tool is meant to use.
 
 ### cli_passthrough: a minted env variable
 
@@ -222,7 +225,7 @@ tools:
       - { name: GH_TOKEN, mint: github-app }
 ```
 
-Every `gh` call receives a token minted for the calling profile.
+Each `gh` call uses a token minted for the calling profile. Calls share it until shortly before it expires.
 
 ### Different identities per profile
 
@@ -255,9 +258,10 @@ profiles:
 
 ## isolate_config and CLI auth
 
-`cli_passthrough` tools run with `isolate_config: true` by default: each call gets a private temporary `HOME`/`XDG_*` tree (and `GH_CONFIG_DIR`), deleted afterwards. These variables override any same-named declared `env`. Consequences:
+`cli_passthrough` tools run with `isolate_config: true` by default: each call gets a private temporary `HOME`/`XDG_*` tree (and, for `gh`, `GH_CONFIG_DIR`), deleted afterwards. These variables override any same-named declared `env`. Consequences:
 
-- Credentials stored under the real home (`gh auth login`, `~/.kube/config`, `~/.aws`, `~/.config/gcloud`, `~/.ssh`) are **invisible**. Supply them through `env` (`GH_TOKEN`, `KUBECONFIG`, `AWS_*`, ...).
+- Credentials stored under the real home (`gh auth login`, `~/.kube/config`, `~/.aws`, `~/.config/gcloud`) are not found, because these tools look for them under `HOME`. Supply them through `env` (`GH_TOKEN`, `KUBECONFIG`, `AWS_*`, ...). `~/.ssh` is different; see [ssh](#ssh).
+- The real home is not protected. The command runs as the gateway user, so a caller can still name a file in it by its full path, for example with `kubectl --kubeconfig`. Deny such flags in the tool's policy (`deny_args: ["--kubeconfig"]`), or keep no logins in that home.
 - Variables that name a config path explicitly (such as `KUBECONFIG`) are not overridden.
 - Set `isolate_config: false` only when the tool must read the real home, and then treat that home as shared by every profile.
 
@@ -265,15 +269,22 @@ profiles:
 
 | Symptom | Cause and fix |
 |---------|---------------|
-| `secret_missing` | The `env:` variable is unset or empty, or the Vault path/field does not exist or is empty. |
-| `vault_unavailable` / `vault_timeout` | Vault unreachable, auth failed, or slower than `server.vault.timeout_ms`. |
-| `VAULT_ADDR not found in env` | Set `VAULT_ADDR`. |
-| `VAULT_TOKEN not found in env, or AppRole (~/.vault-approle.yml), or ~/.vault-token` | No Vault credential found; see Vault access. |
-| `AppRole login failed (HTTP n)` | The SecretID expired or is wrong; mint a new one. |
-| `Vault returned HTTP n` | Policy denies the path (403) or the mount path is wrong. |
+| `secret_missing` | The `env:` variable is unset or empty, or the Vault path/field does not exist or is empty. A `cli_passthrough` tool returns `vault_unavailable` for this. |
+| `secret_invalid` | The value of a `bearer` or `header` credential cannot go into an HTTP header, for example because it has a line break in the middle. Spaces and line breaks around the value are removed. |
+| `vault_unavailable` / `vault_timeout` | Vault unreachable, auth failed, the policy denies the path, or slower than `server.vault.timeout_ms`. |
+| Log line `vault unavailable` | Its `reason` says what is wrong, for example `VAULT_ADDR is not set`, `no Vault token found` (see [Vault access](#vault-access)), `Vault refused the login` with the HTTP `status`, or `Vault cannot be reached` with the network error in `code`. |
+| Log line `vault approle login failed` with `status: 400` | The SecretID expired or is wrong; mint a new one. |
+| Log line `vault kubernetes login failed` with a `status` | The Vault role in `SPLICEDOCK_VAULT_K8S_ROLE` does not exist or does not accept the service account of the pod. |
+| Log line `vault request failed` with `status: 403` | The Vault policy denies the path. |
+| Log line `vault secret not found` | The path or the mount does not exist. |
+| `Tool '<name>__<tool>' not registered` (`mcp_proxy`) | The gateway could not list the backend's tools, for example because the credential was missing at start-up. The log line `refresh_upstream_failed` has the code. The gateway tries again every `refresh_interval_ms` (default 10 minutes). After the log line `refresh_slow` it still waits for the answer, and adds the tools when it comes. |
+| `The API cannot be reached: <code>` (`http`) | No connection was made, so the call did not run. `<code>` is the network error, for example `ENOTFOUND`, `ECONNREFUSED` or `CERT_HAS_EXPIRED`. |
+| `The 'url' of this tool must not contain a user name or a password` (`http`) | Remove both from `url` and use [basic auth](#basic-auth-http-or-mcp_proxy). |
+| `The API returned no result: <reason>` (`http`) | A server may have got the request, but then the connection broke, the time ran out or a redirect led nowhere. The call may have taken effect. |
+| `No proxy driver for namespace '<name>'` (`mcp_proxy`) | The gateway could not connect to the backend, for example because its credential could not be resolved or minted. The log line `lazy upstream connect failed` has the code. |
 | `credential_identity_unauthenticated` | A minted credential needs a profile-token-authenticated caller. |
 | `credential_identity_missing` | No profile identity on the call. |
-| `unknown_credential_provider` | The `mint:` name is not in `credential_providers`. Also rejected at load. |
+| `unknown_credential_provider` | The `mint:` name is not in `credential_providers`. In the config file this is rejected at load. |
 | `credential_unavailable` | The provider command failed, timed out, or its output did not match `output`. Check gateway logs. |
 | `credential_mint_backoff` | A recent mint failed; the key retries after a short backoff. |
 | `failed to resolve cli_passthrough env var` (startup log) | A tool-level `{name, from}` could not be read at start-up. |
@@ -285,10 +296,10 @@ profiles:
 
 - Never inline a secret in YAML; use `env:`, `vault:` or `mint`.
 - Give each profile its own least-privilege identity (a per-profile `mint`, or separate tools); prefer short-lived minted credentials for powerful backends.
-- Limit the gateway's Vault policy to the referenced paths.
+- Limit the gateway's Vault policy to the referenced paths and, with `mint:`, the `credential_storage` prefix.
 - Provider helpers see only `env_allowlist` and `env`; keep them minimal.
-- Do not put secrets in a job bundle, tool description or `args`.
+- Do not put secrets in a skill, tool description or `args`.
 
 ## Context: client to gateway authentication
 
-Separate from everything above: clients authenticate **to** Splicedock with a profile token (`server.require_profile_token`, default true), and the admin and metrics endpoints use `admin_token_env` and `metrics_token_env`. See [profile token and metrics authentication](profile-token-and-metrics-auth.md). That token selects the profile and therefore which backend credential is used; it is never forwarded to a backend.
+Separate from everything above: clients authenticate **to** Splicedock with a profile token (`server.require_profile_token`, default true), and the admin and metrics endpoints use `admin_token_env` and `metrics_token_env`. See [profile token and metrics authentication](profile-token-and-metrics-auth.md). That token selects the profile and, for a `mint:` credential, which backend credential is used; it is never forwarded to a backend.

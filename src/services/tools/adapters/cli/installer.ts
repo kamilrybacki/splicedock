@@ -3,10 +3,11 @@ import { access, mkdir } from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
 import { join } from 'node:path';
 import type { CliPassthroughToolConfig } from '../../../../config/types.js';
+import { given } from '../../../../common/env.js';
 import { logger } from '../../../../common/logger.js';
 
 /** Where splicedock self-installs cli_passthrough binaries. Writable by the splicedock user. */
-export const SPLICEDOCK_BIN = process.env['SPLICEDOCK_BIN'] ?? '/var/splicedock/bin';
+export const SPLICEDOCK_BIN = given(process.env['SPLICEDOCK_BIN']) ?? '/var/splicedock/bin';
 
 /** npm settings the installer sets itself; inherited copies in any letter case are dropped. */
 const NPM_SETTINGS_SET_BY_INSTALLER: ReadonlySet<string> = new Set(['npm_config_prefix', 'npm_config_cache']);

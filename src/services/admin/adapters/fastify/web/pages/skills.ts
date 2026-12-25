@@ -20,8 +20,8 @@ export interface SkillsPageInput {
   upload?: SkillsUploadLimits;
   /** Show the read-only Contents viewer in each served row. */
   contents?: boolean;
-  /** Show the recoverable Withdraw action in each served row. */
-  withdraw?: boolean;
+  /** Paths of the served skills that get the recoverable Withdraw action. */
+  withdraw?: ReadonlySet<string>;
   /** Reads per skill path; omitted hides the usage figures. */
   usage?: SkillUsageMap;
   /** Discovery-hint links per skill path; omitted hides the section (hints off). */
@@ -119,7 +119,7 @@ function catalogBody(catalog: SkillsCatalog | undefined, upload: SkillsUploadLim
 
 export function renderSkillsPage(input: SkillsPageInput = {}): string {
   const showUpload = input.upload !== undefined;
-  const features: SkillsContentsFeatures = { contents: input.contents === true, withdraw: input.withdraw === true };
+  const features: SkillsContentsFeatures = { contents: input.contents === true, withdraw: input.withdraw ?? new Set() };
   const script = contentsScript(features);
   const featureScript = script ? `\n<script>${script}</script>` : '';
   return `<section id="skills-page">

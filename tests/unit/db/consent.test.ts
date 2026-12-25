@@ -24,6 +24,8 @@ describe('consent persistence', () => {
     await c.bind('test');
     expect(await s.approveApproval('test','admin',2)).toBe(false);
     expect((await c.get('test'))?.level).toBe('strong');
+    expect((await s.getApproval('test'))?.level).toBe('strong');
+    expect((await s.listApprovals({ limit: 5 })).map(r => r.level)).toEqual(['strong']);
     await s.close();
   });
 });

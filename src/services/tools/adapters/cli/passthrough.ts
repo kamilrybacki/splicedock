@@ -1,19 +1,21 @@
 import type { ToolResult } from '../../../../contracts/outbound/tool-result.js';
 import type { OperationExchange } from '../../../../contracts/outbound/operation/exchange.js';
+import type { OnSend } from '../../../../contracts/outbound/on-send.js';
 import type { PolicyDecisionEvent, ToolHooks } from '../../hooks.js';
-import { extractSubcommandPaths, flagTableFor } from '../../../policy/cli/flags/arity.js';
 import { NO_CLI_PROFILES, type CliProfile } from '../../../policy/cli/profiles/index.js';
 import { requireSecret } from '../../../secrets/adapters/vault/guard.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
 import { createIsolatedHome, toolEnvPins, type IsolatedHome } from './isolation.js';
+import { collectOutput, CUT_NOTE, type CliOutput } from './output.js';
 import { collectSecretValues, redactSecrets } from './redact.js';
-import { credentialDenyMessage, findCredentialDeny } from '../../../policy/cli/credential-deny.js';
-import { StringDecoder } from 'node:string_decoder';
+import { credentialDenyMessage } from '../../../policy/cli/credential-deny.js';
+import { builtinVerdict } from '../../../policy/cli/builtin.js';
 import { KUBECONFIG_RELATIVE_MESSAGE, KUBECONFIG_VAR, kubeconfigIsRelative } from '../../../policy/cli/kubeconfig/path.js';
 import { spawn } from 'node:child_process';
 import { accessSync, constants as fsConstants, realpathSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join, resolve as resolvePath } from 'node:path';
 import type { CliPassthroughToolConfig } from '../../../../config/types.js';
+import { given } from '../../../../common/env.js';
 import { logger } from '../../../../common/logger.js';
 import { currentCaller, type CallerIdentity } from '../../../../common/request/context.js';
 import {
@@ -23,7 +25,10 @@ import {
   type CompiledCliPolicy,
 } from '../../../policy/cli/rules.js';
 import type { McpCallResult } from '../../../../contracts/internal/mcp/result.js';
-import { ArgvCanonicalizationError, canonicalizeArgv } from '../../../policy/operation.js';
+import { ArgvCanonicalizationError, canonicalizeArgv, type CanonicalArgv } from '../../../policy/operation.js';
+import { findTooLong, tooLongMessage } from './argument-size.js';
+import { previewCli } from '../../../policy/preview.js';
+import { INVALID_ARGUMENTS, type CallRefusal } from '../../../policy/args/guard.js';
 export type { McpCallResult } from '../../../../contracts/internal/mcp/result.js';
 
 export type {
@@ -68,8 +73,6 @@ function envRefName(ref: CliPassthroughToolConfig['env'][number]): string {
 }
 
 export type CliPassthroughKind = 'help' | 'run';
-
-const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 
 /**
  * Cache of CompiledCliPolicy keyed by CliPassthroughToolConfig identity. The
@@ -123,6 +126,35 @@ async function policyFor(config: CliPassthroughToolConfig): Promise<ResolvedCliP
   return { compiled, requireStrong };
 }
 
+/** The argv of a call. Throws an `ArgvCanonicalizationError` when no command can start with it. */
+function runnableArgv(input: unknown): CanonicalArgv {
+  const argv = canonicalizeArgv(input);
+  const long = findTooLong(argv);
+  if (long >= 0) throw new ArgvCanonicalizationError('argument_too_long', long);
+  return argv;
+}
+
+/** Why the command rules refuse a call whatever a person decides, or what is wrong with its argv. */
+export async function commandRefusal(config: CliPassthroughToolConfig, args: Record<string, unknown>): Promise<CallRefusal | undefined> {
+  let argv: CanonicalArgv;
+  try {
+    argv = runnableArgv(args['args']);
+  } catch (err) {
+    if (!(err instanceof ArgvCanonicalizationError)) throw err;
+    return { rule: INVALID_ARGUMENTS, text: argvErrorMessage(err) };
+  }
+  const { decision, rule = 'cli', message = '' } = previewCli(argv, (await policyFor(config)).compiled, cliProfileOf(config.command));
+  if (decision !== 'deny') return undefined;
+  return { rule, text: rule === 'credential_print' ? message : `Denied by policy.${rule}: ${message}` };
+}
+
+/** A refusal that no policy rule made. Recorded like a denial by a rule. */
+function refuse(config: CliPassthroughToolConfig, rule: string, argvLen: number, message: string): McpCallResult {
+  injected.auditSink?.({ tool: config.name, decision: 'deny', rule, argv_len: argvLen });
+  injected.metricsSink?.({ tool: config.name, decision: 'deny', rule });
+  return errorResult(message);
+}
+
 export async function callReviewedCliPassthrough(
   config: CliPassthroughToolConfig,
   kind: CliPassthroughKind,
@@ -131,8 +163,9 @@ export async function callReviewedCliPassthrough(
   broker: CredentialBroker,
   exchange: OperationExchange,
   signal: AbortSignal,
+  onSend?: OnSend,
 ): Promise<ToolResult> {
-  if (!whitelist.includes(config.command)) return errorResult('Command is not in cli_whitelist') as ToolResult;
+  if (!whitelist.includes(config.command)) return refuse(config, 'cli_whitelist', 0, 'Command is not in cli_whitelist') as ToolResult;
   const approvalContext = args.approval_context;
   if (approvalContext !== undefined && (typeof approvalContext !== 'string' || approvalContext.length > 500)) {
     return errorResult('approval_context must be at most 500 characters') as ToolResult;
@@ -144,7 +177,7 @@ export async function callReviewedCliPassthrough(
       if (parts.some(part => !/^[a-zA-Z0-9][a-zA-Z0-9-]*$/.test(part))) return errorResult('Help subcommand must contain command words only') as ToolResult;
       argv = ['--help', ...parts];
     } else {
-      argv = canonicalizeArgv(args.args);
+      argv = runnableArgv(args.args);
     }
   } catch (err) {
     if (!(err instanceof ArgvCanonicalizationError)) throw err;
@@ -152,7 +185,7 @@ export async function callReviewedCliPassthrough(
   }
   const cwd = kind === 'run' ? resolveRunCwd(args.cwd) : process.cwd();
   return exchange({ driver: 'cli_passthrough', command: config.command, argv, cwd, approvalContext }, async () =>
-    await callCliPassthrough(config, kind, args, whitelist, broker, { argv, cwd, signal }) as ToolResult);
+    await callCliPassthrough(config, kind, args, whitelist, broker, { argv, cwd, signal }, onSend) as ToolResult);
 }
 
 export async function callCliPassthrough(
@@ -162,11 +195,13 @@ export async function callCliPassthrough(
   whitelist: string[],
   broker: CredentialBroker,
   reviewed?: { argv: readonly string[]; cwd: string; signal: AbortSignal },
+  /** For an approval that an `args` rule asked for; `cli` rules settle their own below. */
+  onSend?: OnSend,
 ): Promise<McpCallResult> {
   reviewed?.signal.throwIfAborted();
   if (args.approval_context !== undefined && (typeof args.approval_context !== 'string' || args.approval_context.length > 500)) return errorResult('approval_context must be at most 500 characters');
   if (!whitelist.includes(config.command)) {
-    return errorResult(`Command '${config.command}' is not in cli_whitelist`);
+    return refuse(config, 'cli_whitelist', 0, `Command '${config.command}' is not in cli_whitelist`);
   }
 
   let cmdArgs: readonly string[];
@@ -190,20 +225,13 @@ export async function callCliPassthrough(
     // Validated BEFORE the policy runs, so an approval is never reserved for
     // a call that cannot start.
     try {
-      cmdArgs = reviewed?.argv ?? canonicalizeArgv(args['args']);
+      cmdArgs = reviewed?.argv ?? runnableArgv(args['args']);
     } catch (err) {
       if (!(err instanceof ArgvCanonicalizationError)) throw err;
       return errorResult(argvErrorMessage(err));
     }
-    // Paths the CLI's profile refuses outright (gh: api) or admits only through
-    // a strong approval (gh: repo delete). Ambiguous argv is refused.
-    const cliProfile = cliProfileOf(config.command);
-    // Invocations that exist to print a credential (gh auth token, --jq env.X)
-    // are refused before anything is spawned, whatever the policy says.
-    const credentialDeny = findCredentialDeny(cmdArgs, cliProfile?.credentialDenies, {
-      table: flagTableFor(cliProfile),
-      knownCommands: cliProfile?.knownCommands,
-    });
+    // Refused before anything is spawned, whatever the policy says.
+    const { credentialDeny, brokerRequired, needsStrong } = builtinVerdict(cmdArgs, cliProfileOf(config.command));
     if (credentialDeny) {
       try {
         await injected.circuitBreaker?.securityDenial(currentCaller());
@@ -211,21 +239,15 @@ export async function callCliPassthrough(
         if (injected.circuitBreaker?.config.mode !== 'observe') return errorResult('breaker_unavailable');
       }
       logger.warn('cli_passthrough credential print denied', { tool: config.name, rule: credentialDeny.id });
-      return errorResult(credentialDenyMessage(credentialDeny));
+      return refuse(config, 'credential_print', cmdArgs.length, credentialDenyMessage(credentialDeny));
     }
-    const { requiresBroker, strongApprovalPaths } = cliProfile ?? {};
-    let needsStrong = false;
-    if (kind === 'run' && (requiresBroker || strongApprovalPaths)) {
-      const candidates = extractSubcommandPaths(cmdArgs, flagTableFor(cliProfile));
-      needsStrong = Boolean(strongApprovalPaths && candidates?.some(strongApprovalPaths));
-      if (!candidates || (requiresBroker && candidates.some(requiresBroker))) {
-        try {
-          await injected.circuitBreaker?.securityDenial(currentCaller());
-        } catch {
-          if (injected.circuitBreaker?.config.mode !== 'observe') return errorResult('breaker_unavailable');
-        }
-        return errorResult('broker_required');
+    if (brokerRequired) {
+      try {
+        await injected.circuitBreaker?.securityDenial(currentCaller());
+      } catch {
+        if (injected.circuitBreaker?.config.mode !== 'observe') return errorResult('breaker_unavailable');
       }
+      return refuse(config, 'broker_required', cmdArgs.length, 'broker_required');
     }
     runCwd = reviewed?.cwd ?? resolveRunCwd(args['cwd']);
     runEnv = buildRestrictedEnv(envRefs.map(envRefName));
@@ -278,7 +300,7 @@ export async function callCliPassthrough(
       });
       injected.auditSink?.({
         tool: config.name,
-        decision: 'deny',
+        decision: decision.pending_approval ? 'approval' : 'deny',
         rule: decision.rule,
         argv_len: cmdArgs.length,
       });
@@ -361,7 +383,12 @@ export async function callCliPassthrough(
   // The spawn listener cannot await, so keep the finalize promise: the
   // execution result is recorded only once the approval is consumed.
   let finalizing: Promise<void> = Promise.resolve();
-  hooks.onSpawn = () => { spawned = true; finalizing = safeHook(onSpawn, 'finalize'); return finalizing; };
+  hooks.onSpawn = () => {
+    spawned = true;
+    void safeHook(onSend, 'finalize');
+    finalizing = safeHook(onSpawn, 'finalize');
+    return finalizing;
+  };
   const settleResult = async (success: boolean): Promise<void> => {
     if (!reservedId || !spawned || resultSettled) return;
     resultSettled = true;
@@ -394,8 +421,8 @@ export async function callCliPassthrough(
     const result = await runProcess(config.command, cmdArgs, env, config.timeout_ms, cwd, hooks);
     const { exitCode } = result;
     // Scrub the credentials this child was given from everything it printed.
-    const stdout = redactSecrets(result.stdout, secrets ?? [], { truncated: result.stdoutTruncated });
-    const stderr = redactSecrets(result.stderr, secrets ?? [], { truncated: result.stderrTruncated });
+    const clean = ({ text, truncated }: CliOutput): string => redactSecrets(text, secrets ?? [], { truncated }) + (truncated ? CUT_NOTE : '');
+    const [stdout, stderr] = [clean(result.stdout), clean(result.stderr)];
     if (kind === 'run') {
       injected.metricsSink?.({
         tool: config.name,
@@ -430,6 +457,8 @@ function argvErrorMessage(err: ArgvCanonicalizationError): string {
       return "all items in 'args' must be strings";
     case 'nul':
       return "'args' must not contain NUL characters";
+    case 'argument_too_long':
+      return tooLongMessage(`'args' item ${err.index}`);
     default:
       return `'args' rejected (${err.reason}${err.index === undefined ? '' : ` at position ${err.index}`})`;
   }
@@ -508,7 +537,7 @@ function buildRestrictedEnv(declaredVars: string[]): NodeJS.ProcessEnv {
   // PATH and HOME must be forwarded so bare command names resolve (via PATH lookup) and tools
   // that read user config (gh, codex) can find their config dir. SPLICEDOCK_BIN is prepended to
   // PATH so self-installed binaries take precedence over anything shipped in the base image.
-  const binDir = process.env['SPLICEDOCK_BIN'] ?? '/var/splicedock/bin';
+  const binDir = given(process.env['SPLICEDOCK_BIN']) ?? '/var/splicedock/bin';
   const basePath = process.env['PATH'] ?? '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
   const env: NodeJS.ProcessEnv = {
     PATH: `${binDir}:${basePath}`,
@@ -547,14 +576,7 @@ function runProcess(
   timeoutMs: number,
   cwd?: string,
   hooks: SpawnHooks = {},
-): Promise<{
-  stdout: string;
-  stderr: string;
-  exitCode: number;
-  /** Output beyond MAX_OUTPUT_BYTES was dropped, so it may end inside a secret. */
-  stdoutTruncated: boolean;
-  stderrTruncated: boolean;
-}> {
+): Promise<{ stdout: CliOutput; stderr: CliOutput; exitCode: number }> {
   return new Promise((resolve, reject) => {
     let child: ReturnType<typeof spawn>;
     try {
@@ -576,22 +598,8 @@ function runProcess(
       spawned = true;
       void safeHook(hooks.onSpawn, 'finalize');
     });
-    let stdout = '';
-    let stderr = '';
-    let stdoutBytes = 0;
-    let stderrBytes = 0;
-    // One decoder per stream so a multibyte character split across chunks
-    // decodes intact; redaction runs on the assembled text after close.
-    const stdoutDecoder = new StringDecoder('utf8');
-    const stderrDecoder = new StringDecoder('utf8');
-    child.stdout?.on('data', (chunk: Buffer) => {
-      stdoutBytes += chunk.byteLength;
-      if (stdoutBytes <= MAX_OUTPUT_BYTES) stdout += stdoutDecoder.write(chunk);
-    });
-    child.stderr?.on('data', (chunk: Buffer) => {
-      stderrBytes += chunk.byteLength;
-      if (stderrBytes <= MAX_OUTPUT_BYTES) stderr += stderrDecoder.write(chunk);
-    });
+    // Redaction runs on the assembled text after close.
+    const [stdout, stderr] = [collectOutput(child.stdout), collectOutput(child.stderr)];
     // A timeout before 'spawn' neither finalizes nor releases: the
     // reservation expires and is not refunded.
     const timer = setTimeout(() => {
@@ -599,13 +607,7 @@ function runProcess(
       finish(() => reject(new Error(`CLI command '${command}' timed out after ${timeoutMs}ms`)));
     }, timeoutMs);
     child.on('close', (code) => {
-      finish(() => resolve({
-        stdout: stdout + (stdoutBytes <= MAX_OUTPUT_BYTES ? stdoutDecoder.end() : ''),
-        stderr: stderr + (stderrBytes <= MAX_OUTPUT_BYTES ? stderrDecoder.end() : ''),
-        exitCode: code ?? 1,
-        stdoutTruncated: stdoutBytes > MAX_OUTPUT_BYTES,
-        stderrTruncated: stderrBytes > MAX_OUTPUT_BYTES,
-      }));
+      finish(() => resolve({ stdout: stdout(), stderr: stderr(), exitCode: code ?? 1 }));
     });
     child.on('error', (err) => {
       if (!spawned) void safeHook(hooks.onPreSpawnError, 'release');

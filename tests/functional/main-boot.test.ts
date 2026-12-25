@@ -6,14 +6,18 @@
 // stubbed, and the SIGTERM/SIGHUP handlers it registers captured and fired by
 // hand. This keeps the run inside v8 coverage, unlike a child process.
 
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { SplicedockStore } from '../../src/services/database/adapters/store.js';
 import { createRuntimeSettingsStore } from '../../src/services/database/adapters/runtime-settings-store.js';
 import { ADMIN_TOKEN, bootMain, waitReady, type BootOptions, type Booted } from './main-boot-harness.js';
+import { PACKAGE_VERSION } from '../../src/version.js';
 
 const booted: Booted[] = [];
 
@@ -38,6 +42,21 @@ const PROFILES = { default: { tools: ['*'] } };
 const SKILL_PROFILES = { default: { tools: ['*'], skills: ['**'] } };
 
 describe('main.ts boot', () => {
+  it('starts with variables that it cannot use and names them', async () => {
+    const b = await boot({
+      config: { profiles: PROFILES },
+      env: { SPLICEDOCK_LOG_LEVEL: 'loud', APPROVAL_TTL_SEC: '10m', SPLICEDOCK_CODE_MODE_JUDGE: 'on' },
+    });
+    await waitReady(b);
+    const log = b.output.join('');
+    for (const text of [
+      'SPLICEDOCK_LOG_LEVEL is not debug, info, warn or error; observability.logging.level applies',
+      'APPROVAL_TTL_SEC is not a whole number of seconds above 0; server.consent.approval_ttl_seconds applies',
+      'SPLICEDOCK_CODE_MODE_JUDGE: must be off, observe or enforce',
+      'Code Mode refuses every script until the settings of the judge are right',
+    ]) expect(log).toContain(text);
+  });
+
   it('boots from a minimal config, serves MCP and the admin API, and shuts down on SIGTERM', async () => {
     const b = await boot({ config: { profiles: PROFILES } });
     await waitReady(b);
@@ -117,6 +136,36 @@ describe('main.ts boot', () => {
     const dockwatch = await fetch(`${b.adminUrl}/api/v1/dockwatch`, { headers: { authorization: `Bearer ${ADMIN_TOKEN}` } });
     expect(dockwatch.status).toBe(200);
     expect(await b.shutdown()).toBe(0);
+  });
+
+  it('starts although the model that reviews new skills does not answer', async () => {
+    let asked = 0;
+    const model = createServer(() => { asked += 1; });
+    await new Promise<void>((resolve) => { model.listen(0, '127.0.0.1', resolve); });
+    try {
+      const b = await boot({
+        config: { profiles: SKILL_PROFILES },
+        env: {
+          SPLICEDOCK_SKILLS_JUDGE_BASE_URL: `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1`,
+          SPLICEDOCK_SKILLS_JUDGE_MODEL: 'silent',
+        },
+        prepare: async ({ dir }) => {
+          const skills = join(dir, 'skills');
+          await mkdir(join(skills, 'alpha'), { recursive: true });
+          await writeFile(join(skills, 'alpha', 'SKILL.md'), '---\nname: alpha\ndescription: Alpha skill\n---\nbody\n');
+          return { skills: { enabled: true, dirs: [skills], scan: { enabled: true, semantic: true } } };
+        },
+      });
+      await waitReady(b); // sooner than one request to the model gives up
+      await vi.waitFor(() => { expect(asked).toBe(1); });
+      const client = await connect(b);
+      expect(client.getInstructions() ?? '').not.toContain('alpha'); // it waits for the model
+      await client.close();
+      expect(await b.shutdown()).toBe(0);
+    } finally {
+      model.closeAllConnections();
+      model.close();
+    }
   });
 
   it('serves the admin UI pages with skills and the guard enabled, and rescans skills', async () => {
@@ -238,6 +287,20 @@ describe('main.ts failed boots', () => {
     await expectFailure({ config: { profiles: PROFILES, server: { consent: { enabled: true } } } }, 'rp_id');
   });
 
+  it.each(['mcpPort', 'adminPort'] as const)('exits 1 when something else uses the %s', async port => {
+    const other = createServer();
+    await expectFailure({
+      config: { profiles: PROFILES },
+      prepare: async paths => { await new Promise<void>(resolve => { other.listen(paths[port], '127.0.0.1', resolve); }); return undefined; },
+    }, 'EADDRINUSE').finally(() => { other.close(); });
+  });
+
+  it('names the SQLite file that it cannot use', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'splicedock-no-file-'));
+    await expectFailure({ config: { profiles: PROFILES }, env: { SPLICEDOCK_DB_PATH: folder } }, `cannot use the SQLite file ${folder}: unable to open`)
+      .finally(() => rm(folder, { recursive: true }));
+  });
+
   it('exits 1 when SPLICEDOCK_DB_DSN is not a postgres URL', async () => {
     await expectFailure({ config: { profiles: PROFILES }, env: { SPLICEDOCK_DB_DSN: 'mysql://nope' } }, 'postgres');
   });
@@ -247,7 +310,19 @@ describe('main.ts failed boots', () => {
   });
 
   it('exits 1 when postgres is required but no DSN is set', async () => {
-    await expectFailure({ config: { profiles: PROFILES }, env: { SPLICEDOCK_REQUIRE_POSTGRES: '1' } }, 'SPLICEDOCK_REQUIRE_POSTGRES=1');
+    await expectFailure({ config: { profiles: PROFILES }, env: { SPLICEDOCK_REQUIRE_POSTGRES: '1' } }, 'SPLICEDOCK_REQUIRE_POSTGRES is on');
+  });
+});
+
+describe('main.ts arguments', () => {
+  it.each([
+    ['--version', 0, `${PACKAGE_VERSION}\n`],
+    ['--help', 0, 'usage: splicedock '],
+    ['--config', 2, 'unknown argument: --config\nusage: splicedock '],
+  ])('answers %s instead of starting the gateway', async (subcommand, code, text) => {
+    const b = await boot({ subcommand, config: { profiles: PROFILES } });
+    expect(await b.exited).toBe(code);
+    expect(b.output.join('').startsWith(text)).toBe(true);
   });
 });
 

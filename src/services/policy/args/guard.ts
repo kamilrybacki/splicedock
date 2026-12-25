@@ -1,3 +1,4 @@
+import { logger } from '../../../common/logger.js';
 import { currentCaller } from '../../../common/request/context.js';
 import type { CircuitBreaker } from '../breaker/index.js';
 import type { ApprovalVerdict } from '../cli/rules.js';
@@ -11,10 +12,21 @@ export interface ArgsGuardCall {
   /** Config name of the tool: the key its access policy is stored under. */
   readonly configName: string;
   readonly args: Record<string, unknown>;
-  /** Evaluate only: deny still blocks, approval neither reserves nor blocks.
-   *  Used for Code Mode preflight, which sends nothing. */
-  readonly dryRun?: boolean;
+  /** Set for a call that Code Mode preflight only simulates. Deny rules block either way.
+   *  `observe`: nothing is sent afterwards, so an approval rule holds nothing.
+   *  `enforce`: the real run follows, so the approval must exist now, before anything is
+   *  sent. The reservation is the caller's to give back (`preSendFailure`) before that run. */
+  readonly simulated?: 'observe' | 'enforce';
+  /** Why the call fails whatever a person decides. Nobody is asked to approve such a call. */
+  readonly refusal?: () => Promise<CallRefusal | undefined>;
 }
+
+export interface CallRefusal {
+  readonly rule: string;
+  readonly text: string;
+}
+/** The rule of a refusal that no policy made: the arguments do not fit the tool. */
+export const INVALID_ARGUMENTS = 'invalid_arguments';
 
 /** Settles the approval reserved for an approved call. All no-ops without one. */
 export interface ArgsSettle {
@@ -54,7 +66,7 @@ const NOOP_SETTLE: ArgsSettle = {
 const ruleId = (label: string): string => `args_policy.${label}`;
 const proceed = (settle: ArgsSettle = NOOP_SETTLE): ArgsGuardOutcome => ({ kind: 'proceed', settle });
 const blocked = (message: string): ArgsGuardOutcome => ({ kind: 'blocked', message });
-const denied = (label: string): ArgsGuardOutcome => blocked(`Denied by policy.${ruleId(label)}`);
+const denied = (label: string, why?: string): ArgsGuardOutcome => blocked(`Denied by policy.${ruleId(label)}${why ? `: ${why}` : ''}`);
 
 function settleFor(id: string, settler: ApprovalSettler | undefined): ArgsSettle {
   if (!settler) return NOOP_SETTLE;
@@ -82,11 +94,12 @@ export function createArgsGuard(deps: ArgsGuardDeps): ArgsGuard {
 
   const emit = (tool: string, configName: string, decision: 'deny' | 'approval_required', rule: string, argc: number): void => {
     deps.decision?.({ tool, profile: deps.profile(), decision, rule });
-    deps.audit?.({ tool: configName, decision: 'deny', rule, argv_len: argc });
+    deps.audit?.({ tool: configName, decision: decision === 'deny' ? 'deny' : 'approval', rule, argv_len: argc });
     deps.metrics?.({ tool: configName, decision: 'deny', rule });
+    if (decision === 'deny') logger.warn('args policy deny', { tool, rule, argv_len: argc });
   };
 
-  return async ({ tool, configName, args, dryRun }) => {
+  return async ({ tool, configName, args, simulated, refusal }) => {
     const access = await deps.accessPolicy(configName);
     if (!access?.args) return proceed();
     const result = evaluateArgsPolicy(compileArgsPolicy(access.args), tool, args);
@@ -96,14 +109,21 @@ export function createArgsGuard(deps: ArgsGuardDeps): ArgsGuard {
     if (result.decision === 'deny') {
       if (!await breakerOk(true)) return blocked('breaker_unavailable');
       emit(tool, configName, 'deny', rule, argc);
-      return denied(result.rule);
+      return denied(result.rule, result.why);
     }
-    if (dryRun) return proceed();
+    if (simulated === 'observe') return proceed();
+    const refused = await refusal?.();
+    if (refused) {
+      if (!await breakerOk(refused.rule !== INVALID_ARGUMENTS)) return blocked('breaker_unavailable');
+      emit(tool, configName, 'deny', refused.rule, argc);
+      return blocked(refused.text);
+    }
     if (!deps.approve) {
       emit(tool, configName, 'deny', rule, argc);
       return denied(result.rule);
     }
     const verdict = await deps.approve(tool, access.require_strong === true)(result.canonical, result.rule);
+    if (verdict.approved && simulated) return proceed(settleFor(verdict.id, deps.settler));
     if (verdict.approved) return approvedOutcome(tool, configName, rule, verdict.id, argc);
     if (!('id' in verdict)) {
       emit(tool, configName, 'deny', rule, argc);

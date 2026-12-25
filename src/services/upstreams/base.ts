@@ -42,18 +42,19 @@ export class McpUpstreamManager {
 
   has(name: string): boolean { return this.proxyConfigs.some((c) => c.name === name); }
 
-  /** Add or replace a runtime upstream, then discover its tools. */
-  async upsert(config: McpProxyToolConfig, by: string | null = 'admin-ui'): Promise<void> {
+  /** Add or replace a runtime upstream, then discover its tools. False when an `http` or `cli` tool has the name. */
+  async upsert(config: McpProxyToolConfig, by: string | null = 'admin-ui'): Promise<boolean> {
     if (this.isFileDefined(config.name)) throw new Error(`Upstream '${config.name}' is defined in splicedock.yaml`);
-    await this.store?.upsertRuntimeTool(config.name, 'mcp_proxy', config, by);
+    if (await this.store?.upsertRuntimeTool(config.name, 'mcp_proxy', config, by) === false) return false;
     this.apply(config);
     await this.refresher.refreshOne(config);
+    return true;
   }
 
   /** Remove a runtime upstream and every tool it contributed. */
   async remove(name: string): Promise<boolean> {
     if (this.isFileDefined(name)) throw new Error(`Upstream '${name}' is defined in splicedock.yaml`);
-    const existed = (await this.store?.deleteRuntimeTool(name)) ?? false;
+    const existed = (await this.store?.deleteRuntimeTool(name, 'mcp_proxy')) ?? false;
     const dropped = this.drop(name);
     return existed || dropped;
   }
@@ -74,12 +75,12 @@ export class McpUpstreamManager {
     for (const c of [...this.proxyConfigs]) {
       if (!this.isFileDefined(c.name) && !wanted.has(c.name)) this.drop(c.name);
     }
-    for (const [name, cfg] of wanted) {
-      const current = this.proxyConfigs.find((c) => c.name === name);
-      if (current && JSON.stringify(current) === JSON.stringify(cfg)) continue;
-      this.apply(cfg);
-      await this.refresher.refreshOne(cfg);
-    }
+    const changed = [...wanted.values()].filter((cfg) => {
+      const current = this.proxyConfigs.find((c) => c.name === cfg.name);
+      return !current || JSON.stringify(current) !== JSON.stringify(cfg);
+    });
+    for (const cfg of changed) this.apply(cfg);
+    await Promise.all(changed.map((cfg) => this.refresher.refreshOne(cfg)));
   }
 
   private apply(config: McpProxyToolConfig): void {

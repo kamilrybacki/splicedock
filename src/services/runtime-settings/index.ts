@@ -1,6 +1,6 @@
 // Runtime feature toggles: a fixed registry of switches an operator may flip from
 // the admin UI without a redeploy. Values persist in the database; reads go through
-// a short TTL cache so sibling replicas converge without an invalidation bus.
+// a short TTL cache, so sibling replicas converge also when a message about the change is lost.
 
 import type { RuntimeSettingsRepository } from '../../contracts/outbound/runtime-settings.js';
 
@@ -45,29 +45,29 @@ export const FEATURES: readonly FeatureDef[] = [
   {
     key: DOCKWATCH_ENFORCEMENT,
     label: 'Dockwatch enforcement',
-    description: 'Hold remote MCP proxies until threat feeds are current, and deny known-bad hosts and packages.',
-    warning: 'Off = fail-open: remote MCP proxies are admitted without indicator checks.',
+    description: 'Hold remote MCP proxies until threat feeds are current, and deny known-bad hosts.',
+    warning: 'Off = fail-open: the hosts of MCP upstreams are not compared with threat sources. The other MCP guard checks stay on.',
     defaultEnabled: true,
   },
   {
     key: DOCKWATCH_FEEDS,
     label: 'Dockwatch feed refresh',
     description: 'Fetch the configured OSINT feeds on a timer and publish new snapshots.',
-    warning: 'Off = snapshots go stale; with enforcement on, ALL remote MCP proxies are held (fail-closed) once sources exceed their max age.',
+    warning: 'Off = snapshots go stale. With enforcement on and a built-in feed configured, ALL remote MCP proxies are held (fail-closed) once the feed exceeds its max age.',
     defaultEnabled: true,
   },
   {
     key: DOCKWATCH_BLOCKING,
     label: 'Dockwatch blocking',
-    description: 'Enforce indicator verdicts. Off = audit-only: would-be denies and holds are logged but admitted.',
-    warning: 'Off = audit-only: known-bad hosts and packages are logged, NOT blocked.',
+    description: 'Enforce indicator verdicts. Off = audit-only: a match is logged and no longer holds or denies an upstream.',
+    warning: 'Off = audit-only: known-bad hosts are logged, NOT blocked.',
     defaultEnabled: true,
   },
   {
     key: MCP_GUARD_BLOCKING,
     label: 'MCP guard blocking',
     description: 'Hold or deny MCP upstreams automatically. Off = audit-only: a new or changed manifest, or a failed check, is recorded and flagged for review but the upstream stays available.',
-    warning: 'Off = audit-only: upstreams that would be held or denied — including by a critical finding or a Dockwatch indicator — are admitted anyway and only warned about (pending review in Approvals). Re-enabling does NOT re-hold upstreams admitted while off. An explicit operator rejection is still enforced.',
+    warning: 'Off = audit-only: upstreams that would be held or denied — including by a critical finding or a Dockwatch indicator — are admitted anyway and only warned about (pending review in Approvals). Re-enabling holds or denies upstreams with a finding again, but not clean ones that were admitted while off. An explicit operator rejection is still enforced.',
     defaultEnabled: true,
   },
   {
@@ -80,7 +80,7 @@ export const FEATURES: readonly FeatureDef[] = [
   {
     key: SKILLS_DISCOVERY_HINTS,
     label: 'Skill discovery hints',
-    description: 'Show ranked skill descriptions in the connection instructions and a "Related skills" line on linked tools. Only reviewed operator skills feed it.',
+    description: 'Show ranked skill descriptions in the connection instructions and a "Related skills" line on linked tools. Only skills from an operator feed it, not imported, learned or upstream ones.',
     warning: 'Off = clients get the plain list of skill names and unchanged tool descriptions.',
     defaultEnabled: false,
   },
@@ -98,6 +98,8 @@ export interface RuntimeFlags {
   isEnabled(key: string): Promise<boolean>;
   list(): Promise<readonly FeatureState[]>;
   set(key: string, enabled: boolean, actor: string): Promise<SetResult>;
+  /** Read the switches from the database again: another replica changed one. */
+  invalidate(): void;
 }
 
 export interface RuntimeFlagsDeps {
@@ -150,6 +152,10 @@ export function createRuntimeFlags(d: RuntimeFlagsDeps): RuntimeFlags {
       cache.set(key, { enabled, updatedAt: t, updatedBy: actor, at: t });
       try { await d.onChange?.(key, enabled); } catch { /* best effort: the TTL reconciles */ }
       return { ok: true, enabled };
+    },
+    invalidate() {
+      // Expired, not deleted: the last value still answers when the database cannot be read.
+      for (const [key, hit] of cache) cache.set(key, { ...hit, at: Number.NEGATIVE_INFINITY });
     },
   };
 }

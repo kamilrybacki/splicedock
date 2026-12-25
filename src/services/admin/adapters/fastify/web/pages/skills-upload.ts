@@ -129,7 +129,7 @@ export const UPLOAD_SCRIPT = `(function () {
 })();`;
 
 export function renderUploadPanel(limits: SkillsUploadLimits): string {
-  const body = `<p class="mb-3 text-xs text-muted-foreground">Pick a skill folder with a top-level SKILL.md; the folder name becomes the skill name. Limit: ${escapeHtml(String(limits.maxFiles))} files, ${escapeHtml(formatBytes(limits.maxTotalBytes))}. Dangerous bundles are refused; suspicious ones are held for review.</p>
+  const body = `<p class="mb-3 text-xs text-muted-foreground">Pick a skill folder with a top-level SKILL.md; the folder name becomes the skill name. Limit: ${escapeHtml(String(limits.maxFiles))} files, ${escapeHtml(formatBytes(limits.maxTotalBytes))}. Dangerous bundles are refused. Suspicious ones are held for review, or blocked if <code>skills.scan.onSuspicious</code> is <code>reject</code>.</p>
 <input id="skills-upload-files" type="file" webkitdirectory multiple data-max-files="${escapeHtml(String(limits.maxFiles))}" data-max-bytes="${escapeHtml(String(limits.maxTotalBytes))}" class="sr-only">
 <label for="skills-upload-files" class="flex cursor-pointer flex-col items-center gap-1 border border-dashed border-border-strong p-5 text-center text-muted-foreground hover:bg-secondary">${icon('folderUp', 'size-6')}<span class="font-mono text-xs uppercase tracking-wider">Choose folder</span><span id="skills-upload-selected" class="break-all font-mono text-[11px] text-faint"></span></label>
 <label class="mt-3 flex items-center gap-2 text-xs text-muted-foreground"><input id="skills-upload-replace" type="checkbox"> Replace existing</label>

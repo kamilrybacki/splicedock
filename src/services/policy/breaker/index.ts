@@ -3,6 +3,7 @@ import type { SqlDb } from '../../database/base.js';
 import {createHash} from 'node:crypto';
 import type {SplicedockConfig} from '../../../config/types.js';
 import type {CallerIdentity} from '../../../common/request/context.js';
+import {logger} from '../../../common/logger.js';
 type Config=SplicedockConfig['server']['breaker'];
 type Row={scope:string; family:string; state:string; opened_at:number; cooldown_until:number; trip_count:number; window_at:number; denials:number; probes:number};
 /** Every read-modify-write runs in one transaction that owns the scope row:
@@ -99,7 +100,7 @@ export class CircuitBreaker {
  if(!r||r.probes>=this.config.half_open_probes)continue;
  if((await this.db.prepare('INSERT INTO breaker_probe_ids(scope,approval_id) VALUES(?,?) ON CONFLICT DO NOTHING').run(s,approvalId)).changes>0)await this.db.prepare('UPDATE breaker_state SET probes=probes+1 WHERE scope=?').run(s);
  }}).immediate();}
- private async guard<T>(fallback:T,fn:()=>Promise<T>):Promise<T> {try{return await fn();}catch(error){try{this.event('storage_error','configured');}catch{/* telemetry cannot affect authorization */}if(this.config.mode==='enforce')throw error;return fallback;}}
+ private async guard<T>(fallback:T,fn:()=>Promise<T>):Promise<T> {try{return await fn();}catch(error){logger.error('breaker storage failed',{mode:this.config.mode,error:error instanceof Error?error.message:String(error)});try{this.event('storage_error','configured');}catch{/* telemetry cannot affect authorization */}if(this.config.mode==='enforce')throw error;return fallback;}}
  async securityDenial(c:CallerIdentity|undefined):Promise<void> {if(c?.authenticated)await this.record(c,true);}
  async record(c:CallerIdentity|undefined,denied:boolean,now=Date.now()):Promise<void> {await this.guard(undefined,()=>this.recordUnsafe(c,denied,now));}
  async force(c:CallerIdentity|undefined,tool:string,argv:readonly string[],now=Date.now()):Promise<boolean> {return await this.guard(false,()=>this.forceUnsafe(c,tool,argv,now));}
