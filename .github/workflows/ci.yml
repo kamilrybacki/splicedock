@@ -6,6 +6,8 @@ on:
     tags: ['v*.*.*']
   pull_request:
     branches: [main]
+  # The tag job starts this workflow on a new release tag.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -158,6 +160,36 @@ jobs:
         run: scripts/smoke/run-image.sh
         env:
           IMG: splicedock:ci
+
+  # A version in package.json that has no tag yet is a new release: tag the
+  # commit and run this workflow on the tag, which publishes it. GitHub starts no
+  # workflow for a tag pushed with GITHUB_TOKEN, hence the explicit start.
+  tag:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'kamilrybacki/splicedock'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # start this workflow on the tag
+      contents: write # push the tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Tag a new version and start its release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$(node -p 'require("./package.json").version')"
+          tagged="$(git ls-remote origin "refs/tags/${tag}^{}" "refs/tags/${tag}" | sort -k2 | tail -n 1 | cut -f 1)"
+          if [ -z "$tagged" ]; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git tag -a "$tag" -m "$tag"
+            git push origin "refs/tags/${tag}"
+          elif [ "$tagged" != "$GITHUB_SHA" ] || gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "${tag} is already tagged; nothing to release"
+            exit 0
+          fi
+          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$tag"
 
   npm:
     needs: test
