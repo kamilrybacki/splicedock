@@ -71,6 +71,13 @@ All notable changes to this project are recorded here. The format follows
   `DELETE /items/` and `/data/{dir}` became `/data/`. It is now refused. In the path of a
   URL and in a command an empty value counts as missing. A path value of `.` or `..`, which
   would address another resource, is refused as well.
+- **A credential never shows up in an error.** A `bearer` or `header` value that does not fit
+  into an HTTP header, because it has a line break in the middle, is refused with the code
+  `secret_invalid`. The value itself is in no error text and no log line. Spaces and line
+  breaks around a value are removed.
+- An `http` tool says why it has no result, for example `ENOTFOUND`, an expired certificate or
+  a timeout, where the agent used to read only `fetch failed`. If the request was sent, the
+  error adds that the call may have taken effect.
 - An `http` tool with a key in a header sends the key only to the server in its `url`, not
   to another server that the API redirects to.
 - A `cli` tool fills in the parameters it declares and nothing else. Other braces in `args`,

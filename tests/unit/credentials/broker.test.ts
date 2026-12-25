@@ -156,6 +156,13 @@ describe('credential broker', () => {
     try {
       expect(await resolveCredentialSource({ from: 'env:BROKER_TEST_TOKEN' }, target, broker)).toBe('static-value');
       expect(await resolveCredentialSource({ mint: 'test' }, target, broker)).toBe('tok-1');
+      // `fetch` quotes a header value it refuses, so such a value must not get that far.
+      vi.stubEnv('BROKER_TEST_TOKEN', ' first-line\nsecond-line\n');
+      await expect(resolveCredentialSource({ from: 'env:BROKER_TEST_TOKEN' }, target, broker)).rejects.toThrow(/^secret_invalid$/);
+      vi.stubEnv('BROKER_TEST_TOKEN', ' one-line\n');
+      expect(await resolveCredentialSource({ from: 'env:BROKER_TEST_TOKEN' }, target, broker)).toBe('one-line');
+      vi.stubEnv('BROKER_TEST_TOKEN', ' \n');
+      await expect(resolveCredentialSource({ from: 'env:BROKER_TEST_TOKEN' }, target, broker)).rejects.toThrow(/^secret_missing$/);
     } finally {
       delete process.env['BROKER_TEST_TOKEN'];
     }

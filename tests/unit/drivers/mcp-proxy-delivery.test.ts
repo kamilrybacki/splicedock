@@ -255,6 +255,7 @@ describe('what a failed call says about the call', () => {
     ['HTTP 502 over SSE', new Error('Error POSTing to endpoint (HTTP 502): x'), 'unknown'],
     ['an odd content type', new StreamableHTTPError(-1, 'Unexpected content type: text/html'), 'unknown'],
     ['a refused connection', lost('ECONNREFUSED'), 'not_run'],
+    ['an expired certificate', lost('CERT_HAS_EXPIRED'), 'not_run'],
     ['a name that does not resolve', lost('ENOTFOUND'), 'not_run'],
     ['a connection closed after the request', lost('UND_ERR_SOCKET'), 'unknown'],
     ['a timeout', new McpError(ErrorCode.RequestTimeout, 'Request timed out'), 'unknown'],

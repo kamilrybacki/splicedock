@@ -319,6 +319,27 @@ describe('callHttpTool', () => {
     expect(await calledUrl(`${API}/search?format=json`, [q], { q: 'a&b' })).toBe(`${API}/search?format=json&q=a%26b`);
   });
 
+  it.each([
+    ['refused', 'GET', new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED', message: 'connect ECONNREFUSED 10.0.0.5:80' } }), 'throws', 'The API cannot be reached: ECONNREFUSED'],
+    ['certificate', 'POST', new TypeError('fetch failed', { cause: { code: 'CERT_HAS_EXPIRED' } }), 'throws', 'The API cannot be reached: CERT_HAS_EXPIRED'],
+    ['reset', 'GET', new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } }), 'answers', 'The API returned no result: the connection was lost (ECONNRESET).'],
+    ['reset', 'POST', new TypeError('terminated', { cause: { code: 'UND_ERR_SOCKET' } }), 'answers', 'The API returned no result: the connection was lost (UND_ERR_SOCKET). The call may have taken effect, so check the state there before you send it again.'],
+    ['timeout', 'DELETE', new DOMException('The operation was aborted due to timeout', 'TimeoutError'), 'answers', 'The API returned no result: it did not answer in time. The call may have taken effect, so check the state there before you send it again.'],
+  ] as const)('says why there is no result: %s on %s', async (_case, method, error, how, text) => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(error));
+    const call = callHttpTool(makeConfig({ method }), {}, unusedBroker());
+    if (how === 'throws') await expect(call).rejects.toThrow(text);
+    else expect(await call).toEqual({ content: [{ type: 'text', text }], isError: true });
+  });
+
+  it('does not blame the API when the request was never sent', async () => {
+    const mockFetch = vi.fn();
+    vi.stubGlobal('fetch', mockFetch);
+    const config = makeConfig({ auth: { type: 'bearer', token: { from: 'env:TEST_UNSET_TOKEN' } } });
+    await expect(callHttpTool(config, {}, unusedBroker())).rejects.toThrow(/^secret_missing$/);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
   it('uses a configured timeout_ms for the abort signal, else defaults to 30s', async () => {
     const mockFetch = vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => 'ok' });
     vi.stubGlobal('fetch', mockFetch);

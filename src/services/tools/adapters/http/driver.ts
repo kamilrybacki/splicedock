@@ -11,6 +11,7 @@ import type { HttpExchange, HttpRequest } from '../../../../contracts/outbound/h
 export type { HttpExchange, HttpRequest } from '../../../../contracts/outbound/http/exchange.js';
 import type { OnSend } from '../../../../contracts/outbound/on-send.js';
 import { paramError } from '../../params.js';
+import { networkFailure, neverConnected } from '../../../../common/http/failure.js';
 import { fetchWithKey } from './redirects.js';
 
 export async function callHttpTool(
@@ -35,6 +36,7 @@ export async function callHttpTool(
     method: config.method,
     ...(hasBody ? { body: JSON.stringify(body.params) } : {}),
   };
+  let sent = false;
   const send = async (signal: AbortSignal) => {
     const authHeaders = await buildHeaders(config, broker);
     const taken = new Set(Object.keys(authHeaders).map(name => name.toLowerCase()));
@@ -44,6 +46,7 @@ export async function callHttpTool(
     const headers = { ...callerHeaders, ...authHeaders };
     signal.throwIfAborted();
     await onSend?.();
+    sent = true;
     const init = { method: request.method, headers, body: request.body, signal };
     if (exchange) return fetch(request.url, { ...init, redirect: 'error' });
     return config.auth.type === 'header' ? fetchWithKey(request.url, init, config.auth.name) : fetch(request.url, init);
@@ -59,8 +62,16 @@ export async function callHttpTool(
     }
     return { content: [{ type: 'text' as const, text }] };
   };
-  // One approved entry grants one send. Automatic retries would spend it again.
-  return exchange ? attempt() : retry(config.retry?.max_attempts ?? 1, config.retry?.backoff_ms ?? 500, attempt);
+  try {
+    // One approved entry grants one send. Automatic retries would spend it again.
+    return await (exchange ? attempt() : retry(config.retry?.max_attempts ?? 1, config.retry?.backoff_ms ?? 500, attempt));
+  } catch (error) {
+    const reason = sent ? networkFailure(error) : undefined;
+    if (reason === undefined) throw error;
+    if (neverConnected(error)) throw new Error(`The API cannot be reached: ${reason}`, { cause: error });
+    const note = config.method === 'GET' ? '' : ' The call may have taken effect, so check the state there before you send it again.';
+    return { content: [{ type: 'text', text: `The API returned no result: ${reason}.${note}` }], isError: true };
+  }
 }
 
 type BodyResult = { params: Record<string, unknown> } | { error: string };

@@ -46,7 +46,7 @@ SIGHUP reloads only the circuit breaker and `policy_defaults`. `server.consent` 
 
 A `from:` or `mint:` credential that cannot be resolved fails the call: Splicedock does not send the request or start the command without it. A bare name in `env` is not checked. If that variable is unset, the command starts without it.
 
-Vault reads are bounded by `server.vault.timeout_ms` (default 3000). Reads and writes of the minted credential store have a fixed limit of 3 seconds. An `http` tool returns `secret_missing`, `vault_unavailable` or `vault_timeout`. A `cli_passthrough` tool returns `vault_unavailable` for all three. An `mcp_proxy` tool mostly shows a connection error; see [Troubleshooting](#troubleshooting). There is no read cache and `fail_closed_auth` cannot be turned off.
+Vault reads are bounded by `server.vault.timeout_ms` (default 3000). Reads and writes of the minted credential store have a fixed limit of 3 seconds. An `http` tool returns `secret_missing`, `secret_invalid`, `vault_unavailable` or `vault_timeout`. A `cli_passthrough` tool returns `vault_unavailable` for a value that it cannot read, whatever the reason. An `mcp_proxy` tool mostly shows a connection error; see [Troubleshooting](#troubleshooting). There is no read cache and `fail_closed_auth` cannot be turned off.
 
 ## Vault access
 
@@ -270,12 +270,14 @@ profiles:
 | Symptom | Cause and fix |
 |---------|---------------|
 | `secret_missing` | The `env:` variable is unset or empty, or the Vault path/field does not exist or is empty. A `cli_passthrough` tool returns `vault_unavailable` for this. |
+| `secret_invalid` | The value of a `bearer` or `header` credential cannot go into an HTTP header, for example because it has a line break in the middle. Spaces and line breaks around the value are removed. |
 | `vault_unavailable` / `vault_timeout` | Vault unreachable, auth failed, the policy denies the path, or slower than `server.vault.timeout_ms`. |
 | Log line `vault unavailable` | Its `reason` says what is wrong: `VAULT_ADDR is not set`, `no Vault token found` (see [Vault access](#vault-access)) or `Vault cannot be reached`, with the network error in `code`. |
 | Log line `vault approle login failed` | The SecretID expired or is wrong; mint a new one. |
 | Log line `vault request failed` with `status: 403` | The Vault policy denies the path. |
 | Log line `vault secret not found` | The path or the mount does not exist. |
 | `Tool '<name>__<tool>' not registered` (`mcp_proxy`) | The gateway could not list the backend's tools, for example because the credential was missing at start-up. The log line `refresh_upstream_failed` has the code. The gateway tries again every `refresh_interval_ms` (default 10 minutes). After the log line `refresh_slow` it still waits for the answer, and adds the tools when it comes. |
+| `The API cannot be reached: <code>` (`http`) | No connection was made, so the call did not run. `<code>` is the network error, for example `ENOTFOUND`, `ECONNREFUSED` or `CERT_HAS_EXPIRED`. |
 | `No proxy driver for namespace '<name>'` (`mcp_proxy`) | The gateway could not connect to the backend, for example because its credential could not be resolved or minted. The log line `lazy upstream connect failed` has the code. |
 | `credential_identity_unauthenticated` | A minted credential needs a profile-token-authenticated caller. |
 | `credential_identity_missing` | No profile identity on the call. |

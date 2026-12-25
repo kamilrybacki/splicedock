@@ -1,4 +1,5 @@
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
+import { neverConnected } from '../../../../common/http/failure.js';
 
 /** What a failed `tools/call` says about the call itself.
  *  - `not_run`: the upstream did not take it, so it can be sent again.
@@ -6,8 +7,6 @@ import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
  *  - `unknown`: it was sent and no usable reply came back. It may have taken effect. */
 export type CallFailure = 'not_run' | 'answered' | 'unknown';
 
-/** Connections that were never opened. */
-const NO_CONNECTION = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
 /** Envoy also answers 503 when the connection broke after it had passed the request on. */
 const PASSED_ON = /reset reason: (?!.*(connection failure|connection timeout|overflow))/i;
 
@@ -18,8 +17,7 @@ export function callFailure(error: unknown): CallFailure {
   const status = httpStatus(error);
   // 3xx and 4xx refuse a request, 503 does not take it. After any other status it may have run.
   if (status !== undefined) return status < 500 || (status === 503 && !PASSED_ON.test(error.message)) ? 'not_run' : 'unknown';
-  const code = (error.cause as { code?: unknown } | undefined)?.code;
-  return typeof code === 'string' && NO_CONNECTION.has(code) ? 'not_run' : 'unknown';
+  return neverConnected(error) ? 'not_run' : 'unknown';
 }
 
 /** An answer that asks for a new session. The specified way is HTTP 404, but some servers answer the call. */
