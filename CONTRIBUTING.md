@@ -22,8 +22,9 @@ pull request against `main`. Pull requests are reviewed and merged here.
 ## Releases and images
 
 CI builds the container image on every push to `main` and publishes
-`ghcr.io/kamilrybacki/splicedock:latest` and `:<commit sha>`. A release is a
-`vX.Y.Z` tag on `main` (matching `version` in `package.json`), which also
+`ghcr.io/kamilrybacki/splicedock:latest` and `:<commit sha>`. To release, merge a
+pull request that raises `version` in `package.json`. When the tests on `main` pass
+and that version has no tag yet, CI creates the tag `vX.Y.Z`. The tag also
 publishes `ghcr.io/kamilrybacki/splicedock:vX.Y.Z` with an SBOM and build
 provenance. Images are built for `linux/amd64` and `linux/arm64`. Pin a tag or a digest in production rather than `:latest`.
 
@@ -39,7 +40,8 @@ The user guide is built from `docs/web/` and deployed to GitHub Pages
 (`https://docs.splicedock.dev/`) by `.github/workflows/pages.yml`
 on every push to `main` that changes it.
 
-Record user-visible changes in [CHANGELOG.md](CHANGELOG.md) before tagging.
+Record user-visible changes in [CHANGELOG.md](CHANGELOG.md) in the pull request that
+raises the version, because merging it starts the release.
 
 ## Security issues
 
