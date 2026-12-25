@@ -194,15 +194,16 @@ PUT /api/v1/policies/kubectl?profile=reader
 ```
 
 `POST /api/v1/policies/:name/dry-run` accepts `{argv, policy?}`, where `policy` is a full entry or a
-bare `cli` policy. It works on `cli_passthrough` tools and checks the `cli` rules. It does not check
-`server.cli_whitelist`, the credential-print denies or the strong-approval path of `gh repo delete`.
-The reply to `DELETE` also has `cleared`. An unknown profile returns 404.
+bare `cli` policy. It works on `cli_passthrough` tools and answers `allow`, `approval` or `deny` in
+`decision`, from the `cli` and `args` rules, the credential-print denies and the built-in refusals of
+the CLI. It runs nothing and requests no approval. It does not check `server.cli_whitelist` or the
+circuit breaker. The reply to `DELETE` also has `cleared`. An unknown profile returns 404.
 
 ## Stored overrides
 
 An override saved through the admin API or the WebUI is stored as `{cli, args, require_strong}`. The
-tool page in the WebUI edits only the `cli` part of `cli_passthrough` tools. Saving there drops the
-approval rules of the entry, so change a tool that has approval rules through the API. A
+tool page in the WebUI has fields for the `cli` part of `cli_passthrough` tools. It keeps `args` and
+`require_strong` as they are; import a JSON file to change those. A
 stored row that holds a flat CLI policy is read as `{cli: <row>}`. In such a row `value_flags`,
 `boolean_flags` and `on_violation` are dropped with a warning in the log. Set flag arity on the
 tool instead.

@@ -1,13 +1,13 @@
 import type { ToolResult } from '../../../../contracts/outbound/tool-result.js';
 import type { OperationExchange } from '../../../../contracts/outbound/operation/exchange.js';
 import type { PolicyDecisionEvent, ToolHooks } from '../../hooks.js';
-import { extractSubcommandPaths, flagTableFor } from '../../../policy/cli/flags/arity.js';
 import { NO_CLI_PROFILES, type CliProfile } from '../../../policy/cli/profiles/index.js';
 import { requireSecret } from '../../../secrets/adapters/vault/guard.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
 import { createIsolatedHome, toolEnvPins, type IsolatedHome } from './isolation.js';
 import { collectSecretValues, redactSecrets } from './redact.js';
-import { credentialDenyMessage, findCredentialDeny } from '../../../policy/cli/credential-deny.js';
+import { credentialDenyMessage } from '../../../policy/cli/credential-deny.js';
+import { builtinVerdict } from '../../../policy/cli/builtin.js';
 import { StringDecoder } from 'node:string_decoder';
 import { KUBECONFIG_RELATIVE_MESSAGE, KUBECONFIG_VAR, kubeconfigIsRelative } from '../../../policy/cli/kubeconfig/path.js';
 import { spawn } from 'node:child_process';
@@ -195,15 +195,8 @@ export async function callCliPassthrough(
       if (!(err instanceof ArgvCanonicalizationError)) throw err;
       return errorResult(argvErrorMessage(err));
     }
-    // Paths the CLI's profile refuses outright (gh: api) or admits only through
-    // a strong approval (gh: repo delete). Ambiguous argv is refused.
-    const cliProfile = cliProfileOf(config.command);
-    // Invocations that exist to print a credential (gh auth token, --jq env.X)
-    // are refused before anything is spawned, whatever the policy says.
-    const credentialDeny = findCredentialDeny(cmdArgs, cliProfile?.credentialDenies, {
-      table: flagTableFor(cliProfile),
-      knownCommands: cliProfile?.knownCommands,
-    });
+    // Refused before anything is spawned, whatever the policy says.
+    const { credentialDeny, brokerRequired, needsStrong } = builtinVerdict(cmdArgs, cliProfileOf(config.command));
     if (credentialDeny) {
       try {
         await injected.circuitBreaker?.securityDenial(currentCaller());
@@ -213,19 +206,13 @@ export async function callCliPassthrough(
       logger.warn('cli_passthrough credential print denied', { tool: config.name, rule: credentialDeny.id });
       return errorResult(credentialDenyMessage(credentialDeny));
     }
-    const { requiresBroker, strongApprovalPaths } = cliProfile ?? {};
-    let needsStrong = false;
-    if (kind === 'run' && (requiresBroker || strongApprovalPaths)) {
-      const candidates = extractSubcommandPaths(cmdArgs, flagTableFor(cliProfile));
-      needsStrong = Boolean(strongApprovalPaths && candidates?.some(strongApprovalPaths));
-      if (!candidates || (requiresBroker && candidates.some(requiresBroker))) {
-        try {
-          await injected.circuitBreaker?.securityDenial(currentCaller());
-        } catch {
-          if (injected.circuitBreaker?.config.mode !== 'observe') return errorResult('breaker_unavailable');
-        }
-        return errorResult('broker_required');
+    if (brokerRequired) {
+      try {
+        await injected.circuitBreaker?.securityDenial(currentCaller());
+      } catch {
+        if (injected.circuitBreaker?.config.mode !== 'observe') return errorResult('breaker_unavailable');
       }
+      return errorResult('broker_required');
     }
     runCwd = reviewed?.cwd ?? resolveRunCwd(args['cwd']);
     runEnv = buildRestrictedEnv(envRefs.map(envRefName));

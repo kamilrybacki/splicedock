@@ -5,9 +5,10 @@
 
 import type { FastifyInstance, FastifyReply } from 'fastify';
 
-import type { CliPassthroughToolConfig } from '../../../../../config/types.js';
+import type { CliPassthroughToolConfig, ToolAccessPolicy } from '../../../../../config/types.js';
 import { cliToolPolicySchema, toolAccessPolicySchema, type ToolConfig } from '../../../../../config/schema.js';
-import { compilePolicy, evaluatePolicy, PolicyCompileError } from '../../../../policy/cli/rules.js';
+import { compilePolicy, PolicyCompileError } from '../../../../policy/cli/rules.js';
+import { previewCall } from '../../../../policy/preview.js';
 import type { PolicyStore } from '../../../../policy/base.js';
 import { AccessPolicyError } from '../../../../policy/access.js';
 import type { CliProfileRegistry } from '../../../../policy/cli/profiles/index.js';
@@ -99,10 +100,10 @@ export function registerPolicyRoutes(
   });
 
   /**
-   * Dry-run an argv against the `cli` rules of a cli_passthrough tool: the
-   * effective ones for ?profile=, or a caller-supplied inline policy ("preview
-   * before save"). The inline policy may be a bare cli policy or a full access
-   * policy; only its `cli` part is evaluated.
+   * Dry-run an argv of a cli_passthrough tool against its policy: the effective
+   * one for ?profile=, or a caller-supplied inline policy ("preview before
+   * save"), which may be a bare cli policy or a full access policy. The reply
+   * has `ok` (it would run now) and `decision`: allow, approval or deny.
    */
   app.post<{
     Params: { name: string };
@@ -122,24 +123,25 @@ export function registerPolicyRoutes(
       return;
     }
 
-    let cli;
+    let access: ToolAccessPolicy | undefined;
     if (req.body?.policy !== undefined) {
       const full = toolAccessPolicySchema.safeParse(req.body.policy);
       const bare = full.success ? null : cliToolPolicySchema.safeParse(req.body.policy);
-      if (full.success) cli = full.data.cli;
-      else if (bare?.success) cli = bare.data;
+      if (full.success) access = full.data;
+      else if (bare?.success) access = { cli: bare.data };
       else { invalidPolicy(reply, bare?.error.message ?? full.error.message); return; }
     } else {
-      cli = (await policyStore.effective(tool.name, scope))?.cli;
+      access = await policyStore.effective(tool.name, scope);
     }
 
     try {
-      const compiled = compilePolicy(cli, {
-        profile: cliProfiles.profileFor(tool.command),
+      const profile = cliProfiles.profileFor(tool.command);
+      const compiled = compilePolicy(access?.cli, {
+        profile,
         knownSubcommands: tool.known_subcommands,
         flags: { value_flags: tool.value_flags, boolean_flags: tool.boolean_flags },
       });
-      reply.send({ data: evaluatePolicy(argv as string[], compiled) });
+      reply.send({ data: previewCall(argv as string[], compiled, profile, access?.args) });
     } catch (err) {
       if (err instanceof PolicyCompileError) { invalidPolicy(reply, err.message); return; }
       throw err;

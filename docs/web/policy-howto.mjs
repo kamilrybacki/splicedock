@@ -14,7 +14,7 @@ export function howto({ when, yaml, sees, verify, mistakes }, { terminal }) {
 
 const denied = rule => '<p>The call returns an error result with the text ' + c(DENIED + rule) + '. The agent gets the rule name only. The longer message is in the dry-run answer. The gateway log has only the rule name.</p>';
 const gh = args => 'Call ' + c('gh__run') + ' with ' + c('{"args": ' + JSON.stringify(args) + '}') + '.';
-const dry = 'You can also test without running anything. Send ' + c('POST /api/v1/policies/<tool>/dry-run') + ' with ' + c('{"argv": [...]}') + ' for a CLI passthrough tool. It returns ' + c('{"data":{"ok":true}}') + ', or ' + c('ok: false') + ' with the rule and message that hit.';
+const dry = 'You can also test without running anything. Send ' + c('POST /api/v1/policies/<tool>/dry-run') + ' with ' + c('{"argv": [...]}') + ' for a CLI passthrough tool. The answer has ' + c('decision') + ': ' + c('allow') + ', ' + c('approval') + ' or ' + c('deny') + ', with the rule and message that hit.';
 
 export const HOWTO = {
   profile: {

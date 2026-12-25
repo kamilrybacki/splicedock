@@ -31,6 +31,14 @@ All notable changes to this project are recorded here. The format follows
   and says why a clean imported or learned skill waits. **Withdraw** appears only for skills
   in the folder it can write to. Uploading to a read-only mount answers `503` with the
   reason, not `500`.
+- **The tool page can save a policy.** Its save, reset and dry-run buttons asked the server
+  for a tool named `undefined` and failed. What the page saves is now what it loaded plus
+  what you edited: `approval_subcommands` and `approval_subcommand_paths` have fields of
+  their own, where the page would have dropped them. It refuses to save while a typed value
+  is not added yet, and shows no subcommand fields for tools that take named arguments.
+- The dry run of a policy gives the answer of a real call. It says `allow`, `approval` or
+  `deny`, and covers the `args` rules, the credential-print denies, `gh api` and
+  `gh repo delete`.
 - **Guard → Automatic approvals** states the limits the gateway enforces, three days or
   20 uses. It used to say seven days. A grant without uses left is listed as "used up"
   instead of "active".

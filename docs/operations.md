@@ -77,8 +77,8 @@ with `approvals__wait`.
 Access policy is a `ToolAccessPolicy` entry, `{cli?, args?, require_strong?}`, keyed by the tool's
 config name. Any tool type can have one: `cli` applies to `cli_passthrough` tools, `args` applies
 to every tool type. An entry can be overridden at runtime through the admin API. The tool's page
-(**Centralize → Tools → tool**) edits only the `cli` part of a `cli_passthrough` tool. Saving there
-drops the approval rules of the entry, so use the API for a tool that has them. Pick the scope at the
+(**Centralize → Tools → tool**) has fields for the `cli` part of a `cli_passthrough` tool. It keeps
+`args` and `require_strong` as they are; import a JSON file to change those. Pick the scope at the
 top: **All profiles** saves an override for every profile, a profile chip one for callers on that
 profile (a dot marks scopes with their own override).
 
@@ -90,8 +90,9 @@ override that only sets `args` drops the `cli` rules of the default.
 **Remove (inherit)** (**reset to file policy** for all profiles) deletes the override at that scope. The API takes `?profile=<name>` on
 `GET`/`PUT`/`DELETE /api/v1/policies/:tool`. `PUT` takes `{"policy": {"cli": {...}, "args": {...},
 "require_strong": true}}`; `/dry-run` takes `{"argv": [...], "policy": ...}` with either a full entry
-or a bare `cli` policy, works on `cli_passthrough` tools only, and checks the `cli` part. An unknown
-profile returns 404. Overrides are persisted in `profile_policy_overrides` (one profile) and
+or a bare `cli` policy and works on `cli_passthrough` tools only. It answers `allow`, `approval` or
+`deny` without running anything or requesting an approval; it does not check `server.cli_whitelist` or
+the circuit breaker. An unknown profile returns 404. Overrides are persisted in `profile_policy_overrides` (one profile) and
 `policy_overrides` (all profiles) and propagate to other
 replicas through the policy invalidation channel and the reconcile poll. A stored
 flat CLI policy is read as `{cli: ...}`. See [access-policy.md](access-policy.md).

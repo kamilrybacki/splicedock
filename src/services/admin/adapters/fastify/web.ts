@@ -244,7 +244,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     if (!requireSession(req, reply, authCtx)) return;
     const [d, count, heldCount] = await Promise.all([opts.detail(req.params.name, req.query.profile || undefined), pendingCount(), heldReviewCount()]);
     if (!d) { reply.code(404).type('text/html').send(renderPage({ title: '404', navKey: 'centralize', subKey: 'tools', body: notice('Tool not found', `No tool named ${escapeHtml(req.params.name)} is registered.`, '/admin/tools', 'All tools'), pendingCount: count, dockwatchHeldCount: heldCount })); return; }
-    reply.type('text/html').send(renderPage({ title: d.view.tool as string, navKey: 'centralize', subKey: 'tools', body: renderToolDetail({ tool: req.params.name, ...(d.description ? { description: d.description } : {}), view: d.view, profiles: d.profiles, profile: d.profile, profile_override: d.profile_override, metric: d.metric, recent: d.recent }), pendingCount: count, dockwatchHeldCount: heldCount }));
+    reply.type('text/html').send(renderPage({ title: d.view.tool as string, navKey: 'centralize', subKey: 'tools', body: renderToolDetail({ tool: req.params.name, takesArgv: d.takes_argv, ...(d.description ? { description: d.description } : {}), view: d.view, profiles: d.profiles, profile: d.profile, profile_override: d.profile_override, metric: d.metric, recent: d.recent }), pendingCount: count, dockwatchHeldCount: heldCount }));
   });
 
   app.get<{ Querystring: { decision?: string } }>('/admin/audit', async (req, reply) => {

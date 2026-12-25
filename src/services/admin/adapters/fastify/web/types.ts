@@ -457,6 +457,8 @@ export interface WebUiOptions {
   detail: (tool: string, profile?: string) => Promise<{
     /** What the tool does, from its config `description`. */
     description?: string;
+    /** Whether the tool takes an argv, so `cli` rules can apply to it. */
+    takes_argv: boolean;
     profiles: string[];
     profile: string | null;
     profile_override: unknown;

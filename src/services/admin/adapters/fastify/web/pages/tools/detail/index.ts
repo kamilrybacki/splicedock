@@ -4,7 +4,7 @@
 // HEAD/NAV/FOOT. All server-side interpolation goes through escapeHtml; no
 // user-controlled data is ever embedded into JS expressions or x-data
 // attributes — the Alpine component is bootstrapped from a JSON blob in a
-// data-* attribute and read via $el.dataset.policy.
+// data-* attribute and read via $root.dataset.policy.
 //
 // The Alpine component body lives in tool-detail-assets.ts to
 // keep this file focused on HTML composition.
@@ -15,6 +15,8 @@ import { TOOL_DETAIL_ALPINE } from './assets.js';
 
 export interface ToolDetailViewInput {
   tool: string;
+  /** False for tools with named arguments (http, mcp_proxy, cli): `cli` rules cannot apply to them. */
+  takesArgv?: boolean;
   /** What the tool does, from its config `description` (escaped on render). */
   description?: string;
   view: {
@@ -161,20 +163,6 @@ function regexTagInputFor(name: string, label: string): string {
   </div>`);
 }
 
-function approvalToggle(model: string): string {
-  return `<label class="${TOGGLE}"><input type="checkbox" class="accent-primary" x-model="${model}" /> approval</label>`;
-}
-
-function denySubcommandsField(): string {
-  const key = 'in_deny_sc';
-  return field('deny_subcommands (toggle approval per-entry)', `<div class="${WRAP}">
-    <template x-for="(e, i) in policy.deny_sc_entries" :key="i">
-      ${chip(`<span x-text="e.value"></span>${approvalToggle('e.approval')}${removeBtn('removeDenyEntry(i)')}`)}
-    </template>
-    <input type="text" class="${WRAP_INPUT}" placeholder="subcommand name" x-model="inputs.${key}" @keydown="handleDenyEntryKey($event, '${key}')" />
-  </div>`);
-}
-
 function groupButton(click: string, title: string, text: string): string {
   return `<button type="button" class="${btnCls('ghost')}" @click="${click}" title="${title}">${text}</button>`;
 }
@@ -194,22 +182,6 @@ function pathGroupField(name: string, label: string): string {
   <button type="button" class="${btnCls('outline')}" @click="addGroup('${name}')">+ add group</button>`);
 }
 
-function denyPathsField(): string {
-  return field('deny_subcommand_paths (toggle approval per-row)', `<template x-for="(e, gi) in policy.deny_sp_entries" :key="gi">
-    <div class="${GROUP_ROW}">
-      <div class="${WRAP} min-w-0 flex-1">
-        <template x-for="(t, ti) in e.path" :key="ti">
-          ${chip(`<span x-text="t"></span>${removeBtn('removeDenyPathTag(gi, ti)')}`)}
-        </template>
-        <input type="text" class="${WRAP_INPUT}" placeholder="segment" x-model="inputs['deny_sp_g_' + gi]" @keydown="handleDenyPathTagKey($event, gi, 'deny_sp_g_' + gi)" />
-      </div>
-      ${approvalToggle('e.approval')}
-      ${groupButton('removeDenyPath(gi)', 'remove row', '× row')}
-    </div>
-  </template>
-  <button type="button" class="${btnCls('outline')}" @click="addDenyPath()">+ add path</button>`);
-}
-
 function renderActionBar(): string {
   return `<div class="sticky bottom-0 mt-4 flex flex-wrap items-center gap-2 border-t border-border bg-background py-3">
   <button type="button" class="${btnCls('primary')}" @click="applyOverride()" x-text="scopeProfile ? 'save for ' + scopeProfile : 'save for all profiles'"></button>
@@ -220,11 +192,20 @@ function renderActionBar(): string {
 </div>`;
 }
 
-function renderEditorColumn(): string {
+function renderEditorColumn(takesArgv: boolean): string {
+  if (!takesArgv) {
+    return panel({
+      title: 'Policy',
+      body: `<p class="text-sm text-muted-foreground">This tool takes named arguments, so subcommand rules do not apply to it. Its policy can hold <code>args</code> rules and <code>require_strong</code>. Import a JSON file to change them here, or edit the profile.</p>
+${renderActionBar()}`,
+    });
+  }
   const body = `${tagInputFor('allow_subcommands', 'allow_subcommands', 'subcommand name')}
-${denySubcommandsField()}
+${tagInputFor('deny_subcommands', 'deny_subcommands', 'subcommand name')}
+${tagInputFor('approval_subcommands', 'approval_subcommands (a person approves each call)', 'subcommand name')}
 ${pathGroupField('allow_subcommand_paths', 'allow_subcommand_paths')}
-${denyPathsField()}
+${pathGroupField('deny_subcommand_paths', 'deny_subcommand_paths')}
+${pathGroupField('approval_subcommand_paths', 'approval_subcommand_paths (a person approves each call)')}
 ${tagInputFor('deny_args', 'deny_args (substring deny on any argv element)', 'substring')}
 ${regexTagInputFor('deny_args_regex', 'deny_args_regex (per-element regex)')}
 ${regexTagInputFor('deny_argv_regex', 'deny_argv_regex (against joined argv)')}
@@ -254,11 +235,12 @@ function renderDryRunSection(): string {
 </div>
 <div x-show="dryError" x-cloak class="mt-2 text-xs text-destructive" x-text="dryError"></div>
 <div x-show="dryResult" x-cloak class="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-  <span class="inline-flex border px-1.5 py-px font-mono text-[11px] uppercase" :class="${decisionCls}" x-text="dryResult && (dryResult.decision || 'allow')"></span>
+  <span class="inline-flex border px-1.5 py-px font-mono text-[11px] uppercase" :class="${decisionCls}" x-text="dryResult && dryResult.decision"></span>
   <span x-show="dryResult && dryResult.rule">rule: <code x-text="dryResult && dryResult.rule"></code></span>
   <span x-show="dryResult && dryResult.matched">matched: <code x-text="dryResult && dryResult.matched"></code></span>
-  <span x-show="dryResult && dryResult.message">· <span x-text="dryResult && dryResult.message"></span></span>
-</div>`;
+  <span x-show="dryResult && dryResult.message" x-text="dryResult && dryResult.message"></span>
+</div>
+<p class="mt-2 text-xs text-muted-foreground">Checks the policy as edited above. Nothing runs, and no approval is requested. The command whitelist and the circuit breaker are not checked.</p>`;
   return `<div class="mt-4">${panel({ title: 'Dry-run argv', body })}</div>`;
 }
 
@@ -284,6 +266,7 @@ export function renderToolDetail(view: ToolDetailViewInput): string {
     : (view.view.override ? JSON.stringify(view.view.override) : JSON.stringify(view.view.effective ?? {}));
   // Baseline for the diff: what this scope would inherit if it had no override.
   const filePolicyJson = JSON.stringify((view.profile ? view.view.effective : view.view.file_policy) ?? null);
+  const takesArgv = view.takesArgv !== false;
 
   return `<style>[x-cloak] { display: none !important; }</style>
 ${renderStatusStrip(view)}
@@ -294,12 +277,13 @@ ${renderMetricsStrip(view)}
      data-tool="${escapeHtml(view.tool)}"
      data-profile="${escapeHtml(view.profile ?? '')}"
      data-policy="${escapeHtml(activePolicyJson)}"
-     data-file-policy="${escapeHtml(filePolicyJson)}">
+     data-file-policy="${escapeHtml(filePolicyJson)}"
+     data-argv="${String(takesArgv)}">
   <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-    ${renderEditorColumn()}
+    ${renderEditorColumn(takesArgv)}
     ${renderPreviewColumn()}
   </div>
-  ${renderDryRunSection()}
+  ${takesArgv ? renderDryRunSection() : ''}
 </div>
 
 ${renderRecentActivity(view)}
