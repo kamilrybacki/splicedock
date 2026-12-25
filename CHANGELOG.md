@@ -71,6 +71,14 @@ All notable changes to this project are recorded here. The format follows
   `DELETE /items/` and `/data/{dir}` became `/data/`. It is now refused. In the path of a
   URL and in a command an empty value counts as missing. A path value of `.` or `..`, which
   would address another resource, is refused as well.
+- For an `http` or `cli` tool the argument `null` means that the parameter is left out, for
+  the `args` rules as well. It was sent as the text `null`, for example `DELETE /items/null`.
+  A `json` parameter still sends it.
+- Two entries under `tools` with the same name no longer mix. With two MCP servers called
+  `up`, the gateway listed the tools of one and sent the calls to the other. The last entry
+  is used now, and the log says so.
+- `tools/list` never names a tool twice. A tool with the name of one of the gateway's own,
+  such as `approvals__wait`, made some clients refuse the whole list.
 - **A credential never shows up in an error.** A `bearer` or `header` value that does not fit
   into an HTTP header, because it has a line break in the middle, is refused with the code
   `secret_invalid`. The value itself is in no error text and no log line. Spaces and line

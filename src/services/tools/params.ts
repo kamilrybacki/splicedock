@@ -10,6 +10,12 @@ function mismatch(format: Param['format'], value: string): string | undefined {
   return undefined;
 }
 
+/** Agents send null for a parameter that they leave out. Only a `json` parameter can carry it to the backend. */
+export function withoutNulls(params: readonly Param[], args: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const keep = new Set(params.filter(param => param.format === 'json').map(param => param.name));
+  return Object.fromEntries(Object.entries(args).filter(([name, value]) => value !== null || keep.has(name)));
+}
+
 /**
  * Why the arguments do not fit the declared parameters. The drivers get every argument as text.
  * `emptyIsMissing`: an empty value of this required parameter would change what the call does.

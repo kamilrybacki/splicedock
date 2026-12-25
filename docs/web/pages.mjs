@@ -67,7 +67,7 @@ function driverExamples() {
       'catalog__product', { sku: 'P-100' }, '{"sku":"P-100","name":"Desk lamp"}',
       '<details><summary>Required and optional parameters</summary>' +
         paragraph('The gateway refuses a call that leaves out a parameter with <code>required: true</code>. In the path such a parameter must not be empty either, because <code>DELETE /products/</code> may do more than <code>DELETE /products/P-100</code>. So set <code>required: true</code> on every path parameter that names one object. A path value of <code>.</code> or <code>..</code> is always refused.') +
-        paragraph('A parameter without <code>required</code> can be left out. The gateway then uses its <code>default</code>. Without one it leaves the parameter out of the query, the headers and the JSON body. Only text in the body is sent as an empty string.') + '</details>' +
+        paragraph('A parameter without <code>required</code> can be left out. The value <code>null</code> means the same. The gateway then uses the parameter’s <code>default</code>. Without one it leaves the parameter out of the query, the headers and the JSON body. Only text in the body is sent as an empty string, and a <code>json</code> parameter keeps its <code>null</code>.') + '</details>' +
         '<details><summary>When the API does not answer</summary>' +
         paragraph('The gateway sends a call once and waits 30 seconds for the answer. Set <code>timeout_ms</code> for another limit, up to 20 minutes (<code>1200000</code>). Without an answer the agent gets an error with the reason. If the request was sent, the error also says that the call may have taken effect.') +
         paragraph('To repeat a call after a broken connection or a timeout, set <code>retry.max_attempts</code> and <code>retry.backoff_ms</code>. Do this only for requests that can safely run twice. An error answer such as HTTP 500 is not repeated.') + '</details>' +
@@ -114,7 +114,9 @@ policy_defaults:
         '<details><summary>Check that the policy denies another command</summary>' +
         toolCall('git__run', { args: ['status'] }, 2) +
         terminal('Policy error text', 'Denied by policy.allow_subcommands') +
-        paragraph('The gateway returns a tool error and does not start Git. See <a href="policies.html#order">policy evaluation order</a> for rule precedence.') + '</details>',
+        paragraph('The gateway returns a tool error and does not start Git. See <a href="policies.html#order">policy evaluation order</a> for rule precedence.') + '</details>' +
+        '<details><summary>Working directory</summary>' +
+        paragraph('An agent can name a directory with <code>cwd</code>, for example the repository it works on. The directory must exist where the gateway runs. Without <code>cwd</code>, or when the directory does not exist there, the command runs in the directory in which the gateway was started.') + '</details>',
     )],
   ];
 
@@ -122,6 +124,9 @@ policy_defaults:
     '<a href="#' + id + '"><code>' + driver + '</code></a>', purpose,
   ])) +
     paragraph('Start from the <a href="start.html#config">Quickstart configuration</a>. Merge the shown keys into the existing YAML, keeping other tools and allowlist entries. Restart the gateway after editing it. If the profile already exists, update its tool list in the <a href="profiles.html#editor">profile editor</a>. Connect with a <a href="connect.html#create-token">token for that profile</a>, then call the named tool in your MCP client. The JSON snippets show the request sent by the client.') +
+    '<details><summary>Tool names, and tools that do not show up</summary>' +
+    paragraph('An agent sees <code>&lt;namespace&gt;__&lt;name&gt;</code>, and <code>&lt;server name&gt;__&lt;tool&gt;</code> for the tools of an MCP server. Give each entry a name of its own. When two entries take the same name, the gateway uses the last one and logs <code>config tools share a name</code>. The gateway has tools of its own under <code>approvals</code>, <code>code_mode</code>, <code>dockwatch</code>, <code>skills</code> and <code>tool_authoring</code>, so choose other names.') +
+    paragraph('Most clients read the list of tools only when they connect. Reconnect the client after you add a tool or change a profile.') + '</details>' +
     '<details><summary>Start the local MCP and HTTP demo server</summary>' +
     paragraph('From the repository checkout, after installing dependencies, run this command in a separate terminal. The <a href="examples/driver-backends.mjs">demo server source</a> binds to <code>127.0.0.1:9001</code>. Start it before the gateway on the same machine. Stop it with Ctrl+C.') +
     terminal('Terminal', 'node docs/web/examples/driver-backends.mjs') + '</details>' +

@@ -118,6 +118,15 @@ describe('approvals of args rules', () => {
     expect(await statuses()).toEqual(['pay__send consumed']);
   });
 
+  it('http: null is a parameter that was left out, for the rule and for the request', async () => {
+    vi.stubEnv('SETTLEMENT_TEST_CREDENTIAL', 'placeholder');
+    const result = await approved('pay__send', { amount: null, note: null });
+    expect(result).toMatchObject({ isError: true, content: [{ text: "Missing required parameter 'amount'" }] });
+    expect(sent).toBe(0);
+    expect(await approvals.list({})).toMatchObject([{ status: 'approved', argv: ['{}'] }]);
+    expect((await call('pay__send', {})).content).toEqual(result.content);
+  });
+
   it('cli: a command that cannot start keeps it, a started one spends it', async () => {
     expect((await approved('ops__gone', { code: '0' })).isError).toBe(true);
     expect(await statuses()).toEqual(['ops__gone approved']);

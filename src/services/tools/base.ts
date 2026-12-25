@@ -89,7 +89,7 @@ export class ToolService implements ToolDefinitions {
             },
             cwd: {
               type: 'string',
-              description: 'Working directory for the command. Pass the current project/repo path so workspace-aware tools (git context, local config, file arguments) resolve correctly. Omit to use the splicedock process cwd.',
+              description: 'Working directory for the command. Pass the current project/repo path so workspace-aware tools (git context, local config, file arguments) resolve correctly. It has to exist where Splicedock runs. Without it, or if it does not exist there, the command runs in the directory of the Splicedock process.',
             },
           },
           required: ['args'],

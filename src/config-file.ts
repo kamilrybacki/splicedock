@@ -3,6 +3,7 @@ import { loadYamlDocument } from './yaml-load.js';
 import { builtinCliProfiles } from './builtin-backends.js';
 import { logger } from './common/logger.js';
 import { ignoredKeys } from './config/ignored-keys.js';
+import { withoutReplacedTools } from './config/repeated-tools.js';
 import { validateConfig } from './config/loader.js';
 import type { SplicedockConfig } from './config/types.js';
 import type { CliProfileRegistry } from './services/policy/cli/profiles/index.js';
@@ -17,7 +18,9 @@ export function parseConfig(
   const config = validateConfig(document, env, cliProfiles);
   const keys = ignoredKeys(document, config);
   if (keys.length > 0) logger.warn('config keys ignored', { keys });
-  return config;
+  const { tools, repeated } = withoutReplacedTools(config.tools);
+  if (repeated.length > 0) logger.warn('config tools share a name, the last one is used', { names: repeated });
+  return { ...config, tools };
 }
 
 export function loadConfig(

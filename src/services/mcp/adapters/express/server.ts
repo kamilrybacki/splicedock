@@ -18,6 +18,7 @@ import type { ProfileAccess } from '../../../profiles/base.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
 import type { ToolRegistry } from '../../../tools/registry.js';
 import type { ToolCallObserver } from '../../../tools/hooks.js';
+import { withoutNulls } from '../../../tools/params.js';
 import { spillResultFiles } from '../../../upstreams/adapters/mcp/result-files.js';
 import { McpProxyDriver, proxyDriverKey, usesMintedCredential } from '../../../upstreams/adapters/mcp/driver.js';
 import { executeWithPreflight, type ReplayPhase } from '../../../code-mode/preflight.js';
@@ -240,9 +241,11 @@ export function buildMcpServer(
         return undefined;
       })
       : undefined;
+    // The gateway answers calls to its own names itself, and clients refuse a list with a name in it twice.
+    const callable = visible.filter((tool) => !builtinTool(tool.name) && tool.name !== codeModeDef.name);
     const listed = pointers && pointers.size > 0
-      ? visible.map((tool) => { const line = pointers.get(tool.name); return line === undefined ? tool : withPointer(tool, line); })
-      : visible;
+      ? callable.map((tool) => { const line = pointers.get(tool.name); return line === undefined ? tool : withPointer(tool, line); })
+      : callable;
     return {
       tools: [
         ...(profileService.isCodeModeEnabled(profile) ? [codeModeDef] : []),
@@ -253,18 +256,11 @@ export function buildMcpServer(
     } as ListToolsResult;
   });
 
-  const dispatch = async (toolName: string, rawArgs: Record<string, unknown>, signal?: AbortSignal, preflight?: PreflightCall): Promise<ToolResult> => {
+  const dispatch = async (toolName: string, callArgs: Record<string, unknown>, signal?: AbortSignal, preflight?: PreflightCall): Promise<ToolResult> => {
     const { exchange, operation } = preflight ?? {};
     const simulated = preflight?.phase === 'preview';
     const requestId = randomUUID().slice(0, 12);
     const safeName = sanitizeForLog(toolName);
-
-    // Preserve native types (arrays, objects, numbers, booleans) for MCP proxy drivers.
-    // Only stringify for legacy HTTP/CLI drivers that require string values.
-    const stringArgs = Object.fromEntries(
-      // Structured values (for `format: json` params) are serialised, not String()-ed to "[object Object]".
-      Object.entries(rawArgs).map(([k, v]) => [k, typeof v === 'string' ? v : typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v)])
-    );
 
     const builtin = builtinTool(toolName);
     // Built-ins are never registry-backed, so Code Mode preflight refuses them too.
@@ -281,7 +277,7 @@ export function buildMcpServer(
       } as ToolResult;
     }
 
-    if (builtin) return builtin.call(rawArgs, { signal });
+    if (builtin) return builtin.call(callArgs, { signal });
 
     // In production, toolRegistry is always provided; missing it is a misconfiguration.
     if (!toolRegistry) {
@@ -295,6 +291,15 @@ export function buildMcpServer(
     }
 
     const entry = found;
+    // Policy, approval card and driver get the same arguments, with native types (arrays, objects, numbers, booleans).
+    const rawArgs = entry.driver === 'http' || entry.driver === 'cli'
+      ? withoutNulls((entry.config as HttpToolConfig | CliToolConfig).params ?? [], callArgs)
+      : callArgs;
+    // Only the HTTP and CLI drivers need text. Structured values (for `format: json` params) are
+    // serialised, not String()-ed to "[object Object]".
+    const stringArgs = Object.fromEntries(
+      Object.entries(rawArgs).map(([k, v]) => [k, typeof v === 'string' ? v : typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v)])
+    );
     let settle: ArgsSettle | undefined;
     if (argsGuard) {
       const gate = await argsGuard({
