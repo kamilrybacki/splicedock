@@ -36,6 +36,11 @@ describe('monitor', () => {
     expect(html).toContain('Calls per hour, last 24 hours');
   });
 
+  it('draws each deny rule as a share of the most frequent one', () => {
+    const html = renderMonitorPage({ entries: [], tools: [], metrics: [{ ...metric, deny: 5, rule_denies: { often: 4, once: 1 } }] });
+    expect([...html.matchAll(/bg-destructive" style="width:(\d+)%"/g)].map(m => m[1])).toEqual(['100', '25']);
+  });
+
   it('pre-selects the ?tool filter, escaped, and offers it as an option', () => {
     const html = renderMonitorPage({ entries: [], tools: [], metrics: [], initialTool: 'x"><script>alert(1)</script>' });
     expect(html).not.toContain('<script>alert(1)</script>');

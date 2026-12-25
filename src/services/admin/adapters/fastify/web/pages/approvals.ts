@@ -302,8 +302,15 @@ function drainRatio(requestedAt: number, expiresAt: number, now: number): string
 
 const exactHtml = (text: string): string => callHtml(showExactly(text), escapeHtml);
 
+const isSkillReview = (row: ApprovalRowSummary): boolean => row.rule === 'skill_review';
+
+/** The text that made a rule hold the call. A skill review has none: it stores the start of the digest there. */
+const matchedText = (row: ApprovalRowSummary): string | null => isSkillReview(row) ? null : row.matched;
+
 /** The whole command as HTML, with muted flags and the text that matched the rule in one `<mark>`. */
-function renderCommandHtml({ tool, rule, argv, matched }: ApprovalRowSummary): string {
+function renderCommandHtml(row: ApprovalRowSummary): string {
+  const { tool, rule, argv } = row;
+  const matched = matchedText(row);
   const cmd = [showExactly(tool), ...(argv.length > 0 ? [commandText(rule, argv)] : [])].join(' ');
   const wordHtml = (word: string): string => isolateRtl(escapeHtml(word));
   const from = matched ? cmd.indexOf(matched) : -1;
@@ -386,9 +393,10 @@ function renderActiveRequest(
     ? `<div class="q-drain" role="presentation"><i class="${urgentCls.trim()}" data-q-drain data-expires="${escapeHtml(String(row.expires_at))}" data-requested="${escapeHtml(String(row.requested_at))}" style="--p:${ratio}"></i></div>`
     : '';
 
-  const whyHtml = row.matched
-    ? `Held by <code>${escapeHtml(row.rule)}</code> because it matched <mark>${escapeHtml(row.matched)}</mark>.`
-    : `Held by <code>${escapeHtml(row.rule)}</code>.`;
+  const matched = matchedText(row);
+  const whyHtml = isSkillReview(row) && pending
+    ? 'No agent gets this skill before you approve it. Read its files first: this page shows only what the scan found.'
+    : `Held by <code>${escapeHtml(row.rule)}</code>${matched ? ` because it matched <mark>${escapeHtml(matched)}</mark>` : ''}.`;
 
   const ctxHtml = row.approval_context
     ? `<blockquote class="q-ctx">${escapeHtml(row.approval_context)}</blockquote>`

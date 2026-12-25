@@ -259,6 +259,10 @@ All notable changes to this project are recorded here. The format follows
   cannot act on this gateway now says "Not running". The admission gate says when MCP Guard
   is off, only audits, or has no built-in feed, and a stale feed is only called blocking
   when it holds something.
+- The request for a skill review asks you to read the files of the skill. It used to say that
+  the review "matched" the start of a checksum. The metrics page speaks of tool calls, not of
+  "CLI calls", because it counts every tool. On a phone the tabs and the approval queue start
+  with the current entry in view.
 - The texts on the Guard pages match the code: which upstreams wait for a decision and what
   an approval releases, that the model in the Code Mode policy is used for Code Mode only, and
   that the judge key belongs to the shared connection.

@@ -35,6 +35,14 @@ describe('the card of a held call', () => {
     expect(fact(html, 'Where')).toBeUndefined();
   });
 
+  it('asks to read the files of a skill, and calls no part of its digest a match', () => {
+    const review = { rule: 'skill_review', tool: 'skill_review', argv: ['skill:deploy', 'sha256:0123456789abcdef0123'], matched: 'sha256:0123456789abcdef' };
+    expect(card(review)).toContain('Read its files first: this page shows only what the scan found.');
+    expect(card({ ...review, status: 'approved' })).toContain('Held by <code>skill_review</code>.');
+    expect(card(review) + card({ ...review, status: 'approved' })).not.toMatch(/<mark>|because it matched/);
+    expect(card({ matched: 'pr' })).toContain('because it matched <mark>pr</mark>.');
+  });
+
   it('says that a security key is needed, and explains it only then', () => {
     expect(fact(card({ level: 'strong' }), 'Consent')).toContain('Hardware key tap');
     expect(card({ level: 'strong' })).toContain(KEY_HINT);
