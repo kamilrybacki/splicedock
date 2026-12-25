@@ -68,3 +68,44 @@ describe('ToolRegistry', () => {
     expect(registry.isFileDefined('nonexistent')).toBe(false);
   });
 });
+
+describe('tools of MCP servers', () => {
+  const server = (name: string) => ({ type: 'mcp_proxy', name }) as RegistryEntry['config'];
+  const offers = (...names: string[]) => names.map((name) => ({ name, inputSchema: { type: 'object' as const } }));
+  const drivers = (registry: ToolRegistry) => Object.fromEntries(registry.getAllTools().map(({ id, driver }) => [id, driver]));
+
+  it.each([
+    ['in the file', (registry: ToolRegistry) => { registry.addFileTool(makeEntry('up__x')); }],
+    ['at runtime', (registry: ToolRegistry) => { registry.addRuntimeTool(makeEntry('up__x', 'runtime')); }],
+  ])('do not take the name of a tool that is configured %s, whichever comes first', (_where, configure) => {
+    for (const steps of [['configure', 'refresh'], ['refresh', 'configure'], ['configure', 'refresh', 'refresh', 'drop']]) {
+      const registry = new ToolRegistry();
+      for (const step of steps) {
+        if (step === 'configure') configure(registry);
+        else if (step === 'refresh') registry.replaceToolsForUpstream(server('up'), offers('up__x', 'up__y'));
+        else registry.replaceToolsForUpstream(server('up'), offers('up__y'));
+      }
+      expect(registry.getTool('up__x')?.driver, steps.join()).toBe('http');
+      expect(drivers(registry)).toEqual({ up__x: 'http', up__y: 'mcp_proxy' });
+    }
+  });
+
+  it('are told apart from it, and come back when it is removed', () => {
+    const registry = new ToolRegistry();
+    registry.addRuntimeTool(makeEntry('up__x', 'runtime'));
+    expect(registry.replaceToolsForUpstream(server('up'), offers('up__x', 'up__y'))).toEqual(['up__x']);
+    expect(registry.isFileDefined('up__x')).toBe(false);
+    expect(registry.removeTool('up__x')).toBe(true);
+    expect(registry.getTool('up__x')?.driver).toBe('mcp_proxy');
+  });
+
+  it('are replaced and removed for the named server only', () => {
+    const registry = new ToolRegistry();
+    registry.replaceToolsForUpstream(server('up__db'), offers('up__db__x'));
+    registry.replaceToolsForUpstream(server('up'), offers('up__y'));
+    registry.replaceToolsForUpstream(server('up'), offers('up__z'));
+    expect(Object.keys(drivers(registry)).sort()).toEqual(['up__db__x', 'up__z']);
+    registry.removeUpstreamTools('up');
+    expect(Object.keys(drivers(registry))).toEqual(['up__db__x']);
+  });
+});

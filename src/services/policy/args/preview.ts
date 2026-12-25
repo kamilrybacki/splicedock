@@ -26,7 +26,7 @@ function redactText(text: string): string {
 }
 
 function redact(value: unknown, bareKey = false): unknown {
-  if (typeof value === 'string') return redactText(bareKey ? hideTokens(value, SHORT_TOKEN) : value);
+  if (typeof value === 'string') return bareKey ? hideTokens(redactText(value), SHORT_TOKEN) : redactText(value);
   if (value === null || typeof value !== 'object') return value;
   if (Array.isArray(value)) return value.map(item => redact(item, bareKey));
   const out: Record<string, unknown> = {};

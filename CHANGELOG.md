@@ -83,8 +83,14 @@ All notable changes to this project are recorded here. The format follows
 - Two entries under `tools` with the same name no longer mix. With two MCP servers called
   `up`, the gateway listed the tools of one and sent the calls to the other. The last entry
   is used now, and the log says so.
+- An `http` or CLI tool keeps its name when an MCP server offers a tool with the same one.
+  The tool of the server used to take its place, and when the server dropped that tool, the
+  configured one was gone as well until a restart. The log names such tools.
+- An MCP server or a namespace whose name contains two underscores, such as `my__db`, works.
+  Its calls went to the server `my`, and its tools could disappear from the list.
 - `tools/list` never names a tool twice. A tool with the name of one of the gateway's own,
-  such as `approvals__wait`, made some clients refuse the whole list.
+  such as `approvals__wait`, made some clients refuse the whole list. Code Mode does not offer
+  such a tool to a script either.
 - **A credential never shows up in an error.** A `bearer` or `header` value that does not fit
   into an HTTP header, because it has a line break in the middle, is refused with the code
   `secret_invalid`. The value itself is in no error text and no log line. Spaces and line
@@ -107,11 +113,11 @@ All notable changes to this project are recorded here. The format follows
   used to be missing without a word, also for `cli_passthrough` tools.
 - The `url` of an `http` tool may hold a query of its own, and the same parameter more than
   once.
-- `result_files` keeps a file that an earlier result refers to when a later result with the
-  same file fails, and stores the same file for several calls at once. Such calls used to
-  fail with `ENOENT`.
-- The log says why Vault is unavailable: no address, no token, or no connection. The agent
-  still gets only the code.
+- `result_files` keeps a file that one result refers to when another result with the same
+  file fails, and stores the same file for several calls at once. Such calls used to fail
+  with `ENOENT`.
+- The log says why Vault is unavailable: no address, no token, a refused login, or no
+  connection. The agent still gets only the code.
 - A failed call no longer ends the other calls that run on the same MCP session, an error
   answer no longer throws the session away, and a server that was down while the gateway
   renewed its credential works again without a restart. Code Mode preflight opens the

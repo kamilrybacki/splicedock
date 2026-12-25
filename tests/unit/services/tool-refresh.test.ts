@@ -4,7 +4,7 @@ import { ToolRefreshService } from '../../../src/services/tools/refresh.js';
 const mockResolve = vi.fn().mockResolvedValue(['10.0.0.1']);
 const mockPickOne = vi.fn().mockReturnValue('10.0.0.1');
 const mockRegistry = {
-  replaceToolsForUpstream: vi.fn(),
+  replaceToolsForUpstream: vi.fn((): string[] => []),
 };
 const mockMetrics = {
   refreshSuccess: { inc: vi.fn() },
@@ -43,6 +43,12 @@ describe('ToolRefreshService', () => {
     expect(mockDriver.listTools).toHaveBeenCalled();
     expect(mockRegistry.replaceToolsForUpstream).toHaveBeenCalledWith(configs[0], expect.any(Array));
     expect(mockMetrics.refreshSuccess.inc).toHaveBeenCalledWith({ upstream: 'seq' });
+  });
+
+  it('logs the tools whose name a configured tool has', async () => {
+    mockRegistry.replaceToolsForUpstream.mockReturnValueOnce(['seq__search']);
+    await svc.probeOnce();
+    expect(mockLogger.warn).toHaveBeenCalledExactlyOnceWith('refresh_names_taken', { upstream: 'seq', tools: ['seq__search'] });
   });
 
   it('start/stop setInterval lifecycle', async () => {
@@ -141,7 +147,7 @@ describe('ToolRefreshService with a server that does not answer', () => {
     const waiting = new Map<string, () => void>();
     const svc = new ToolRefreshService(
       configs as never,
-      { replaceToolsForUpstream: (cfg: { name: string }) => { found.push(cfg.name); } } as never,
+      { replaceToolsForUpstream: (cfg: { name: string }) => { found.push(cfg.name); return []; } } as never,
       { resolve: async () => ['10.0.0.1'] } as never,
       mockMetrics as never, mockLogger as never, 600_000,
       (cfg) => ({
@@ -172,9 +178,9 @@ describe('ToolRefreshService with a server that does not answer', () => {
   });
 
   it('does not wait again for a check that is late already', async () => {
-    const { svc, opened, found, answer } = setup(['silent', 'works'], ['silent']);
+    const { svc, opened, found, answer } = setup(['silent', 'works'], ['silent'], 400);
     await svc.probeOnce();
-    expect(await elapsed(svc.probeOnce())).toBeLessThan(PATIENCE - 10);
+    expect(await elapsed(svc.probeOnce())).toBeLessThan(300);
     expect(opened).toEqual(['silent', 'works', 'silent', 'works']); // the server is asked again all the same
     expect(found).toEqual(['works', 'works']);
     answer('silent');
@@ -200,7 +206,7 @@ describe('ToolRefreshService with a server that does not answer', () => {
     const configs = [upstream('a')];
     const svc = new ToolRefreshService(
       configs as never,
-      { replaceToolsForUpstream: (_: unknown, tools: string[]) => { registered.push(tools); } } as never,
+      { replaceToolsForUpstream: (_: unknown, tools: string[]) => { registered.push(tools); return []; } } as never,
       { resolve: async () => ['10.0.0.1'] } as never,
       mockMetrics as never, mockLogger as never, 600_000,
       () => ({ connect: async () => undefined, listTools: () => new Promise((resolve) => { lists.push(resolve as never); }), disconnect: async () => undefined }),

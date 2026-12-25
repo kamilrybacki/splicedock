@@ -66,6 +66,19 @@ describe('tool call metrics', () => {
     expect(out).toMatch(/splicedock_tool_call_duration_seconds_count\{[^}]*\} 1/);
   });
 
+  it('finds an MCP server whose name contains two underscores', async () => {
+    const tools = new ToolRegistry();
+    const profiles = new ProfileRegistry();
+    for (const name of ['alpha', 'alpha__db']) tools.replaceToolsForUpstream(entry('x', name).config, [entry(`${name}__search`, name).mcpDef]);
+    profiles.addFileProfile('p', { tools: ['*'] });
+    const drivers = new Map(['alpha', 'alpha__db'].map((name) => [name, { callTool: async () => ({ content: [{ type: 'text', text: name }] }) }]));
+    buildMcpServer('p', new ProfileService(profiles, tools), drivers as never, tools,
+      undefined, undefined, undefined, undefined, undefined, unusedBroker(), undefined, metrics);
+    const answer = await (handlers.get('tools/call') as typeof call)({ params: { name: 'alpha__db__search', arguments: {} } });
+    expect(answer).toEqual({ content: [{ type: 'text', text: 'alpha__db' }] });
+    expect(await metrics.registry.metrics()).toMatch(/splicedock_tool_call_duration_seconds_count\{[^}]*upstream="alpha__db"[^}]*\} 1/);
+  });
+
   it('counts a call without an answer the same way, and tells the agent in the result', async () => {
     driver.callTool.mockRejectedValue(new UnansweredCallError("Upstream 'alpha'", 'it did not answer in time'));
     const text = "Upstream 'alpha' returned no result: it did not answer in time. The call may have taken effect, so check the state there before you send it again.";

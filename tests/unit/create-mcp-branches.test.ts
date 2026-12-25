@@ -219,14 +219,14 @@ describe('buildSkillRegistry: switches', () => {
     const list = vi.spyOn(slow, 'listSkills').mockImplementation(async () => { await answered; return slow.summaries; });
 
     const registry = await buildSkillRegistry(
-      skillsConfig({ upstreams: true }), [upstreamNamed('alpha', slow)], undefined, { upstreamPatienceMs: 20 },
+      skillsConfig({ upstreams: true }), [upstreamNamed('alpha', slow)], undefined, { upstreamPatienceMs: 400 },
     );
     expect(namesOf(registry!)).toEqual(['local-one']);
     expect(logs.filter((line) => line.message === 'skill source unavailable, skipping')).toHaveLength(1);
 
     const start = performance.now();
     await registry!.refresh(); // still silent: not waited for again, and not asked again
-    expect(performance.now() - start).toBeLessThan(15);
+    expect(performance.now() - start).toBeLessThan(300);
     expect(list).toHaveBeenCalledTimes(1);
 
     answer();

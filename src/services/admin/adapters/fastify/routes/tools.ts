@@ -92,8 +92,9 @@ export function registerToolRoutes(
 
     const id = buildId(config);
 
-    if (toolRegistry.isFileDefined(id)) {
-      reply.code(409).send({ error: { code: 'conflict', message: `Tool '${id}' is file-defined and cannot be overridden via API` } });
+    const fixed = whyFixed(toolRegistry.getTool(id));
+    if (fixed) {
+      reply.code(409).send({ error: { code: 'conflict', message: `Tool '${id}' ${fixed} and cannot be overridden via API` } });
       return;
     }
 
@@ -162,11 +163,12 @@ export function registerToolRoutes(
       return;
     }
 
-    if (toolRegistry.isFileDefined(id)) {
+    const fixed = whyFixed(toolRegistry.getTool(id));
+    if (fixed) {
       // Can't delete the registry entry, but prune any orphaned runtime row
       // that was shadowed by the file definition on reload.
       if (await store?.deleteRuntimeTool(id)) await invalidation?.publish('tools', id);
-      reply.code(409).send({ error: { code: 'conflict', message: `Tool '${id}' is file-defined and cannot be deleted` } });
+      reply.code(409).send({ error: { code: 'conflict', message: `Tool '${id}' ${fixed} and cannot be deleted` } });
       return;
     }
     // Delete the persisted row first: if it threw AFTER the registry removal,
@@ -176,6 +178,12 @@ export function registerToolRoutes(
     await invalidation?.publish('tools', id);
     reply.code(204).send();
   });
+}
+
+/** Why the API cannot change this tool. Undefined for a tool that was added at runtime. */
+function whyFixed(tool: RegistryEntry | undefined): string | undefined {
+  if (tool?.source !== 'file') return undefined;
+  return tool.driver === 'mcp_proxy' ? `comes from the MCP server '${tool.config.name}'` : 'is file-defined';
 }
 
 /** Returns an error message if `config` is a cli tool whose command is not in

@@ -75,6 +75,16 @@ describe('resolveAuthValue', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } })));
     await expect(resolveAuthValue('vault:example/path')).rejects.toThrow('vault_unavailable');
     expect(warn).toHaveBeenLastCalledWith('vault unavailable', { reason: 'Vault cannot be reached', code: 'ECONNREFUSED' });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>Log in</html>')));
+    await expect(resolveAuthValue('vault:example/path')).rejects.toThrow('vault_unavailable');
+    expect(warn).toHaveBeenLastCalledWith('vault unavailable', { reason: 'the answer is not from Vault' });
+    vi.unstubAllGlobals();
+    for (const [name, value] of [['VAULT_ADDR', 'vault.test:8200'], ['VAULT_ADDR', '//vault.test'], ['VAULT_TOKEN', 'test-token\nx']] as const) {
+      vi.stubEnv('VAULT_ADDR', 'http://vault.test:8200');
+      vi.stubEnv(name, value);
+      await expect(resolveAuthValue('vault:example/path')).rejects.toThrow('vault_unavailable');
+      expect(warn).toHaveBeenLastCalledWith('vault unavailable', { reason: 'VAULT_ADDR or the Vault token is not valid' });
+    }
     expect(JSON.stringify(warn.mock.calls)).not.toContain('test-token');
     vi.unstubAllEnvs();
     warn.mockRestore();
@@ -132,9 +142,29 @@ describe('resolveAuthValue — AppRole login', () => {
     delete process.env.VAULT_TOKEN;
   });
 
-  it('surfaces a login failure clearly', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 400, json: async () => ({}) }));
+  it.each([
+    ['is down', async () => { throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } }); }, { reason: 'Vault cannot be reached', code: 'ECONNREFUSED' }],
+    ['refuses it', async () => new Response('{}', { status: 400 }), { reason: 'Vault refused the login', status: 400 }],
+    ['returns no token', async () => new Response('{}'), { reason: 'Vault returned no token', status: 200 }],
+  ] as const)('logs why the login failed when Vault %s', async (_case, answer, failure) => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn(answer));
     await expect(resolveAuthValue('vault:secret/data/a#token')).rejects.toThrow('vault_unavailable');
+    expect(warn.mock.calls).toEqual([['vault approle login failed', failure], ['vault unavailable', failure]]);
+  });
+
+  it('uses ~/.vault-token when the login fails', async () => {
+    const tokenFile = join(fakeHome, '.vault-token');
+    writeFileSync(tokenFile, 'file-tok\n');
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    const fetch = vi.fn(async (url: string, _init: RequestInit) => (url.includes('/auth/')
+      ? new Response('{}', { status: 400 })
+      : new Response(JSON.stringify({ data: { data: { token: 'v2-secret' } } }))));
+    vi.stubGlobal('fetch', fetch);
+    expect(await resolveAuthValue('vault:secret/data/a#token')).toBe('v2-secret');
+    expect(fetch.mock.lastCall?.[1].headers).toMatchObject({ 'X-Vault-Token': 'file-tok' });
+    expect(warn.mock.calls.map(([message]) => message)).toEqual(['vault approle login failed']);
+    rmSync(tokenFile);
   });
 });
 

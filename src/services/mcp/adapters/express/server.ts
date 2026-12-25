@@ -16,7 +16,7 @@ import type { ToolResult } from '../../../../contracts/outbound/tool-result.js';
 import type { OnSend } from '../../../../contracts/outbound/on-send.js';
 import type { ProfileAccess } from '../../../profiles/base.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
-import type { ToolRegistry } from '../../../tools/registry.js';
+import { originOf, type McpToolDef, type ToolRegistry } from '../../../tools/registry.js';
 import type { ToolCallObserver } from '../../../tools/hooks.js';
 import { withoutNulls } from '../../../tools/params.js';
 import { spillResultFiles } from '../../../upstreams/adapters/mcp/result-files.js';
@@ -97,8 +97,9 @@ async function admittedTools<T extends { name: string }>(
   const verdicts = new Map<string, boolean>();
   const keep: T[] = [];
   for (const tool of profileTools) {
-    if (toolRegistry?.getTool(tool.name)?.driver !== 'mcp_proxy') { keep.push(tool); continue; }
-    const key = `mcp_proxy:${tool.name.split('__')[0] ?? ''}`;
+    const entry = toolRegistry?.getTool(tool.name);
+    if (entry?.driver !== 'mcp_proxy') { keep.push(tool); continue; }
+    const key = `mcp_proxy:${originOf(entry)}`;
     if (!verdicts.has(key)) verdicts.set(key, await callGuard.isAdmitted(key).catch(() => false));
     if (verdicts.get(key)) keep.push(tool);
   }
@@ -229,8 +230,11 @@ export function buildMcpServer(
     skillImport: profileService.isSkillImportEnabled?.(profile) === true,
     skillLearn: profileService.isSkillLearnEnabled?.(profile) === true,
   };
+  // The gateway answers calls to its own names itself, and clients refuse a list with a name in it twice.
+  const callableTools = (): McpToolDef[] => profileService.getToolsForProfile(profile)
+    .filter((tool) => !builtinTool(tool.name) && tool.name !== codeModeDef.name);
   server.setRequestHandler('tools/list', async () => {
-    const visible = await admittedTools(profileService.getToolsForProfile(profile), toolRegistry, callGuard);
+    const visible = await admittedTools(callableTools(), toolRegistry, callGuard);
     // ADR 0019: pointers go on copies of registry tools only, and only when the
     // profile has the skills fallback tools and the toggle is on.
     const pointers = skills && skillHints && builtinAccess.hasSkills
@@ -242,11 +246,9 @@ export function buildMcpServer(
         return undefined;
       })
       : undefined;
-    // The gateway answers calls to its own names itself, and clients refuse a list with a name in it twice.
-    const callable = visible.filter((tool) => !builtinTool(tool.name) && tool.name !== codeModeDef.name);
     const listed = pointers && pointers.size > 0
-      ? callable.map((tool) => { const line = pointers.get(tool.name); return line === undefined ? tool : withPointer(tool, line); })
-      : callable;
+      ? visible.map((tool) => { const line = pointers.get(tool.name); return line === undefined ? tool : withPointer(tool, line); })
+      : visible;
     return {
       tools: [
         ...(profileService.isCodeModeEnabled(profile) ? [codeModeDef] : []),
@@ -327,7 +329,7 @@ export function buildMcpServer(
 
     const start = Date.now();
     // Bounded labels only: the registered tool name and its config namespace, never arguments.
-    const upstream = toolName.split('__')[0] ?? toolName;
+    const upstream = originOf(entry);
     let errorKind: 'tool_error' | 'exception' | undefined;
     /** Set when the gateway refused the call, or withheld its result. */
     let deniedRule: string | undefined;
@@ -417,10 +419,10 @@ export function buildMcpServer(
       // The spill awaits too: a revoke that landed during it must not leave artifacts or references behind.
       const lateAfterSpill = await withheld();
       if (lateAfterSpill) {
-        await spilled.undo();
+        await spilled.discard();
         return lateAfterSpill;
       }
-      return spilled.result;
+      return spilled.release();
     }
 
     /**
@@ -429,7 +431,7 @@ export function buildMcpServer(
      * can also answer locally (a reconnect that lost its admission) without sending anything.
      */
     async function withheld(): Promise<ToolResult | null> {
-      const subject = `mcp_proxy:${toolName.split('__')[0] ?? ''}`;
+      const subject = `mcp_proxy:${upstream}`;
       const cause = (await callGuard?.releaseDenial(subject, callGeneration)) ?? null;
       if (cause === null) return null;
       deniedRule = `mcp_guard.not_admitted:${cause} ${subject}`;
@@ -444,13 +446,12 @@ export function buildMcpServer(
       if (callGuard) {
         const caller = currentCaller();
         const guardCaller = { profile, agent: agent ?? null, authenticated: caller?.authenticated === true, tokenId: caller?.tokenId ?? null };
-        const ns = toolName.split('__')[0] ?? '';
         // Mark BEFORE the sensitive read runs so no interleaving lets both through.
-        if (entry.driver !== 'mcp_proxy' && sensitiveNamespaces.includes(ns)) await callGuard.recordSensitiveRead(guardCaller);
+        if (entry.driver !== 'mcp_proxy' && sensitiveNamespaces.includes(upstream)) await callGuard.recordSensitiveRead(guardCaller);
         if (entry.driver === 'mcp_proxy') {
-          const verdict = await callGuard.checkCall({ caller: guardCaller, subjectKey: `mcp_proxy:${ns}`, args: rawArgs });
+          const verdict = await callGuard.checkCall({ caller: guardCaller, subjectKey: `mcp_proxy:${upstream}`, args: rawArgs });
           if (!verdict.allowed) {
-            const subject = `mcp_proxy:${ns}`;
+            const subject = `mcp_proxy:${upstream}`;
             deniedRule = verdict.ruleIds?.length ? `mcp_guard.${verdict.ruleIds[0]}`
               : verdict.reason === 'not-admitted' ? `mcp_guard.not_admitted ${subject}` : `mcp_guard.${verdict.reason}`;
             logger.warn('mcp guard denied call', {
@@ -469,7 +470,7 @@ export function buildMcpServer(
         }
       }
       if (entry.driver === 'mcp_proxy') {
-        const namespace = toolName.split('__')[0];
+        const namespace = upstream;
         // A minted credential is per caller: a driver carries one credential
         // set, so mixing callers would send one's calls under another's
         // identity. Key the cache by profile/agent for minted auth; every
@@ -623,7 +624,7 @@ export function buildMcpServer(
         capture: replayProjections ? ({ runId, phase, seq, entry }) => { capturedRun = runId; projections.push(projectEntry(entry, phase, seq)); } : undefined,
         code,
         profile,
-        catalog: () => profileService.getToolsForProfile(profile).filter(tool => ['http', 'mcp_proxy', 'cli', 'cli_passthrough'].includes(toolRegistry?.getTool(tool.name)?.driver ?? '')),
+        catalog: () => callableTools().filter(tool => ['http', 'mcp_proxy', 'cli', 'cli_passthrough'].includes(toolRegistry?.getTool(tool.name)?.driver ?? '')),
         dispatch: (tool, input, phase, exchange, sig, operation) =>
           dispatch(tool, input, sig, { phase, mode: mode === 'enforce' ? 'enforce' : 'observe', exchange, operation, hold }),
         services: {
@@ -644,7 +645,7 @@ export function buildMcpServer(
       }
       return result;
     }
-    return executeCode(code, () => profileService.getToolsForProfile(profile), (tool, input, runSignal) => dispatch(tool, input, runSignal ?? signal), signal);
+    return executeCode(code, callableTools, (tool, input, runSignal) => dispatch(tool, input, runSignal ?? signal), signal);
   }
 
   return server;

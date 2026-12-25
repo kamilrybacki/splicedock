@@ -1,7 +1,7 @@
 import { it, expect, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { buildMcpServer } from '../../../src/services/mcp/adapters/express/server.js';
+import { buildMcpServer, setApprovalWaitHandler } from '../../../src/services/mcp/adapters/express/server.js';
 import { ToolRegistry } from '../../../src/services/tools/registry.js';
 import { ProfileRegistry } from '../../../src/services/profiles/registry.js';
 import { createServer } from 'node:http';
@@ -26,6 +26,31 @@ it('gates the builtin independently of tool patterns and checks each nested call
     expect(result.structuredContent).toMatchObject({result:{isError:true}});
     expect(JSON.stringify(result)).toContain('not found for profile');
   } finally { await client.close(); await server.close(); }
+});
+
+it('does not offer a script a tool that has the name of one of the gateway’s own', async () => {
+  const profiles = new ProfileRegistry();
+  profiles.addRuntimeProfile('ops', { tools: ['*'], enable_code_mode: true });
+  const tools = new ToolRegistry();
+  for (const name of ['approvals__wait', 'demo__read']) {
+    const [namespace, short] = name.split('__') as [string, string];
+    tools.addFileTool({
+      id: name, driver: 'http', source: 'file',
+      config: { type: 'http', name: short, namespace, description: 'x', method: 'GET', url: 'https://api.example.com/', params: [], auth: { type: 'none' } },
+      mcpDef: { name, inputSchema: { type: 'object' } },
+    });
+  }
+  const server = buildMcpServer('ops', new ProfileService(profiles, tools), new Map(), tools, undefined, undefined, undefined, undefined, undefined, unusedBroker());
+  const client = new Client({ name: 'test', version: '1' });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(a), client.connect(b)]);
+  setApprovalWaitHandler(vi.fn());
+  try {
+    const search = 'return [await tools.search("demo"), await tools.search("approvals")];';
+    const result = await client.callTool({ name: 'code_mode__execute', arguments: { code: search } });
+    expect(JSON.stringify(result.structuredContent)).toContain('demo__read');
+    expect(JSON.stringify(result.structuredContent)).not.toContain('approvals__wait');
+  } finally { setApprovalWaitHandler(undefined); await client.close(); await server.close(); }
 });
 
 it('uses the materialized HTTP request at the real MCP entry point and refuses unreviewed egress', async () => {

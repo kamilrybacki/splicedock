@@ -55,7 +55,7 @@ function mkTool(reg: ToolRegistry, id: string, driver: 'mcp_proxy' | 'cli') {
     id, driver, source: 'file',
     config: driver === 'mcp_proxy'
       ? ({ type: 'mcp_proxy', name: id.split('__')[0], service_dns: 'x.svc', port: 8000, transport: 'streamable_http', refresh_interval_ms: 600000 } as McpProxyToolConfig)
-      : ({ type: 'cli', name: id } as never),
+      : ({ type: 'cli', namespace: id.split('__')[0], name: id.split('__')[1] } as never),
     mcpDef: { name: id, description: 'd', inputSchema: { type: 'object' as const } },
   } as never);
 }

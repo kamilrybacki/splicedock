@@ -147,7 +147,8 @@ export class ToolRefreshService {
       if (!this.configs.includes(cfg)) return; // or its old tools would come back
       if (number < (this.registered.get(cfg) ?? 0)) return; // a check that started later was faster
       this.registered.set(cfg, number);
-      this.registry.replaceToolsForUpstream(cfg, tools);
+      const hidden = this.registry.replaceToolsForUpstream(cfg, tools);
+      if (hidden.length > 0) this.logger.warn('refresh_names_taken', { upstream: cfg.name, tools: hidden });
       this.metrics.refreshSuccess.inc({ upstream: cfg.name });
       this.logger.info('refresh_ok', { upstream: cfg.name, tool_count: tools.length });
     } catch (err) {

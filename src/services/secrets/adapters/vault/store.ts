@@ -1,8 +1,7 @@
-import { discoverVaultAddr, discoverVaultToken } from './resolver.js';
+import { vaultRequest } from './resolver.js';
 import { logger } from '../../../../common/logger.js';
 import type { CredentialStore, StoredCredential, StoredCredentialEntry } from '../../base.js';
 
-const VAULT_TIMEOUT_MS = 3_000;
 const MAX_LIST_DEPTH = 4;
 
 /**
@@ -104,16 +103,7 @@ export class VaultCredentialStore implements CredentialStore {
   }
 
   private async request(method: 'GET' | 'POST' | 'LIST' | 'DELETE', path: string, body?: unknown): Promise<unknown> {
-    const addr = discoverVaultAddr();
-    if (!addr) throw new Error('vault_unavailable');
-    const token = await discoverVaultToken(addr);
-    if (!token) throw new Error('vault_unavailable');
-    const response = await fetch(`${addr}/v1/${path}`, {
-      method,
-      headers: { 'X-Vault-Token': token, ...(body !== undefined && { 'Content-Type': 'application/json' }) },
-      ...(body !== undefined && { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(VAULT_TIMEOUT_MS),
-    });
+    const response = await vaultRequest(path, { method, ...(body !== undefined && { body: JSON.stringify(body) }) });
     if (response.status === 404) return undefined;
     if (!response.ok) {
       logger.warn('credential store request failed', { status: response.status });

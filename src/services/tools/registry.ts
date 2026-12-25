@@ -11,9 +11,16 @@ export interface RegistryEntry {
   mcpDef: McpToolDef;
 }
 
+/** The MCP server, the namespace or the command that a tool belongs to. All of them may contain `__`, so its id does not tell. */
+export function originOf({ config }: Pick<RegistryEntry, 'config'>): string {
+  return 'namespace' in config ? config.namespace : config.name;
+}
+
 export class ToolRegistry {
   private fileTools = new Map<string, RegistryEntry>();
   private runtimeTools = new Map<string, RegistryEntry>();
+  /** What the MCP servers offer. Kept apart: a tool that is configured keeps its name when a server has one of the same name. */
+  private upstreamTools = new Map<string, RegistryEntry>();
   private mutationCount = 0;
   private revisionCount = 0;
 
@@ -59,13 +66,11 @@ export class ToolRegistry {
   }
 
   getTool(id: string): RegistryEntry | undefined {
-    return this.runtimeTools.get(id) ?? this.fileTools.get(id);
+    return this.runtimeTools.get(id) ?? this.fileTools.get(id) ?? this.upstreamTools.get(id);
   }
 
   getAllTools(): RegistryEntry[] {
-    const merged = new Map<string, RegistryEntry>(this.fileTools);
-    for (const [id, entry] of this.runtimeTools) merged.set(id, entry);
-    return Array.from(merged.values());
+    return [...new Map([...this.upstreamTools, ...this.fileTools, ...this.runtimeTools]).values()];
   }
 
   /** Returns false (and does NOT remove) if the tool is file-defined. */
@@ -79,31 +84,20 @@ export class ToolRegistry {
 
   isFileDefined(id: string): boolean { return this.fileTools.has(id); }
 
-  /**
-   * Replace all file-defined mcp_proxy tools belonging to the given upstream config.
-   * Removes existing entries whose id starts with `<config.name>__` and inserts the
-   * new tool defs provided by the ToolRefreshService.
-   */
-  replaceToolsForUpstream(config: ToolConfig, tools: McpToolDef[]): void {
-    this.removeUpstreamTools((config as { name: string }).name);
-    this.revisionCount += 1;
-    for (const def of tools) {
-      this.fileTools.set(def.name, {
-        id: def.name,
-        driver: 'mcp_proxy',
-        source: 'file',
-        config,
-        mcpDef: def,
-      });
+  /** Replaces the tools of an MCP server by those it offers now. Returns the names that a configured tool has already. */
+  replaceToolsForUpstream(config: ToolConfig, tools: McpToolDef[]): string[] {
+    this.removeUpstreamTools(config.name);
+    for (const mcpDef of tools) {
+      this.upstreamTools.set(mcpDef.name, { id: mcpDef.name, driver: 'mcp_proxy', source: 'file', config, mcpDef });
     }
+    return tools.map(({ name }) => name).filter((id) => this.fileTools.has(id) || this.runtimeTools.has(id));
   }
 
   /** Drop every proxied tool discovered from the named upstream. */
   removeUpstreamTools(upstreamName: string): void {
-    const prefix = `${upstreamName}__`;
     this.revisionCount += 1;
-    for (const [id, entry] of [...this.fileTools]) {
-      if (entry.driver === 'mcp_proxy' && id.startsWith(prefix)) this.fileTools.delete(id);
+    for (const [id, { config }] of [...this.upstreamTools]) {
+      if (config.name === upstreamName) this.upstreamTools.delete(id);
     }
   }
 }

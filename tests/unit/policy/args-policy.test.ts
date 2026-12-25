@@ -258,6 +258,10 @@ describe('what the approver sees of a held call', () => {
     const token = 'aaaaaaaa11111111';
     expect(JSON.parse(shown({ key: token, keys: [`id_${token}`], note: token })))
       .toEqual({ key: '[redacted]', keys: ['id_[redacted]'], note: token });
+    // No part of a longer one stays.
+    for (const key of ['abcd1234efgh5678ijkl-xyz9-secretpart_tail', ['sk', 'proj', token, 'xyz9'].join('-')]) {
+      expect(JSON.parse(shown({ key, n: [{ keys: [key] }] }))).toEqual({ key: '[redacted]', n: [{ keys: ['[redacted]'] }] });
+    }
   });
   it('masks at any depth that canonical JSON allows', () => {
     let deep: unknown = { password: 'hunter2' };
