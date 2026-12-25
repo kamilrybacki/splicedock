@@ -22,7 +22,7 @@ describe('custom Dockwatch sources admin port', () => {
   const makePort = (overrides: Partial<Parameters<typeof createCustomSourcesPort>[0]> = {}) => {
     const onChanged = vi.fn(async () => {});
     const port = createCustomSourcesPort({
-      repo, onChanged, maxAgeMs: 180_000, now: () => 100,
+      repo, onChanged, maxAgeMs: 180_000, polling: true, now: () => 100,
       fetchText: async () => 'first.example\nsecond.example\nfirst.example\n',
       compile: async () => ({ ok: false, error: 'fake classifier failure' }),
       ...overrides,
@@ -45,6 +45,23 @@ describe('custom Dockwatch sources admin port', () => {
     expect(JSON.stringify(result)).not.toContain('fake-value.example');
     expect(await repo.listStates()).toEqual([]);
     expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it('refuses code that cannot be loaded, and frees the sandbox of code that can', async () => {
+    const dispose = vi.fn();
+    const { port, onChanged } = makePort({
+      compile: async source => source.includes('broken') ? { ok: false, error: 'syntax error' } : { ok: true, sandbox: { classify: () => 'suspicious', dispose } },
+      compileProcessor: async () => ({ ok: false, error: 'process function missing' }),
+    });
+    const broken = { ...definition, classify: { language: 'ts', source: 'function classify(row) { broken' } };
+    expect(await port.save(broken, 'alice')).toEqual({ ok: false, errors: ['classify.source: syntax error'] });
+    const processed = { ...definition, mapping: undefined, process: { language: 'ts', source: 'function other() {}' } };
+    expect(await port.save(JSON.parse(JSON.stringify(processed)), 'alice'))
+      .toEqual({ ok: false, errors: ['process.source: process function missing'] });
+    expect(await repo.listStates()).toEqual([]);
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(await port.save(classified, 'alice')).toMatchObject({ ok: true });
+    expect(dispose).toHaveBeenCalledOnce();
   });
 
   it('saves inactive drafts and reconciles each successful change exactly once', async () => {
@@ -81,11 +98,13 @@ describe('custom Dockwatch sources admin port', () => {
       snapshot: { fetchedAt: null, indicators: 0, stale: true },
     });
     expect(await port.get('my-feed')).toEqual({
-      ...summary, definition: expect.objectContaining({ title: 'My feed' }),
+      ...summary, definition: expect.objectContaining({ title: 'My feed' }), definitionVersion: 1,
       versions: [{ version: 2, author: 'bob', createdAt: 200 }, { version: 1, author: 'alice', createdAt: 100 }],
     });
+    expect(await port.get('my-feed', 2)).toMatchObject({ activeVersion: 1, definitionVersion: 2, definition: { title: 'New draft' } });
+    expect(await port.get('my-feed', 3)).toBeUndefined();
     await port.deactivate('my-feed', 'bob');
-    expect(await port.get('my-feed')).toMatchObject({ definition: { title: 'New draft' } });
+    expect(await port.get('my-feed')).toMatchObject({ definitionVersion: 2, definition: { title: 'New draft' } });
     expect(await port.get('missing')).toBeUndefined();
   });
 

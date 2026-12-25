@@ -380,7 +380,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     let customSources: CustomSourcesView | undefined;
     if (opts.dockwatchSources) {
       try {
-        customSources = { sources: await opts.dockwatchSources.list(), template: opts.dockwatchSources.template() };
+        customSources = { sources: await opts.dockwatchSources.list(), template: opts.dockwatchSources.template(), polling: opts.dockwatchSources.polling !== false };
       } catch (error) {
         logger.warn('custom dockwatch sources unavailable', { error: error instanceof Error ? error.message : String(error) });
         customSources = { unavailable: true };

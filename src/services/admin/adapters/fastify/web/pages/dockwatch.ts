@@ -472,9 +472,6 @@ function sourcesBanner(state: OkState): string {
   if (sources.some((s) => !isCustomSource(s) && sourceBlocksProxies(s))) {
     return note(`At least one built-in feed is stale or has never been published. ${holds ? 'MCP upstreams stay hidden until it is fresh.' : 'The current switches only log that.'}`);
   }
-  if (holds && sources.every((s) => s.publishedAt === null)) {
-    return note('No threat source has loaded yet. Until the first one has, calls to MCP upstreams are refused.');
-  }
   return note('At least one custom source is stale or has never been published. It does not hold an upstream.');
 }
 

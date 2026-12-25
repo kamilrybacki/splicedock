@@ -321,7 +321,9 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
       && (source.startsWith('custom:') || (await flags.isEnabled(feedFeatureKey(source)))),
     holder: `${hostname()}:${process.pid}`, onPublished: () => refreshService.probeOnce(),
   }) : undefined;
-  const customFeeds = connectCustomSourceFeeds(registry, feeds.providers, (providers) => feedLoop?.reconcile(providers));
+  const customFeeds = connectCustomSourceFeeds(
+    registry, feeds.providers, (providers) => feedLoop?.reconcile(providers), () => refreshService.probeOnce(),
+  );
   const stopFeeds = () => { customFeeds.stop(); feedLoop?.(); };
   let lastReprobe = 0;
   const callGuard = createCallGuard({
@@ -456,7 +458,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   };
   const dockwatchSources = createCustomSourcesPort({
     repo: sourcesRepo, dockwatch: dockwatchRepo, fetchText, compile: compileClassifier, compileProcessor,
-    maxAgeMs: config.mcp_guard.indicator_max_age_ms, onChanged: customFeeds.onChanged,
+    maxAgeMs: config.mcp_guard.indicator_max_age_ms, polling: config.mcp_guard.enabled, onChanged: customFeeds.onChanged,
   });
   registerDockwatchBuiltinTools(dockwatchSources);
   registerToolAuthoringBuiltinTools({

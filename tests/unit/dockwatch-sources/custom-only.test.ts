@@ -9,7 +9,7 @@ import { evaluateChecks } from '../../../src/services/mcp-guard/checks.js';
 import { summarize } from '../../../src/services/mcp-guard/summarize.js';
 import { indicatorMatchFacts } from '../../../src/services/mcp-guard/indicator-match.js';
 import type { DefaultPlanOptions } from '../../../src/services/mcp-guard/defaults.js';
-import { gateIndicatorHooks } from '../../../src/dockwatch-gate.js';
+import { gateIndicatorHooks, UNLOADED_EVIDENCE } from '../../../src/dockwatch-gate.js';
 
 const T0 = 1_000_000;
 type Mode = 'audit' | 'review' | 'block';
@@ -137,11 +137,12 @@ describe('dockwatch gate: custom-only evidence and freshness', () => {
     await publish('custom:a', T0);
     await publish('custom:a', T0);
     const token = await hooks([], ['custom:b', 'custom:a']).evidence();
-    expect(token).toBe('custom:a@3,custom:b@1');
+    expect(token).toBe('custom:a@3:audit,custom:b@1:audit');
   });
 
-  it('the evidence token is null with no required sources and no optional snapshot', async () => {
-    expect(await hooks([], ['custom:feed']).evidence()).toBeNull();
+  it('the evidence token is a constant while no custom source has data, and null without any source', async () => {
+    expect(await hooks([], ['custom:feed']).evidence()).toBe(UNLOADED_EVIDENCE);
+    expect((await hooks([], ['custom:feed']).capture()).evidence).toBe(UNLOADED_EVIDENCE);
     expect(await hooks([], []).evidence()).toBeNull();
   });
 

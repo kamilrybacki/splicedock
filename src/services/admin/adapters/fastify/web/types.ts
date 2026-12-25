@@ -356,13 +356,18 @@ export interface CustomSourceSummary {
 /** Full detail for editing one source, including the saved definition. */
 export interface CustomSourceDetail extends CustomSourceSummary {
   versions: { version: number; author: string; createdAt: number }[];
+  /** The version that `definition` belongs to. */
+  definitionVersion: number;
   definition: unknown;
 }
 
 /** Structural port for custom Dockwatch sources (admin layer must not import the service). */
 export interface CustomSourcesPort {
+  /** False when the gateway does not fetch active sources. */
+  readonly polling?: boolean;
   list(): Promise<readonly CustomSourceSummary[]>;
-  get(id: string): Promise<CustomSourceDetail | undefined>;
+  /** Without a version: the active one, or the newest while the source is off. */
+  get(id: string, version?: number): Promise<CustomSourceDetail | undefined>;
   save(
     definition: unknown,
     actor: string,

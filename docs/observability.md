@@ -181,7 +181,7 @@ These warning lines help explain refused MCP requests:
 
 | Message | Fields |
 |---------|--------|
-| `mcp guard denied call` | `tool`, `reason`, `rule_ids`, `subject` (for `reason="not-admitted"` the audit rule is `mcp_guard.not_admitted <subject>`). For `reason="evidence-stale"` also `cause` (`revision`: a required Dockwatch source moved to a new revision since admission; `snapshot`: a source snapshot is missing or older than `indicator_max_age_ms`) and `stale_sources`, the source names involved, when known. |
+| `mcp guard denied call` | `tool`, `reason`, `rule_ids`, `subject` (for `reason="not-admitted"` the audit rule is `mcp_guard.not_admitted <subject>`). For `reason="evidence-stale"` also `cause` (`revision`: since the admission a Dockwatch source moved to a new revision, or a custom source to another mode, and the server could not be checked again; `snapshot`: a source snapshot is missing or older than `indicator_max_age_ms`) and `stale_sources`, the source names involved, when known. |
 | `mcp guard discarded late result` | `tool`, `reason` (`not-admitted`), `cause` (`not-admitted`, `generation-changed`, `evidence-stale` or `guard-unavailable`), `subject` (for example `mcp_proxy:<name>`). The call may already have reached the upstream and taken effect, although no result was returned. The audit rule is `mcp_guard.not_admitted:<cause> <subject>`. |
 | `mcp request failed` | `status`, `error_type`. For a 413 (`entity.too.large`) also `declared_bytes` (the request's `Content-Length`) and `limit_bytes` (`server.max_request_bytes`). |
 

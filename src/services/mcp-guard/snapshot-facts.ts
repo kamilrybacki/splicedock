@@ -75,7 +75,7 @@ export function changedEvidenceSources(admitted: string | null, current: string 
   const parse = (token: string | null): Map<string, string> => {
     const out = new Map<string, string>();
     if (token === null || token.length === 0) return out;
-    for (const part of token.split(',')) {
+    for (const part of token.split(/[,;]/)) {
       const at = part.lastIndexOf('@');
       if (at > 0) out.set(part.slice(0, at), part.slice(at + 1));
     }

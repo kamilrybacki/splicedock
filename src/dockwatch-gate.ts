@@ -3,7 +3,8 @@
 // switch changes the token and every bound admission is re-assessed.
 //
 // Custom (optional) sources are matched with a per-source mode and never fail closed: a missing or
-// errored one is skipped, and only the ones that HAVE a snapshot enter the evidence token.
+// errored one is skipped, and only the ones that HAVE a snapshot enter the evidence token. Their
+// mode is part of it, so a changed mode also re-assesses every bound admission.
 
 import type { DockwatchRepository } from './contracts/outbound/dockwatch.js';
 import { indicatorEvidenceToken, indicatorSnapshotFacts, staleSnapshotSources } from './services/mcp-guard/snapshot-facts.js';
@@ -14,6 +15,8 @@ import {
 
 export const DISABLED_EVIDENCE = 'dockwatch:disabled';
 export const AUDIT_EVIDENCE = 'dockwatch:audit';
+/** Only custom sources are in use and none has data yet, so there is nothing to compare with. */
+export const UNLOADED_EVIDENCE = 'dockwatch:not-loaded';
 
 type GateRepo = Pick<DockwatchRepository, 'currentSnapshot' | 'findIndicators'>;
 type SnapshotRow = Awaited<ReturnType<GateRepo['currentSnapshot']>>;
@@ -93,13 +96,13 @@ export function gateIndicatorHooks(d: GateDeps): GatedHooks {
     };
     const optParts = [...opt].sort().flatMap((src) => {
       const row = rows.get(src);
-      return row ? [`${src}@${row.revision}`] : [];
+      return row ? [`${src}@${row.revision}:${d.modeOf?.(src) ?? 'audit'}`] : [];
     });
-    // With no required sources there is no base token: the optional parts stand alone (or null).
+    // With no required sources there is no base token: the optional parts stand alone.
     // With required sources nothing changes: a missing required snapshot keeps the token null.
     let evidence: string | null;
     if (req.length === 0) {
-      evidence = optParts.length ? optParts.join(',') : null;
+      evidence = optParts.length ? optParts.join(',') : opt.length ? UNLOADED_EVIDENCE : null;
     } else {
       const base = await indicatorEvidenceToken(repo, req);
       evidence = base === null ? null : optParts.length ? `${base};${optParts.join(',')}` : base;

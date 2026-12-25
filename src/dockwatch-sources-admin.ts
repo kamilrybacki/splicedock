@@ -16,6 +16,8 @@ interface CustomSourcesAdminDeps {
   /** Also offers `inspect(row)` (dry-run diagnostics); the real one in transpile.ts does. */
   readonly compileProcessor?: CustomSourceRegistryDeps['compileProcessor'] & DryRunDeps['compileProcessor'];
   readonly maxAgeMs: number;
+  /** Whether the gateway fetches active sources (`mcp_guard.enabled`). */
+  readonly polling: boolean;
   readonly now?: () => number;
   readonly onChanged: () => Promise<void>;
 }
@@ -27,6 +29,19 @@ function readDefinition(row: SourceVersionRow | undefined): unknown {
   } catch {
     return null;
   }
+}
+
+/** Why the TypeScript of a definition cannot be loaded; without this a source fails at every fetch. */
+async function loadErrors(d: CustomSourcesAdminDeps, definition: SourceDefinition): Promise<string[]> {
+  const errors: string[] = [];
+  for (const [field, compile] of [['process', d.compileProcessor], ['classify', d.compile]] as const) {
+    const source = definition[field]?.source;
+    if (source === undefined || compile === undefined) continue;
+    const compiled = await compile(source);
+    if (compiled.ok) compiled.sandbox.dispose();
+    else errors.push(`${field}.source: ${compiled.error}`);
+  }
+  return errors;
 }
 
 async function previewSource(d: CustomSourcesAdminDeps, definition: SourceDefinition) {
@@ -94,16 +109,20 @@ function sourceViews(d: CustomSourcesAdminDeps, now: () => number): Pick<CustomS
       const states = await d.repo.listStates();
       return Promise.all(states.map(async (state) => summary(state, (await d.repo.listVersions(state.id, 1))[0])));
     },
-    async get(id) {
+    async get(id, version) {
       const state = await d.repo.getState(id);
       if (!state) return undefined;
       const versions = await d.repo.listVersions(id, Number.MAX_SAFE_INTEGER);
       const latest = versions[0];
-      const active = versions.find(({ version }) => version === state.activeVersion);
+      const shown = version === undefined
+        ? versions.find((v) => v.version === state.activeVersion) ?? latest
+        : versions.find((v) => v.version === version);
+      if (!shown) return undefined;
       return {
         ...await summary(state, latest),
-        versions: versions.map(({ version, createdBy, createdAt }) => ({ version, author: createdBy, createdAt })),
-        definition: readDefinition(active ?? latest),
+        versions: versions.map((v) => ({ version: v.version, author: v.createdBy, createdAt: v.createdAt })),
+        definitionVersion: shown.version,
+        definition: readDefinition(shown),
       };
     },
   };
@@ -124,9 +143,12 @@ export function createCustomSourcesPort(d: CustomSourcesAdminDeps): CustomSource
   const now = d.now ?? Date.now;
   return {
     ...sourceViews(d, now),
+    polling: d.polling,
     async save(definition, actor) {
       const parsed = parseSourceDefinition(definition);
       if (!parsed.ok) return parsed;
+      const errors = await loadErrors(d, parsed.value);
+      if (errors.length > 0) return { ok: false, errors };
       const { id } = parsed.value;
       const version = await d.repo.saveVersion(id, JSON.stringify(parsed.value), actor, now());
       await d.onChanged();
@@ -168,6 +190,8 @@ export function connectCustomSourceFeeds(
   registry: Pick<CustomSourceRegistry, 'reconcile' | 'providers'>,
   builtIn: readonly FeedProvider[],
   applyProviders: (providers: readonly FeedProvider[]) => void,
+  /** Runs after sources or their modes changed, here or on another replica. */
+  reassess: () => Promise<void> = async () => undefined,
 ): { onChanged: () => Promise<void>; stop: () => void } {
   const apply = () => applyProviders([...builtIn, ...registry.providers()]);
   apply();
@@ -177,7 +201,10 @@ export function connectCustomSourceFeeds(
     const run = async () => {
       if (stopped) return;
       const { changed } = await registry.reconcile();
-      if (!stopped && (force || changed)) apply();
+      if (stopped) return;
+      if (force || changed) apply();
+      // Best effort: a call that meets older evidence is re-assessed on its own.
+      if (changed) await reassess().catch(() => undefined);
     };
     const next = pending ? pending.then(run, run) : run();
     const completion = next.finally(() => {

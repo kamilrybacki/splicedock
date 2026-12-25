@@ -297,6 +297,7 @@ describe('dockwatch__* built-in MCP authoring tools', () => {
         latestVersion: 1,
         mode: 'block' as const,
         updatedAt: 1000,
+        definitionVersion: 1,
         versions: [{ version: 1, author: 'operator', createdAt: 1000 }],
         definition: validDef(),
       })),

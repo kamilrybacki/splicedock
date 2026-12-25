@@ -26,6 +26,7 @@ const summary: CustomSourceSummary = {
 const detail: CustomSourceDetail = {
   ...summary,
   versions: [{ version: 2, author: 'op', createdAt: 1 }],
+  definitionVersion: 2,
   definition: { id: 'my-blocklist' },
 };
 
@@ -84,6 +85,18 @@ describe('Custom Dockwatch sources API', () => {
     const missing = await a.inject({ method: 'GET', url: '/admin/dockwatch/sources/nope', headers: { cookie } });
     expect(missing.statusCode).toBe(404);
     expect(missing.json()).toMatchObject({ ok: false, error: { code: 'not_found' } });
+  });
+
+  it('returns one version on request and rejects anything that is not a version', async () => {
+    const port = makePort();
+    const a = await build(port);
+    const get = (query: string) => a.inject({ method: 'GET', url: `/admin/dockwatch/sources/my-blocklist${query}`, headers: { cookie } });
+    expect((await get('?version=3')).statusCode).toBe(200);
+    expect(port.get).toHaveBeenLastCalledWith('my-blocklist', 3);
+    await get('');
+    expect(port.get).toHaveBeenLastCalledWith('my-blocklist', undefined);
+    for (const query of ['?version=0', '?version=x', '?version=', '?version=1&version=2']) expect((await get(query)).statusCode, query).toBe(400);
+    expect(port.get).toHaveBeenCalledTimes(2);
   });
 
   it('rejects an invalid id with 400 before any port call', async () => {

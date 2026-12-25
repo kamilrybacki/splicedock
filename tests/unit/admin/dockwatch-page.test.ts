@@ -129,11 +129,7 @@ describe('renderDockwatchPage admission gate', () => {
   });
 
   it('says what a custom source without data does', () => {
-    const loaded = { ...custom, source: 'custom:other', revision: 1, publishedAt: NOW, fresh: true };
-    expect(renderDockwatchPage(ok({ switches: on, sources: [custom] }))).toContain('calls to MCP upstreams are refused');
-    const html = renderDockwatchPage(ok({ switches: on, sources: [custom, loaded] }));
-    expect(html).toContain('It does not hold an upstream');
-    expect(html).not.toContain('calls to MCP upstreams are refused');
+    expect(renderDockwatchPage(ok({ switches: on, sources: [custom] }))).toContain('It does not hold an upstream');
   });
 });
 

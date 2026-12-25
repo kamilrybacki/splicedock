@@ -31,6 +31,8 @@ export interface CustomSourcesView {
   readonly sources?: readonly CustomSourceSummary[];
   readonly unavailable?: boolean;
   readonly template?: unknown;
+  /** False when the gateway does not fetch active sources. */
+  readonly polling?: boolean;
 }
 
 const CATEGORIES: ReadonlyArray<{
@@ -70,6 +72,22 @@ function table(columns: readonly string[], rows: string): string {
     .join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
+/** Actions for a version that is newer than the active one. */
+function draftActions(s: CustomSourceSummary): string {
+  if (s.activeVersion === s.latestVersion) return '';
+  const id = escapeHtml(s.id);
+  const version = escapeHtml(String(s.latestVersion));
+  // "Edit" loads the active version, so the newer one needs a button of its own.
+  const view = s.activeVersion === null
+    ? ''
+    : btn(`View #${version}`, { variant: 'outline', compact: true, attrs: `data-source-edit="${id}" data-source-version="${version}"` });
+  return `${view}${btn(`Activate #${version}`, {
+    variant: 'outline',
+    compact: true,
+    attrs: `data-source-activate="${id}" data-latest-version="${version}" data-mode="${s.mode}"`,
+  })}`;
+}
+
 function mobileSourceCard(s: CustomSourceSummary): string {
   const id = escapeHtml(s.id);
   const freshness = !s.snapshot
@@ -79,14 +97,6 @@ function mobileSourceCard(s: CustomSourceSummary): string {
       : tag('healthy', 'fresh');
   const countTxt = s.snapshot ? `${s.snapshot.indicators.toLocaleString('en')} indicators` : 'not fetched';
   const verTxt = s.activeVersion === null ? `inactive #${s.latestVersion}` : s.activeVersion === s.latestVersion ? `#${s.activeVersion}` : `#${s.activeVersion} → #${s.latestVersion}`;
-  const needsActivate = s.activeVersion !== s.latestVersion;
-  const activateBtn = needsActivate
-    ? btn(`Activate #${s.latestVersion}`, {
-        variant: 'outline',
-        compact: true,
-        attrs: `data-source-activate="${id}" data-latest-version="${escapeHtml(String(s.latestVersion))}"`,
-      })
-    : '';
   const deactivateBtn =
     s.activeVersion !== null
       ? btn('Off', {
@@ -105,10 +115,10 @@ function mobileSourceCard(s: CustomSourceSummary): string {
     </div>
     <div class="shrink-0">${freshness}</div>
   </div>
-  <div class="mt-2.5 flex items-center gap-2">
-    <select data-source-mode="${id}" data-mode="${s.mode}" aria-label="Mode for ${id}" class="h-8 min-w-0 flex-1 cursor-pointer rounded-lg border bg-background px-2 text-xs font-semibold focus-visible:outline-2 ${MODE_SELECT_CLS[s.mode]}">${modeOptions(s.mode)}</select>
+  <div class="mt-2.5 flex flex-wrap items-center gap-2">
+    <select data-source-mode="${id}" data-mode="${s.mode}" aria-label="Mode for ${id}" class="h-8 min-w-[9.5rem] flex-1 cursor-pointer rounded-lg border bg-background px-2 text-xs font-semibold focus-visible:outline-2 ${MODE_SELECT_CLS[s.mode]}">${modeOptions(s.mode)}</select>
     ${btn('Edit', { variant: 'outline', compact: true, attrs: `data-source-edit="${id}"` })}
-    ${activateBtn}
+    ${draftActions(s)}
     ${deactivateBtn}
   </div>
 </div>`;
@@ -154,14 +164,6 @@ function row(s: CustomSourceSummary): string {
   const description = s.description
     ? `<div class="mt-0.5 text-[11px] text-faint">${escapeHtml(s.description)}</div>`
     : '';
-  const needsActivate = s.activeVersion !== s.latestVersion;
-  const activateBtn = needsActivate
-    ? btn(`Activate #${s.latestVersion}`, {
-        variant: 'outline',
-        compact: true,
-        attrs: `data-source-activate="${id}" data-latest-version="${escapeHtml(String(s.latestVersion))}"`,
-      })
-    : '';
   const deactivateBtn =
     s.activeVersion !== null
       ? btn('Deactivate', {
@@ -178,7 +180,7 @@ function row(s: CustomSourceSummary): string {
   <td class="${TD}"><select data-source-mode="${id}" data-mode="${s.mode}" aria-label="Mode for ${id}" class="h-8 w-[9.5rem] cursor-pointer rounded-lg border bg-background px-2 text-[13px] font-semibold focus-visible:outline-2 ${MODE_SELECT_CLS[s.mode]}">${modeOptions(s.mode)}</select></td>
   <td class="${TD} text-right"><div class="inline-flex flex-nowrap items-center justify-end gap-1.5">
     ${btn('Edit / YAML', { variant: 'outline', compact: true, attrs: `data-source-edit="${id}"` })}
-    ${activateBtn}
+    ${draftActions(s)}
     ${deactivateBtn}
   </div></td>
 </tr>`;
@@ -395,7 +397,7 @@ ${pipelineStrip}
   <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/50 bg-accent/35 p-3">
     <div class="min-w-0">
       <div class="text-xs font-semibold text-foreground">Starts in Audit mode</div>
-      <p class="mt-0.5 text-xs text-muted-foreground">New sources log matches without blocking. Switch to Review or Block anytime after saving. If this is your first active source, calls to MCP upstreams are refused until it has loaded once, so run Test live before you activate it.</p>
+      <p class="mt-0.5 text-xs text-muted-foreground">New sources log matches without blocking. Switch to Review or Block anytime after saving.</p>
     </div>
     ${tag('audit', 'audit')}
   </div>
@@ -438,7 +440,9 @@ ${pipelineStrip}
 }
 
 const NOTE =
-  '<p class="mb-3 text-xs text-muted-foreground">New sources start in <strong>Audit</strong> mode: matches are only logged. While no active source has loaded its data yet, calls to MCP upstreams are refused, so run Test live before you activate the first one. Secrets are referenced by name, never entered here.</p>';
+  '<p class="mb-3 text-xs text-muted-foreground">New sources start in <strong>Audit</strong> mode: matches are only logged. Secrets are referenced by name, never entered here.</p>';
+const NOT_POLLED =
+  '<p class="mb-3 border border-warning/60 p-3 text-sm text-warning">This gateway does not fetch active sources. Set <code>mcp_guard.enabled: true</code> in its configuration and restart it.</p>';
 
 export function renderCustomSourcesSection(
   view: CustomSourcesView | undefined,
@@ -468,7 +472,7 @@ export function renderCustomSourcesSection(
   const registryPanel = panel({
     title: 'Custom sources',
     action: btn(`${icon('plus')} Add Threat Source`, { variant: 'primary', attrs: 'id="dw-wizard-jump"' }),
-    body: `${renderDockwatchAuthoringBanner('sources')}${NOTE}<p id="dw-sources-table-msg" class="mb-2.5 empty:hidden font-mono text-xs text-muted-foreground" role="status" aria-live="polite"></p>${tableHtml}`,
+    body: `${renderDockwatchAuthoringBanner('sources')}${view.polling === false ? NOT_POLLED : ''}${NOTE}<p id="dw-sources-table-msg" class="mb-2.5 empty:hidden font-mono text-xs text-muted-foreground" role="status" aria-live="polite"></p>${tableHtml}`,
   });
 
   return `${registryPanel}${wizardPanel(view.template)}<script>${DOCKWATCH_SOURCES_SCRIPT}</script><script src="/admin/sources-editor.js" defer></script>`;

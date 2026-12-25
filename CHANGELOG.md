@@ -53,6 +53,16 @@ All notable changes to this project are recorded here. The format follows
   `http` tool it was spent before the credential was read, so a missing credential cost
   the approval. For CLI tools it was never marked as used, and when a `cli` rule held the same
   call as well, the first approval was lost while you gave the second one.
+- **A first threat source without data no longer blocks the MCP upstreams.** On a gateway
+  that has only custom sources, every call was refused with `evidence-stale` until one of
+  them had loaded, also in `audit` mode. A custom source without data now has no effect, as
+  documented.
+- A changed mode of a threat source takes effect at once. Admitted servers used to keep the
+  old mode until their next check.
+- The Sources page can show a version before you activate it, with the name of who saved it.
+  For a source in `review` or `block` mode an agent can only save a draft, and that draft
+  could not be read there. Save refuses code that cannot be loaded, and the page says when
+  the gateway does not fetch sources at all.
 - **Each Code Mode script runs in a sandbox of its own.** All scripts used to share one, and
   a script that recursed too deeply could damage it: later scripts then returned `null`
   until the next restart. Too deep recursion now ends only that script, with
@@ -82,9 +92,8 @@ All notable changes to this project are recorded here. The format follows
   is off, only audits, or has no built-in feed, and a stale feed is only called blocking
   when it holds something.
 - The texts on the Guard pages match the code: which upstreams wait for a decision and what
-  an approval releases, when a changed source mode takes effect, that calls to MCP upstreams
-  are refused until a first threat source has loaded, that the model in the Code Mode policy
-  is used for Code Mode only, and that the judge key belongs to the shared connection.
+  an approval releases, that the model in the Code Mode policy is used for Code Mode only, and
+  that the judge key belongs to the shared connection.
 - The Dockwatch switches in **Guard settings** no longer mention packages. Only the host
   of an MCP server is compared with the threat feeds.
 - The skill pages of the admin UI say what the scan does: suspicious skills can be held

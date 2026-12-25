@@ -1,6 +1,6 @@
 // Custom Dockwatch sources admin API (ADR 0018).
 // GET /admin/dockwatch/sources                       -> CustomSourceSummary[]
-// GET /admin/dockwatch/sources/:id                   -> CustomSourceDetail | 404 not_found
+// GET /admin/dockwatch/sources/:id[?version=n]       -> CustomSourceDetail | 404 not_found
 // POST /admin/dockwatch/sources                      -> {ok,id,version} | 422 invalid_definition | 500 sources_failed
 // POST /admin/dockwatch/sources/test                 -> the port's test result (200 even for ok:false), 5/min
 // POST /admin/dockwatch/sources/dry-run              -> processor/classifier over a pasted sample, 20/min
@@ -54,11 +54,13 @@ export function registerDockwatchSourcesRoutes(
     }
   });
 
-  app.get<IdParams>('/admin/dockwatch/sources/:id', async (req, reply) => {
+  app.get<IdParams & { Querystring: { version?: string } }>('/admin/dockwatch/sources/:id', async (req, reply) => {
     if (!requireSession(req, reply, auth)) return;
     if (!SOURCE_ID_RE.test(req.params.id)) return invalidId(reply);
+    const { version } = req.query;
+    if (version !== undefined && !/^[1-9]\d{0,8}$/.test(version)) return failPolicyRequest(reply, 400, 'bad_request', 'Invalid version');
     try {
-      const detail = await port.get(req.params.id);
+      const detail = await port.get(req.params.id, version === undefined ? undefined : Number(version));
       if (!detail) return failPolicyRequest(reply, 404, 'not_found', 'Source not found');
       return reply.send(detail);
     } catch {

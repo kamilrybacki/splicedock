@@ -179,12 +179,11 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
       else tr.classList.remove('bg-accent/25');
     }
   }
-  function showEditingBanner(id, activeVer, latestVer, mode) {
+  function showEditingBanner(id, shown, activeVer, mode) {
     if (!editBanner || !editLabel) return;
-    var activeTxt = activeVer === null || activeVer === undefined ? 'inactive' : 'v' + String(activeVer);
-    var latestTxt = latestVer ? ' · latest v' + String(latestVer) : '';
+    var activeTxt = activeVer === null || activeVer === undefined ? 'source is off' : 'active v' + String(activeVer);
     var modeTxt = mode ? ' · mode ' + String(mode).toUpperCase() : '';
-    editLabel.textContent = 'EDITING custom:' + String(id) + ' (' + activeTxt + latestTxt + modeTxt + ')';
+    editLabel.textContent = 'EDITING custom:' + String(id) + ' ' + shown + ' (' + activeTxt + modeTxt + ')';
     editBanner.classList.remove('hidden');
     editBanner.classList.add('flex');
   }
@@ -895,7 +894,7 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
     }).catch(unreachable);
   });
 
-  function loadSource(id, button) {
+  function loadSource(id, button, version) {
     stopRefresh();
     clearOut();
     var origText = button ? button.textContent : 'Edit / YAML';
@@ -904,7 +903,7 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
       button.textContent = 'Loading…';
     }
     say('Loading ' + id + '…', true);
-    fetch('/admin/dockwatch/sources/' + encodeURIComponent(id), { credentials: 'same-origin', redirect: 'manual' })
+    fetch('/admin/dockwatch/sources/' + encodeURIComponent(id) + (version ? '?version=' + encodeURIComponent(version) : ''), { credentials: 'same-origin', redirect: 'manual' })
       .then(function (r) {
         if (r.type === 'opaqueredirect') { say('Session expired. Reload the page and sign in again.', false); return; }
         return r.json().catch(function () { return {}; }).then(function (j) {
@@ -919,11 +918,16 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
           }
           populateWizardFromDef(j.definition);
           setEditingRow(String(j.id || id));
-          showEditingBanner(j.id || id, j.activeVersion, j.latestVersion, j.mode);
+          var author = '';
+          var versions = Array.isArray(j.versions) ? j.versions : [];
+          for (var v = 0; v < versions.length; v += 1) {
+            if (versions[v].version === j.definitionVersion) author = ' by ' + String(versions[v].author);
+          }
+          var shown = 'v' + String(j.definitionVersion) + author;
+          showEditingBanner(j.id || id, shown, j.activeVersion, j.mode);
           setStep(3);
           focusWizard();
-          var active = j.activeVersion === null ? 'none' : String(j.activeVersion);
-          say('Loaded ' + String(j.id) + ' (active version ' + active + ').', true);
+          say('Loaded ' + String(j.id) + ' ' + shown + (j.definitionVersion === j.activeVersion ? ', the active version.' : ', not active.'), true);
         });
       })
       .catch(unreachable)
@@ -940,7 +944,7 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
     (function (el) {
       el.addEventListener('click', function () {
         var id = el.getAttribute('data-source-edit');
-        if (id) loadSource(id, el);
+        if (id) loadSource(id, el, el.getAttribute('data-source-version'));
       });
     })(edits[e]);
   }
@@ -962,6 +966,8 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
         var id = el.getAttribute('data-source-activate');
         var version = Number(el.getAttribute('data-latest-version'));
         if (!id || !version) return;
+        var mode = el.getAttribute('data-mode');
+        if (mode !== 'audit' && !window.confirm('Activate version ' + version + ' of ' + id + '? The source is in ' + mode + ' mode, so its findings are enforced.')) return;
         el.disabled = true;
         send('/admin/dockwatch/sources/' + encodeURIComponent(id) + '/activate', 'POST', { version: version }).then(function (r) {
           return handle(r, function (res) {
@@ -991,7 +997,7 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
         var next = String(el.value);
         var prev = el.getAttribute('data-mode') || 'audit';
         if (!id) return;
-        if ((next === 'review' || next === 'block') && !window.confirm('Promote ' + id + ' to ' + next + '? Findings take effect at the next check of each upstream, not at once.')) {
+        if ((next === 'review' || next === 'block') && !window.confirm('Promote ' + id + ' to ' + next + '? Its findings are enforced from now on.')) {
           el.value = prev;
           return;
         }
