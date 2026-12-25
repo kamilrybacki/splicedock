@@ -323,7 +323,8 @@ export function buildMcpServer(
     // Bounded labels only: the registered tool name and its config namespace, never arguments.
     const upstream = toolName.split('__')[0] ?? toolName;
     let errorKind: 'tool_error' | 'exception' | undefined;
-    let guardDeniedRule: string | undefined;
+    /** Set when the gateway refused the call, or withheld its result. */
+    let deniedRule: string | undefined;
     // Generation the call was admitted under; release must still be on it.
     let callGeneration: number | undefined;
     const span = trace.getTracer('splicedock').startSpan('tool.call', {
@@ -350,14 +351,14 @@ export function buildMcpServer(
         span.setStatus({ code: SpanStatusCode.ERROR });
       }
       // A simulated call reached nothing. Only a refusal is worth a record: it ends the run.
-      if (onToolCall && entry.driver !== 'cli_passthrough' && (!simulated || guardDeniedRule !== undefined)) {
+      if (onToolCall && entry.driver !== 'cli_passthrough' && (!simulated || deniedRule !== undefined)) {
         const configName = entry.config.name;
         const argc = Object.keys(rawArgs).length;
-        if (guardDeniedRule !== undefined) {
+        if (deniedRule !== undefined) {
           onToolCall({
             tool: configName,
             decision: 'deny',
-            rule: guardDeniedRule,
+            rule: deniedRule,
             argv_len: argc,
             duration_ms: durationMs,
             request_id: requestId,
@@ -397,7 +398,7 @@ export function buildMcpServer(
       // Inspect BEFORE spilling: a blocked result must never reach disk or the caller.
       const blocked = (await callGuard?.checkResult(r)) ?? null;
       if (blocked) {
-        guardDeniedRule = `mcp_guard.${blocked}`;
+        deniedRule = `mcp_guard.${blocked}`;
         logger.warn('mcp guard blocked result', { tool: safeName, reason: blocked });
         return { content: [{ type: 'text', text: `Result blocked by MCP Guard: ${blocked}` }], isError: true } as ToolResult;
       }
@@ -424,7 +425,7 @@ export function buildMcpServer(
       const subject = `mcp_proxy:${toolName.split('__')[0] ?? ''}`;
       const cause = (await callGuard?.releaseDenial(subject, callGeneration)) ?? null;
       if (cause === null) return null;
-      guardDeniedRule = `mcp_guard.not_admitted:${cause} ${subject}`;
+      deniedRule = `mcp_guard.not_admitted:${cause} ${subject}`;
       logger.warn('mcp guard discarded late result', { tool: safeName, reason: 'not-admitted', cause, subject });
       const text = `Result blocked by MCP Guard: not-admitted (${cause}): ${RELEASE_DENIAL_TEXT[cause]}. ` +
         'The call may already have reached the upstream and taken effect even though no result is returned, ' +
@@ -443,7 +444,7 @@ export function buildMcpServer(
           const verdict = await callGuard.checkCall({ caller: guardCaller, subjectKey: `mcp_proxy:${ns}`, args: rawArgs });
           if (!verdict.allowed) {
             const subject = `mcp_proxy:${ns}`;
-            guardDeniedRule = verdict.ruleIds?.length ? `mcp_guard.${verdict.ruleIds[0]}`
+            deniedRule = verdict.ruleIds?.length ? `mcp_guard.${verdict.ruleIds[0]}`
               : verdict.reason === 'not-admitted' ? `mcp_guard.not_admitted ${subject}` : `mcp_guard.${verdict.reason}`;
             logger.warn('mcp guard denied call', {
               tool: safeName,
@@ -530,7 +531,10 @@ export function buildMcpServer(
       }
 
       if (entry.driver === 'cli') {
-        return await callCliTool(entry.config as CliToolConfig, stringArgs, cliWhitelist, operation, signal, onSend) as ToolResult;
+        const cliConfig = entry.config as CliToolConfig;
+        // The driver refuses it. Without a rule the audit log would show the call as allowed.
+        if (!cliWhitelist.includes(cliConfig.command)) deniedRule = 'cli_whitelist';
+        return await callCliTool(cliConfig, stringArgs, cliWhitelist, operation, signal, onSend) as ToolResult;
       }
 
       if (entry.driver === 'cli_passthrough') {

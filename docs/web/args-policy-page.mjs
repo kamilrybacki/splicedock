@@ -3,11 +3,11 @@ const PAY_TOOL = `tools:
   - type: http
     namespace: pay
     name: send
-    description: Send a payment. Give amount as a plain number.
+    description: Send a payment
     method: POST
     url: https://payments.example.internal/v1/payments
     params:
-      - { name: amount, in: body, required: true, format: json }
+      - { name: amount, in: body, required: true, format: number }
       - { name: recipient, in: body, required: true }
       - { name: note, in: body }
     auth: { type: none }`;
@@ -18,7 +18,7 @@ export function argsPolicySections({ terminal, table, paragraph }) {
       paragraph('Use it so reads run freely and anything that spends money or messages a new person waits for your yes. CLI passthrough tools also have <code>cli</code> rules that read the argument array. They are on <a href="policy-mechanisms.html">Every policy mechanism</a>. This page covers <code>args</code>, which reads the JSON arguments of a call.') +
       paragraph('<strong>Where it lives.</strong> The tool definition under <code>tools:</code> holds only usage and authentication. Access policy goes under <code>policy_defaults.&lt;tool&gt;</code> for every profile, or <code>profiles.&lt;profile&gt;.policy.&lt;tool&gt;</code> for one profile. The key is the <code>name</code> from the tool config, such as <code>send</code> or <code>crm</code>, not the exposed name <code>pay__send</code>. A profile entry replaces the default whole. See <a href="access-policy.html">Access policy</a>. For <code>mcp_proxy</code> the policy covers every tool of that backend, so each rule can carry a <code>tool</code> glob.')],
 
-    ['quickstart', 'Quick start', '<ol><li><strong>Add the policy.</strong> Define the tool under <code>tools:</code> and put the rule under <code>policy_defaults</code>, keyed by the tool name. Here a payment tool needs approval above 100. With <code>format: json</code> the gateway accepts a number and passes it on as one. It describes such a parameter to the agent as an object, so say in the description of the tool that it is a plain number.</li></ol>' +
+    ['quickstart', 'Quick start', '<ol><li><strong>Add the policy.</strong> Define the tool under <code>tools:</code> and put the rule under <code>policy_defaults</code>, keyed by the tool name. Here a payment tool needs approval above 100. <code>format: number</code> tells the agent to send a number, and the body then holds a number.</li></ol>' +
       terminal('Gateway configuration', PAY_TOOL + `
 
 policy_defaults:
@@ -30,7 +30,7 @@ policy_defaults:
           action: approval`) +
       '<ol start="2"><li><strong>Restart the gateway.</strong> The policy is compiled at startup. A bad path or regex stops the startup with a message (see Troubleshooting).</li>' +
       '<li><strong>Add <code>pay__send</code> to the profile manifest</strong> as usual.</li>' +
-      '<li><strong>The agent calls the tool with the number 50 (<code>amount: 50</code>).</strong> No rule matches, so it runs. An amount sent as text (<code>"50"</code>) always matches a numeric rule and is held. Without <code>format: json</code> the gateway describes the parameter as text, so an agent sends it that way.</li>' +
+      '<li><strong>The agent calls the tool with the number 50 (<code>amount: 50</code>).</strong> No rule matches, so it runs. An amount sent as text (<code>"50"</code>) always matches a numeric rule and is held. Without <code>format: number</code> the gateway describes the parameter as text, so an agent sends it that way.</li>' +
       '<li><strong>The agent calls it with <code>amount: 500</code>.</strong> The call does not reach the API. The agent gets an error result:</li></ol>' +
       terminal('Result seen by the agent (isError: true)', 'Approval required: {"approval_id":"7b1c…","op_hash":"…","canonical_argv":["{\\"amount\\":500,\\"recipient\\":\\"acme\\"}"],"cwd":"args:v1","level":"weak","expires_at":1767000000000,"retry_hint":"Retry the SAME arguments with the same profile token after operator approval; any change to the arguments needs a new approval"}. Retry the SAME arguments within 600s after approval (approval id: 7b1c…).') +
       paragraph('The agent then waits for you with the approvals tool, up to 120 seconds per call:') +

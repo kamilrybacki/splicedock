@@ -59,9 +59,10 @@ const paramSchema = z.object({
   in: z.enum(['path', 'query', 'body', 'header']).default('query'),
   required: z.boolean().default(false),
   default: z.string().optional(),
-  // 'json' body params are parsed and sent as JSON values (objects/arrays), for
-  // APIs that take structured bodies. Default is a plain string.
-  format: z.enum(['string', 'json']).optional(),
+  // What the agent is told to send. Default is a plain string. In a body, 'number' and
+  // 'boolean' are sent as such, and 'json' as the parsed value (objects/arrays), for
+  // APIs that take structured bodies.
+  format: z.enum(['string', 'number', 'boolean', 'json']).optional(),
 });
 
 const retrySchema = z.object({

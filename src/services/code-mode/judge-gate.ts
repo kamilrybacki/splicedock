@@ -107,7 +107,7 @@ export function createCodeModeGate(deps: CodeModeGateDeps): (code: string) => Pr
       return blocked('Code Mode script needs human review, but no approval can be requested without a profile token');
     }
     emit('approval_required', rule);
-    deps.audit?.({ tool: CODE_MODE_TOOL, decision: 'deny', rule, argv_len: 1 });
+    deps.audit?.({ tool: CODE_MODE_TOOL, decision: 'approval', rule, argv_len: 1 });
     const ttl = Math.max(0, Math.round((verdict.expires_at - now()) / 1000));
     const payload = { ...(verdict.payload ?? { approval_id: verdict.id }), ...detail };
     return blocked(

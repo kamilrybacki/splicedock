@@ -252,6 +252,36 @@ describe('callHttpTool', () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
+  it('sends format: number and boolean body params as such and omits absent ones', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => 'ok' });
+    vi.stubGlobal('fetch', mockFetch);
+    const config = makeConfig({
+      method: 'POST',
+      params: [
+        { name: 'amount', in: 'body', required: true, format: 'number' },
+        { name: 'urgent', in: 'body', required: false, format: 'boolean' },
+        { name: 'tip', in: 'body', required: false, format: 'number' },
+      ],
+    });
+    await callHttpTool(config, { amount: '50.5', urgent: 'false' }, unusedBroker());
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({ amount: 50.5, urgent: false });
+    expect((await callHttpTool(config, {}, unusedBroker())).content[0].text).toBe("Missing required parameter 'amount'");
+  });
+
+  it.each([
+    ['number', 'body', 'ten', 'must be a number'],
+    ['number', 'query', '1e999', 'must be a number'],
+    ['number', 'path', '5 ', 'must be a number'],
+    ['boolean', 'body', '1', 'must be true or false'],
+  ] as const)('refuses a %s in the %s that is %j and sends nothing', async (format, place, value, reason) => {
+    const mockFetch = vi.fn();
+    vi.stubGlobal('fetch', mockFetch);
+    const config = makeConfig({ method: 'POST', params: [{ name: 'x', in: place, required: true, format }] });
+    const result = await callHttpTool(config, { x: value }, unusedBroker());
+    expect(result).toMatchObject({ isError: true, content: [{ text: `Parameter 'x' ${reason}` }] });
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
   it('uses a configured timeout_ms for the abort signal, else defaults to 30s', async () => {
     const mockFetch = vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => 'ok' });
     vi.stubGlobal('fetch', mockFetch);

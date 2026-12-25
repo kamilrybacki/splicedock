@@ -32,6 +32,16 @@ describe('callCliTool', () => {
     expect(textOf(result)).toContain("not in whitelist");
   });
 
+  it('puts a number into the command, and refuses text that is not one', async () => {
+    const config = makeConfig({
+      args: ['-n', '{lines}'],
+      params: [{ name: 'lines', in: 'query', required: true, format: 'number' }],
+    });
+    expect(textOf(await callCliTool(config, { lines: '5' }, ['echo']))).toBe('5');
+    expect(await callCliTool(config, { lines: '--help' }, ['echo']))
+      .toEqual({ content: [{ type: 'text', text: "Parameter 'lines' must be a number" }], isError: true });
+  });
+
   it('returns isError on non-zero exit code', async () => {
     const result = await callCliTool(
       makeConfig({ command: 'sh', args: ['-c', 'exit 1'] }),

@@ -10,6 +10,7 @@ export type { McpCallResult } from '../../../../contracts/internal/mcp/result.js
 import type { HttpExchange, HttpRequest } from '../../../../contracts/outbound/http/exchange.js';
 export type { HttpExchange, HttpRequest } from '../../../../contracts/outbound/http/exchange.js';
 import type { OnSend } from '../../../../contracts/outbound/on-send.js';
+import { paramError } from '../../params.js';
 
 export async function callHttpTool(
   config: HttpToolConfig,
@@ -18,7 +19,8 @@ export async function callHttpTool(
   exchange?: HttpExchange,
   onSend?: OnSend,
 ): Promise<McpCallResult> {
-  const body = buildBody(config.params ?? [], args);
+  const invalid = paramError(config.params ?? [], args);
+  const body = invalid === undefined ? buildBody(config.params ?? [], args) : { error: invalid };
   if ('error' in body) {
     return { content: [{ type: 'text', text: body.error }], isError: true };
   }
@@ -64,12 +66,12 @@ function buildBody(params: HttpToolConfig['params'], args: Record<string, string
   for (const param of params) {
     if (param.in !== 'body') continue;
     const value = args[param.name] ?? param.default;
-    if (param.format !== 'json') {
+    if (param.format === undefined || param.format === 'string') {
       out[param.name] = value ?? '';
       continue;
     }
     if (value === undefined || value === '') {
-      if (param.required) return { error: `Missing required JSON parameter '${param.name}'` };
+      if (param.required) return { error: `Missing required ${param.format === 'json' ? 'JSON ' : ''}parameter '${param.name}'` };
       continue;
     }
     try {

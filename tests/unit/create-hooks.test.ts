@@ -194,13 +194,13 @@ describe('create-hooks', () => {
       ]);
     });
 
-    it('escalates a statically unclean script without asking the model, and audits the refusal', async () => {
+    it('escalates a statically unclean script without asking the model, and audits that it is held', async () => {
       const calls = stubJudge('allow');
       const outcome = await runWithCaller(caller, () => hooks({ kind: 'active', config: judgeConfig }).gate(WRITE_SCRIPT));
       expect(outcome.kind).toBe('blocked');
       expect(calls).toEqual([]);
       expect(auditBuffer.recent(5)).toMatchObject([
-        { tool: 'code_mode__execute', decision: 'deny', rule: 'static_check', argv_len: 1 },
+        { tool: 'code_mode__execute', decision: 'approval', rule: 'static_check', argv_len: 1 },
       ]);
       expect(typeof auditBuffer.recent(1)[0]?.ts).toBe('number');
     });

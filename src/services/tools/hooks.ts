@@ -9,10 +9,11 @@ import type { CliProfileRegistry } from '../policy/cli/profiles/index.js';
  *  compiled, `require_strong` makes every approval it raises need strong consent. */
 export type EffectivePolicyResolver = (config: CliPassthroughToolConfig, profile?: string) => ToolAccessPolicy | undefined | Promise<ToolAccessPolicy | undefined>;
 
-/** Sinks never receive argv content: only tool, rule id, decision and argv length. */
+/** Sinks never receive argv content: only tool, rule id, decision and argv length.
+ *  `approval`: the call did not run, it waits for a person. */
 export type AuditSink = (entry: {
   tool: string;
-  decision: 'allow' | 'deny';
+  decision: 'allow' | 'deny' | 'approval';
   rule?: string;
   argv_len: number;
 }) => void;

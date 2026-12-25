@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { setLogSink } from '../../../src/common/logger.js';
 import { createArgsGuard, type ArgsGuardDeps } from '../../../src/services/policy/args/guard.js';
 import type { ToolAccessPolicy } from '../../../src/config/types.js';
 import type { ArgsPolicyConfig } from '../../../src/services/policy/args/schema.js';
@@ -36,12 +37,28 @@ describe('args guard', () => {
     expect(JSON.stringify(d.audit.mock.calls)).not.toContain('password');
   });
 
+  it('logs a denial with the rule and no argument values, and no line for a held call', async () => {
+    const lines: string[] = [];
+    setLogSink(line => lines.push(line));
+    try {
+      const guard = createArgsGuard(deps().base);
+      await guard({ tool: 'mail__send', configName: 'send', args: { body: 'my password' } });
+      await guard({ tool: 'mail__send', configName: 'send', args: { amount: 500 } });
+    } finally {
+      setLogSink(() => {});
+    }
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0]!)).toMatchObject({ level: 'warn', message: 'args policy deny', tool: 'mail__send', rule: 'args_policy.secret', argv_len: 1 });
+    expect(lines[0]).not.toContain('my password');
+  });
+
   it('returns approval required with the approval id', async () => {
     const d = deps();
     const out = await createArgsGuard(d.base)({ tool: 't', configName: 't', args: { amount: 500 } });
     expect(out.kind).toBe('blocked');
     expect((out as { message: string }).message).toMatch(/^Approval required: .*approval id: a1\)\.$/);
     expect(d.decision).toHaveBeenCalledWith(expect.objectContaining({ decision: 'approval_required', rule: 'args_policy.big' }));
+    expect(d.audit).toHaveBeenCalledWith({ tool: 't', decision: 'approval', rule: 'args_policy.big', argv_len: 1 });
   });
 
   it('proceeds on an approved reservation and settles it', async () => {

@@ -50,7 +50,7 @@ function driverExamples() {
         paragraph('<strong>A call without an answer is not repeated.</strong> If the connection breaks or no answer comes within 60 seconds, the agent gets an error that says the call may have taken effect. The gateway repeats a call only when the server did not take it, for example after a restart that ended the session. To repeat calls after every failure, set <code>retry.max_attempts</code> and <code>retry.backoff_ms</code> on the tool. Do this only for a server whose tools can safely run twice.'),
     )],
     ['http', 'http', 'HTTP endpoint', 'Expose one operation from a web API.', driverExample(
-      'Look up a product in the demo API by SKU. The gateway URL-encodes the <code>sku</code> argument and puts it in the path.',
+      'Look up a product in the demo API by SKU. The gateway URL-encodes the <code>sku</code> argument and puts it in the path. A parameter is text unless you set its <code>format</code>.',
       `tools:
   - type: http
     namespace: catalog
@@ -64,7 +64,10 @@ function driverExamples() {
         required: true
     auth: { type: none }`,
       'catalog__product', { sku: 'P-100' }, '{"sku":"P-100","name":"Desk lamp"}',
-      '<details><summary>Authenticate to an HTTP backend</summary>' +
+      '<details><summary>Send numbers, booleans and objects</summary>' +
+        paragraph('A parameter with <code>in: body</code> goes into a JSON body. Set <code>format</code> to <code>number</code>, <code>boolean</code> or <code>json</code> (an object). The agent sees that type, and the body holds the value as such. The gateway refuses a value that does not fit.') +
+        terminal('Parameters of an HTTP tool', 'params:\n  - { name: amount, in: body, required: true, format: number }\n  - { name: urgent, in: body, format: boolean }\n  - { name: address, in: body, format: json }') + '</details>' +
+        '<details><summary>Authenticate to an HTTP backend</summary>' +
         paragraph('For a backend that requires a bearer token, replace the tool’s <code>auth</code> block with the following and set <code>CATALOG_API_TOKEN</code> in the gateway environment. Point <code>url</code> at that API, using HTTPS for a remote backend.') +
         terminal('HTTP tool authentication', 'auth:\n  type: bearer\n  token:\n    from: env:CATALOG_API_TOKEN') + '</details>',
     )],
@@ -256,8 +259,8 @@ export function makePages(config, quickstart) {
           '</ul></div>' +
         '</div>' +
         terminal('Arguments for approvals__wait', '{"id":"<APPROVAL_ID>","timeout_s":120}') +
-        paragraph('The approvals history keeps every request with its decision. The audit log is separate: it shows the held call as <code>deny</code> with the rule that held it, and not the decision.') +
-        paragraph('One approval lets one call through, but an MCP server can still receive that call twice if the connection breaks in the middle. See <a href="tools.html#mcp">MCP server</a>.')],
+        paragraph('The approvals history keeps every request with its decision. The audit log is separate: it shows the held call as <code>approval</code> with the rule that held it, and not what you decided.') +
+        paragraph('One approval lets one call through. The gateway sends that call again only when you set <code>retry</code> on the tool, or when an <a href="tools.html#mcp">MCP server</a> did not take it.')],
       ['strong', 'Strong approval with WebAuthn', paragraph('Set <code>server.consent.rp_id</code>, its HTTPS <code>origin</code>, and the trusted hardware attestation roots. The origin is the public address of the admin UI in the browser. These settings hold no call by themselves: add an approval rule and <code>require_strong: true</code> to the policy entry of the tool.')],
       ['classifier', 'Operation classes', paragraph('Splicedock rates an operation as <code>benign</code>, <code>disruptive</code>, <code>destructive</code> or <code>unknown</code>. The rating has one effect: a <code>destructive</code> or <code>unknown</code> operation never gets a <a href="grants.html">learned grant</a>. It does not deny a call or hold it for approval, so write deny and approval rules for the operations you want to stop.')],
       ['grants', 'Optional learned grants', paragraph('With <code>SPLICEDOCK_GRANTS=1</code>, a <code>kubectl delete pod</code> or <code>kubectl delete job</code> that you approved three times can run without asking again, for three days or 20 runs. No other operation can be learned. Grants apply only in namespaces listed in <code>SPLICEDOCK_GRANT_NAMESPACES</code> (default none) and only to object names that share the approved name prefix. Free-text context can only send a request back to a human. Read <a href="grants.html">Learned grants</a> for the full algorithm.')],

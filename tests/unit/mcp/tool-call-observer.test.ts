@@ -129,6 +129,28 @@ describe('onToolCall observer in MCP dispatch', () => {
     expect(seen[0]?.rule).toBeUndefined();
   });
 
+  it('records a cli call outside the whitelist as deny', async () => {
+    const toolReg = new ToolRegistry();
+    toolReg.addFileTool({
+      id: 'demo__version',
+      driver: 'cli',
+      source: 'file',
+      config: { type: 'cli', name: 'version', namespace: 'demo', description: 'v', command: 'node', args: ['--version'], params: [], timeout_ms: 1000, env: [], auth: 'none' },
+      mcpDef: { name: 'demo__version', description: 'v', inputSchema: { type: 'object' } },
+    });
+    const seen: ToolCallRecord[] = [];
+    const server = makeServer({ toolReg, onToolCall: (r) => seen.push(r) });
+    const client = new Client({ name: 'test', version: '1.0' });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+
+    expect((await client.callTool({ name: 'demo__version', arguments: {} })).isError).toBe(true);
+    await client.close();
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ tool: 'version', decision: 'deny', rule: 'cli_whitelist' });
+  });
+
   it('does not double-record cli_passthrough calls', async () => {
     const toolReg = new ToolRegistry();
     toolReg.addFileTool({

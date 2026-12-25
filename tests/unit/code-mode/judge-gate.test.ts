@@ -40,7 +40,7 @@ describe('code mode judge gate', () => {
   it('audits an escalation with the rule only, never the script', async () => {
     const d = deps({ judge: vi.fn(async () => ({ verdict: 'escalate' as const, reason: 'r' })) });
     await createCodeModeGate(d.base)('SECRET_SCRIPT_BODY');
-    expect(d.audit).toHaveBeenCalledWith({ tool: 'code_mode__execute', decision: 'deny', rule: 'llm_judge', argv_len: 1 });
+    expect(d.audit).toHaveBeenCalledWith({ tool: 'code_mode__execute', decision: 'approval', rule: 'llm_judge', argv_len: 1 });
     expect(JSON.stringify(d.audit.mock.calls)).not.toContain('SECRET_SCRIPT_BODY');
   });
 

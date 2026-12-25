@@ -3,6 +3,7 @@ import type { OperationExchange } from '../../../../contracts/outbound/operation
 import type { OnSend } from '../../../../contracts/outbound/on-send.js';
 import { spawn } from 'node:child_process';
 import type { CliToolConfig } from '../../../../config/types.js';
+import { paramError } from '../../params.js';
 import type { McpCallResult } from '../../../../contracts/internal/mcp/result.js';
 export type { McpCallResult } from '../../../../contracts/internal/mcp/result.js';
 
@@ -17,6 +18,8 @@ export async function callCliTool(
   if (!whitelist.includes(config.command)) {
     return { content: [{ type: 'text', text: `Command '${config.command}' is not in whitelist` }], isError: true };
   }
+  const invalid = paramError(config.params, args);
+  if (invalid) return { content: [{ type: 'text', text: invalid }], isError: true };
   const resolvedArgs = config.args.map(arg => substituteArg(arg, args, config.params));
   const cwd = exchange ? process.cwd() : undefined;
   const invoke = async (): Promise<McpCallResult> => {

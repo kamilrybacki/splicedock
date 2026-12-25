@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { loadYamlDocument } from './yaml-load.js';
 import { builtinCliProfiles } from './builtin-backends.js';
+import { logger } from './common/logger.js';
+import { ignoredKeys } from './config/ignored-keys.js';
 import { validateConfig } from './config/loader.js';
 import type { SplicedockConfig } from './config/types.js';
 import type { CliProfileRegistry } from './services/policy/cli/profiles/index.js';
@@ -11,7 +13,11 @@ export function parseConfig(
   env: NodeJS.ProcessEnv = process.env,
   cliProfiles: CliProfileRegistry = builtinCliProfiles,
 ): SplicedockConfig {
-  return validateConfig(loadYamlDocument(raw), env, cliProfiles);
+  const document = loadYamlDocument(raw);
+  const config = validateConfig(document, env, cliProfiles);
+  const keys = ignoredKeys(document, config);
+  if (keys.length > 0) logger.warn('config keys ignored', { keys });
+  return config;
 }
 
 export function loadConfig(

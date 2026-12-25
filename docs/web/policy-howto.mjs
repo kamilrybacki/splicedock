@@ -134,10 +134,10 @@ export const HOWTO = {
     ],
   },
   audit: {
-    when: 'Turn it on while you tune a policy, or to have the allowed calls of a CLI passthrough tool in the audit log. Denials by a policy rule are there either way.',
+    when: 'Turn it on while you tune a policy, or to have the allowed calls of a CLI passthrough tool in the audit log. Denied and held calls are there either way.',
     yaml: ['tool YAML', 'tools:\n  - type: cli_passthrough\n    name: kubectl\n    description: Audited kubectl\n    command: kubectl\n\npolicy_defaults:\n  kubectl:\n    cli:\n      audit: true\n      allow_subcommands: [get]'],
     sees: '<p>Nothing changes for the agent. The effect is on the operator side.</p>',
-    verify: '<p>Run an allowed call. The gateway log then has a line ' + c('cli_passthrough audit accept') + '. The log holds the argument count, not the values. The admin audit page filters by decision: ' + c('allow') + ' or ' + c('deny') + '. A call held for approval is a ' + c('deny') + ' row with the name of the approval rule.</p>',
+    verify: '<p>Run an allowed call. The gateway log then has a line ' + c('cli_passthrough audit accept') + '. The log holds the argument count, not the values. The admin audit page filters by decision: ' + c('allow') + ', ' + c('deny') + ' or ' + c('approval') + ' for a held call.</p>',
     mistakes: [
       'Looking for allowed CLI passthrough calls without ' + c('audit: true') + '. They are not in the audit log then. The gateway log still has a ' + c('tool call') + ' line.',
     ],

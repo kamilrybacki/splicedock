@@ -49,6 +49,22 @@ describe('ToolService', () => {
       expect(props.questions.type).toBe('object');
     });
 
+    it('tells the agent the type of a number and a boolean, for http and cli tools', () => {
+      const params: HttpToolConfig['params'] = [
+        { name: 'amount', in: 'body', required: true, format: 'number' },
+        { name: 'urgent', in: 'body', required: false, format: 'boolean' },
+      ];
+      const http = service.buildMcpDefForHttpTool({
+        type: 'http', name: 'send', namespace: 'pay', description: 'desc', method: 'POST', url: 'https://pay.example.com/', params, auth: { type: 'none' },
+      });
+      const cli = service.buildMcpDefForCliTool({
+        type: 'cli', name: 'send', namespace: 'pay', description: 'desc', command: 'pay', args: ['{amount}'], params, timeout_ms: 1000, env: [], auth: 'none',
+      });
+      for (const def of [http, cli]) {
+        expect(def.inputSchema.properties).toMatchObject({ amount: { type: 'number' }, urgent: { type: 'boolean' } });
+      }
+    });
+
     it('maps path params and marks required ones', () => {
       const config: HttpToolConfig = {
         type: 'http',

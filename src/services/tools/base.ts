@@ -2,6 +2,8 @@ import type { ToolRegistry } from './registry.js';
 import type { McpToolDef } from '../../contracts/internal/mcp/tool.js';
 import type { HttpToolConfig, CliToolConfig, CliPassthroughToolConfig } from '../../config/types.js';
 
+const JSON_TYPES = { string: 'string', number: 'number', boolean: 'boolean', json: 'object' } as const;
+
 export interface ToolDefinitions {
   buildMcpDefForHttpTool(config: HttpToolConfig): McpToolDef;
   buildMcpDefForCliTool(config: CliToolConfig): McpToolDef;
@@ -16,9 +18,10 @@ export class ToolService implements ToolDefinitions {
     const properties: Record<string, unknown> = {};
     const required: string[] = [];
     for (const param of config.params) {
-      properties[param.name] = param.format === 'json'
-        ? { type: 'object', description: `${param.in} parameter (JSON value)` }
-        : { type: 'string', description: `${param.in} parameter` };
+      properties[param.name] = {
+        type: JSON_TYPES[param.format ?? 'string'],
+        description: `${param.in} parameter${param.format === 'json' ? ' (JSON value)' : ''}`,
+      };
       if (param.required) required.push(param.name);
     }
     return {
@@ -38,7 +41,7 @@ export class ToolService implements ToolDefinitions {
     const required: string[] = [];
     for (const param of config.params) {
       properties[param.name] = {
-        type: 'string',
+        type: JSON_TYPES[param.format ?? 'string'],
         description: param.default !== undefined ? `(default: ${param.default})` : undefined,
       };
       if (param.required) required.push(param.name);

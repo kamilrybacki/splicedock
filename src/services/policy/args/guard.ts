@@ -1,3 +1,4 @@
+import { logger } from '../../../common/logger.js';
 import { currentCaller } from '../../../common/request/context.js';
 import type { CircuitBreaker } from '../breaker/index.js';
 import type { ApprovalVerdict } from '../cli/rules.js';
@@ -84,8 +85,9 @@ export function createArgsGuard(deps: ArgsGuardDeps): ArgsGuard {
 
   const emit = (tool: string, configName: string, decision: 'deny' | 'approval_required', rule: string, argc: number): void => {
     deps.decision?.({ tool, profile: deps.profile(), decision, rule });
-    deps.audit?.({ tool: configName, decision: 'deny', rule, argv_len: argc });
+    deps.audit?.({ tool: configName, decision: decision === 'deny' ? 'deny' : 'approval', rule, argv_len: argc });
     deps.metrics?.({ tool: configName, decision: 'deny', rule });
+    if (decision === 'deny') logger.warn('args policy deny', { tool, rule, argv_len: argc });
   };
 
   return async ({ tool, configName, args, simulated }) => {

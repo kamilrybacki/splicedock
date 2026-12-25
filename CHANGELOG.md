@@ -6,6 +6,14 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Parameters of `http` and `cli` tools can be numbers and booleans.** `format: number` or
+  `format: boolean` tells the agent the type, refuses a value that does not fit, and puts
+  it into a JSON body as such. Until now a parameter was text or an object, so an agent that
+  followed the description sent an amount as text, and a numeric `args` rule counts text as
+  a match.
+
 ### Fixed
 
 - **Phones can turn on approval notifications again.** Since the 7.1.0 redesign
@@ -63,6 +71,18 @@ All notable changes to this project are recorded here. The format follows
   For a source in `review` or `block` mode an agent can only save a draft, and that draft
   could not be read there. Save refuses code that cannot be loaded, and the page says when
   the gateway does not fetch sources at all.
+- **The audit log tells held calls from denied ones.** A call that waits for a person was
+  recorded as `deny`. It is `approval` now, so the filter and the "Sent to approval" count
+  on the Audit page work, and "Recent blocks" on Overview lists only denied calls.
+- Refusals that come before the policy rules are in the audit log: a command outside
+  `server.cli_whitelist`, which was recorded as allowed for a `cli` tool, the credential-print
+  denies and `broker_required`. A denial by an `args` rule also writes a log line.
+- The gateway names the configuration keys that it does not know in the log line
+  `config keys ignored`. A key in the wrong place, such as `require_strong` on a tool, was
+  dropped without a word.
+- A circuit breaker that cannot reach its storage writes an error line. The metrics
+  `splicedock_sessions_active`, `splicedock_sessions_total` and
+  `splicedock_upstream_connections_active` are gone, because nothing ever set them.
 - **Each Code Mode script runs in a sandbox of its own.** All scripts used to share one, and
   a script that recursed too deeply could damage it: later scripts then returned `null`
   until the next restart. Too deep recursion now ends only that script, with

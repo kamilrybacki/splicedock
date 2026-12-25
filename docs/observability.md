@@ -185,6 +185,18 @@ These warning lines help explain refused MCP requests:
 | `mcp guard discarded late result` | `tool`, `reason` (`not-admitted`), `cause` (`not-admitted`, `generation-changed`, `evidence-stale` or `guard-unavailable`), `subject` (for example `mcp_proxy:<name>`). The call may already have reached the upstream and taken effect, although no result was returned. The audit rule is `mcp_guard.not_admitted:<cause> <subject>`. |
 | `mcp request failed` | `status`, `error_type`. For a 413 (`entity.too.large`) also `declared_bytes` (the request's `Content-Length`) and `limit_bytes` (`server.max_request_bytes`). |
 
+These lines are about policy and configuration:
+
+| Message | Fields |
+|---------|--------|
+| `cli_passthrough policy deny` | `tool`, `rule`, `argv_len`. A `cli` rule denied the call or held it for approval. |
+| `args policy deny` | `tool`, `rule`, `argv_len`. An `args` rule denied the call. |
+| `approval pending` | `id`, `tool`, `profile`, `rule`, `expires_at`. A new approval waits for a person. |
+| `config keys ignored` | `keys`, for example `tools.gh.require_strong`. The configuration has keys that the gateway does not know, so they have no effect. Look for a typing error or a key in the wrong place. |
+| `breaker storage failed` | `mode`, `error`. The circuit breaker cannot read or write its state. In `enforce` mode CLI passthrough calls are refused. |
+
+`argv_len` is a count. Argument values are not in these lines.
+
 The time key is `timestamp` and the text key is `message`, not `ts` and `msg`. Map them in your collector (see below) if your pipeline expects other names.
 
 Use `format: pretty` locally. Keep `json` anywhere a collector reads the output.

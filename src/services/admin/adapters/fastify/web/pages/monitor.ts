@@ -132,7 +132,7 @@ function kpis(input: MonitorPageInput): string {
 ${kpi({ label: 'Events loaded', value: fmt(input.entries.length), hint: 'latest in audit buffer' })}
 ${kpi({ label: 'Denied', value: fmt(denied), tone: 'deny', hint: 'in loaded events' })}
 ${kpi({ label: 'Sent to approval', value: fmt(approvals), tone: 'warn', hint: 'in loaded events' })}
-${kpi({ label: 'Deny rate', value: percent(deny, allow + deny), hint: 'since metrics start' })}
+${kpi({ label: 'Deny rate', value: percent(deny, allow + deny), hint: 'held calls included' })}
 </div>`;
 }
 

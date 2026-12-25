@@ -19,9 +19,6 @@ export interface HistogramPort<L extends string = never> {
 export type NumberCollector = () => number | Promise<number>;
 
 export interface MetricsPort {
-  sessionsActive: GaugePort;
-  sessionsTotal: CounterPort<'reason'>;
-  upstreamConnectionsActive: GaugePort<'upstream'>;
   upstreamConnectFailures: CounterPort<'upstream'>;
   upstreamConnectDuration: HistogramPort<'upstream'>;
   toolCallDuration: HistogramPort<'upstream' | 'tool'>;

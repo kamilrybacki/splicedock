@@ -124,6 +124,13 @@ async function policyFor(config: CliPassthroughToolConfig): Promise<ResolvedCliP
   return { compiled, requireStrong };
 }
 
+/** A refusal that no policy rule made. Recorded like a denial by a rule. */
+function refuse(config: CliPassthroughToolConfig, rule: string, argvLen: number, message: string): McpCallResult {
+  injected.auditSink?.({ tool: config.name, decision: 'deny', rule, argv_len: argvLen });
+  injected.metricsSink?.({ tool: config.name, decision: 'deny', rule });
+  return errorResult(message);
+}
+
 export async function callReviewedCliPassthrough(
   config: CliPassthroughToolConfig,
   kind: CliPassthroughKind,
@@ -134,7 +141,7 @@ export async function callReviewedCliPassthrough(
   signal: AbortSignal,
   onSend?: OnSend,
 ): Promise<ToolResult> {
-  if (!whitelist.includes(config.command)) return errorResult('Command is not in cli_whitelist') as ToolResult;
+  if (!whitelist.includes(config.command)) return refuse(config, 'cli_whitelist', 0, 'Command is not in cli_whitelist') as ToolResult;
   const approvalContext = args.approval_context;
   if (approvalContext !== undefined && (typeof approvalContext !== 'string' || approvalContext.length > 500)) {
     return errorResult('approval_context must be at most 500 characters') as ToolResult;
@@ -170,7 +177,7 @@ export async function callCliPassthrough(
   reviewed?.signal.throwIfAborted();
   if (args.approval_context !== undefined && (typeof args.approval_context !== 'string' || args.approval_context.length > 500)) return errorResult('approval_context must be at most 500 characters');
   if (!whitelist.includes(config.command)) {
-    return errorResult(`Command '${config.command}' is not in cli_whitelist`);
+    return refuse(config, 'cli_whitelist', 0, `Command '${config.command}' is not in cli_whitelist`);
   }
 
   let cmdArgs: readonly string[];
@@ -208,7 +215,7 @@ export async function callCliPassthrough(
         if (injected.circuitBreaker?.config.mode !== 'observe') return errorResult('breaker_unavailable');
       }
       logger.warn('cli_passthrough credential print denied', { tool: config.name, rule: credentialDeny.id });
-      return errorResult(credentialDenyMessage(credentialDeny));
+      return refuse(config, 'credential_print', cmdArgs.length, credentialDenyMessage(credentialDeny));
     }
     if (brokerRequired) {
       try {
@@ -216,7 +223,7 @@ export async function callCliPassthrough(
       } catch {
         if (injected.circuitBreaker?.config.mode !== 'observe') return errorResult('breaker_unavailable');
       }
-      return errorResult('broker_required');
+      return refuse(config, 'broker_required', cmdArgs.length, 'broker_required');
     }
     runCwd = reviewed?.cwd ?? resolveRunCwd(args['cwd']);
     runEnv = buildRestrictedEnv(envRefs.map(envRefName));
@@ -269,7 +276,7 @@ export async function callCliPassthrough(
       });
       injected.auditSink?.({
         tool: config.name,
-        decision: 'deny',
+        decision: decision.pending_approval ? 'approval' : 'deny',
         rule: decision.rule,
         argv_len: cmdArgs.length,
       });

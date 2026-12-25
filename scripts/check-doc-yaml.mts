@@ -5,11 +5,12 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import * as yaml from 'js-yaml';
 import { builtinCliProfiles } from '../src/builtin-backends.js';
+import { ignoredKeys } from '../src/config/ignored-keys.js';
 import { validateConfig } from '../src/config/loader.js';
 
 type Obj = Record<string, unknown>;
 const root = join(import.meta.dirname, '..');
-const KNOWN = new Set(['server', 'tools', 'profiles', 'policy_defaults', 'approvals', 'credential_defaults', 'credential_providers', 'credential_storage', 'observability']);
+const KNOWN = new Set(['server', 'tools', 'profiles', 'policy_defaults', 'credential_providers', 'credential_storage', 'observability', 'mcp_guard', 'skills']);
 
 const skeleton = (): Obj => ({
   server: { port: 8788, admin_port: 8789, admin_token_env: 'T', consent: { enabled: false }, cli_whitelist: ['gh', 'kubectl', 'terraform', 'git', '/usr/bin/git'] },
@@ -68,8 +69,11 @@ for (const b of blocks) {
   const tools = (parsed as Obj).tools;
   if (!keys.every(k => KNOWN.has(k)) || (Array.isArray(tools) && tools.some(t => typeof t === 'string'))) { skipped++; continue; }
   try {
-    validateConfig(merge(skeleton(), parsed as Obj), {} as never, builtinCliProfiles);
-    if (b.legacy) failures.push(`${b.where}: legacy example was ACCEPTED`); else ok++;
+    const document = merge(skeleton(), parsed as Obj);
+    const ignored = ignoredKeys(document, validateConfig(document, {} as never, builtinCliProfiles));
+    if (b.legacy) failures.push(`${b.where}: legacy example was ACCEPTED`);
+    else if (ignored.length > 0) failures.push(`${b.where}: keys that the gateway ignores: ${ignored.join(', ')}`);
+    else ok++;
   } catch (err) {
     if (b.legacy) rejected++; else failures.push(`${b.where}: ${summarize(err)}\n${b.text.split('\n').slice(0, 6).join('\n')}`);
   }
