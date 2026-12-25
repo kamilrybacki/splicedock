@@ -1,6 +1,5 @@
-import { resolveAuthValue } from '../../../secrets/adapters/vault/resolver.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
-import { resolveCredentialSource } from '../../../secrets/adapters/resolution.js';
+import { resolveBasicAuth, resolveCredentialSource } from '../../../secrets/adapters/resolution.js';
 import { currentCaller } from '../../../../common/request/context.js';
 import type { HttpToolConfig } from '../../../../config/types.js';
 import { retry } from '../../../../common/retry.js';
@@ -165,9 +164,7 @@ async function buildHeaders(config: HttpToolConfig, broker: CredentialBroker): P
   if (config.auth.type === 'bearer') {
     headers['Authorization'] = `Bearer ${await resolveCredentialSource(config.auth.token, target, broker)}`;
   } else if (config.auth.type === 'basic') {
-    const username = await resolveAuthValue(config.auth.username.from);
-    const password = await resolveAuthValue(config.auth.password.from);
-    headers['Authorization'] = `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
+    headers['Authorization'] = await resolveBasicAuth(config.auth);
   } else if (config.auth.type === 'header') {
     headers[config.auth.name] = await resolveCredentialSource(config.auth.value, target, broker);
   }

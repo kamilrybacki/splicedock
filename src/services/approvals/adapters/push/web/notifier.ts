@@ -68,13 +68,28 @@ export function parseSubscription(body: unknown): PushSubscriptionRecord | null 
   return { endpoint, keys: { p256dh, auth } };
 }
 
+const VAPID_VARIABLES = ['SPLICEDOCK_VAPID_PUBLIC_KEY', 'SPLICEDOCK_VAPID_PRIVATE_KEY', 'SPLICEDOCK_VAPID_SUBJECT'] as const;
+
 /** VAPID config from env; push is disabled (undefined) unless all three are set. */
 export function vapidFromEnv(env: NodeJS.ProcessEnv): VapidConfig | undefined {
-  const publicKey = env.SPLICEDOCK_VAPID_PUBLIC_KEY;
-  const privateKey = env.SPLICEDOCK_VAPID_PRIVATE_KEY;
-  const subject = env.SPLICEDOCK_VAPID_SUBJECT;
+  const [publicKey, privateKey, subject] = VAPID_VARIABLES.map(name => env[name]?.trim());
   if (!publicKey || !privateKey || !subject || !subject.startsWith('https://')) return undefined;
   return { publicKey, privateKey, subject };
+}
+
+/** Why push cannot work with these settings. Undefined when it can, and when none of them is set. */
+export function vapidProblem(env: Readonly<Record<string, string | undefined>>): string | undefined {
+  const missing = VAPID_VARIABLES.filter(name => !env[name]?.trim());
+  if (missing.length === VAPID_VARIABLES.length) return undefined;
+  if (missing.length > 0) return `set ${missing.join(' and ')} as well`;
+  const vapid = vapidFromEnv(env as NodeJS.ProcessEnv);
+  if (!vapid) return 'SPLICEDOCK_VAPID_SUBJECT is not an https:// address';
+  try {
+    webpush.getVapidHeaders('https://push.example.com', vapid.subject, vapid.publicKey, vapid.privateKey, 'aes128gcm');
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
 }
 
 const defaultSender: PushSender = (sub, payload, opts) => webpush.sendNotification(sub, payload, opts);

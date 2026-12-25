@@ -8,8 +8,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { ServerCapabilities } from '@modelcontextprotocol/sdk/types.js';
 import { skillsClientCapabilities } from './skills.js';
 import { createHash } from 'node:crypto';
-import { resolveAuthValue } from '../../../secrets/adapters/vault/resolver.js';
-import { resolveCredentialSource } from '../../../secrets/adapters/resolution.js';
+import { resolveBasicAuth, resolveCredentialSource } from '../../../secrets/adapters/resolution.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
 import { agentKeyTag } from '../../../secrets/keys.js';
 import type { McpProxyToolConfig } from '../../../../config/types.js';
@@ -56,11 +55,7 @@ export async function buildAuthHeaders(
   if (auth.type === 'bearer') {
     return { Authorization: `Bearer ${await resolveCredentialSource(auth.token, target, broker)}` };
   }
-  if (auth.type === 'basic') {
-    const username = await resolveAuthValue(auth.username.from);
-    const password = await resolveAuthValue(auth.password.from);
-    return { Authorization: `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}` };
-  }
+  if (auth.type === 'basic') return { Authorization: await resolveBasicAuth(auth) };
   if (auth.type === 'header') {
     return { [auth.name]: await resolveCredentialSource(auth.value, target, broker) };
   }

@@ -600,9 +600,9 @@ export function buildMcpServer(
   }
 
   async function runCodeMode(code: string, signal: AbortSignal | undefined): Promise<ToolResult> {
-    const mode = process.env.SPLICEDOCK_CODE_MODE_PREFLIGHT;
+    const mode = process.env.SPLICEDOCK_CODE_MODE_PREFLIGHT?.trim();
     const preflightProfiles = process.env.SPLICEDOCK_CODE_MODE_PREFLIGHT_PROFILES?.split(',').map(name => name.trim()) ?? [];
-    if (mode !== undefined && preflightProfiles.includes(profile)) {
+    if (mode && mode !== 'off' && preflightProfiles.includes(profile)) {
       const mock = process.env.SPLICEDOCK_CODE_MODE_MOCK_URL;
       const review = process.env.SPLICEDOCK_CODE_MODE_REVIEW_URL;
       const caller = currentCaller();

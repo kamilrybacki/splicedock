@@ -15,6 +15,7 @@ import { spawn } from 'node:child_process';
 import { accessSync, constants as fsConstants, realpathSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join, resolve as resolvePath } from 'node:path';
 import type { CliPassthroughToolConfig } from '../../../../config/types.js';
+import { given } from '../../../../common/env.js';
 import { logger } from '../../../../common/logger.js';
 import { currentCaller, type CallerIdentity } from '../../../../common/request/context.js';
 import {
@@ -536,7 +537,7 @@ function buildRestrictedEnv(declaredVars: string[]): NodeJS.ProcessEnv {
   // PATH and HOME must be forwarded so bare command names resolve (via PATH lookup) and tools
   // that read user config (gh, codex) can find their config dir. SPLICEDOCK_BIN is prepended to
   // PATH so self-installed binaries take precedence over anything shipped in the base image.
-  const binDir = process.env['SPLICEDOCK_BIN'] ?? '/var/splicedock/bin';
+  const binDir = given(process.env['SPLICEDOCK_BIN']) ?? '/var/splicedock/bin';
   const basePath = process.env['PATH'] ?? '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
   const env: NodeJS.ProcessEnv = {
     PATH: `${binDir}:${basePath}`,

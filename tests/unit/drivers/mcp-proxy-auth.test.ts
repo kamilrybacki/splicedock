@@ -6,8 +6,9 @@ const mocks = vi.hoisted(() => ({
   mintResolve: vi.fn(async (source: unknown) => `minted(${(source as { mint: string }).mint})`),
 }));
 
-vi.mock('../../../src/services/secrets/adapters/vault/resolver.js', () => ({ resolveAuthValue: mocks.staticResolve }));
-vi.mock('../../../src/services/secrets/adapters/resolution.js', () => ({
+vi.mock('../../../src/services/secrets/adapters/vault/guard.js', () => ({ requireSecret: mocks.staticResolve }));
+vi.mock('../../../src/services/secrets/adapters/resolution.js', async original => ({
+  ...await original<typeof import('../../../src/services/secrets/adapters/resolution.js')>(),
   resolveCredentialSource: (source: { from: string } | { mint: string }, _target: unknown) =>
     'from' in source ? mocks.staticResolve(source.from) : mocks.mintResolve(source),
 }));
@@ -52,6 +53,14 @@ describe('buildAuthHeaders', () => {
       unusedBroker(),
     );
     expect(headers).toEqual({ 'X-Api-Key': 'minted(grafana)' });
+  });
+
+  it('drops the line break that a name or password from a file ends with', async () => {
+    mocks.staticResolve.mockResolvedValueOnce('robot\n').mockResolvedValueOnce('pass word \r\n');
+    const headers = await buildAuthHeaders(
+      { type: 'basic', username: { from: 'env:U' }, password: { from: 'env:P' } }, identity, 'netbox', unusedBroker(),
+    );
+    expect(headers).toEqual({ Authorization: `Basic ${Buffer.from('robot:pass word ').toString('base64')}` });
   });
 
   it('keeps basic auth static', async () => {

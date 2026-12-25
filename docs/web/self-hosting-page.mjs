@@ -236,6 +236,8 @@ export function selfHostingSections({ terminal, table, paragraph }) {
       paragraph('Secrets stay out of the configuration file. Pass <code>SPLICEDOCK_ADMIN_TOKEN</code> (and, when you use them, <code>SPLICEDOCK_METRICS_TOKEN</code> and <code>SPLICEDOCK_DB_DSN</code>) as environment variables or a Kubernetes Secret.')],
     ['environment', 'Environment variables',
       paragraph('The gateway reads these when it starts. Variables that your own configuration names, such as <code>env:</code> references, come on top.') +
+      paragraph('An empty value counts as not set. When the gateway cannot use a value, a warning at the start names the variable and says what applies instead, or the gateway does not start and names it in the error.') +
+      paragraph('A line break at the end of a token is dropped, so a Kubernetes Secret that you made from a file works.') +
       ENVIRONMENT.map(([title, rows]) => `<h3>${title}</h3>` + variables(rows)).join('')],
     ['https', 'HTTPS and a reverse proxy',
       paragraph('Serve the admin port over HTTPS before you open it to anything other than <code>localhost</code>. The admin session cookie is always <code>Secure</code>, so a browser does not keep it over plain HTTP and signing in to a remote admin UI over <code>http://</code> does not work. Chrome, Edge and Firefox make an exception for <code>localhost</code> and <code>127.0.0.1</code>. Safari may not: use another browser there, or HTTPS. WebAuthn (strong approval, key enrollment) also needs an HTTPS origin, and <code>server.consent.origin</code> must be exactly that origin.') +

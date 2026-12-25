@@ -35,7 +35,7 @@ observability:
 | `observability.otlp.enabled` | `false` | Turns trace export on. Without an endpoint it stays off and logs a warning. |
 | `observability.otlp.endpoint` | unset | Collector base URL. `/v1/traces` is appended unless already present. |
 | `observability.otlp.endpoint_env` | `OTEL_EXPORTER_OTLP_ENDPOINT` | Env var that overrides `endpoint`. |
-| `observability.otlp.headers_env` | `OTEL_EXPORTER_OTLP_HEADERS` | Env var holding headers as `key=value,key=value`. |
+| `observability.otlp.headers_env` | `OTEL_EXPORTER_OTLP_HEADERS` | Env var holding headers as `key=value,key=value`. Values can be percent-encoded, such as `Authorization=Basic%20<token>`. |
 | `observability.otlp.service_name` | `splicedock` | The `service.name` resource attribute. |
 | `observability.otlp.sample_ratio` | `1` | Fraction of root traces sampled; child spans follow their parent. |
 
@@ -43,8 +43,10 @@ Environment overrides for logging, applied over the config file:
 
 | Variable | Values |
 |----------|--------|
-| `SPLICEDOCK_LOG_LEVEL` | `debug`, `info`, `warn`, `error` (case-insensitive; invalid values are ignored) |
-| `SPLICEDOCK_LOG_FORMAT` | `json`, `pretty` (invalid values are ignored) |
+| `SPLICEDOCK_LOG_LEVEL` | `debug`, `info`, `warn`, `error` (case-insensitive) |
+| `SPLICEDOCK_LOG_FORMAT` | `json`, `pretty` (case-insensitive) |
+
+With any other value the config file applies, and a warning at the start says so.
 
 OTLP header values (for example an `Authorization` bearer token) are read **only from the environment**, never from the config file. Keep them in a Kubernetes Secret and inject them as an env var:
 
@@ -52,6 +54,8 @@ OTLP header values (for example an `Authorization` bearer token) are read **only
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector.example.internal:4318
 export OTEL_EXPORTER_OTLP_HEADERS='Authorization=Bearer <token-from-secret>'
 ```
+
+An endpoint must start with `http://` or `https://`. With another one tracing stays off and a warning at the start says so. When the collector refuses the traces or does not answer, the log has `traces do not reach the collector` with the reason, once until they arrive again. The spans of that time are lost.
 
 On shutdown Splicedock flushes pending spans, waiting at most 5 seconds so a dead collector cannot block exit.
 
@@ -193,6 +197,7 @@ These lines are about policy and configuration:
 | `args policy deny` | `tool`, `rule`, `argv_len`. An `args` rule denied the call. |
 | `approval pending` | `id`, `tool`, `profile`, `rule`, `expires_at`. A new approval waits for a person. |
 | `config keys ignored` | `keys`, for example `tools.gh.require_strong`. The configuration has keys that the gateway does not know, so they have no effect. Look for a typing error or a key in the wrong place. |
+| `traces do not reach the collector` | `error`. The OTLP collector refuses the traces or does not answer. `traces reach the collector again` follows when that is over. |
 | `config tools share a name, the last one is used` | `names`. Two entries under `tools` have the same name. |
 | `refresh_names_taken` | `upstream`, `tools`. These tools of an MCP server are left out, because an `http` or CLI tool has the name, or because it belongs to a server with a longer name. |
 | `breaker storage failed` | `mode`, `error`. The circuit breaker cannot read or write its state. In `enforce` mode CLI passthrough calls are refused. |

@@ -20,7 +20,7 @@ export function createCodeModeJudgeResolver(options: {
   readonly env: NodeJS.ProcessEnv;
   readonly policy: () => Promise<CodeModePolicy | undefined>;
   readonly shared: () => Promise<SkillsJudgeConfig | undefined>;
-  readonly warn: () => void;
+  readonly warn: (reason: string) => void;
 }): () => Promise<CodeModeJudgeState> {
   const { env } = options;
   let warned = false;
@@ -54,8 +54,8 @@ export function createCodeModeJudgeResolver(options: {
           ...config, scriptPrompt: policy.scriptPrompt, tracePrompt: policy.tracePrompt, criteria: policy.criteria,
         } };
       }
-    } catch {
-      if (!warned) options.warn();
+    } catch (error) {
+      if (!warned) options.warn(error instanceof Error ? error.message : String(error));
       warned = true;
     }
     const legacy = fallback(env);

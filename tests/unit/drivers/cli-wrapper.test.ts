@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { callCliTool } from '../../../src/services/tools/adapters/cli/static.js';
 import type { CliToolConfig } from '../../../src/config/types.js';
 import { textOf } from '../../helpers/content.js';
@@ -20,6 +20,12 @@ function makeConfig(overrides: Partial<CliToolConfig> = {}): CliToolConfig {
 }
 
 describe('callCliTool', () => {
+  it('looks for commands in the default folder first when SPLICEDOCK_BIN is empty', async () => {
+    vi.stubEnv('SPLICEDOCK_BIN', '');
+    const result = await callCliTool(makeConfig({ command: 'printenv', args: ['PATH'] }), {}, ['printenv']).finally(() => vi.unstubAllEnvs());
+    expect(textOf(result).split(':')[0]).toBe('/var/splicedock/bin');
+  });
+
   it('runs a whitelisted command and returns stdout', async () => {
     const result = await callCliTool(makeConfig({ args: ['hello world'] }), {}, ['echo']);
     expect(result.isError).toBeUndefined();

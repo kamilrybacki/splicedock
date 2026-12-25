@@ -99,6 +99,15 @@ it('uses the materialized HTTP request at the real MCP entry point and refuses u
     expect(seen.map(x => x.path)).toEqual(['/mock', '/review', '/live']);
     expect(seen[1].payload).toMatchObject({ requests: [{ method: 'POST', url: base + '/live', body: '{"title":"Fictional"}' }] });
     expect(seen[2].payload).toEqual({ title: 'Fictional' });
+
+    // Empty and off send the script straight to the tool. A typing error does not.
+    const sent = async (mode: string): Promise<string[]> => {
+      seen.length = 0;
+      vi.stubEnv('SPLICEDOCK_CODE_MODE_PREFLIGHT', mode);
+      await client.callTool(request);
+      return seen.map(x => x.path);
+    };
+    expect([await sent(''), await sent('off'), await sent('enforced')]).toEqual([['/live'], ['/live'], []]);
   } finally {
     vi.unstubAllEnvs();
     await Promise.all([client.close(), server.close()]);

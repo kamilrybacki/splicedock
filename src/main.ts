@@ -36,6 +36,8 @@ import { createMcpGuardStore } from './services/database/adapters/mcp-guard-stor
 import { hostname } from 'node:os';
 import { loadConfig } from './config-file.js';
 import { logger, setLogFormat, setLogLevel, setLogSink } from './common/logger.js';
+import { given } from './common/env.js';
+import { envWarnings } from './env-check.js';
 import { logFormatFromEnv, logLevelFromEnv } from './env-config.js';
 import { resolveOtlpSettings, startTracing } from './telemetry.js';
 import { stdoutLogSink } from './stdout-log-sink.js';
@@ -98,7 +100,7 @@ import type { DockwatchStatusPort } from './services/admin/adapters/fastify/rout
 import { buildDockwatchStatusPort, buildFeedProviders, startFeedLoop } from './dockwatch-feeds.js';
 import { closeAdminServer, drainTimeoutMs, registerShutdown } from './shutdown.js';
 
-const CONFIG_PATH = process.env['SPLICEDOCK_CONFIG'] ?? '/etc/splicedock/splicedock.yaml';
+const CONFIG_PATH = given(process.env['SPLICEDOCK_CONFIG']) ?? '/etc/splicedock/splicedock.yaml';
 const REPROBE_DEBOUNCE_MS = 60_000;
 /** Longest a call waits for its upstream to be re-assessed against a newer evidence revision. */
 const REASSESS_TIMEOUT_MS = 10_000;
@@ -214,7 +216,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const urlhausFeed = config.mcp_guard.feeds.find((f) => f.type === 'urlhaus');
   const urlhausSecret = createSecretStore({
     repo: runtimeSettings,
-    token: env[config.server.admin_token_env],
+    token: given(env[config.server.admin_token_env]),
     env,
     envName: urlhausFeed?.type === 'urlhaus' ? urlhausFeed.auth_key_env : '',
     settingKey: URLHAUS_SECRET_KEY,
@@ -222,7 +224,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   });
   const skillsJudgeSecret = createSecretStore({
     repo: runtimeSettings,
-    token: env[config.server.admin_token_env],
+    token: given(env[config.server.admin_token_env]),
     env,
     envName: 'SPLICEDOCK_SKILLS_JUDGE_API_KEY',
     settingKey: SKILLS_JUDGE_SECRET_KEY,
@@ -238,8 +240,10 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   });
   const resolveCodeModeJudge = createCodeModeJudgeResolver({
     env, policy: codeModePolicy.current, shared: judgeResolver,
-    warn: () => logger.warn('Code Mode judge configuration could not be applied; checking environment settings'),
+    warn: reason => logger.warn('Code Mode judge configuration could not be applied; checking environment settings', { error: reason }),
   });
+  // Names a wrong setting now, not at the first script.
+  if ((await resolveCodeModeJudge()).kind === 'blocked') logger.warn('Code Mode refuses every script until the settings of the judge are right');
   const feeds = buildFeedProviders(config.mcp_guard.feeds, { urlhaus: () => urlhausSecret.getKey(), urlhausPresent: () => urlhausSecret.hasKey() }, (u, init) => fetch(u, init));
   const indicatorSources = [...new Set([...config.mcp_guard.indicator_sources, ...feeds.providers.map((p) => p.source)])];
   const dockwatchRepo = createDockwatchStore(store.consentDatabase());
@@ -660,6 +664,7 @@ async function main(): Promise<void> {
   // Env wins over the config file; both default to info/json.
   setLogLevel(logLevelFromEnv(env) ?? config.observability.logging.level);
   setLogFormat(logFormatFromEnv(env) ?? config.observability.logging.format);
+  for (const warning of envWarnings(env)) logger.warn(warning);
   const otlp = resolveOtlpSettings(config.observability.otlp, env);
   const stopTracing = otlp ? startTracing(otlp) : async () => {};
   warnIfProfileTokenOptional(config.server);

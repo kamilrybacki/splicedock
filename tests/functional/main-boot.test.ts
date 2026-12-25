@@ -6,9 +6,10 @@
 // stubbed, and the SIGTERM/SIGHUP handlers it registers captured and fired by
 // hand. This keeps the run inside v8 coverage, unlike a child process.
 
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -40,6 +41,21 @@ const PROFILES = { default: { tools: ['*'] } };
 const SKILL_PROFILES = { default: { tools: ['*'], skills: ['**'] } };
 
 describe('main.ts boot', () => {
+  it('starts with variables that it cannot use and names them', async () => {
+    const b = await boot({
+      config: { profiles: PROFILES },
+      env: { SPLICEDOCK_LOG_LEVEL: 'loud', APPROVAL_TTL_SEC: '10m', SPLICEDOCK_CODE_MODE_JUDGE: 'on' },
+    });
+    await waitReady(b);
+    const log = b.output.join('');
+    for (const text of [
+      'SPLICEDOCK_LOG_LEVEL is not debug, info, warn or error; observability.logging.level applies',
+      'APPROVAL_TTL_SEC is not a whole number of seconds above 0; server.consent.approval_ttl_seconds applies',
+      'SPLICEDOCK_CODE_MODE_JUDGE: must be off, observe or enforce',
+      'Code Mode refuses every script until the settings of the judge are right',
+    ]) expect(log).toContain(text);
+  });
+
   it('boots from a minimal config, serves MCP and the admin API, and shuts down on SIGTERM', async () => {
     const b = await boot({ config: { profiles: PROFILES } });
     await waitReady(b);
@@ -270,6 +286,12 @@ describe('main.ts failed boots', () => {
     await expectFailure({ config: { profiles: PROFILES, server: { consent: { enabled: true } } } }, 'rp_id');
   });
 
+  it('names the SQLite file that it cannot use', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'splicedock-no-file-'));
+    await expectFailure({ config: { profiles: PROFILES }, env: { SPLICEDOCK_DB_PATH: folder } }, `cannot use the SQLite file ${folder}: unable to open`)
+      .finally(() => rm(folder, { recursive: true }));
+  });
+
   it('exits 1 when SPLICEDOCK_DB_DSN is not a postgres URL', async () => {
     await expectFailure({ config: { profiles: PROFILES }, env: { SPLICEDOCK_DB_DSN: 'mysql://nope' } }, 'postgres');
   });
@@ -279,7 +301,7 @@ describe('main.ts failed boots', () => {
   });
 
   it('exits 1 when postgres is required but no DSN is set', async () => {
-    await expectFailure({ config: { profiles: PROFILES }, env: { SPLICEDOCK_REQUIRE_POSTGRES: '1' } }, 'SPLICEDOCK_REQUIRE_POSTGRES=1');
+    await expectFailure({ config: { profiles: PROFILES }, env: { SPLICEDOCK_REQUIRE_POSTGRES: '1' } }, 'SPLICEDOCK_REQUIRE_POSTGRES is on');
   });
 });
 

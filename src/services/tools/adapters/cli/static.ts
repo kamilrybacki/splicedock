@@ -3,6 +3,7 @@ import type { OperationExchange } from '../../../../contracts/outbound/operation
 import type { OnSend } from '../../../../contracts/outbound/on-send.js';
 import { spawn } from 'node:child_process';
 import type { CliToolConfig } from '../../../../config/types.js';
+import { given } from '../../../../common/env.js';
 import { paramError } from '../../params.js';
 import { findTooLong, tooLongMessage } from './argument-size.js';
 import { collectOutput, CUT_NOTE, type CliOutput } from './output.js';
@@ -67,7 +68,7 @@ function substituteArg(template: string, args: Record<string, string>, params: C
 function buildRestrictedEnv(declaredVars: string[]): NodeJS.ProcessEnv {
   // Forward PATH (with SPLICEDOCK_BIN prepended) and HOME so bare command names resolve and
   // tools that read user config work. Matches cli-passthrough-wrapper for consistency.
-  const binDir = process.env['SPLICEDOCK_BIN'] ?? '/var/splicedock/bin';
+  const binDir = given(process.env['SPLICEDOCK_BIN']) ?? '/var/splicedock/bin';
   const basePath = process.env['PATH'] ?? '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
   const env: NodeJS.ProcessEnv = {
     PATH: `${binDir}:${basePath}`,

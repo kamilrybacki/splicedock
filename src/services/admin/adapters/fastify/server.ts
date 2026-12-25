@@ -11,6 +11,7 @@ import { renderToolMetrics } from '../../../metrics/adapters/prometheus/tool-met
 import { buildAdminAuthHook, buildAdminTokenSet } from './auth.js';
 import { answerError, answerErrors } from './errors.js';
 import { resolveNamedAdminTokens } from './tokens.js';
+import { given } from '../../../../common/env.js';
 import { registerMcpUpstreamRoutes } from './routes/mcp/upstreams.js';
 import type { McpUpstreamManager } from '../../../upstreams/base.js';
 import { registerToolRoutes } from './routes/tools.js';
@@ -111,7 +112,7 @@ export async function createAdminServer(
   metrics?: MetricsPort & MetricsExposition,
   extras?: AdminExtras,
 ) {
-  const adminToken = process.env[config.server.admin_token_env];
+  const adminToken = given(process.env[config.server.admin_token_env]);
   if (!adminToken) {
     throw new Error(`Admin token env var '${config.server.admin_token_env}' is not set`);
   }
@@ -176,7 +177,7 @@ export async function createAdminServer(
 
   // Optional scrape token: when the env var named by server.metrics_token_env is
   // set, /metrics requires `Authorization: Bearer <token>`; unset keeps it open.
-  const metricsToken = process.env[config.server.metrics_token_env ?? 'SPLICEDOCK_METRICS_TOKEN'] || undefined;
+  const metricsToken = given(process.env[config.server.metrics_token_env ?? 'SPLICEDOCK_METRICS_TOKEN']);
 
   // GET /metrics — Prometheus exposition format (unauthenticated, scraped by Prometheus).
   // Combines the legacy process/registry metrics with splicedock_cli_* counters
@@ -254,7 +255,7 @@ export async function createAdminServer(
       expectedToken: adminToken,
       tokenEnv: config.server.admin_token_env,
       tokens: adminTokens,
-      autheliaBypassSecret: process.env['SPLICEDOCK_AUTHELIA_SECRET'] || undefined,
+      autheliaBypassSecret: given(process.env['SPLICEDOCK_AUTHELIA_SECRET']),
       snapshot: async () => {
         const policies = await Promise.all(
           [...toolRegistry.byConfigName().values()].map(async (e) => ({

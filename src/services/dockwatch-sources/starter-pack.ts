@@ -95,16 +95,24 @@ const STARTER_CATALOG: Readonly<Record<StarterPackId, SeededSourceEntry>> = {
 };
 
 const ID_SET: ReadonlySet<string> = new Set(STARTER_PACK_IDS);
+const OFF: ReadonlySet<string> = new Set(['false', '0', 'off']);
+const ON: ReadonlySet<string> = new Set(['true', '1', 'all', 'on']);
+
+const namesIn = (raw: string): string[] => raw.toLowerCase().split(',').map((s) => s.trim()).filter(Boolean);
 
 function parseEnvSelection(raw: string | undefined): readonly StarterPackId[] | undefined {
   if (!raw) return undefined;
   const trimmed = raw.trim().toLowerCase();
-  if (trimmed === '' || trimmed === 'false' || trimmed === '0' || trimmed === 'off') return [];
-  if (trimmed === 'true' || trimmed === '1' || trimmed === 'all' || trimmed === 'on') return STARTER_PACK_IDS;
-  return trimmed
-    .split(',')
-    .map((s) => s.trim())
-    .filter((s): s is StarterPackId => ID_SET.has(s));
+  if (trimmed === '' || OFF.has(trimmed)) return [];
+  if (ON.has(trimmed)) return STARTER_PACK_IDS;
+  return namesIn(trimmed).filter((s): s is StarterPackId => ID_SET.has(s));
+}
+
+/** Names in the variable that are neither a switch nor a source of the pack. They select nothing. */
+export function unknownStarterPacks(raw = ''): string[] {
+  const names = namesIn(raw);
+  if (names.length === 1 && (OFF.has(names[0]!) || ON.has(names[0]!))) return [];
+  return names.filter((name) => !ID_SET.has(name));
 }
 
 /**

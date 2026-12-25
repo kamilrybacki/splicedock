@@ -74,6 +74,15 @@ describe('Code Mode runtime judge policy', () => {
     expect(await safe()).toEqual({ kind: 'blocked' });
   });
 
+  it('says once which setting cannot be used', async () => {
+    const warn = vi.fn();
+    const resolve = createCodeModeJudgeResolver({
+      env: { SPLICEDOCK_CODE_MODE_JUDGE: 'on' }, shared: async () => undefined, policy: async () => ({ version: 1 }), warn,
+    });
+    expect([await resolve(), await resolve()]).toEqual([{ kind: 'blocked' }, { kind: 'blocked' }]);
+    expect(warn.mock.calls).toEqual([['SPLICEDOCK_CODE_MODE_JUDGE: must be off, observe or enforce']]);
+  });
+
   it('does not downgrade a running enforce gate to env observe when storage becomes unreadable', async () => {
     const { repo, store, provider, resolve } = setup();
     await store.save({ mode: 'enforce' }, 'operator');

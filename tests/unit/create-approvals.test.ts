@@ -9,6 +9,7 @@ import { setLogSink } from '../../src/common/logger.js';
 import { runWithCaller, type CallerIdentity } from '../../src/common/request/context.js';
 import { SplicedockStore } from '../../src/services/database/adapters/store.js';
 import { createPrometheusMetrics, type PrometheusMetrics } from '../../src/services/metrics/adapters/prometheus/index.js';
+import { readGrantConfig } from '../../src/services/policy/grants/config.js';
 import type { Env } from '../../src/env-config.js';
 
 const BASE_YAML = `
@@ -194,9 +195,17 @@ describe('createApprovals', () => {
 
     it('refuses to start with an invalid grant threshold or exceptions list', () => {
       expect(() => createApprovals(store, config(), metrics, { SPLICEDOCK_GRANTS: '1', SPLICEDOCK_GRANT_THRESHOLD: '0' }))
-        .toThrow('invalid standing grant thresholds');
-      expect(() => createApprovals(store, config(), metrics, { SPLICEDOCK_GRANTS: '1', SPLICEDOCK_GRANT_EXCEPTIONS: '[{"tool":""}]' }))
-        .toThrow('invalid standing grant exceptions');
+        .toThrow('SPLICEDOCK_GRANT_THRESHOLD must be a whole number above 0');
+      for (const list of ['[{"tool":""}]', '{}', 'kubectl drain']) {
+        expect(() => createApprovals(store, config(), metrics, { SPLICEDOCK_GRANTS: '1', SPLICEDOCK_GRANT_EXCEPTIONS: list }))
+          .toThrow('SPLICEDOCK_GRANT_EXCEPTIONS must be a JSON array such as [{"tool":"kubectl","verb_path":"drain"}]');
+      }
+    });
+
+    it('takes an empty threshold or exceptions list for a missing one', () => {
+      const env = { SPLICEDOCK_GRANTS: '1', SPLICEDOCK_GRANT_THRESHOLD: '', SPLICEDOCK_GRANT_EXCEPTIONS: '' };
+      expect(readGrantConfig(env)).toEqual({ threshold: 3, exceptions: undefined });
+      expect(readGrantConfig({ ...env, SPLICEDOCK_GRANT_EXCEPTIONS: '[]' })).toEqual({ threshold: 3, exceptions: [] });
     });
   });
 

@@ -10,8 +10,8 @@ import { splicedockConfig } from '../../helpers/config.js';
 type Admin = Awaited<ReturnType<typeof createAdminServer>>;
 let app: Admin | undefined;
 
-async function build(metricsToken?: string): Promise<Admin> {
-  process.env['SPLICEDOCK_ADMIN_TOKEN'] = 'admin-test-token';
+async function build(metricsToken?: string, adminToken = 'admin-test-token'): Promise<Admin> {
+  process.env['SPLICEDOCK_ADMIN_TOKEN'] = adminToken;
   if (metricsToken === undefined) delete process.env['SPLICEDOCK_METRICS_TOKEN'];
   else process.env['SPLICEDOCK_METRICS_TOKEN'] = metricsToken;
   const tr = new ToolRegistry();
@@ -57,6 +57,14 @@ describe('GET /metrics auth', () => {
     const a = await build('scrape-secret');
     const res = await a.inject({ method: 'GET', url: '/metrics', headers: { authorization: 'Bearer scrape-secret' } });
     expect(res.statusCode).toBe(200);
+  });
+
+  it('drops the line break at the end of a token that came from a file', async () => {
+    const a = await build('scrape-secret\n', 'admin-test-token\r\n');
+    const get = (url: string, token: string) => a.inject({ method: 'GET', url, headers: { authorization: `Bearer ${token}` } });
+    expect((await get('/metrics', 'scrape-secret')).statusCode).toBe(200);
+    expect((await get('/api/v1/profiles', 'admin-test-token')).statusCode).toBe(200);
+    expect((await get('/api/v1/profiles', 'scrape-secret')).statusCode).toBe(401);
   });
 
   it('does not accept the admin token on /metrics when a metrics token is set', async () => {

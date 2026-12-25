@@ -16,6 +16,26 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- **An empty environment variable counts as not set.** With an empty `SPLICEDOCK_DB_PATH`, as
+  a compose file without the value passes it, the gateway kept tokens, approvals and settings
+  in a temporary database that was gone after a restart. An empty `SPLICEDOCK_BIN` lost the
+  folder for installed commands, and an empty `SPLICEDOCK_GRANT_THRESHOLD` stopped the start.
+  Only an empty `SPLICEDOCK_DB_DSN` still stops it.
+- An error about the SQLite file names the file. `unable to open database file` alone did not
+  help to find a volume that the gateway cannot write.
+- **The gateway says which variable it cannot use.** It ignored wrong values without a word,
+  or read `APPROVAL_TTL_SEC=10m` as ten seconds. A warning at the start now names the variable
+  and what applies instead. That covers the log settings, `SPLICEDOCK_DRAIN_TIMEOUT_MS`,
+  `SPLICEDOCK_GRANTS`, `VAULT_ADDR`, the keys for phone notifications and for URLhaus, the
+  starter pack and the settings of the review models and of the Code Mode simulation.
+  `SPLICEDOCK_REQUIRE_POSTGRES` takes `true` as well as `1`.
+- **Tokens from a file work.** A Kubernetes Secret made from a file ends with a line break.
+  With one in the admin token, nobody could sign in, and nothing said why. The gateway drops
+  the line break of the admin, metrics and Authelia values and of `basic` credentials.
+- **Traces that do not arrive show up in the log**, once with the reason and once when they
+  arrive again. An OTLP endpoint without `http://` or `https://` gives a warning at the start;
+  it exported nothing without a word or stopped the start. Header values can be
+  percent-encoded, as in `Authorization=Basic%20...` from the guides of many collectors.
 - **Phones can turn on approval notifications again.** Since the 7.1.0 redesign
   `/admin/swipe` redirects to `/admin/approvals`, but the button that subscribes a
   device to Web Push stayed behind on the old page, so no new device could subscribe.

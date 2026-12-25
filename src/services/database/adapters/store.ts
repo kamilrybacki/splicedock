@@ -104,6 +104,15 @@ export class SplicedockStore
       logger.info('db open', { backend: 'postgres' });
       return new SplicedockStore(pg);
     }
+    try {
+      return await SplicedockStore.openFile(path);
+    } catch (error) {
+      // SQLite does not say which file it means.
+      throw new Error(`cannot use the SQLite file ${path}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    }
+  }
+
+  private static async openFile(path: string): Promise<SplicedockStore> {
     if (path !== ':memory:') {
       mkdirSync(dirname(path), { recursive: true });
     }

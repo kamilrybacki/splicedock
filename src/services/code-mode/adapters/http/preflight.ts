@@ -1,11 +1,17 @@
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { boundedResponse, type PreflightServices } from '../../preflight.js';
 
-async function invoke(endpoint: string, input: unknown, signal: AbortSignal): Promise<Response> {
+/** The simulator and the reviewer get the prepared requests, so they have to run next to the gateway. */
+export function isLocalSidecar(endpoint: string): boolean {
+  if (!URL.canParse(endpoint)) return false;
   const url = new URL(endpoint);
-  if (url.protocol !== 'http:' || !['127.0.0.1', '[::1]'].includes(url.hostname) ||
-      url.username || url.password || url.hash) throw Error('Preflight endpoint must be a local sidecar');
-  const response = await boundedResponse(await fetch(url, {
+  return url.protocol === 'http:' && ['127.0.0.1', '[::1]'].includes(url.hostname) &&
+    !url.username && !url.password && !url.hash;
+}
+
+async function invoke(endpoint: string, input: unknown, signal: AbortSignal): Promise<Response> {
+  if (!isLocalSidecar(endpoint)) throw Error('Preflight endpoint must be a local sidecar');
+  const response = await boundedResponse(await fetch(endpoint, {
     method: 'POST', redirect: 'error', signal,
     headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
   }));

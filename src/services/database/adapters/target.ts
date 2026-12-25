@@ -1,5 +1,6 @@
 // Storage-target parsing: which backend a DSN or env selects. Backend
 // knowledge, so it lives in the adapters layer.
+import { given } from '../../../common/env.js';
 
 export function isPostgresDsn(target: string): boolean {
   return /^postgres(ql)?:\/\//i.test(target);
@@ -23,8 +24,9 @@ export function resolveDbTarget(env: Record<string, string | undefined>): string
   }
   // Multi-replica deployments set this so a pod with a missing DSN fails
   // instead of quietly opening its own private SQLite file.
-  if (env['SPLICEDOCK_REQUIRE_POSTGRES'] === '1') {
-    throw new Error('SPLICEDOCK_REQUIRE_POSTGRES=1 but SPLICEDOCK_DB_DSN is not set');
+  if (!/^(|0|false|off|no)$/i.test(env['SPLICEDOCK_REQUIRE_POSTGRES']?.trim() ?? '')) {
+    throw new Error('SPLICEDOCK_REQUIRE_POSTGRES is on but SPLICEDOCK_DB_DSN is not set');
   }
-  return env['SPLICEDOCK_DB_PATH'] ?? '/var/splicedock/data/splicedock.db';
+  // SQLite takes an empty path for a temporary database, which is gone after a restart.
+  return given(env['SPLICEDOCK_DB_PATH']) ?? '/var/splicedock/data/splicedock.db';
 }

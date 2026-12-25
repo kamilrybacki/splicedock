@@ -547,6 +547,8 @@ served to every agent, so leave it off unless you need it. See
   [Argument policy](https://kamilrybacki.github.io/splicedock/args-policy.html).
 - **Access policy.** CLI rules, argument rules and strong approval live on the profile side, in
   `policy_defaults` and `profiles.<profile>.policy`. See [Access policy](docs/access-policy.md).
+- **Scripts.** The [admin API](https://docs.splicedock.dev/admin-api.html) creates tokens, changes
+  profiles, tools and policies, and answers approvals.
 
 ## <img src="docs/assets/section-build.svg" width="30" height="24" alt="">Develop locally
 
