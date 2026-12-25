@@ -8,6 +8,7 @@ import { sourceId } from './definition.js';
 import { mapRow, normalizeHost, normalizePackage, type MappedRecord } from './map.js';
 import { parseRows } from './parse.js';
 import { aggregate, type AggregateRecord } from './aggregate.js';
+import { SandboxBrokenError } from './processor-results.js';
 
 export interface FetchSpec {
   readonly url: string;
@@ -63,7 +64,8 @@ export function createCustomSourceProvider(opts: CustomSourceProviderOptions): F
     if (classify === undefined) return definition.defaultLabel;
     try {
       return asLabel(await classify(record));
-    } catch {
+    } catch (error) {
+      if (error instanceof SandboxBrokenError) throw error;
       return 'unknown';
     }
   };
@@ -82,7 +84,8 @@ export function createCustomSourceProvider(opts: CustomSourceProviderOptions): F
           let candidates: readonly OsintCandidate[];
           try {
             candidates = await process(row);
-          } catch {
+          } catch (error) {
+            if (error instanceof SandboxBrokenError) throw error;
             continue;
           }
           for (const c of candidates) {

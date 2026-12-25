@@ -6,6 +6,7 @@ import { API_VERSION, parseSourceDefinition, type SourceDefinition } from './ser
 import type { GuardedFetchText } from './services/dockwatch-sources/adapters/fetcher.js';
 import { createCustomSourceProvider } from './services/dockwatch-sources/provider.js';
 import { runDryRun, type DryRunDeps } from './services/dockwatch-sources/dry-run.js';
+import { SandboxBrokenError } from './services/dockwatch-sources/processor-results.js';
 import type { CustomSourceRegistry, CustomSourceRegistryDeps } from './dockwatch-custom-sources.js';
 
 interface CustomSourcesAdminDeps {
@@ -173,8 +174,8 @@ export function createCustomSourcesPort(d: CustomSourcesAdminDeps): CustomSource
         const parsed = parseSourceDefinition(definition);
         if (!parsed.ok) return { ok: false, error: 'Invalid source definition' };
         return await previewSource(d, parsed.value);
-      } catch {
-        return { ok: false, error: 'Source test failed' };
+      } catch (error) {
+        return { ok: false, error: error instanceof SandboxBrokenError ? `Source test failed: ${error.message}` : 'Source test failed' };
       }
     },
     dryRun: input => runDryRun(input, {
@@ -190,7 +191,7 @@ export function connectCustomSourceFeeds(
   registry: Pick<CustomSourceRegistry, 'reconcile' | 'providers'>,
   builtIn: readonly FeedProvider[],
   applyProviders: (providers: readonly FeedProvider[]) => void,
-  /** Runs after sources or their modes changed, here or on another replica. */
+  /** Started after sources or their modes changed, here or on another replica. */
   reassess: () => Promise<void> = async () => undefined,
 ): { onChanged: () => Promise<void>; stop: () => void } {
   const apply = () => applyProviders([...builtIn, ...registry.providers()]);
@@ -203,8 +204,10 @@ export function connectCustomSourceFeeds(
       const { changed } = await registry.reconcile();
       if (stopped) return;
       if (force || changed) apply();
-      // Best effort: a call that meets older evidence is re-assessed on its own.
-      if (changed) await reassess().catch(() => undefined);
+      // Not awaited: it connects to every upstream, and one that does not answer would hold up
+      // the admin request for a minute. Until it is done, a call that meets an admission with
+      // older evidence has that one upstream checked again first.
+      if (changed) void reassess().catch(() => undefined);
     };
     const next = pending ? pending.then(run, run) : run();
     const completion = next.finally(() => {

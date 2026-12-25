@@ -135,8 +135,8 @@ describe('dockwatch gate: per-source modes and optional sources', () => {
   afterEach(() => raw.close());
 
   const hooks = () => gateIndicatorHooks({
-    repo: dock, sources: async () => required, optionalSources: async () => optional,
-    modeOf: (s) => modes[s], maxAgeMs: 60_000, now: () => clock,
+    repo: dock, sources: async () => required, optionalSources: async () => new Map(optional.map((s) => [s, modes[s] ?? 'audit'])),
+    maxAgeMs: 60_000, now: () => clock,
     enabled: async () => true, blocking: async () => true,
     onSourceAudit: (info) => sourceAudits.push(info),
   });

@@ -5,7 +5,7 @@
 // counts and validated labels leave this module.
 
 import {
-  getQuickJS,
+  newQuickJSWASMModule,
   type QuickJSContext,
   type QuickJSHandle,
   type QuickJSRuntime,
@@ -29,11 +29,12 @@ export interface ClassifierStats {
   readonly timeouts: number;
 }
 
-import type {
-  ProcessedDropReason,
-  ProcessedExplanation,
-  ProcessedIndicator,
-  ProcessInspection,
+import {
+  SandboxBrokenError,
+  type ProcessedDropReason,
+  type ProcessedExplanation,
+  type ProcessedIndicator,
+  type ProcessInspection,
 } from '../processor-results.js';
 export type {
   ProcessedDropReason,
@@ -43,6 +44,9 @@ export type {
   ProcessOutcome,
 } from '../processor-results.js';
 
+// Every sandbox loads a module of its own, which takes a few milliseconds. In a shared one, a
+// script that breaks the module would change the results of every other source until a restart.
+// The methods throw `SandboxBrokenError` once their module failed, and never anything else.
 export interface ProcessorSandbox {
   process(row: unknown): readonly ProcessedIndicator[];
   /** Same as `process`, plus why output was dropped (for the admin dry run). */
@@ -113,6 +117,11 @@ function serializeRecord(record: unknown): string | undefined {
   return text;
 }
 
+/** The module itself failed, not the script in it. Nothing in it may be used or disposed after that. */
+function moduleBroke(error: unknown): boolean {
+  return error instanceof RangeError || error instanceof WebAssembly.RuntimeError;
+}
+
 function disposeInstance(instance: Instance | null): void {
   if (instance === null) return;
   try {
@@ -180,8 +189,10 @@ function buildInstance(
     }
     return { runtime, vm, classify, jsonParse };
   } catch (error) {
-    vm?.dispose();
-    runtime.dispose();
+    if (!moduleBroke(error)) {
+      vm?.dispose();
+      runtime.dispose();
+    }
     throw error;
   }
 }
@@ -191,7 +202,7 @@ export async function createClassifierSandbox(
   overrides: SandboxLimits = {},
 ): Promise<ClassifierSandbox> {
   const limits = resolveLimits(overrides);
-  const module = await getQuickJS();
+  const module = await newQuickJSWASMModule();
   let instance: Instance | null = null;
   let disposed = false;
   let calls = 0;
@@ -201,6 +212,7 @@ export async function createClassifierSandbox(
   let deadline = Number.POSITIVE_INFINITY;
   let interrupted = false;
   let inCall = false;
+  let broken = false;
 
   const interrupt = (): boolean => {
     if (!inCall) return false;
@@ -209,6 +221,12 @@ export async function createClassifierSandbox(
       return true;
     }
     return false;
+  };
+
+  const giveUp = (): never => {
+    broken = true;
+    instance = null;
+    throw new SandboxBrokenError();
   };
 
   const rebuild = (): void => {
@@ -223,8 +241,8 @@ export async function createClassifierSandbox(
     deadline = started + Math.min(limits.loadMs, Math.max(0, limits.totalMs - usedMs));
     try {
       instance = buildInstance(module, js, limits, interrupt);
-    } catch {
-      instance = null;
+    } catch (error) {
+      if (moduleBroke(error)) giveUp();
     } finally {
       inCall = false;
       usedMs += Date.now() - started;
@@ -268,6 +286,7 @@ export async function createClassifierSandbox(
   };
 
   const classify = (record: unknown): Label => {
+    if (broken) throw new SandboxBrokenError();
     if (disposed) return 'unknown';
     calls += 1;
     if (calls > limits.maxRecords) {
@@ -292,7 +311,8 @@ export async function createClassifierSandbox(
     let failed = false;
     try {
       label = invoke(text);
-    } catch {
+    } catch (error) {
+      if (moduleBroke(error)) giveUp();
       failed = true;
     } finally {
       inCall = false;
@@ -390,8 +410,10 @@ function buildProcessorInstance(
     }
     return { runtime, vm, processFn, jsonParse, jsonStringify };
   } catch (error) {
-    vm?.dispose();
-    runtime.dispose();
+    if (!moduleBroke(error)) {
+      vm?.dispose();
+      runtime.dispose();
+    }
     throw error;
   }
 }
@@ -450,7 +472,7 @@ export async function createProcessorSandbox(
   overrides: SandboxLimits = {},
 ): Promise<ProcessorSandbox> {
   const limits = resolveLimits(overrides);
-  const module = await getQuickJS();
+  const module = await newQuickJSWASMModule();
   let instance: ProcessorInstance | null = null;
   let disposed = false;
   let calls = 0;
@@ -460,6 +482,7 @@ export async function createProcessorSandbox(
   let deadline = Number.POSITIVE_INFINITY;
   let interrupted = false;
   let inCall = false;
+  let broken = false;
 
   const interrupt = (): boolean => {
     if (!inCall) return false;
@@ -470,6 +493,12 @@ export async function createProcessorSandbox(
     return false;
   };
 
+  const giveUp = (): never => {
+    broken = true;
+    instance = null;
+    throw new SandboxBrokenError();
+  };
+
   const rebuild = (): void => {
     disposeProcessorInstance(instance);
     instance = null;
@@ -478,8 +507,8 @@ export async function createProcessorSandbox(
     deadline = started + Math.min(limits.loadMs, Math.max(0, limits.totalMs - usedMs));
     try {
       instance = buildProcessorInstance(module, js, limits, interrupt);
-    } catch {
-      instance = null;
+    } catch (error) {
+      if (moduleBroke(error)) giveUp();
     } finally {
       inCall = false;
       usedMs += Date.now() - started;
@@ -536,6 +565,7 @@ export async function createProcessorSandbox(
   const limited = (): ProcessInspection => ({ ...EMPTY_EXPLANATION, outcome: 'limit' });
 
   const inspect = (row: unknown): ProcessInspection => {
+    if (broken) throw new SandboxBrokenError();
     if (disposed) return limited();
     calls += 1;
     if (calls > limits.maxRecords) {
@@ -560,7 +590,8 @@ export async function createProcessorSandbox(
     let failed = false;
     try {
       result = invoke(text);
-    } catch {
+    } catch (error) {
+      if (moduleBroke(error)) giveUp();
       failed = true;
     } finally {
       inCall = false;

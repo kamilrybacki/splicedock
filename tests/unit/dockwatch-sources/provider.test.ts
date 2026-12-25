@@ -6,6 +6,7 @@ import {
 } from '../../../src/services/dockwatch-sources/definition.js';
 import { createCustomSourceProvider, type FetchSpec } from '../../../src/services/dockwatch-sources/provider.js';
 import type { MappedRecord } from '../../../src/services/dockwatch-sources/map.js';
+import { SandboxBrokenError } from '../../../src/services/dockwatch-sources/processor-results.js';
 import type { Label } from '../../../src/services/dockwatch-sources/definition.js';
 
 function def(overrides: Record<string, unknown> = {}): SourceDefinition {
@@ -152,6 +153,14 @@ describe('createCustomSourceProvider', () => {
       fetchText: async () => '',
     });
     expect(withoutOverride.maxVanishFraction).toBeUndefined();
+  });
+
+  it('fails the whole run when a script broke its sandbox, so the last snapshot stays', async () => {
+    const broken = () => { throw new SandboxBrokenError(); };
+    const run = (script: { classify?: () => never; process?: () => never }) =>
+      createCustomSourceProvider({ definition: def(), fetchText: async () => 'a.example\n', ...script }).fetchFeed(noSignal);
+    await expect(run({ classify: broken })).rejects.toBeInstanceOf(SandboxBrokenError);
+    await expect(run({ process: broken })).rejects.toBeInstanceOf(SandboxBrokenError);
   });
 
   it('propagates other fetch errors unchanged', async () => {

@@ -161,8 +161,26 @@ describe('createCustomSourceRegistry', () => {
     const result = await reg.reconcile();
 
     expect(result.changed).toBe(true);
-    expect(reg.modeOf('custom:my-list')).toBe('block');
     expect(reg.providers()[0]).toBe(first);
+  });
+
+  it('reads the active sources and their modes from the database, so replicas agree without a reconcile', async () => {
+    const { repo, setFailListStates } = makeRepo();
+    await activeSource(repo, 'my-list', defJson('my-list'));
+    const [here, there] = [createCustomSourceRegistry(registryDeps(repo)), createCustomSourceRegistry(registryDeps(repo))];
+    await here.reconcile();
+    await there.reconcile();
+
+    await repo.setMode('my-list', 'block', 3);
+    await here.reconcile();
+    for (const replica of [here, there]) expect([...await replica.active()]).toEqual([['custom:my-list', 'block']]);
+    setFailListStates(true); // each replica falls back to what it saw last
+    expect([...await there.active()]).toEqual([['custom:my-list', 'audit']]);
+    setFailListStates(false);
+    expect((await there.reconcile()).changed).toBe(true); // reading does not hide the change
+
+    await repo.deactivate('my-list', 4);
+    expect((await there.active()).size).toBe(0);
   });
 
   it('removes a deactivated source from every view', async () => {
@@ -178,7 +196,7 @@ describe('createCustomSourceRegistry', () => {
     expect(result.changed).toBe(true);
     expect(reg.providers()).toEqual([]);
     expect(reg.sources()).toEqual([]);
-    expect(reg.modeOf('custom:my-list')).toBeUndefined();
+    expect((await reg.active()).size).toBe(0);
   });
 
   it('exposes the definition fetch interval', async () => {

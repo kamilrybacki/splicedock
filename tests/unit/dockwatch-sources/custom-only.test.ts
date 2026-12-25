@@ -126,7 +126,7 @@ describe('dockwatch gate: custom-only evidence and freshness', () => {
   afterEach(() => raw.close());
 
   const hooks = (required: string[], optional: string[]) => gateIndicatorHooks({
-    repo: dock, sources: async () => required, optionalSources: async () => optional,
+    repo: dock, sources: async () => required, optionalSources: async () => new Map(optional.map((source) => [source, 'audit' as const])),
     maxAgeMs: 60_000, now: () => clock,
     enabled: async () => true, blocking: async () => true,
   });

@@ -6,7 +6,9 @@
 /** Default limits of one sandbox (adapters/sandbox.ts reads them from here). */
 export const SANDBOX_LIMITS = {
   memoryBytes: 16 * 1024 * 1024,
-  stackBytes: 512 * 1024,
+  // Low enough that QuickJS notices a runaway recursion itself and fails only that row. Above
+  // about 400 KiB the stack of the host process runs out first, which breaks the whole module.
+  stackBytes: 320 * 1024,
   perRecordMs: 50,
   totalMs: 5_000,
   loadMs: 1_000,

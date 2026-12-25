@@ -77,6 +77,16 @@ describe('custom source feed wiring', () => {
     wiring.stop();
   });
 
+  it('answers a change without waiting for the servers to be checked', async () => {
+    const reconcile = vi.fn(async () => ({ changed: true }));
+    const reassess = vi.fn(() => new Promise<void>(() => undefined)); // an upstream that never answers
+    const wiring = connectCustomSourceFeeds({ reconcile, providers: () => [] }, [], vi.fn(), reassess);
+    await wiring.onChanged();
+    await wiring.onChanged();
+    expect(reassess).toHaveBeenCalledTimes(2);
+    wiring.stop();
+  });
+
   it('keeps an untrusted custom provider failure out of feed loop logs', async () => {
     vi.useFakeTimers();
     const raw = new Database(':memory:');

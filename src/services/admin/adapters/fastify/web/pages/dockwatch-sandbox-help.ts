@@ -68,7 +68,8 @@ export function renderSandboxHelp(): string {
       <p>${SANDBOX_LIMITS.perRecordMs} ms per row, ${SANDBOX_LIMITS.totalMs / 1000} s in total per run,
         ${kib(SANDBOX_LIMITS.memoryBytes)} memory, ${kib(SANDBOX_LIMITS.maxRecordBytes)} per row,
         ${kib(SANDBOX_LIMITS.maxResultBytes)} and ${MAX_INDICATORS_PER_ROW} indicators per result.
-        A row that throws or runs out of time is skipped.</p>
+        A row that throws or runs out of time is skipped. A script that breaks the sandbox itself, for example with
+        JSON nested thousands of levels deep, ends the run, and the last snapshot stays.</p>
     </div>
   </div>
 </details>`;

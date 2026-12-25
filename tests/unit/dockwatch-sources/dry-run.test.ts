@@ -83,6 +83,12 @@ describe('runDryRun', () => {
     expect(res).toMatchObject({ ok: true, truncated: true, totals: { rows: DRY_RUN_MAX_ROWS } });
   });
 
+  it('says when the script broke its sandbox', async () => {
+    const source = 'function process(r) { JSON.parse("[".repeat(100000) + "]".repeat(100000)); return []; }';
+    expect(await runDryRun({ mode: 'process', source, parser: { type: 'text' }, sample: 'a' }, deps))
+      .toEqual({ ok: false, error: 'the script broke its sandbox, usually by recursing too deeply' });
+  });
+
   it('answers with fixed text and never echoes the source or sample', async () => {
     const marker = 'SECRET_MARKER_123';
     const bad = [

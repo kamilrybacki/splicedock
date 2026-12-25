@@ -2,7 +2,7 @@
 // versioned definitions stored in the database into ordinary FeedProviders.
 
 import type { FeedProvider } from './contracts/outbound/dockwatch/provider.js';
-import type { DockwatchSourcesRepository, SourceMode } from './contracts/outbound/dockwatch-sources.js';
+import type { DockwatchSourcesRepository, SourceMode, SourceStateRow } from './contracts/outbound/dockwatch-sources.js';
 import { parseSourceDefinition, type Label, type SourceDefinition } from './services/dockwatch-sources/definition.js';
 import { createCustomSourceProvider, type FetchSpec, type OsintCandidate } from './services/dockwatch-sources/provider.js';
 
@@ -30,15 +30,22 @@ export interface CustomSourceRegistry {
   reconcile(): Promise<{ changed: boolean }>;
   /** Stable object identity while an (id, version) pair is unchanged. */
   providers(): readonly FeedProvider[];
-  /** `custom:<id>` of the active sources. */
+  /** `custom:<id>` of the sources this replica can fetch. */
   sources(): readonly string[];
-  /** Mode from the last reconcile. */
-  modeOf(source: string): SourceMode | undefined;
+  /**
+   * `custom:<id>` and mode of the active sources, read from the database at every call. An
+   * admission is bound to them, so replicas that remembered them would reject each other's
+   * admissions after a change. The last reconcile answers when the database cannot be read.
+   */
+  active(): Promise<ReadonlyMap<string, SourceMode>>;
   /** The definition's fetch interval, when a provider exists for the source. */
   intervalOf(source: string): number | undefined;
 }
 
 const PREFIX = 'custom:';
+
+const activeOf = (states: readonly SourceStateRow[]): ReadonlyMap<string, SourceMode> =>
+  new Map(states.filter((state) => state.activeVersion !== null).map((state) => [`${PREFIX}${state.id}`, state.mode]));
 
 function parseDefinition(json: string): SourceDefinition | null {
   let raw: unknown;
@@ -54,8 +61,9 @@ function parseDefinition(json: string): SourceDefinition | null {
 export function createCustomSourceRegistry(d: CustomSourceRegistryDeps): CustomSourceRegistry {
   const providers = new Map<string, FeedProvider>();
   const identities = new Map<string, number>();
-  const modes = new Map<string, SourceMode>();
   const intervals = new Map<string, number>();
+  /** The active sources as of the last reconcile. */
+  let known: ReadonlyMap<string, SourceMode> = new Map();
 
   const build = (source: string, definition: SourceDefinition): FeedProvider => {
     const vanishOpt = definition.fetch.maxVanishFraction !== undefined
@@ -108,15 +116,13 @@ export function createCustomSourceRegistry(d: CustomSourceRegistryDeps): CustomS
     } catch {
       return { changed: false }; // repo error: keep the previous state
     }
-    let changed = false;
-    const present = new Set<string>();
+    const previous = known;
+    known = activeOf(states);
+    let changed = [...previous.keys()].some((source) => !known.has(source));
     for (const state of states) {
       if (state.activeVersion === null) continue;
       const source = `${PREFIX}${state.id}`;
-      present.add(source);
-      const previousMode = modes.get(source);
-      modes.set(source, state.mode);
-      if (previousMode !== state.mode) changed = true;
+      if (previous.get(source) !== state.mode) changed = true;
       if (identities.get(source) === state.activeVersion) continue;
       const row = await d.repo.getVersion(state.id, state.activeVersion).catch(() => undefined);
       if (row === undefined || row === null) continue; // repo error / no row: keep the previous provider
@@ -131,12 +137,10 @@ export function createCustomSourceRegistry(d: CustomSourceRegistryDeps): CustomS
       changed = true;
     }
     for (const source of [...providers.keys()]) {
-      if (present.has(source)) continue;
+      if (known.has(source)) continue;
       providers.delete(source);
       identities.delete(source);
-      modes.delete(source);
       intervals.delete(source);
-      changed = true;
     }
     return { changed };
   };
@@ -145,7 +149,13 @@ export function createCustomSourceRegistry(d: CustomSourceRegistryDeps): CustomS
     reconcile,
     providers: () => [...providers.values()],
     sources: () => [...providers.keys()],
-    modeOf: (source) => modes.get(source),
+    active: async () => {
+      try {
+        return activeOf(await d.repo.listStates());
+      } catch {
+        return known;
+      }
+    },
     intervalOf: (source) => intervals.get(source),
   };
 }

@@ -3,6 +3,16 @@
 
 import type { Label } from './source-rules.js';
 
+/**
+ * The WebAssembly module failed, not only the script in it. No later answer of that sandbox can
+ * be trusted, so the whole run has to stop. An ordinary throw or timeout only skips its row.
+ */
+export class SandboxBrokenError extends Error {
+  constructor() {
+    super('the script broke its sandbox, usually by recursing too deeply');
+  }
+}
+
 export interface ProcessedIndicator {
   readonly kind: 'host' | 'package';
   readonly value: string;

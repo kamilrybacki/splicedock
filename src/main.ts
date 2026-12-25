@@ -277,10 +277,9 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   });
   const gate = config.mcp_guard.enabled || indicatorSources.length > 0 ? gateIndicatorHooks({
     repo: dockwatchRepo, sources: () => requirements.active(), maxAgeMs: config.mcp_guard.indicator_max_age_ms,
-    optionalSources: async () => registry.sources(),
-    modeOf: (source) => registry.modeOf(source),
+    optionalSources: () => registry.active(),
     onSourceAudit: (info) => logger.info('Custom Dockwatch source finding (not enforced)', info),
-    enabled: async () => ((await requirements.anyRequirable()) || registry.sources().length > 0) && (await flags.isEnabled(DOCKWATCH_ENFORCEMENT)),
+    enabled: async () => ((await requirements.anyRequirable()) || (await registry.active()).size > 0) && (await flags.isEnabled(DOCKWATCH_ENFORCEMENT)),
     blocking: () => flags.isEnabled(DOCKWATCH_BLOCKING),
     onAudit: ({ kind, detail }) => {
       if (kind === 'match') {
