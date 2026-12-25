@@ -96,7 +96,7 @@ import { createAccessPolicyValidator, createFilePolicySource, type PolicyDefault
 import { proxyConfigsOf, registerFileTools, resolveAvailablePassthroughs } from './create-tools.js';
 import type { DockwatchStatusPort } from './services/admin/adapters/fastify/routes/dockwatch.js';
 import { buildDockwatchStatusPort, buildFeedProviders, startFeedLoop } from './dockwatch-feeds.js';
-import { drainTimeoutMs, registerShutdown } from './shutdown.js';
+import { closeAdminServer, drainTimeoutMs, registerShutdown } from './shutdown.js';
 
 const CONFIG_PATH = process.env['SPLICEDOCK_CONFIG'] ?? '/etc/splicedock/splicedock.yaml';
 const REPROBE_DEBOUNCE_MS = 60_000;
@@ -650,7 +650,7 @@ function installShutdown(env: NodeJS.ProcessEnv, reg: Registries, db: Persistenc
   registerShutdown({
     mcpServer: db.mcpServer,
     drainTimeoutMs: drainTimeoutMs(env),
-    stops: [() => adminServer.close(), () => db.cacheSync.stop(), () => db.invalidationBus.stop(), () => svc.auditBuffer.stop(), () => svc.toolMetrics.stop(), () => svc.approvalService.stop(), () => Promise.all(db.skillDrivers.map((driver) => driver.disconnect().catch(() => undefined))), () => reg.credentials.close(), db.stopTokenSweep, db.stopFeeds, () => db.mcpApprovalsSlot.stopSweep?.(), () => db.skillUsage?.stop(), () => db.skillHints?.index.stop(), () => db.store.close(), stopTracing],
+    stops: [() => closeAdminServer(adminServer), () => db.cacheSync.stop(), () => db.invalidationBus.stop(), () => svc.auditBuffer.stop(), () => svc.toolMetrics.stop(), () => svc.approvalService.stop(), () => Promise.all(db.skillDrivers.map((driver) => driver.disconnect().catch(() => undefined))), () => reg.credentials.close(), db.stopTokenSweep, db.stopFeeds, () => db.mcpApprovalsSlot.stopSweep?.(), () => db.skillUsage?.stop(), () => db.skillHints?.index.stop(), () => db.store.close(), stopTracing],
   });
 }
 

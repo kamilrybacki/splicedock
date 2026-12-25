@@ -54,7 +54,15 @@ policy_defaults:
     cli:
       allow_subcommand_paths: [[repo, delete]]
       approval_subcommand_paths: [[repo, delete]]
-    require_strong: true`) + paragraph('<code>server.consent</code> holds the WebAuthn settings (<code>rp_id</code>, an HTTPS <code>origin</code> and the <code>hardware_roots</code> of your key model; a restart applies changes). The policy must also route the call to approval, here with <code>approval_subcommand_paths</code>. Enroll a key once at <code>/api/v1/webauthn/enroll</code>. A pending strong approval is confirmed on a one-time consent page: pressing <strong>Approve</strong> on the approvals page opens it.') + paragraph('Which keys work, how to enroll, test and revoke them, and what to do when they are lost: <a href="https://github.com/kamilrybacki/splicedock/blob/main/docs/hardening/webauthn-runbook.md">Security keys for strong approvals</a>.')],
+    require_strong: true`) + paragraph('<code>server.consent</code> holds the WebAuthn settings (<code>rp_id</code>, an HTTPS <code>origin</code> and the <code>hardware_roots</code> of your key model; a restart applies changes). The policy must also route the call to approval, here with <code>approval_subcommand_paths</code>. Enroll a key once at <code>/api/v1/webauthn/enroll</code>. A pending strong approval is confirmed on a one-time consent page: pressing <strong>Approve</strong> on the approvals page opens it.') +
+      table(['Setting of <code>server.consent</code>', 'Default', 'What it does'], [
+        ['<code>enabled</code>', '<code>true</code>', '<code>false</code> turns off approval with security keys. Calls that need one are still held, and nobody can approve them.'],
+        ['<code>approval_ttl_seconds</code>', '<code>600</code>', 'How long a request can wait, from the held call to its repetition. At most 600; the variable <code>APPROVAL_TTL_SEC</code> wins and can be longer.'],
+        ['<code>link_ttl_seconds</code>', '<code>600</code>', 'How long the link to the consent page works. At most 600.'],
+        ['<code>max_attempts</code>', '<code>3</code>', 'Failed checks of a key until the request is rejected. At most 3.'],
+        ['<code>rate_limit_per_minute</code>', '<code>10</code>', 'Requests per minute and IP address to the consent page.'],
+        ['<code>weak.enabled</code>', '<code>false</code>', '<a href="https://github.com/kamilrybacki/splicedock/blob/main/docs/hardening/webauthn-runbook.md#one-time-credentials-for-scripts">One-time credentials for scripts</a>.'],
+      ]) + paragraph('Which keys work, how to enroll, test and revoke them, and what to do when they are lost: <a href="https://github.com/kamilrybacki/splicedock/blob/main/docs/hardening/webauthn-runbook.md">Security keys for strong approvals</a>.')],
     ['profile', 'A profile entry replaces the default whole', paragraph('Resolution, most specific first: the stored override for the tool and profile, the stored override for all profiles, <code>profiles.&lt;p&gt;.policy.&lt;tool&gt;</code>, then <code>policy_defaults.&lt;tool&gt;</code>. The first one found wins and <strong>nothing is merged</strong>. A profile entry that only sets <code>args</code> drops the default <code>cli</code> rules and <code>require_strong</code>. Repeat every part the profile should keep.') +
       terminal('Per-profile entry', `policy_defaults:
   gh:
@@ -71,7 +79,7 @@ profiles:
           deny_subcommands: [repo]
         require_strong: true`)],
     ['stored', 'Profiles stored by an earlier deployment', paragraph('A stored manifest from an earlier deployment may carry a <code>credentials</code> block, which a profile no longer has. At start-up the gateway removes that key from every stored manifest once, before the catalog loads. Comments in a migrated manifest are lost and the revision goes up by one. A manifest that is still invalid for another reason is left unchanged and logged as not migrated.')],
-    ['api', 'Admin API', paragraph('<code>GET</code>, <code>PUT</code> and <code>DELETE /api/v1/policies/:name</code> (with <code>?profile=</code>) manage the stored overrides. The <code>PUT</code> body is <code>{"policy": {"cli": {...}}}</code>. Every reply is <code>{"data": {...}}</code> with the file policy, the overrides and, in <code>effective</code>, the policy that applies. Dry-run accepts a full entry or a bare <code>cli</code> policy.') +
+    ['api', 'Admin API', paragraph('<code>GET</code>, <code>PUT</code> and <code>DELETE /api/v1/policies/:name</code> (with <code>?profile=</code>) manage the stored overrides. The <code>PUT</code> body is <code>{"policy": {"cli": {...}}}</code>. Every reply is <code>{"data": {...}}</code> with the file policy, the overrides and, in <code>effective</code>, the policy that applies. Dry-run accepts a full entry or a bare <code>cli</code> policy. The <a href="admin-api.html#policies">Admin API</a> page has all routes.') +
       paragraph('A stored override that holds a flat CLI policy is read as <code>{cli: ...}</code>.')],
   ];
 }

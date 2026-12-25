@@ -25,6 +25,8 @@ export function skillsSections({ terminal, table, paragraph, demo }) {
       ['<code>skills.ttlMs</code>', '<code>300000</code>', 'Freshness hint returned to clients. It does not schedule a rescan; the catalog is scanned at startup, after each review decision, upload, withdrawal, agent draft or saved scan rule, and on <strong>Rescan</strong> in the admin UI.'],
       ['<code>skills.upload.enabled</code>', '<code>false</code>', 'Adds an <strong>Upload</strong> form to the admin Skills page (<code>POST /admin/skills/upload</code>). Needs a writable skills mount; see <a href="#upload">Uploading from the admin UI</a>.'],
       ['<code>skills.upload.dir</code>', 'first of <code>dirs</code>', 'Root that uploads are written into. Must be one of <code>skills.dirs</code>.'],
+      ['<code>skills.learn.dir</code>', 'none', 'Root for <a href="#learn">skills that an agent saves</a>. Must be one of <code>skills.dirs</code>, and needs <code>skills.scan.enabled</code>.'],
+      ['<code>skills.import.dir</code>', 'none', 'Root for skills from elsewhere that you put there yourself. Each one waits for a review, also when the scan finds nothing. The same two conditions apply.'],
       ['<code>skills.scan.enabled</code>', '<code>true</code>', 'Scan the files of every skill that is not exempted. Turning it off serves skills unscanned.'],
       ['<code>skills.scan.onSuspicious</code>', '<code>review</code>', '<code>review</code> asks a person; <code>reject</code> blocks without asking.'],
       ['<code>skills.scan.semantic</code>', '<code>false</code>', 'Also ask a model. It can make a skill <code>suspicious</code>, never clear one. Needs <code>SPLICEDOCK_SKILLS_JUDGE_*</code> or the settings in <strong>Guard → Protections → Defense Policies → Skill scanning</strong>, where custom regex and judge rules and exemptions are also managed. Judge criteria enabled there run even when this is <code>false</code>.'],
@@ -46,6 +48,22 @@ export function skillsSections({ terminal, table, paragraph, demo }) {
       '<li>The bundle is staged and installed with an atomic rename. An existing skill gives <code>409</code> unless <em>Replace existing</em> is ticked; a replace moves the old skill to <code>.trash/</code>, so it is briefly absent from disk, and removes that copy once the new one is installed. Commits are serialized per name within one process; there is no cross-replica serialization and the final rename is the guard.</li>' +
       '<li>A name already served from a <code>skills.dirs</code> root other than <code>skills.upload.dir</code> is refused with <code>409 exists-elsewhere</code>, whether or not <em>Replace existing</em> is ticked. Paths that collide after case and Unicode folding are refused with <code>422</code>.</li>' +
       '<li>Uploads need the admin session and CSRF header, are limited to 10 per minute, and write <code>Skills upload requested</code> and <code>Skills upload completed</code> to the gateway log (never the token).</li></ul>'],
+    ['learn', 'Let an agent save a skill', paragraph('An agent that has worked something out can keep it as a skill. You read it before any agent gets it. Name a folder that the gateway may write to, last in the list, and allow it in the profile:') +
+      terminal('splicedock.yaml', [
+        'skills:',
+        '  enabled: true',
+        '  dirs: [/etc/splicedock/skills, /var/splicedock/data/learned]',
+        '  learn:',
+        '    dir: /var/splicedock/data/learned',
+        'profiles:',
+        '  coding:',
+        '    tools: ["gh__*"]',
+        '    skills: ["**"]',
+        '    skill_learn: true',
+      ].join('\n')) +
+      paragraph('The agent then has the tool <code>skill__learn</code>. It sends a name, a description and the text, and up to nine more files that end in <code>.md</code> or <code>.txt</code>, 64 KB in all. A text with a known kind of key or token in it is refused.') +
+      paragraph('The draft waits under <strong>Guard → Approvals</strong> as a <code>skill_review</code>, also when the scan finds nothing. Read its files in the folder, then approve or reject it. After the approval every profile whose <code>skills</code> globs match can use it, not only the one that wrote it.') +
+      paragraph('An agent cannot change a skill that it saved. To make room for a new version, delete the folder of the old one and press <strong>Rescan</strong>. A profile can call the tool 30 times an hour and have 50 drafts waiting.')],
     ['hints', 'Discovery hints', paragraph('Clients that never read the skill list miss skills that would help. With the runtime toggle <code>skills.discoveryHints</code> on (<strong>Guard → Guard settings</strong>, off by default) Splicedock points at them in two places. Off, both outputs are exactly what they were before.') +
       demo('skillHints') +
       '<ul>' +

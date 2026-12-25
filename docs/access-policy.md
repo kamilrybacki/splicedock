@@ -103,6 +103,17 @@ server:
 - Serve the admin port through that HTTPS origin.
 - `hardware_roots` lists the PEM CA certificates of the key models you accept, one per entry. With no roots, enrollment fails with `hardware_trust_unconfigured`. Only keys with a `packed` attestation and an increasing signature counter work. Synced passkeys are refused.
 
+More settings of `server.consent`, with their defaults:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `enabled` | `true` | `false` turns off approval with security keys. Calls that need one are still held, and nobody can approve them. |
+| `approval_ttl_seconds` | `600` | How long a request can wait, from the held call to its repetition. At most 600; the variable `APPROVAL_TTL_SEC` wins and can be longer. |
+| `link_ttl_seconds` | `600` | How long the link to the consent page works. At most 600. |
+| `max_attempts` | `3` | Failed checks of a key until the request is rejected. At most 3. |
+| `rate_limit_per_minute` | `10` | Requests per minute and IP address to the consent page. |
+| `weak.enabled` | `false` | [One-time credentials for scripts](hardening/webauthn-runbook.md#one-time-credentials-for-scripts). |
+
 ### 2. Mark the tool
 
 ```yaml

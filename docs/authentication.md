@@ -36,7 +36,7 @@ Credentials are never set on a profile.
 - For `mcp_proxy`, headers are built for each upstream request, including reconnects.
 - An `http` tool sends its credential only to the server in its `url`. When that API redirects to another server, the request goes on without the credential. A redirect from `http` to `https` on the same host keeps it.
 - Exception: object-form `{name, from}` entries in a `cli_passthrough` `env` are also resolved once at start-up and exported into the gateway process so install scripts can use them. A failure is logged as `failed to resolve cli_passthrough env var` and the variable is removed. The call-time resolution still applies. `{name, mint}` entries are never resolved at start-up (there is no caller yet), so an install script cannot use a minted variable.
-- Minted credentials are cached per provider, profile, backend and agent, refreshed before expiry (`ttl_seconds` when the helper reports none, capped by `max_ttl_seconds`), and a failed mint backs off (1 s doubling to 60 s).
+- Minted credentials are cached per provider, profile, backend and agent, refreshed before expiry (`ttl_seconds` when the helper reports none, capped by `max_ttl_seconds`), and a failed mint backs off (1 s doubling to 60 s). A helper that prints JSON reports the expiry in one of two fields: `output.expires_in_field` names the one with the seconds that are left, `output.expires_at_field` the one with the time as a Unix timestamp in seconds or milliseconds. If you name both, the first counts.
 
 ### Reload (SIGHUP)
 

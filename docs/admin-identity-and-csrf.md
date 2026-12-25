@@ -28,6 +28,30 @@ startup fails (without printing token values) if a source
 is missing or empty. Named tokens also work for WebUI login. Token comparison
 is constant-time. `admin_tokens` is omitted from YAML exports.
 
+### Sign-in by a proxy
+
+A proxy that signs people in itself, such as Caddy with Authelia, can open the admin UI for them, so that
+they need no administrator token. Set `SPLICEDOCK_AUTHELIA_SECRET` to a long random value and let the
+proxy send it with every request that it has checked:
+
+```
+splicedock.example.com {
+    # forward_auth to your sign-in service comes first
+    reverse_proxy 127.0.0.1:8789 {
+        header_up X-Splicedock-Authelia {$SPLICEDOCK_AUTHELIA_SECRET}
+    }
+}
+```
+
+- A page under `/admin/` that is opened with this header starts a session. The admin API then accepts the
+  session cookie. It does not accept the header alone.
+- Everybody who comes in this way is `admin`, whatever name the proxy knows. For approvals with a name,
+  use named tokens.
+- Whoever knows the value is an administrator. Keep it like the administrator token, and let nobody reach
+  the admin port past the proxy.
+
+### Decisions without a person
+
 Other decisions do not name a person: an approval with a security key is recorded
 as `webauthn`, a rejection on the consent page as `consent_link`, and a run under
 a learned grant as `grant:<id>`.

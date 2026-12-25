@@ -265,6 +265,8 @@ Skills over MCP are off by default (ADR 0012). Scanning and review are described
 | `skills.ttlMs` | `300000` | Freshness hint returned to clients (how long they may cache the catalog). It does not schedule a rescan. |
 | `skills.upload.enabled` | `false` | Show the admin **Upload** form and register `POST /admin/skills/upload`. Needs a writable skills mount (below). |
 | `skills.upload.dir` | first of `dirs` | Root that uploads are written into. Must be one of `dirs`. |
+| `skills.learn.dir` | none | Root for skills that agents save with `skill__learn`. Must be one of `dirs`; needs `skills.scan.enabled`. |
+| `skills.import.dir` | none | Root for skills from elsewhere that you put there yourself. The same conditions apply. |
 | `skills.scan.enabled` | `true` | Scan the files of every skill that is not exempted. |
 | `skills.scan.onSuspicious` | `review` | `review` asks a person through approvals; `reject` blocks outright. |
 | `skills.scan.semantic` | `false` | Also ask a model (below). |
@@ -288,6 +290,23 @@ replica rescans its own disk. That page describes the pod that served it: served
 can use each one, pending reviews (linked to their approval), blocked skills with their findings, invalid ones
 with a reason, and the time of the last scan. A replica that misses the notification keeps its old catalog until the next
 resync or Rescan.
+
+### Skills that agents save
+
+With `skills.learn.dir` set, a profile with `skill_learn: true` gets the tool `skill__learn`, with which an
+agent saves a skill as a draft. No draft is served before a person approves its `skill_review` request, also
+when the scan finds nothing. The setup is on the
+[Skills page](https://docs.splicedock.dev/skills.html#learn), the design in
+[ADR 0015](adrs/0015-agent-authored-skills.md).
+
+- The folder must be writable. List it last in `skills.dirs`: when two roots have a skill at the same path, the
+  one in the later root is refused.
+- Each call writes `Skills learn requested` to the gateway log, with the profile, the token id, the name of the
+  skill, its digest and the outcome.
+- The limits (30 calls an hour and 50 waiting drafts per profile) are counted by each replica, and start again
+  with it.
+- A profile that is stored already does not take `skill_learn` over from the YAML. Set it in the profile editor.
+- `skill_import` in a profile has no effect yet.
 
 ### Uploading skills from the admin UI
 

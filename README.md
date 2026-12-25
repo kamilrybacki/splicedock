@@ -174,6 +174,8 @@ image. Both read the same configuration file and environment variables.
 | `SPLICEDOCK_BIN` | `/var/splicedock/bin` | Directory for CLI tool binaries |
 | `SPLICEDOCK_ADMIN_TOKEN` | none (required) | Bearer token for the admin API and UI login |
 
+[All environment variables](https://docs.splicedock.dev/self-hosting.html#environment)
+
 Start from the [annotated configuration](splicedock.example.yaml). The MCP
 endpoint is `http://127.0.0.1:8788/mcp`. The admin UI is
 `http://127.0.0.1:8789/admin/`: sign in with the value of
@@ -507,6 +509,10 @@ SPLICEDOCK_SKILLS_JUDGE_MODEL=qwen2.5:1.5b
 
 If the endpoint is missing or not valid, the gateway still starts, but new skills stay
 held (`semantic-unavailable`), without an approval request, until it works.
+
+**Skills that agents save.** With `skills.learn.dir` and `skill_learn: true` in the profile, an
+agent can save a skill it wrote. It waits for your review, whatever the scan says. See
+[Let an agent save a skill](https://docs.splicedock.dev/skills.html#learn).
 
 **Uploading from the admin UI.** With `skills.upload.enabled: true` (off by default) the
 admin Skills page can take a skill folder, validate and scan it in memory, and install it

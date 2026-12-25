@@ -21,6 +21,9 @@ are in `result_files.dir`; back up these directories too if you use them.
 Secrets stay out of the configuration file. Pass `SPLICEDOCK_ADMIN_TOKEN` (and, when you use them,
 `SPLICEDOCK_METRICS_TOKEN` and `SPLICEDOCK_DB_DSN`) as environment variables or a Kubernetes Secret.
 
+[Environment variables](https://docs.splicedock.dev/self-hosting.html#environment) lists all of them with
+their defaults, and [Admin API](https://docs.splicedock.dev/admin-api.html) every route of the admin port.
+
 ## HTTPS and a reverse proxy
 
 Serve the admin port over HTTPS before you open it to anything other than `localhost`.

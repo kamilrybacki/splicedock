@@ -179,7 +179,54 @@ docker run --rm \\
   ghcr.io/kamilrybacki/splicedock:v7.7.2 \\
   /app/dist/main.js db migrate-sqlite-to-pg --sqlite /var/splicedock/data/splicedock.db`;
 
+const c = text => `<code>${text.replace(/</g, '&lt;')}</code>`;
+const link = (href, text) => `<a href="${href}">${text}</a>`;
+
+/** [variables, default, what it does] by topic. tests/unit/docs-coverage.test.ts compares the names with the code. */
+const ENVIRONMENT = [
+  ['Start, storage and stop', [
+    ['SPLICEDOCK_ADMIN_TOKEN', 'none', `Required. The administrator token. ${c('server.admin_token_env')} can name another variable.`],
+    ['SPLICEDOCK_CONFIG', '/etc/splicedock/splicedock.yaml', 'The configuration file.'],
+    ['SPLICEDOCK_DB_PATH', '/var/splicedock/data/splicedock.db', 'The SQLite database file.'],
+    ['SPLICEDOCK_DB_DSN', 'none', `A ${c('postgres://')} address. The gateway then uses that database and not the SQLite file. It does not start when the variable is set but empty.`],
+    ['SPLICEDOCK_REQUIRE_POSTGRES', 'off', `With ${c('1')} the gateway does not start without ${c('SPLICEDOCK_DB_DSN')}. Set it when you run several replicas, so that none of them works with an SQLite file of its own.`],
+    ['SPLICEDOCK_DB_POOL_MAX', '10', 'Connections of one replica to Postgres, from 1 to 100.'],
+    ['SPLICEDOCK_BIN', '/var/splicedock/bin', `The folder for commands that an ${c('install')} script fetches. CLI tools look there first.`],
+    ['SPLICEDOCK_TOOL_HOME', 'the temporary folder of the system', `Where each ${c('cli_passthrough')} call gets an empty home folder of its own, which is deleted afterwards. Tools with ${c('isolate_config: false')} do not use it.`],
+    ['SPLICEDOCK_DRAIN_TIMEOUT_MS', '25000', `How long a gateway that stops waits for running calls. Up to three more seconds follow for the admin API. ${c('docker stop')} kills a container after 10 seconds, so set less than that or use ${c('docker stop -t 30')}. Kubernetes waits 30 seconds.`],
+  ]],
+  ['Approvals and notifications', [
+    ['APPROVAL_TTL_SEC', '600', `How many seconds a request can wait, from the held call to its repetition. Wins over ${c('server.consent.approval_ttl_seconds')}.`],
+    ['SPLICEDOCK_GRANTS', 'off', `${c('1')} turns on ${link('grants.html', 'learned grants')}.`],
+    ['SPLICEDOCK_GRANT_NAMESPACES, SPLICEDOCK_GRANT_THRESHOLD, SPLICEDOCK_GRANT_EXCEPTIONS', 'see the page', `What can be ${link('grants.html#enable', 'learned')}. ${c('SPLICEDOCK_GRANT_CONTEXT_MIN_SIM')} from older versions is ignored.`],
+    ['SPLICEDOCK_VAPID_PUBLIC_KEY, SPLICEDOCK_VAPID_PRIVATE_KEY, SPLICEDOCK_VAPID_SUBJECT', 'none', `${link('webui.html#phone', 'Notifications on a phone')}. All three are needed.`],
+  ]],
+  ['Admin port, logs and traces', [
+    ['SPLICEDOCK_METRICS_TOKEN', 'none', `The bearer token for ${c('/metrics')}. Without it everybody who reaches the admin port can read the metrics. ${c('server.metrics_token_env')} can name another variable.`],
+    ['SPLICEDOCK_AUTHELIA_SECRET', 'none', `For a proxy that signs people in itself, such as Authelia. A request to the admin pages with this value in the header ${c('x-splicedock-authelia')} counts as signed in as ${c('admin')}.`],
+    ['SPLICEDOCK_LOG_LEVEL, SPLICEDOCK_LOG_FORMAT', 'info, json', `Win over the ${link('observability.html#logging', 'settings in the YAML')}.`],
+    ['OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_HEADERS', 'none', `Where ${link('observability.html#otlp', 'traces')} go.`],
+  ]],
+  ['Vault', [
+    ['VAULT_ADDR', 'none', `The address of Vault, needed for every ${c('vault:')} reference.`],
+    ['VAULT_TOKEN', 'none', `The token. Without it the gateway tries AppRole, then the file ${c('~/.vault-token')}, then the service account of the pod.`],
+    ['VAULT_ROLE_ID, VAULT_SECRET_ID', 'none', 'The AppRole login.'],
+    ['SPLICEDOCK_VAULT_K8S_ROLE', 'splicedock', 'The Vault role for the service account.'],
+    ['SPLICEDOCK_SA_TOKEN_PATH', '/var/run/secrets/kubernetes.io/serviceaccount/token', 'The file with the token of the service account.'],
+  ]],
+  ['Guard, skills and Code Mode', [
+    ['SPLICEDOCK_URLHAUS_AUTH_KEY', 'none', `The key for the ${link('guard.html#feeds', 'URLhaus feed')}. You can also save it in the admin UI.`],
+    ['SPLICEDOCK_SOURCE_SECRET_<NAME>', 'none', `The key of a ${link('guard.html#manifest', 'custom threat source')}.`],
+    ['SPLICEDOCK_DOCKWATCH_STARTER_PACK', 'off', `${c('true')} adds two ready-made ${link('guard.html#feeds', 'threat sources')}.`],
+    ['SPLICEDOCK_SKILLS_JUDGE_BASE_URL, SPLICEDOCK_SKILLS_JUDGE_MODEL, SPLICEDOCK_SKILLS_JUDGE_API_KEY', 'none', `The model that ${link('guard.html#llm-judge', 'reads new skills')} and tool manifests. With ${c('SPLICEDOCK_SKILLS_JUDGE_TIMEOUT_MS')} (15000) and ${c('SPLICEDOCK_SKILLS_JUDGE_MAX_CHARS')} (16000) you limit its time and the length of the text.`],
+    ['SPLICEDOCK_CODE_MODE_JUDGE', 'off', `The model that ${link('code-mode.html#llm-judge', 'reads scripts')} before they run, with eight more variables.`],
+    ['SPLICEDOCK_CODE_MODE_PREFLIGHT, SPLICEDOCK_CODE_MODE_PREFLIGHT_PROFILES, SPLICEDOCK_CODE_MODE_MOCK_URL, SPLICEDOCK_CODE_MODE_REVIEW_URL', 'off', `The ${link('code-mode.html#http-preflight', 'simulation of a script')} before it runs.`],
+  ]],
+];
+
 export function selfHostingSections({ terminal, table, paragraph }) {
+  const variables = rows => table(['Variable', 'Default', 'What it does'], rows.map(([names, value, text]) =>
+    [names.split(', ').map(c).join('<br>'), /^[/\d]/.test(value) ? c(value).replace(/\/(?=\w+[/.])/g, '/<wbr>') : value, text]));
   return [
     ['what', 'What you run', table(['Port', 'Serves', 'Who connects'], [
       ['<code>8788</code>', 'MCP endpoint', 'Agents and MCP clients'],
@@ -187,6 +234,9 @@ export function selfHostingSections({ terminal, table, paragraph }) {
     ]) +
       paragraph('State lives in one database. SQLite (the default, <code>/var/splicedock/data/splicedock.db</code>) means a <strong>single replica</strong>. Postgres (<code>SPLICEDOCK_DB_DSN</code>) allows several. Profiles, tokens, approvals, grants, API keys saved in the admin UI and enrolled WebAuthn keys are in that database, so back it up. Skills that you upload, import or let agents learn are files in <code>skills.dirs</code>, and result files are in <code>result_files.dir</code>; back up these directories too if you use them.') +
       paragraph('Secrets stay out of the configuration file. Pass <code>SPLICEDOCK_ADMIN_TOKEN</code> (and, when you use them, <code>SPLICEDOCK_METRICS_TOKEN</code> and <code>SPLICEDOCK_DB_DSN</code>) as environment variables or a Kubernetes Secret.')],
+    ['environment', 'Environment variables',
+      paragraph('The gateway reads these when it starts. Variables that your own configuration names, such as <code>env:</code> references, come on top.') +
+      ENVIRONMENT.map(([title, rows]) => `<h3>${title}</h3>` + variables(rows)).join('')],
     ['https', 'HTTPS and a reverse proxy',
       paragraph('Serve the admin port over HTTPS before you open it to anything other than <code>localhost</code>. The admin session cookie is always <code>Secure</code>, so a browser does not keep it over plain HTTP and signing in to a remote admin UI over <code>http://</code> does not work. Chrome, Edge and Firefox make an exception for <code>localhost</code> and <code>127.0.0.1</code>. Safari may not: use another browser there, or HTTPS. WebAuthn (strong approval, key enrollment) also needs an HTTPS origin, and <code>server.consent.origin</code> must be exactly that origin.') +
       paragraph('Publish only the proxy. Bind the container ports to loopback (<code>-p 127.0.0.1:8789:8789</code>) or keep them inside the cluster, and let the proxy terminate TLS.') +

@@ -1,7 +1,8 @@
 import { createServer, get, type Server } from 'node:http';
+import Fastify from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLogSink } from '../../src/common/logger.js';
-import { drainTimeoutMs, registerShutdown } from '../../src/shutdown.js';
+import { closeAdminServer, drainTimeoutMs, registerShutdown } from '../../src/shutdown.js';
 
 describe('drainTimeoutMs', () => {
   it('falls back to 25 seconds when the variable is unset', () => {
@@ -22,6 +23,33 @@ describe('drainTimeoutMs', () => {
 
   it.each([['abc'], ['-1'], ['Infinity'], ['NaN']])('rejects %s and uses the default', raw => {
     expect(drainTimeoutMs({ SPLICEDOCK_DRAIN_TIMEOUT_MS: raw })).toBe(25_000);
+  });
+});
+
+describe('closeAdminServer', () => {
+  async function admin(answer: Promise<string>) {
+    const app = Fastify();
+    const started = new Promise<void>(resolve => { app.get('/', () => { resolve(); return answer; }); });
+    const request = fetch(await app.listen({ port: 0, host: '127.0.0.1' })).then(res => res.text(), () => 'cut off');
+    await started;
+    return { app, request };
+  }
+
+  it('lets a request finish', async () => {
+    const { app, request } = await admin(new Promise(resolve => { setTimeout(resolve, 20, 'done'); }));
+    expect(await closeAdminServer(app)).toBe('drained');
+    expect(await request).toBe('done');
+  });
+
+  it('does not wait for one that takes too long', async () => {
+    const { app, request } = await admin(new Promise(() => {}));
+    expect(await closeAdminServer(app, 50)).toBe('forced');
+    expect(await request).toBe('cut off');
+  });
+
+  it('goes on when closing fails', async () => {
+    const server = { closeIdleConnections: () => {}, closeAllConnections: () => {} };
+    expect(await closeAdminServer({ server, close: async () => { throw new Error('closed before'); } })).toBe('drained');
   });
 });
 

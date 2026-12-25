@@ -1,9 +1,14 @@
 // Admin routes for the in-memory audit ring and the SSE live feed.
 
+import type { ServerResponse } from 'node:http';
 import type { FastifyInstance } from 'fastify';
 import type { AuditBuffer, AuditEntry } from '../../../../audit/base.js';
 
 export function registerAuditRoutes(app: FastifyInstance, buffer: AuditBuffer): void {
+  // A live feed never ends by itself, so an open Audit page would keep the gateway from stopping.
+  const feeds = new Set<ServerResponse>();
+  app.addHook('preClose', async () => { for (const feed of feeds) feed.destroy(); });
+
   app.get<{
     Querystring: { limit?: string; tool?: string; decision?: 'allow' | 'deny' | 'approval' };
   }>('/api/v1/audit', async (req, reply) => {
@@ -38,10 +43,12 @@ export function registerAuditRoutes(app: FastifyInstance, buffer: AuditBuffer): 
     ping.unref?.();
 
     const unsubscribe = buffer.subscribe(send);
+    feeds.add(reply.raw);
 
     req.raw.on('close', () => {
       clearInterval(ping);
       unsubscribe();
+      feeds.delete(reply.raw);
     });
 
     // Fastify's async handler returns; raw socket stays open until close().

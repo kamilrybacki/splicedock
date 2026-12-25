@@ -79,7 +79,7 @@ export function grantsSections({ terminal, table, paragraph }) {
       ['<code>GET /api/v1/grants</code>', 'List grants, with <code>name_prefix</code>.'],
       ['<code>POST /api/v1/grants/:id/revoke</code>', 'Revoke one grant; id <code>all</code> revokes every grant.'],
       ['<code>POST /api/v1/grant-exceptions</code>', 'Add an exception (<code>tool</code>, optional <code>verb_path</code>), or remove it with <code>"remove": true</code>.'],
-    ]) + paragraph('These endpoints take the same sign-in as the rest of the admin API: an admin session or the administrator token. They do not ask for a WebAuthn key, so anyone with the administrator token can revoke grants and change exceptions.')],
+    ]) + paragraph('These endpoints take the same sign-in as the rest of the <a href="admin-api.html#sign-in">admin API</a>: an admin session or the administrator token. They do not ask for a WebAuthn key, so anyone with the administrator token can revoke grants and change exceptions.')],
     ['logs', 'Reading the logs', table(['Log line', 'Meaning'], [
       ['<code>approval pending</code>', 'A human is needed.'],
       ['<code>grant promotion evidence</code>', '<code>approvals</code> candidates, <code>consistent</code> kept. Learning needs <code>consistent</code> ≥ threshold.'],

@@ -5,6 +5,7 @@ import { policyMechanismsSections } from './policy-page.mjs';
 import { argsPolicySections } from './args-policy-page.mjs';
 import { accessPolicySections } from './access-policy-page.mjs';
 import { selfHostingSections } from './self-hosting-page.mjs';
+import { adminApiSections } from './admin-api-page.mjs';
 import { demosSections, renderDemo } from './demos-page.mjs';
 import { guardSections } from './guard-page.mjs';
 import { agentInstallPrompt, installSkillCommands } from './agent-install-prompt.mjs';
@@ -12,7 +13,14 @@ export const escape = value => String(value).replaceAll('&','&amp;').replaceAll(
 export const terminal = (label, value) => `<figure class="terminal"><figcaption><span>${escape(label)}</span></figcaption><pre><code>${escape(value)}</code></pre><button class="copy" type="button" aria-label="Copy code">Copy</button></figure>`;
 const demo = (key, opts = {}) => renderDemo(key, { escape, ...opts });
 const section=(id,title,body)=>`<section id="${id}" class="doc-section"><h2><a href="#${id}">${title}</a></h2>${body}</section>`;
-const table=(heads,rows)=>`<div class="table-scroll"><table><thead><tr>${heads.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(x=>`<td>${x}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+// On a narrow screen each row is a block of its own (style.css): the roles keep it a table for screen readers there.
+const table = (heads, rows) => {
+  const label = i => i > 0 && heads.length > 2 ? ` data-label="${heads[i].replace(/<[^>]+>/g, '')}"` : '';
+  return '<div class="table-scroll"><table role="table"><thead role="rowgroup"><tr role="row">' +
+    heads.map(head => `<th role="columnheader">${head}</th>`).join('') + '</tr></thead><tbody role="rowgroup">' +
+    rows.map(row => `<tr role="row">${row.map((cell, i) => `<td role="cell"${label(i)}>${cell}</td>`).join('')}</tr>`).join('') +
+    '</tbody></table></div>';
+};
 const paragraph = text => '<p>' + text + '</p>';
 const c = text => `<code>${text}</code>`;
 
@@ -189,19 +197,27 @@ export function makePages(config, quickstart) {
         ['List tokens', '<code>GET /api/v1/profile-tokens</code>'],
         ['Rotate', '<code>POST /api/v1/profile-tokens/:id/rotate</code>'],
         ['Revoke', '<code>POST /api/v1/profile-tokens/:id/revoke</code> with reason <code>manual</code> or <code>compromised</code>'],
-      ]) + paragraph('Rotation returns HTTP 201. The new token gets the default lifetime from <a href="policy-mechanisms.html#token-policy"><code>server.token_policy</code></a>, not the lifetime of the old one. Save the new <code>data.token</code> in your client’s secret store and reconnect. Keep <code>data.id</code> for the next rotation or revocation. Send <code>{"reason":"manual"}</code> to revoke a token. HTTP 204 confirms revocation. Admin UI mutations using a session cookie require <code>X-Splicedock-CSRF</code>.')],
+      ]) + paragraph('Rotation returns HTTP 201. The new token gets the default lifetime from <a href="policy-mechanisms.html#token-policy"><code>server.token_policy</code></a>, not the lifetime of the old one. Save the new <code>data.token</code> in your client’s secret store and reconnect. Keep <code>data.id</code> for the next rotation or revocation. Send <code>{"reason":"manual"}</code> to revoke a token. HTTP 204 confirms revocation. <a href="admin-api.html">Admin API</a> has every route.')],
     ]),
     page('profiles', 'Profiles and YAML', 'Configure the tool catalog, Code Mode, and access policy.', 'Give each agent a tool catalog.', 'filter-40.svg',
       'A profile limits the names a client can discover and call. Tool policies still apply to individual calls.', [
-      ['manifest', 'Profile manifest', terminal('Existing profile', 'tools:\n  - "demo__version"\nenable_code_mode: true\npolicy: {}') + paragraph('Use exact tool names or globs. A new manifest needs a <code>name</code>. That line can stay in the saved manifest, but it cannot change: use <strong>Duplicate</strong> for a profile with another name. Code Mode has an explicit flag and is disabled by default.')],
+      ['manifest', 'Profile manifest', terminal('Existing profile', 'tools:\n  - "demo__version"\nenable_code_mode: true\npolicy: {}') + table(['Field', 'What it does'], [
+        ['<code>name</code>', 'Needed in a new manifest. The line can stay in the saved one, but it cannot change: use <strong>Duplicate</strong> for a profile with another name.'],
+        ['<code>tools</code>', 'Names of tools, or globs such as <code>gh__*</code>. Needed.'],
+        ['<code>skills</code>', 'Globs for the <a href="skills.html">skills</a> that the agent sees. Without them it sees none.'],
+        ['<code>enable_code_mode</code>', 'Turns on <a href="code-mode.html">Code Mode</a>. Off by default, also with <code>*</code> in <code>tools</code>.'],
+        ['<code>skill_learn</code>', 'Lets the agent <a href="skills.html#learn">save a skill</a>. Off by default.'],
+        ['<code>skill_import</code>', 'Has no effect yet.'],
+        ['<code>policy</code>', 'The <a href="access-policy.html">access policy</a> of each tool for this profile.'],
+      ])],
       ['editor', 'Edit in the browser', paragraph('Open <strong>Settings</strong> (<code>/admin/config</code>), select a profile, edit the YAML, and save. The gateway validates the document before it stores it and keeps your comments.') + demo('credentials')],
       ['conflicts', 'Revisions and conflicts', paragraph('Saves include <code>base_revision</code>. If somebody else has saved since you opened the editor, HTTP 409 asks you to reload and reconcile the changes.')],
       ['storage', 'Storage and restart', paragraph('At its first start the gateway copies each profile from the YAML configuration to the database. From then on the copy in the database is the one in use, and later edits of the YAML reach it only in part:') + table(['Change in the YAML', 'Effect on a stored profile after a restart'], [
         ['A new tool or skill glob', 'It is added. The manifest is written again, so its comments are lost.'],
         ['A tool or skill removed', 'None. Remove it in the editor too.'],
-        ['<code>policy</code> or <code>enable_code_mode</code> changed', 'None. Change it in the editor. <code>policy_defaults</code> is different: it is read from the YAML at every start.'],
+        ['<code>policy</code>, <code>enable_code_mode</code> or <code>skill_learn</code> changed', 'None. Change it in the editor. <code>policy_defaults</code> is different: it is read from the YAML at every start.'],
       ]) + paragraph('The first row also works against you: a tool that you remove only in the editor comes back at the next restart while the YAML still lists it. To take a tool away for good, remove it in both places.') + paragraph('A configuration profile that you delete stays deleted across restarts. The YAML never changes a profile that you created in the editor.')],
-      ['api', 'Manifest API', paragraph('List profiles with <code>GET /api/v1/profiles</code>. Request the YAML catalog with <code>?format=yaml</code>. Use the profile editor for revision-aware updates.')],
+      ['api', 'Manifest API', paragraph('<a href="admin-api.html#profiles">Admin API</a> has the routes to list, check, create and change profiles from a script. A save names the revision it is based on, as in the editor.')],
     ]),
     page('tools', 'Backends and tools', 'Connect MCP, HTTP and CLI backends.', 'Bring your tools to one endpoint.', 'toolbox-80.svg',
       'Choose a driver for the system you are integrating and add its exposed names to the appropriate profiles.', [
@@ -342,7 +358,7 @@ export function makePages(config, quickstart) {
       ['mint', 'Dynamic minting: issue short-lived credentials on demand',
         paragraph('Register a named command under <code>credential_providers</code> in gateway YAML. Reference that name with <code>mint</code> in the backend’s <code>auth</code> or <code>env</code>, inside its <code>tools</code> entry. The examples below show gateway YAML fragments to merge into your configuration.') +
         paragraph('On first use, the broker runs the helper and caches the result for the profile, agent, backend and provider. Concurrent calls for that key share one mint. The broker refreshes before expiry and uses <code>ttl_seconds</code> when the helper supplies no expiry. A minting error fails the call. Scope the issued credential to the permissions the backend needs.') +
-        paragraph('The examples use JSON output with a <code>token</code> and an <code>expires_in</code> value in seconds. Entries in <code>env_allowlist</code> pass named gateway environment variables to the helper. For other secret references, use the provider’s <code>env</code> list with <code>from</code>. The <code>/app/scripts/mint/</code> paths exist in the container image. With the npm package, the scripts are in <code>$(npm root -g)/splicedock/scripts/mint/</code>.')],
+        paragraph('The examples use JSON output with a <code>token</code> and an <code>expires_in</code> value in seconds. If your helper prints the time of expiry instead, as a Unix timestamp, name that field in <code>expires_at_field</code>. Entries in <code>env_allowlist</code> pass named gateway environment variables to the helper. For other secret references, use the provider’s <code>env</code> list with <code>from</code>. The <code>/app/scripts/mint/</code> paths exist in the container image. With the npm package, the scripts are in <code>$(npm root -g)/splicedock/scripts/mint/</code>.')],
       ['custom-minter', 'Writing a custom CLI minter', paragraph('Any executable that prints a single JSON object with <code>token</code> and <code>expires_in</code> to stdout can serve as a credential provider if its entry sets <code>output: { format: json, expires_in_field: expires_in }</code>. The default format, <code>text</code>, takes the whole output as the credential. Splicedock substitutes <code>{profile}</code> in <code>args</code>, passes <code>PATH</code>, <code>HOME</code>, locale, <code>TZ</code>, <code>TMPDIR</code>, the variables named in <code>env_allowlist</code> and the provider’s <code>env</code>, caches the token per profile, agent and backend, and fails the call if the helper exits non-zero:') +
         terminal('Executable helper (/opt/bin/mint-reports-token)', [
           '#!/usr/bin/env node',
@@ -419,18 +435,21 @@ export function makePages(config, quickstart) {
       ['watch-approvals', 'Watch the approvals page and the audit log', paragraph('The recording shows the approvals page at phone width with nothing waiting, its history, and the audit log with the event stream and the most common deny rules:') + demo('approvalsAudit')],
       ['login', 'Sign in', paragraph('Open <code>/admin/</code> on the admin port: <code>http://127.0.0.1:8789/admin/</code> on the machine of the gateway, or <a href="self-hosting.html#https">the HTTPS address of your proxy</a> from anywhere else. Sign in with the administrator token.') +
         paragraph('The browser then uses a session cookie, which it keeps only over HTTPS. On the machine of the gateway, Chrome, Edge and Firefox also keep it without HTTPS; Safari may not. The sign-in page tells you when the cookie was not kept.') +
-        paragraph('API clients can send the administrator bearer token.')],
+        paragraph('A script sends the administrator token as a bearer token, see <a href="admin-api.html">Admin API</a>.')],
       ['views', 'Admin views', table(['Section', 'Use'], [
         ['<strong>Overview</strong> (<code>/admin/</code>)', 'Call counts, pending approvals, and the latest calls and blocks, as of the moment you open the page.'],
         ['<strong>Centralize</strong> (<code>/admin/tools</code>, <code>/admin/skills</code>)', 'Add and manage tools, review pending agent drafts, and see which skills are served, waiting or blocked.'],
         ['<strong>Guard</strong> (<code>/admin/dockwatch</code>, <code>/admin/approvals</code>, <code>/admin/guard/settings</code>)', 'Threat sources, MCP Guard rules and the payload simulator, skill scanning, the approvals queue, <a href="grants.html">learned grants</a>, and the Guard switches and judge settings.'],
         ['<strong>Audit</strong> (<code>/admin/monitor</code>, <code>/admin/metrics</code>)', 'Live activity stream, top deny rules, and call and denial counts per tool.'],
         ['<strong>Settings</strong> (<code>/admin/config</code>)', 'The YAML of each <a href="profiles.html">profile</a>.'],
-      ]) + paragraph('Two things have no page here: profile tokens are created, listed and revoked through the <a href="connect.html#create-token">admin API</a>, and WebAuthn is configured under <code>server.consent</code> in the gateway YAML.')],
+      ]) + paragraph('Two things have no page here. Profile tokens are created, listed and revoked through the <a href="admin-api.html#tokens">admin API</a>. Security keys are set up under <code>server.consent</code> in the gateway YAML, enrolled at <code>/api/v1/webauthn/enroll</code>, and <a href="admin-api.html#approvals">listed and revoked</a> through the admin API.')],
       ['metrics', 'Prometheus metrics', paragraph('Scrape <code>/metrics</code> on the admin port. Set the environment variable <code>SPLICEDOCK_METRICS_TOKEN</code> to require a bearer token; without it <code>/metrics</code> is open. <code>server.metrics_token_env</code> only changes the name of that variable. Counters start again at zero when the gateway restarts.')],
       ['pwa', 'Phone app (PWA)', paragraph('<code>/admin/approvals</code> is an installable progressive web app. Open it on your phone and use <strong>Add to home screen</strong> (Android: Install app). It then runs full screen as <em>Splicedock approvals</em> and shows the waiting requests one at a time, each with an <strong>Approve</strong> and a <strong>Reject</strong> button. The old address <code>/admin/swipe</code> redirects to it.') + table(['Asset', 'Path'], [['Web app manifest', '<code>/admin/manifest.webmanifest</code>'], ['Service worker', '<code>/admin/sw.js</code> (scope <code>/admin/</code>)'], ['Icons', '<code>/admin/icon-180.png</code>, <code>icon-192.png</code>, <code>icon-512.png</code>']]) + paragraph('The service worker is network-only and caches nothing, because approvals are live state. It exists to make the app installable and to show Web Push alerts. These assets carry no user data and are served without a session; the edge proxy still protects the admin host, and signing in and WebAuthn rules apply as usual once you open the app.')],
       ['phone', 'Phone notifications', paragraph('Tap <strong>Enable notifications</strong> at the top of the approvals page for a Web Push alert on each new pending approval (on iOS, install the app to the home screen first). Configure Web Push with <code>SPLICEDOCK_VAPID_PUBLIC_KEY</code>, <code>SPLICEDOCK_VAPID_PRIVATE_KEY</code>, and <code>SPLICEDOCK_VAPID_SUBJECT</code> (an <code>https://</code> URL). The button stays hidden without them, in a browser without push support (browsers need HTTPS for push), and on a device that already gets the alerts. Strong approvals still follow the WebAuthn policy.')],
     ]),
+    page('admin-api', 'Admin API', 'Every route of the admin API: profile tokens, profiles, tools, policies, approvals, guard and audit log.', 'Manage the gateway from a script.', 'terminal-80.svg',
+      'Create tokens, change profiles, add tools and read the audit log with HTTP requests.',
+      adminApiSections({ terminal, table, paragraph, repository: config.repository })),
     page('observability', 'Metrics, logs and traces', 'Export Prometheus metrics, JSON logs and optional OpenTelemetry traces to Grafana.', 'Watch the gateway from Grafana.', 'terminal-80.svg',
       'Metrics are scraped from the admin port, logs are JSON lines on stdout, and traces are optional.', [
       ['logging', 'Logging', table(['Setting', 'Values'], [['<code>observability.logging.level</code>', '<code>debug</code>, <code>info</code> (default), <code>warn</code>, <code>error</code>'], ['<code>observability.logging.format</code>', '<code>json</code> (default) or <code>pretty</code>'], ['<code>SPLICEDOCK_LOG_LEVEL</code>, <code>SPLICEDOCK_LOG_FORMAT</code>', 'Environment overrides for the two settings above.']]) + paragraph('Each JSON line has <code>timestamp</code>, <code>level</code> and <code>message</code>, plus fields such as <code>request_id</code>, <code>tool</code>, <code>profile</code> and <code>duration_ms</code>.')],

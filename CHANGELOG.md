@@ -148,6 +148,9 @@ All notable changes to this project are recorded here. The format follows
   a space in quotes, and keeps the order of arguments in Hebrew or Arabic. Characters without a
   visible form, and letters of another alphabet inside a Latin word, are written as codes such as
   `\u200b`.
+- **The gateway stops while the Audit page is open.** The live feed of the page kept it running
+  until Docker or Kubernetes killed it. The feed now ends at once, and other requests to the
+  admin port get three more seconds after the last call.
 - **Nobody is asked to approve a call that cannot run.** When an `args` rule holds a call that the
   `cli` rules deny, that lacks a required parameter, or that has an argument longer than Linux
   allows (131,071 bytes), the agent gets the reason at once. You used to approve such a call first,
@@ -287,6 +290,11 @@ All notable changes to this project are recorded here. The format follows
   breaker and Code Mode preflight do not cover. Configuration examples that did not load
   or start were repaired. The Guard page describes `mcp_guard.sensitive_namespaces`, which
   no page mentioned. Code examples show their title on phones as well.
+- New in the documentation: the page **Admin API** with every route, a table of all
+  [environment variables](docs/self-hosting.md), the fields of a profile, how an agent saves a
+  skill with `skill__learn`, and how a proxy such as Authelia signs people in to the admin UI. A
+  test compares the routes, settings and variables with the code. Tables no longer reach past the
+  edge of a phone.
 - [Security keys for strong approvals](docs/hardening/webauthn-runbook.md) is a guide for the
   person who looks after the keys: which keys work, how to enroll, test and revoke them, and
   what to do when they are lost. `SECURITY.md` says what to do when the button for a private
