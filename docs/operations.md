@@ -147,6 +147,10 @@ happens on failure are in [authentication.md](authentication.md).
 added at runtime: **Centralize → Tools → Add tool → MCP server**, or `POST /api/v1/mcp-upstreams`
 (`name`, `service_dns`, optional `port` (default 8000), `transport`, `auth`). Tools are discovered
 automatically and appear as `<name>__<tool>`; add them to a profile to use them.
+The gateway asks every upstream for its tools at start, every `refresh_interval_ms` (default 10
+minutes) and when you add or change one. It waits at most ten seconds for the answers, so an
+upstream that does not answer holds up neither the start nor an admin request. The tools of a
+slower one appear when it has answered; until then the log has a line `refresh_slow`.
 With MCP Guard on, they appear only after you approve the `mcp_review` request in
 **Guard → Approvals**. Runtime upstreams persist in the DB and sync across replicas.
 

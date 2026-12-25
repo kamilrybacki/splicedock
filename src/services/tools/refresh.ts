@@ -1,5 +1,5 @@
 import type { MetricsPort } from '../../contracts/outbound/metrics.js';
-import type { PodAddressResolver, UpstreamToolListerFactory } from '../../contracts/outbound/upstreams/discovery.js';
+import type { PodAddressResolver, UpstreamToolLister, UpstreamToolListerFactory } from '../../contracts/outbound/upstreams/discovery.js';
 import type { McpProxyToolConfig } from '../../config/types.js';
 import type { ToolRegistry } from './registry.js';
 
@@ -10,23 +10,22 @@ interface RefreshLogger {
   error(message: string, fields?: Record<string, unknown>): void;
 }
 
-interface Deferred {
-  promise: Promise<void>;
-  resolve: () => void;
-  reject: (err: unknown) => void;
-}
+/**
+ * Longest a caller waits for the servers. One that does not answer must not hold up the start of
+ * the gateway or an admin request. Its check goes on, and its tools appear when it answers.
+ */
+const PATIENCE_MS = 10_000;
 
-function deferred(): Deferred {
-  let resolve!: () => void;
-  let reject!: (err: unknown) => void;
-  const promise = new Promise<void>((res, rej) => { resolve = res; reject = rej; });
-  return { promise, resolve, reject };
+/** The check that runs on an upstream, and the one that was asked for meanwhile. */
+interface Check {
+  readonly since: number;
+  running: Promise<void>;
+  next?: Promise<void>;
 }
 
 export class ToolRefreshService {
   private timer?: ReturnType<typeof setInterval>;
-  private running?: Promise<void>;
-  private queued?: Deferred;
+  private readonly checks = new Map<McpProxyToolConfig, Check>();
 
   constructor(
     private readonly configs: McpProxyToolConfig[],
@@ -36,48 +35,61 @@ export class ToolRefreshService {
     private readonly logger: RefreshLogger,
     private readonly intervalMs: number,
     private readonly openUpstream: UpstreamToolListerFactory,
+    private readonly patienceMs = PATIENCE_MS,
   ) {}
 
-  /**
-   * Run a discovery pass across all upstream configs. A request that arrives while a pass is
-   * running (e.g. a snapshot was just published) is never dropped: exactly one follow-up pass is
-   * queued, and every such caller resolves when it finishes.
-   */
-  probeOnce(): Promise<void> {
-    if (!this.running) return this.run();
-    this.queued ??= deferred();
-    return this.queued.promise;
-  }
-
-  /**
-   * Start a pass. When it ends, the queued follow-up (if any) is started in the same synchronous
-   * step that releases `running`, so no probe can slip into a gap and overlap it.
-   */
-  private run(): Promise<void> {
-    const p = this.pass().finally(() => {
-      const q = this.queued;
-      this.queued = undefined;
-      if (q) {
-        this.run().then(q.resolve, q.reject);
-      } else if (this.running === p) {
-        this.running = undefined;
-      }
-    });
-    this.running = p;
-    return p;
+  /** Check every upstream, all at the same time. */
+  async probeOnce(): Promise<void> {
+    await this.refresh(this.configs);
   }
 
   /** Discover one upstream now (used when an upstream is added or edited at runtime). */
   async refreshOne(cfg: McpProxyToolConfig): Promise<void> {
-    await this.refreshUpstream(cfg);
+    await this.refresh([cfg]);
+  }
+
+  /** Resolves when the upstreams have been checked, at the latest after `patienceMs`. */
+  private async refresh(configs: readonly McpProxyToolConfig[]): Promise<void> {
+    const work = configs.map((cfg) => {
+      const earlier = this.checks.get(cfg);
+      const check = this.check(cfg);
+      // Somebody has waited for this one long enough already.
+      return earlier && Date.now() - earlier.since >= this.patienceMs ? undefined : check;
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const patience = new Promise<'over'>((resolve) => { timer = setTimeout(() => resolve('over'), this.patienceMs); });
+    const end = await Promise.race([Promise.all(work), patience]).finally(() => clearTimeout(timer));
+    if (end !== 'over') return;
+    for (const { name } of configs.filter((cfg) => this.checks.has(cfg))) {
+      this.logger.warn('refresh_slow', { upstream: name, waited_ms: this.patienceMs });
+    }
+  }
+
+  /**
+   * Checks of one upstream never overlap, or the answer of an older one could replace a newer
+   * one. A request that arrives during a check (a snapshot was just published) is not dropped:
+   * one more check follows, for everybody who asked meanwhile.
+   */
+  private check(cfg: McpProxyToolConfig): Promise<void> {
+    const current = this.checks.get(cfg);
+    if (current) return (current.next ??= current.running.then(() => this.startCheck(cfg)));
+    return this.startCheck(cfg);
+  }
+
+  private startCheck(cfg: McpProxyToolConfig): Promise<void> {
+    const check: Check = { since: Date.now(), running: Promise.resolve() };
+    this.checks.set(cfg, check);
+    // With a follow-up the entry stays until that one replaces it, so nothing slips in between.
+    check.running = this.refreshUpstream(cfg).finally(() => { if (!check.next) this.checks.delete(cfg); });
+    return check.running;
   }
 
   /** Start the background refresh timer. */
   start(): void {
-    this.timer = setInterval(
-      () => { this.tick().catch(err => this.logger.warn('refresh_tick_failed', { error: err instanceof Error ? err.message : String(err) })); },
-      this.intervalMs,
-    );
+    this.timer = setInterval(() => {
+      // An upstream that is being checked is skipped: the next tick comes soon anyway.
+      for (const cfg of this.configs) if (!this.checks.has(cfg)) void this.startCheck(cfg);
+    }, this.intervalMs);
   }
 
   /** Stop the background refresh timer. */
@@ -88,19 +100,9 @@ export class ToolRefreshService {
     }
   }
 
-  /** Timer path: skip while a pass is running (the next tick comes soon anyway). */
-  private async tick(): Promise<void> {
-    if (this.running) return;
-    await this.run();
-  }
-
-  private async pass(): Promise<void> {
-    for (const cfg of this.configs) {
-      await this.refreshUpstream(cfg);
-    }
-  }
-
+  /** Never throws: a failure is logged, and the upstream keeps the tools it had. */
   private async refreshUpstream(cfg: McpProxyToolConfig): Promise<void> {
+    if (!this.configs.includes(cfg)) return; // removed or edited since the check was asked for
     let ips: string[];
     try {
       ips = await this.resolver.resolve(cfg.service_dns);
@@ -118,10 +120,12 @@ export class ToolRefreshService {
 
     // Connect via the headless Service DNS so each refresh re-resolves to a live
     // pod (consistent with the call-path driver). `ips` above is just a liveness gate.
-    const driver = this.openUpstream(cfg);
+    let driver: UpstreamToolLister | undefined;
     try {
+      driver = this.openUpstream(cfg);
       await driver.connect();
       const tools = await driver.listTools();
+      if (!this.configs.includes(cfg)) return; // or its old tools would come back
       this.registry.replaceToolsForUpstream(cfg, tools);
       this.metrics.refreshSuccess.inc({ upstream: cfg.name });
       this.logger.info('refresh_ok', { upstream: cfg.name, tool_count: tools.length });
@@ -129,7 +133,7 @@ export class ToolRefreshService {
       this.logger.warn('refresh_upstream_failed', { upstream: cfg.name, error: err instanceof Error ? err.message : String(err) });
       this.metrics.refreshFailures.inc({ upstream: cfg.name });
     } finally {
-      await driver.disconnect().catch(() => {});
+      await driver?.disconnect().catch(() => {});
     }
   }
 }

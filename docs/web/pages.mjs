@@ -47,6 +47,7 @@ function driverExamples() {
     transport: streamable_http`,
       'catalog__lookup_product', { sku: 'P-100' }, 'P-100: Desk lamp',
       paragraph('Use the hostname as seen from the gateway. The configured host and port form an HTTP URL ending in <code>/mcp</code> for Streamable HTTP or <code>/sse</code> for SSE.') +
+        paragraph('The gateway asks the server for its tools at start and then every ten minutes (<code>refresh_interval_ms</code>). It waits at most ten seconds for the answer. A slower server holds up neither the start nor the other servers: its tools appear when it has answered.') +
         paragraph('<strong>A call without an answer is not repeated.</strong> If the connection breaks or no answer comes within 60 seconds, the agent gets an error that says the call may have taken effect. The gateway repeats a call only when the server did not take it, for example after a restart that ended the session. To repeat calls after every failure, set <code>retry.max_attempts</code> and <code>retry.backoff_ms</code> on the tool. Do this only for a server whose tools can safely run twice.'),
     )],
     ['http', 'http', 'HTTP endpoint', 'Expose one operation from a web API.', driverExample(

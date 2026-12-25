@@ -112,4 +112,21 @@ describe('stored rows with tool-level mint reload', () => {
 
     expect(configs.map(c => c.name)).toEqual(['my-up']);
   });
+
+  it('McpUpstreamManager.syncFromStore checks new upstreams at the same time, so a slow one holds up no other', async () => {
+    for (const name of ['slow', 'works']) await store.upsertRuntimeTool(name, 'mcp_proxy', { type: 'mcp_proxy', ...upstreamMint, name } as never);
+    const checked: string[] = [];
+    let answer!: () => void;
+    const refreshOne = vi.fn(async (cfg: McpProxyToolConfig) => {
+      checked.push(cfg.name);
+      if (cfg.name === 'slow') await new Promise<void>((resolve) => { answer = resolve; });
+    });
+    const mgr = new McpUpstreamManager([], { removeUpstreamTools: vi.fn() } as never, { refreshOne }, store, { info: vi.fn(), warn: vi.fn() });
+    const sync = mgr.syncFromStore();
+    await vi.waitFor(() => { expect(checked.sort()).toEqual(['slow', 'works']); });
+    answer();
+    await sync;
+    await mgr.syncFromStore(); // nothing changed, nothing to check
+    expect(refreshOne).toHaveBeenCalledTimes(2);
+  });
 });

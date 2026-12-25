@@ -74,7 +74,7 @@ export function policyGuideSections({ terminal, table, paragraph }) {
       '<li>A deny rule also matches. Deny always beats approval.</li>' +
       '</ul>' +
       '<h3>Why is a tool missing from the list?</h3>' +
-      paragraph('The profile of the token does not list it. Check the ' + c('tools') + ' globs of that profile. An MCP server that the gateway cannot reach has no tools in the list either.') +
+      paragraph('The profile of the token does not list it. Check the ' + c('tools') + ' globs of that profile. An MCP server that the gateway cannot reach, or that has not answered yet, has no tools in the list either.') +
       '<h3>Can I allow gh api?</h3>' +
       paragraph('No. It is refused as ' + c('broker_required') + ' and as a hard deny. Use specific gh commands instead.')],
   ];

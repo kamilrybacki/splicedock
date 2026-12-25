@@ -275,6 +275,28 @@ describe('UpstreamSkillSource.readFile', () => {
     expect(upstream.reads).toBe(readsAfterScan);
   });
 
+  it('keeps skills readable while the next scan runs, and after one that failed', async () => {
+    const upstream = new FakeUpstream();
+    addSkill(upstream, 'alpha', { 'SKILL.md': skillMd('alpha'), 'notes.md': 'notes' });
+    const source = createUpstreamSkillSource({ client: upstream });
+    await source.scan();
+
+    let list!: () => void;
+    const listed = new Promise<void>((resolve) => { list = resolve; });
+    upstream.listSkills = async () => { await listed; return upstream.summaries; };
+    upstream.files.set(uri('alpha', 'notes.md'), enc('new notes'));
+    const next = source.scan();
+    expect(dec(await source.readFile('alpha', 'notes.md'))).toBe('notes');
+    expect(await source.listDir('alpha', '')).toHaveLength(2);
+    list();
+    await next;
+    expect(dec(await source.readFile('alpha', 'notes.md'))).toBe('new notes');
+
+    upstream.listSkills = async () => { throw new Error('gone'); };
+    await expect(source.scan()).rejects.toThrow('gone');
+    expect(dec(await source.readFile('alpha', 'notes.md'))).toBe('new notes');
+  });
+
   it('refetches and re-verifies the digest when content is not cached', async () => {
     const upstream = new FakeUpstream();
     addSkill(upstream, 'alpha', { 'SKILL.md': skillMd('alpha'), 'notes.md': 'notes' });

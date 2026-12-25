@@ -274,7 +274,7 @@ profiles:
 | Log line `vault approle login failed` | The SecretID expired or is wrong; mint a new one. |
 | Log line `vault request failed` with `status: 403` | The Vault policy denies the path. |
 | Log line `vault secret not found` | The path or the mount does not exist. |
-| `Tool '<name>__<tool>' not registered` (`mcp_proxy`) | The gateway could not list the backend's tools, for example because the credential was missing at start-up. The log line `refresh_upstream_failed` has the code. The gateway tries again every `refresh_interval_ms` (default 10 minutes). |
+| `Tool '<name>__<tool>' not registered` (`mcp_proxy`) | The gateway could not list the backend's tools, for example because the credential was missing at start-up. The log line `refresh_upstream_failed` has the code. The gateway tries again every `refresh_interval_ms` (default 10 minutes). After the log line `refresh_slow` it still waits for the answer, and adds the tools when it comes. |
 | `No proxy driver for namespace '<name>'` (`mcp_proxy`) | The gateway could not connect to the backend, for example because its credential could not be resolved or minted. The log line `lazy upstream connect failed` has the code. |
 | `credential_identity_unauthenticated` | A minted credential needs a profile-token-authenticated caller. |
 | `credential_identity_missing` | No profile identity on the call. |

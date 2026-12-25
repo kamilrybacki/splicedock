@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { Server } from 'node:http';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLogSink } from '../../src/common/logger.js';
 import { runWithCaller, type CallerIdentity } from '../../src/common/request/context.js';
 import { parseConfig } from '../../src/config-file.js';
@@ -208,6 +208,68 @@ describe('buildSkillRegistry: switches', () => {
     const warn = logs.find((line) => line.message === 'skill source unavailable, skipping');
     expect(warn).toMatchObject({ level: 'warn', source: 'upstream:alpha' });
     expect(String(warn?.error)).toContain('ECONNREFUSED');
+  });
+
+  it('does not wait for an upstream that is slow to answer, and adds its skills when it has', async () => {
+    await writeSkill(root, 'local-one', 'local-one');
+    const slow = new FakeUpstream();
+    slow.addSkill('acme/refunds', 'refunds');
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    const list = vi.spyOn(slow, 'listSkills').mockImplementation(async () => { await answered; return slow.summaries; });
+
+    const registry = await buildSkillRegistry(
+      skillsConfig({ upstreams: true }), [upstreamNamed('alpha', slow)], undefined, { upstreamPatienceMs: 20 },
+    );
+    expect(namesOf(registry!)).toEqual(['local-one']);
+    expect(logs.filter((line) => line.message === 'skill source unavailable, skipping')).toHaveLength(1);
+
+    const start = performance.now();
+    await registry!.refresh(); // still silent: not waited for again, and not asked again
+    expect(performance.now() - start).toBeLessThan(15);
+    expect(list).toHaveBeenCalledTimes(1);
+
+    answer();
+    await vi.waitFor(() => { expect(namesOf(registry!)).toEqual(['local-one', 'refunds']); });
+    expect(list).toHaveBeenCalledTimes(1);
+    await registry!.refresh(); // from here on as usual
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(namesOf(registry!)).toEqual(['local-one', 'refunds']);
+  });
+
+  it('keeps the skills of an upstream, and serves them, while a later scan of it is slow', async () => {
+    const upstream = new FakeUpstream();
+    upstream.addSkill('acme/refunds', 'refunds');
+    const registry = await buildSkillRegistry(
+      skillsConfig({ upstreams: true }), [upstreamNamed('alpha', upstream)], undefined, { upstreamPatienceMs: 20 },
+    );
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    upstream.addSkill('acme/billing', 'billing');
+    vi.spyOn(upstream, 'listSkills').mockImplementationOnce(async () => { await answered; return upstream.summaries; });
+
+    await registry!.refresh();
+    expect(namesOf(registry!)).toEqual(['refunds']);
+    const served = await registry!.readFile(skillUri('alpha/acme/refunds'), 'SKILL.md');
+    expect(new TextDecoder().decode(served.bytes)).toContain('refunds from upstream');
+    answer();
+    await vi.waitFor(() => { expect(namesOf(registry!)).toEqual(['billing', 'refunds']); });
+  });
+
+  it('asks a slow upstream again after its answer was an error', async () => {
+    const slow = new FakeUpstream();
+    slow.addSkill('acme/refunds', 'refunds');
+    let fail!: (error: Error) => void;
+    vi.spyOn(slow, 'listSkills').mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    const registry = await buildSkillRegistry(
+      skillsConfig({ upstreams: true }), [upstreamNamed('alpha', slow)], undefined, { upstreamPatienceMs: 20 },
+    );
+    fail(new Error('timeout'));
+    await vi.waitFor(() => { expect(logs.filter((line) => line.message === 'skill source unavailable, skipping')).toHaveLength(2); });
+    expect(String(logs.at(-1)?.error)).toContain('timeout');
+    expect(namesOf(registry!)).toEqual([]);
+    await registry!.refresh();
+    expect(namesOf(registry!)).toEqual(['refunds']);
   });
 });
 

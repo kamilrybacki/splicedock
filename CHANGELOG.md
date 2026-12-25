@@ -50,6 +50,22 @@ All notable changes to this project are recorded here. The format follows
   opened a new session and sent the same call again. It now does so only when the server did
   not take the call. Otherwise the agent gets the server's error, or a note that the call may
   have taken effect. The setting `retry` of an `mcp_proxy` tool still allows repeats.
+- **An MCP server that does not answer no longer keeps the gateway from starting.** The
+  gateway asked its servers one after another and waited a minute for each, up to four times
+  during a start. With one silent server the start took 61 seconds, 121 with MCP Guard and
+  241 with `skills.upstreams` as well, longer than the liveness probe of the documented
+  Kubernetes manifest allows. It now asks all servers at once and waits at most ten seconds
+  for their tools and ten for their skills. Admin requests that check a server have the same
+  limit. The tools and skills of a slower server are added when it has answered.
+- **All tools of an MCP server are listed.** A server may send its tools in pages. Without
+  MCP Guard the gateway read only the first page, and the other tools were missing without
+  a word.
+- **Every replica follows a decision about an MCP server.** After an approval, a rejection,
+  a changed Guard switch or a new URLhaus key, the other replicas kept their old list of
+  tools until their next refresh, up to ten minutes later. They now check their servers at
+  once, and two replicas that check a new server at the same moment both list its tools.
+- Skills of an upstream stay readable while the gateway scans that upstream again.
+- `tools/list` is sorted by name. The order used to depend on which server answered first.
 - A failed call no longer ends the other calls that run on the same MCP session, an error
   answer no longer throws the session away, and a server that was down while the gateway
   renewed its credential works again without a restart. Code Mode preflight opens the

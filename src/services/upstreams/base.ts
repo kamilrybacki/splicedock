@@ -74,12 +74,12 @@ export class McpUpstreamManager {
     for (const c of [...this.proxyConfigs]) {
       if (!this.isFileDefined(c.name) && !wanted.has(c.name)) this.drop(c.name);
     }
-    for (const [name, cfg] of wanted) {
-      const current = this.proxyConfigs.find((c) => c.name === name);
-      if (current && JSON.stringify(current) === JSON.stringify(cfg)) continue;
-      this.apply(cfg);
-      await this.refresher.refreshOne(cfg);
-    }
+    const changed = [...wanted.values()].filter((cfg) => {
+      const current = this.proxyConfigs.find((c) => c.name === cfg.name);
+      return !current || JSON.stringify(current) !== JSON.stringify(cfg);
+    });
+    for (const cfg of changed) this.apply(cfg);
+    await Promise.all(changed.map((cfg) => this.refresher.refreshOne(cfg)));
   }
 
   private apply(config: McpProxyToolConfig): void {

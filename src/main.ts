@@ -163,7 +163,8 @@ async function discoverUpstreams(config: Config, reg: Registries) {
     proxyConfigs.length > 0 ? Math.min(...proxyConfigs.map(c => c.refresh_interval_ms)) : 600_000,
     cfg => createDiscoveryDriver(cfg, reg.credentials, admissionSlot.service),
   );
-  await refreshService.probeOnce();
+  // With MCP Guard nothing can be admitted before the store is open; openPersistence checks then.
+  if (!config.mcp_guard.enabled) await refreshService.probeOnce();
   refreshService.start();
   registerFileTools(config.tools, toolService, toolRegistry, availablePassthroughs);
   return { proxyConfigs, podResolver, refreshService, admissionSlot };
@@ -316,8 +317,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     extraFacts: gate?.extraFacts,
     capture: gate?.capture,
   }));
-  // Discovery ran before the store existed and was refused while the guard was unbound.
-  if (config.mcp_guard.enabled) await refreshService.probeOnce();
+  if (config.mcp_guard.enabled) await refreshService.probeOnce(); // the first check, see discoverUpstreams
   const feedLoop = config.mcp_guard.enabled ? startFeedLoop({
     repo: dockwatchRepo, built: feeds, intervalMs: config.mcp_guard.feed_refresh_ms,
     intervalOf: (source) => registry.intervalOf(source),

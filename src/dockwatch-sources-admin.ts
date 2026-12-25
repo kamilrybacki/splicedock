@@ -204,9 +204,9 @@ export function connectCustomSourceFeeds(
       const { changed } = await registry.reconcile();
       if (stopped) return;
       if (force || changed) apply();
-      // Not awaited: it connects to every upstream, and one that does not answer would hold up
-      // the admin request for a minute. Until it is done, a call that meets an admission with
-      // older evidence has that one upstream checked again first.
+      // Not awaited: it connects to every upstream, and a slow one would hold up the admin
+      // request. Until it is done, a call that meets an admission with older evidence has that
+      // one upstream checked again first.
       if (changed) void reassess().catch(() => undefined);
     };
     const next = pending ? pending.then(run, run) : run();

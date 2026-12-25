@@ -429,8 +429,9 @@ picking a name: `refunds` alone never lets in `acme/billing/refunds`. The featur
 default. Upstream content is treated as untrusted: Splicedock fetches
 every file itself, recomputes `sha256` and size, refuses traversal and absolute paths, and
 enforces the same per-skill caps. An upstream that is unreachable or errors is logged and
-skipped, never failing startup or hiding the other sources; its refused skills also appear
-on the admin Skills page.
+skipped, never failing startup or hiding the other sources. A scan waits at most ten seconds
+for a slow one: its skills stay as they were until its answer is complete, and after a start
+they follow later. Refused skills of an upstream also appear on the admin Skills page.
 
 **Client usage.**
 
