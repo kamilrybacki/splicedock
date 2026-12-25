@@ -17,7 +17,9 @@ import { ToolService } from '../../../src/services/tools/base.js';
 import type { ToolCallRecord } from '../../../src/services/tools/hooks.js';
 import { ToolRegistry } from '../../../src/services/tools/registry.js';
 import type { HttpToolConfig } from '../../../src/config/types.js';
+import { createStubUpstream } from '../../functional/stub-upstream.js';
 import { unusedBroker } from '../../helpers/broker.js';
+import { mcpProxyTool } from '../../helpers/config.js';
 
 const CALLER = { profile: 'ops', tokenId: 't1', agent: null, authenticated: true };
 const API = 'https://api.example.com/items';
@@ -187,5 +189,47 @@ describe('Code Mode preflight with argument rules', () => {
     const failed = await run('return missing.value;');
     expect(failed.text).toMatch(/missing/);
     expect(failed.text).toContain('nothing sent upstream');
+  });
+});
+
+describe('Code Mode preflight with an MCP server', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+  it('opens the connection when no call has used the server yet', async () => {
+    const upstream = await createStubUpstream([{ name: 'read', description: 'Read', response: 'value' }]);
+    vi.stubEnv('SPLICEDOCK_CODE_MODE_PREFLIGHT', 'enforce');
+    vi.stubEnv('SPLICEDOCK_CODE_MODE_PREFLIGHT_PROFILES', 'ops');
+    vi.stubEnv('SPLICEDOCK_CODE_MODE_MOCK_URL', MOCK);
+    vi.stubEnv('SPLICEDOCK_CODE_MODE_REVIEW_URL', REVIEW);
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === MOCK) return Response.json({ result: { content: [{ type: 'text', text: 'mock' }] } });
+      if (url === REVIEW) return Response.json({ decision: 'allow' });
+      return await realFetch(input, init);
+    });
+    const config = mcpProxyTool({ name: 'docs', service_dns: upstream.host, port: upstream.port });
+    const tools = new ToolRegistry();
+    tools.addFileTool({ id: 'docs__read', driver: 'mcp_proxy', source: 'file', config, mcpDef: { name: 'docs__read', inputSchema: { type: 'object' } } });
+    const profiles = new ProfileRegistry();
+    profiles.addRuntimeProfile('ops', { tools: ['docs__*'], enable_code_mode: true });
+    const drivers: Parameters<typeof buildMcpServer>[2] = new Map();
+    const server = buildMcpServer('ops', new ProfileService(profiles, tools), drivers, tools, [], [config],
+      { resolve: async () => [upstream.host] } as never, undefined, undefined, unusedBroker());
+    const client = new Client({ name: 'test', version: '1' });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    try {
+      await runWithCaller(CALLER, async () => { await Promise.all([server.connect(a), client.connect(b)]); });
+      const result = await runWithCaller(CALLER, () => client.callTool({
+        name: 'code_mode__execute', arguments: { code: 'return (await tools.call("docs__read", {})).content[0].text;' },
+      }));
+      expect(result.isError, JSON.stringify(result.content)).toBeFalsy();
+      expect(JSON.stringify(result.content)).toContain('value');
+    } finally {
+      await client.close();
+      await server.close();
+      for (const driver of drivers.values()) await driver.disconnect();
+      await upstream.teardown();
+    }
   });
 });

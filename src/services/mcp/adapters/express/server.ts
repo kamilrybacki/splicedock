@@ -460,11 +460,6 @@ export function buildMcpServer(
           usesMintedCredential(backendConfig?.auth) ? { profile, agent: agent ?? null } : undefined,
         );
         let driver = proxyDrivers.get(driverKey);
-        if (operation) {
-          if (!driver || !signal) throw Error('No connected MCP upstream for guarded Code Mode');
-          await markSent();
-          return await spillFor(backendConfig ?? entry.config as McpProxyToolConfig, await driver.callReviewedTool(toolName, rawArgs, operation, signal));
-        }
         if (!driver && proxyConfigs && resolver) {
           const cfg = proxyConfigs.find(c => c.name === namespace);
           if (cfg) {
@@ -512,7 +507,10 @@ export function buildMcpServer(
         }
         if (!driver) throw new Error(`No proxy driver for namespace '${namespace}'`);
         await markSent();
-        return await spillFor(backendConfig ?? entry.config as McpProxyToolConfig, await driver.callTool(toolName, rawArgs) as ToolResult);
+        const result = operation && signal
+          ? await driver.callReviewedTool(toolName, rawArgs, operation, signal)
+          : await driver.callTool(toolName, rawArgs) as ToolResult;
+        return await spillFor(backendConfig ?? entry.config as McpProxyToolConfig, result);
       }
 
       if (entry.driver === 'http') {

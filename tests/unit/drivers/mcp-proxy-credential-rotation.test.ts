@@ -3,7 +3,7 @@ import type { McpProxyToolConfig } from '../../../src/config/types.js';
 import { runWithCaller } from '../../../src/common/request/context.js';
 import { unusedBroker } from '../../helpers/broker.js';
 
-const state = vi.hoisted(() => ({ token: 'tok-1', connects: 0, calls: 0 }));
+const state = vi.hoisted(() => ({ token: 'tok-1', connects: 0, calls: 0, down: false }));
 
 vi.mock('../../../src/services/secrets/adapters/resolution.js', () => ({
   resolveCredentialSource: async () => state.token,
@@ -11,7 +11,7 @@ vi.mock('../../../src/services/secrets/adapters/resolution.js', () => ({
 
 vi.mock('@modelcontextprotocol/sdk/client/index.js', () => ({
   Client: class {
-    async connect(): Promise<void> { state.connects += 1; }
+    async connect(): Promise<void> { state.connects += 1; if (state.down) throw new Error('refused'); }
     async listTools(): Promise<{ tools: Array<{ name: string; inputSchema: unknown }> }> {
       return { tools: [{ name: 'read_secret', inputSchema: { type: 'object' } }] };
     }
@@ -54,6 +54,7 @@ describe('McpProxyDriver — minted credential rotation', () => {
     state.token = 'tok-1';
     state.connects = 0;
     state.calls = 0;
+    state.down = false;
   });
 
   it('re-opens the session when the minted credential changes', async () => {
@@ -68,6 +69,19 @@ describe('McpProxyDriver — minted credential rotation', () => {
     await runWithCaller(caller, () => driver.callTool('vault__read_secret', {}));
     expect(state.connects).toBe(2);
     expect(state.calls).toBe(2);
+  });
+
+  it('keeps the tool when the upstream is down while it re-opens the session', async () => {
+    const driver = new McpProxyDriver(makeConfig({ type: 'bearer', token: { mint: 'vault_token' } }), unusedBroker(), undefined, identity);
+    await driver.connect();
+    state.token = 'tok-2';
+    state.down = true;
+    const refused = await runWithCaller(caller, () => driver.callTool('vault__read_secret', {}));
+    expect(refused.content).toEqual([{ type: 'text', text: "Proxy 'vault' is not connected" }]);
+    state.down = false;
+    const result = await runWithCaller(caller, () => driver.callTool('vault__read_secret', {}));
+    expect(result.isError).toBeFalsy();
+    expect(state.calls).toBe(1);
   });
 
   it('never re-opens the session for a static credential', async () => {

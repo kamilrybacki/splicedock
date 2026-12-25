@@ -410,6 +410,39 @@ Small models: a 1-4B instruction model on a local endpoint works for triage but 
 timeout. On a shared single-slot server, requests can time out under load (they then escalate, which is
 safe but noisy). Prefer a dedicated endpoint, and expect a few seconds per script on CPU or a small GPU.
 
+### Preflight simulator and reviewer
+
+The two services are yours. Each gets a JSON `POST` and has 5 seconds to answer. The URL must be
+`http://127.0.0.1:<port>/…` or `http://[::1]:<port>/…`, and an answer can be at most 1 MiB.
+
+The simulator (`SPLICEDOCK_CODE_MODE_MOCK_URL`) gets one request for each call of the script:
+
+```json
+{ "runId": "5b1f…", "request": { "tool": "pay__send", "method": "POST", "url": "https://api.example.com/items", "body": "{\"amount\":\"5\"}" } }
+```
+
+It answers with the HTTP response that the script should see, `{ "status": 200, "body": "…" }`. For an MCP or
+CLI tool, `request` has a `driver` and the answer is a tool result:
+
+| `driver` | Other fields of `request` |
+|---|---|
+| `mcp_proxy` | `tool`, `url`, `method` (always `tools/call`), `params` with `name` and `arguments` |
+| `cli`, `cli_passthrough` | `tool`, `command`, `argv`, `cwd`, and `approvalContext` when the call has one |
+
+```json
+{ "result": { "content": [{ "type": "text", "text": "simulated output" }] } }
+```
+
+The reviewer (`SPLICEDOCK_CODE_MODE_REVIEW_URL`, or the judge when no URL is set) then gets the script and all
+requests in order:
+
+```json
+{ "code": "…", "profile": "demo", "requests": [{ "tool": "pay__send", "method": "POST", "url": "…", "body": "…" }] }
+```
+
+Only the answer `{ "decision": "allow" }` lets the run go on. Requests never contain the credentials that the
+gateway adds. One request can be 16 KiB and all requests of a script 64 KiB; a larger script is refused.
+
 ## Storage backend
 
 Splicedock uses SQLite by default. Set `SPLICEDOCK_DB_PATH` to a writable database file, such as `./data/splicedock.db`.

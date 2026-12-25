@@ -36,6 +36,15 @@ All notable changes to this project are recorded here. The format follows
   review service had allowed the script. The simulation now needs the approvals and lists
   the missing ones, and nothing is sent until all of them exist. The calls that are sent are
   in the audit log. A stopped run says which refusal or script error stopped it.
+- **A call to an MCP server is not repeated when it may have run.** After a broken
+  connection, an answer that did not come within 60 seconds or an error answer, the gateway
+  opened a new session and sent the same call again. It now does so only when the server did
+  not take the call. Otherwise the agent gets the server's error, or a note that the call may
+  have taken effect. The setting `retry` of an `mcp_proxy` tool still allows repeats.
+- A failed call no longer ends the other calls that run on the same MCP session, an error
+  answer no longer throws the session away, and a server that was down while the gateway
+  renewed its credential works again without a restart. Code Mode preflight opens the
+  connection to an MCP server itself, and does not need an earlier call any more.
 - **Each Code Mode script runs in a sandbox of its own.** All scripts used to share one, and
   a script that recursed too deeply could damage it: later scripts then returned `null`
   until the next restart. Too deep recursion now ends only that script, with
