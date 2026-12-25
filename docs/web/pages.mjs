@@ -65,12 +65,16 @@ function driverExamples() {
         required: true
     auth: { type: none }`,
       'catalog__product', { sku: 'P-100' }, '{"sku":"P-100","name":"Desk lamp"}',
-      '<details><summary>Send numbers, booleans and objects</summary>' +
+      '<details><summary>Required and optional parameters</summary>' +
+        paragraph('The gateway refuses a call that leaves out a parameter with <code>required: true</code>. In the path such a parameter must not be empty either, because <code>DELETE /products/</code> may do more than <code>DELETE /products/P-100</code>. So set <code>required: true</code> on every path parameter that names one object. A path value of <code>.</code> or <code>..</code> is always refused.') +
+        paragraph('A parameter without <code>required</code> can be left out. The gateway then uses its <code>default</code>. Without one it leaves the parameter out of the query, the headers and the JSON body. Only text in the body is sent as an empty string.') + '</details>' +
+        '<details><summary>Send numbers, booleans and objects</summary>' +
         paragraph('A parameter with <code>in: body</code> goes into a JSON body. Set <code>format</code> to <code>number</code>, <code>boolean</code> or <code>json</code> (an object). The agent sees that type, and the body holds the value as such. The gateway refuses a value that does not fit.') +
         terminal('Parameters of an HTTP tool', 'params:\n  - { name: amount, in: body, required: true, format: number }\n  - { name: urgent, in: body, format: boolean }\n  - { name: address, in: body, format: json }') + '</details>' +
         '<details><summary>Authenticate to an HTTP backend</summary>' +
         paragraph('For a backend that requires a bearer token, replace the tool’s <code>auth</code> block with the following and set <code>CATALOG_API_TOKEN</code> in the gateway environment. Point <code>url</code> at that API, using HTTPS for a remote backend.') +
-        terminal('HTTP tool authentication', 'auth:\n  type: bearer\n  token:\n    from: env:CATALOG_API_TOKEN') + '</details>',
+        terminal('HTTP tool authentication', 'auth:\n  type: bearer\n  token:\n    from: env:CATALOG_API_TOKEN') +
+        paragraph('The gateway follows redirects. The credential goes only to the server in <code>url</code>: when the API redirects to another one, the request goes on without it.') + '</details>',
     )],
     ['fixed-cli', 'cli', 'Fixed CLI command', 'Run a predefined command with a fixed argument template.', driverExample(
       'Expose <code>node --version</code> as a tool with no arguments. Node.js must be on the gateway’s <code>PATH</code>. If you are using the <a href="start.html">Quickstart</a> configuration, keep its existing entry for this tool.',

@@ -66,6 +66,18 @@ All notable changes to this project are recorded here. The format follows
   once, and two replicas that check a new server at the same moment both list its tools.
 - Skills of an upstream stay readable while the gateway scans that upstream again.
 - `tools/list` is sorted by name. The order used to depend on which server answered first.
+- **An `http` or `cli` tool checks its parameters before it sends or runs anything.** A call
+  without a required parameter went out with an empty value, so `DELETE /items/{id}` became
+  `DELETE /items/` and `/data/{dir}` became `/data/`. It is now refused. In the path of a
+  URL and in a command an empty value counts as missing. A path value of `.` or `..`, which
+  would address another resource, is refused as well.
+- An `http` tool with a key in a header sends the key only to the server in its `url`, not
+  to another server that the API redirects to.
+- A `cli` tool fills in the parameters it declares and nothing else. Other braces in `args`,
+  as in `awk '{print}'`, were taken for a parameter. Names with a dash, such as
+  `{max-count}`, work now.
+- The `url` of an `http` tool may hold a query of its own, and the same parameter more than
+  once.
 - A failed call no longer ends the other calls that run on the same MCP session, an error
   answer no longer throws the session away, and a server that was down while the gateway
   renewed its credential works again without a restart. Code Mode preflight opens the

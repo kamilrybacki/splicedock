@@ -18,7 +18,7 @@ export async function callCliTool(
   if (!whitelist.includes(config.command)) {
     return { content: [{ type: 'text', text: `Command '${config.command}' is not in whitelist` }], isError: true };
   }
-  const invalid = paramError(config.params, args);
+  const invalid = paramError(config.params, args, () => true);
   if (invalid) return { content: [{ type: 'text', text: invalid }], isError: true };
   const resolvedArgs = config.args.map(arg => substituteArg(arg, args, config.params));
   const cwd = exchange ? process.cwd() : undefined;
@@ -38,12 +38,12 @@ export async function callCliTool(
     : await invoke() as ToolResult;
 }
 
+/** Fills in declared parameters only. Other braces belong to the command: `awk '{print}'`, `stash@{0}`. */
 function substituteArg(template: string, args: Record<string, string>, params: CliToolConfig['params']): string {
-  return template.replace(/\{(\w+)\}/g, (_match, name) => {
+  return template.replace(/\{([^{}]+)\}/g, (text, name) => {
     const param = params.find(p => p.name === name);
-    const raw = args[name] ?? param?.default ?? '';
     // No shell escaping needed — spawn uses shell: false, so values are passed directly.
-    return raw;
+    return param ? args[param.name] ?? param.default ?? '' : text;
   });
 }
 

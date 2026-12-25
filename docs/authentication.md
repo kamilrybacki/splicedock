@@ -34,6 +34,7 @@ Credentials are never set on a profile.
 - `env:` and `vault:` values are resolved **at call time**, on every call and on every retry attempt, and are never cached by Splicedock ([ADR 0004](adrs/0004-auth-at-call-time.md)). Rotating a Vault secret takes effect on the next call. An `env:` variable changes only when the gateway process environment changes, which needs a restart.
 - Only the Vault **login token** is cached (AppRole and Kubernetes auth, refreshed shortly before expiry).
 - For `mcp_proxy`, headers are built for each upstream request, including reconnects.
+- An `http` tool sends its credential only to the server in its `url`. When that API redirects to another server, the request goes on without the credential. A redirect from `http` to `https` on the same host keeps a `header` credential.
 - Exception: object-form `{name, from}` entries in a `cli_passthrough` `env` are also resolved once at start-up and exported into the gateway process so install scripts can use them. A failure is logged as `failed to resolve cli_passthrough env var` and the variable is removed. The call-time resolution still applies. `{name, mint}` entries are never resolved at start-up (there is no caller yet), so an install script cannot use a minted variable.
 - Minted credentials are cached per provider, profile, backend and agent, refreshed before expiry (`ttl_seconds` when the helper reports none, capped by `max_ttl_seconds`), and a failed mint backs off (1 s doubling to 60 s).
 

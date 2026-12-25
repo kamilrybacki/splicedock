@@ -282,6 +282,43 @@ describe('callHttpTool', () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
+  /** The URL a GET tool calls, or the error the agent gets instead of a request. */
+  async function calledUrl(url: string, params: HttpToolConfig['params'], args: Record<string, string>): Promise<string> {
+    const mockFetch = vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => 'ok' });
+    vi.stubGlobal('fetch', mockFetch);
+    const result = await callHttpTool(makeConfig({ url, params }), args, unusedBroker());
+    if (!result.isError) return mockFetch.mock.calls[0][0] as string;
+    expect(mockFetch).not.toHaveBeenCalled();
+    return result.content[0]!.text;
+  }
+  const id = { name: 'id', in: 'path', required: true } as const;
+  const optional = { name: 'id', in: 'path', required: false } as const;
+  const API = 'https://api.example.com';
+
+  it.each(['.', '..'])('refuses %s as a path segment, because it would address another resource', async (value) => {
+    const refusal = "A path parameter must not be '.' or '..'";
+    expect(await calledUrl(`${API}/projects/1/items/{id}`, [id], { id: value })).toBe(refusal);
+    expect(await calledUrl(`${API}/users/{id}/profile`, [optional], { id: value })).toBe(refusal);
+    expect(await calledUrl(`${API}/files/{id}.json`, [id], { id: value })).toBe(`${API}/files/${value}.json`);
+    expect(await calledUrl(`${API}/files?dir={id}`, [id], { id: value })).toBe(`${API}/files?dir=${value}`);
+  });
+
+  it('refuses a call without a required parameter, and an empty one in the path', async () => {
+    const missing = "Missing required parameter 'id'";
+    expect(await calledUrl(`${API}/items/{id}`, [id], {})).toBe(missing);
+    expect(await calledUrl(`${API}/items/{id}`, [id], { id: '' })).toBe(missing);
+    expect(await calledUrl(`${API}/items/{id}`, [optional], { id: '' })).toBe(`${API}/items/`);
+    expect(await calledUrl(`${API}/items/{id}`, [{ ...id, default: '7' }], {})).toBe(`${API}/items/7`);
+    expect(await calledUrl(`${API}/items`, [{ ...id, in: 'query' }], {})).toBe(missing);
+    expect(await calledUrl(`${API}/items`, [{ ...id, in: 'query' }], { id: '' })).toBe(`${API}/items`);
+  });
+
+  it('fills in every occurrence and keeps the query of the configured URL', async () => {
+    const q = { name: 'q', in: 'query', required: false } as const;
+    expect(await calledUrl(`${API}/a/{id}/b/{id}`, [id], { id: 'x y' })).toBe(`${API}/a/x%20y/b/x%20y`);
+    expect(await calledUrl(`${API}/search?format=json`, [q], { q: 'a&b' })).toBe(`${API}/search?format=json&q=a%26b`);
+  });
+
   it('uses a configured timeout_ms for the abort signal, else defaults to 30s', async () => {
     const mockFetch = vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => 'ok' });
     vi.stubGlobal('fetch', mockFetch);

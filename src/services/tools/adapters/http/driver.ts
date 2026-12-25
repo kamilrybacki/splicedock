@@ -11,6 +11,7 @@ import type { HttpExchange, HttpRequest } from '../../../../contracts/outbound/h
 export type { HttpExchange, HttpRequest } from '../../../../contracts/outbound/http/exchange.js';
 import type { OnSend } from '../../../../contracts/outbound/on-send.js';
 import { paramError } from '../../params.js';
+import { fetchWithKey } from './redirects.js';
 
 export async function callHttpTool(
   config: HttpToolConfig,
@@ -19,14 +20,18 @@ export async function callHttpTool(
   exchange?: HttpExchange,
   onSend?: OnSend,
 ): Promise<McpCallResult> {
-  const invalid = paramError(config.params ?? [], args);
-  const body = invalid === undefined ? buildBody(config.params ?? [], args) : { error: invalid };
+  const params = config.params ?? [];
+  const url = buildUrl(config.url, args, params);
+  // An empty value is no number, boolean or object, and in a path it would address something else.
+  const invalid = paramError(params, args, param => param.in === 'path' || (param.format ?? 'string') !== 'string')
+    ?? (hasNewDotSegment(config.url, url) ? "A path parameter must not be '.' or '..'" : undefined);
+  const body = invalid === undefined ? buildBody(params, args) : { error: invalid };
   if ('error' in body) {
     return { content: [{ type: 'text', text: body.error }], isError: true };
   }
   const hasBody = Object.keys(body.params).length > 0 && !['GET', 'DELETE'].includes(config.method);
   const request: HttpRequest = {
-    url: buildUrl(config.url, args, config.params),
+    url,
     method: config.method,
     ...(hasBody ? { body: JSON.stringify(body.params) } : {}),
   };
@@ -39,10 +44,9 @@ export async function callHttpTool(
     const headers = { ...callerHeaders, ...authHeaders };
     signal.throwIfAborted();
     await onSend?.();
-    return fetch(request.url, {
-      method: request.method, headers, body: request.body, signal,
-      ...(exchange ? { redirect: 'error' as const } : {}),
-    });
+    const init = { method: request.method, headers, body: request.body, signal };
+    if (exchange) return fetch(request.url, { ...init, redirect: 'error' });
+    return config.auth.type === 'header' ? fetchWithKey(request.url, init, config.auth.name) : fetch(request.url, init);
   };
   const attempt = async () => {
     const response = exchange
@@ -70,10 +74,7 @@ function buildBody(params: HttpToolConfig['params'], args: Record<string, string
       out[param.name] = value ?? '';
       continue;
     }
-    if (value === undefined || value === '') {
-      if (param.required) return { error: `Missing required ${param.format === 'json' ? 'JSON ' : ''}parameter '${param.name}'` };
-      continue;
-    }
+    if (value === undefined || value === '') continue;
     try {
       out[param.name] = JSON.parse(value);
     } catch {
@@ -89,12 +90,19 @@ function buildUrl(template: string, args: Record<string, string>, params: HttpTo
   for (const param of params) {
     const value = args[param.name] ?? param.default ?? '';
     if (param.in === 'path') {
-      url = url.replace(`{${param.name}}`, encodeURIComponent(value));
+      url = url.replaceAll(`{${param.name}}`, encodeURIComponent(value));
     } else if (param.in === 'query' && (args[param.name] || param.default)) {
       queryParams.push(`${encodeURIComponent(param.name)}=${encodeURIComponent(value)}`);
     }
   }
-  return queryParams.length ? `${url}?${queryParams.join('&')}` : url;
+  return queryParams.length ? `${url}${url.includes('?') ? '&' : '?'}${queryParams.join('&')}` : url;
+}
+
+/** URL parsers resolve `.` and `..`, so a value that makes such a segment would call another path of the API. */
+function hasNewDotSegment(template: string, url: string): boolean {
+  const segments = (text: string): string[] => text.split(/[?#]/, 1)[0]!.split('/');
+  const declared = segments(template);
+  return segments(url).some((segment, i) => segment !== declared[i] && (segment === '.' || segment === '..'));
 }
 
 /** Values for params declared `in: header`. Auth headers are applied after these, so a caller cannot override them. */

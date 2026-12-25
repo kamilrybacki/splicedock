@@ -10,11 +10,18 @@ function mismatch(format: Param['format'], value: string): string | undefined {
   return undefined;
 }
 
-/** Why the arguments do not fit the declared formats. The drivers get every argument as text. */
-export function paramError(params: readonly Param[], args: Readonly<Record<string, string>>): string | undefined {
+/**
+ * Why the arguments do not fit the declared parameters. The drivers get every argument as text.
+ * `emptyIsMissing`: an empty value of this required parameter would change what the call does.
+ */
+export function paramError(
+  params: readonly Param[], args: Readonly<Record<string, string>>, emptyIsMissing: (param: Param) => boolean,
+): string | undefined {
   for (const param of params) {
-    const value = args[param.name] ?? param.default ?? '';
-    const reason = value === '' ? undefined : mismatch(param.format, value);
+    const value = args[param.name] ?? param.default;
+    const missing = value === undefined || (value === '' && emptyIsMissing(param));
+    if (param.required && missing) return `Missing required parameter '${param.name}'`;
+    const reason = value ? mismatch(param.format, value) : undefined;
     if (reason) return `Parameter '${param.name}' ${reason}`;
   }
   return undefined;

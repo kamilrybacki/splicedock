@@ -42,6 +42,23 @@ describe('callCliTool', () => {
       .toEqual({ content: [{ type: 'text', text: "Parameter 'lines' must be a number" }], isError: true });
   });
 
+  it('does not run a command without a required parameter', async () => {
+    const config = makeConfig({ args: ['/data/{dir}'], params: [{ name: 'dir', in: 'query', required: true }] });
+    for (const args of [{}, { dir: '' }] as Record<string, string>[]) {
+      expect(await callCliTool(config, args, ['echo']))
+        .toEqual({ content: [{ type: 'text', text: "Missing required parameter 'dir'" }], isError: true });
+    }
+  });
+
+  it('fills in declared parameters only', async () => {
+    const config = makeConfig({
+      args: ['{print}', 'stash@{0}', '--n={max-count}', '{left}'],
+      params: [{ name: 'max-count', in: 'query', required: true }, { name: 'left', in: 'query', required: false }],
+    });
+    const result = await callCliTool(config, { 'max-count': '5', print: 'from the caller', '0': 'from the caller' }, ['echo']);
+    expect(textOf(result)).toBe('{print} stash@{0} --n=5 \n');
+  });
+
   it('returns isError on non-zero exit code', async () => {
     const result = await callCliTool(
       makeConfig({ command: 'sh', args: ['-c', 'exit 1'] }),
