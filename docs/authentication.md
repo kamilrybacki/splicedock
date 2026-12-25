@@ -34,7 +34,7 @@ Credentials are never set on a profile.
 - `env:` and `vault:` values are resolved **at call time**, on every call and on every retry attempt, and are never cached by Splicedock ([ADR 0004](adrs/0004-auth-at-call-time.md)). Rotating a Vault secret takes effect on the next call. An `env:` variable changes only when the gateway process environment changes, which needs a restart.
 - Only the Vault **login token** is cached (AppRole and Kubernetes auth, refreshed shortly before expiry).
 - For `mcp_proxy`, headers are built for each upstream request, including reconnects.
-- An `http` tool sends its credential only to the server in its `url`. When that API redirects to another server, the request goes on without the credential. A redirect from `http` to `https` on the same host keeps a `header` credential.
+- An `http` tool sends its credential only to the server in its `url`. When that API redirects to another server, the request goes on without the credential. A redirect from `http` to `https` on the same host keeps it.
 - Exception: object-form `{name, from}` entries in a `cli_passthrough` `env` are also resolved once at start-up and exported into the gateway process so install scripts can use them. A failure is logged as `failed to resolve cli_passthrough env var` and the variable is removed. The call-time resolution still applies. `{name, mint}` entries are never resolved at start-up (there is no caller yet), so an install script cannot use a minted variable.
 - Minted credentials are cached per provider, profile, backend and agent, refreshed before expiry (`ttl_seconds` when the helper reports none, capped by `max_ttl_seconds`), and a failed mint backs off (1 s doubling to 60 s).
 
@@ -278,6 +278,7 @@ profiles:
 | Log line `vault secret not found` | The path or the mount does not exist. |
 | `Tool '<name>__<tool>' not registered` (`mcp_proxy`) | The gateway could not list the backend's tools, for example because the credential was missing at start-up. The log line `refresh_upstream_failed` has the code. The gateway tries again every `refresh_interval_ms` (default 10 minutes). After the log line `refresh_slow` it still waits for the answer, and adds the tools when it comes. |
 | `The API cannot be reached: <code>` (`http`) | No connection was made, so the call did not run. `<code>` is the network error, for example `ENOTFOUND`, `ECONNREFUSED` or `CERT_HAS_EXPIRED`. |
+| `The API returned no result: <reason>` (`http`) | A server got the request, and then the connection broke, the time ran out or a redirect led nowhere. The call may have taken effect. |
 | `No proxy driver for namespace '<name>'` (`mcp_proxy`) | The gateway could not connect to the backend, for example because its credential could not be resolved or minted. The log line `lazy upstream connect failed` has the code. |
 | `credential_identity_unauthenticated` | A minted credential needs a profile-token-authenticated caller. |
 | `credential_identity_missing` | No profile identity on the call. |

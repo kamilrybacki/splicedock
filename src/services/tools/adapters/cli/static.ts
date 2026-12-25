@@ -4,6 +4,7 @@ import type { OnSend } from '../../../../contracts/outbound/on-send.js';
 import { spawn } from 'node:child_process';
 import type { CliToolConfig } from '../../../../config/types.js';
 import { paramError } from '../../params.js';
+import { collectOutput, CUT_NOTE, type CliOutput } from './output.js';
 import type { McpCallResult } from '../../../../contracts/internal/mcp/result.js';
 export type { McpCallResult } from '../../../../contracts/internal/mcp/result.js';
 
@@ -62,24 +63,14 @@ function buildRestrictedEnv(declaredVars: string[]): NodeJS.ProcessEnv {
   return env;
 }
 
-const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
-
 function runProcess(command: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number, cwd?: string, onSend?: OnSend): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { env, cwd, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
     child.once('spawn', () => { onSend?.().catch(() => undefined); }); // The caller awaits the same promise.
-    let stdout = ''; let stderr = '';
-    let stdoutBytes = 0; let stderrBytes = 0;
-    child.stdout.on('data', (chunk: Buffer) => {
-      stdoutBytes += chunk.byteLength;
-      if (stdoutBytes <= MAX_OUTPUT_BYTES) stdout += chunk.toString();
-    });
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderrBytes += chunk.byteLength;
-      if (stderrBytes <= MAX_OUTPUT_BYTES) stderr += chunk.toString();
-    });
+    const [stdout, stderr] = [collectOutput(child.stdout), collectOutput(child.stderr)];
+    const read = ({ text, truncated }: CliOutput): string => (truncated ? text + CUT_NOTE : text);
     const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`CLI command '${command}' timed out after ${timeoutMs}ms`)); }, timeoutMs);
-    child.on('close', (code) => { clearTimeout(timer); resolve({ stdout, stderr, exitCode: code ?? 1 }); });
+    child.on('close', (code) => { clearTimeout(timer); resolve({ stdout: read(stdout()), stderr: read(stderr()), exitCode: code ?? 1 }); });
     child.on('error', (err) => { clearTimeout(timer); reject(err); });
   });
 }

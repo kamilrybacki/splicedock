@@ -10,9 +10,13 @@ export type { McpCallResult } from '../../../../contracts/internal/mcp/result.js
 import type { HttpExchange, HttpRequest } from '../../../../contracts/outbound/http/exchange.js';
 export type { HttpExchange, HttpRequest } from '../../../../contracts/outbound/http/exchange.js';
 import type { OnSend } from '../../../../contracts/outbound/on-send.js';
-import { paramError } from '../../params.js';
+import { namesTarget, paramError } from '../../params.js';
 import { networkFailure, neverConnected } from '../../../../common/http/failure.js';
-import { fetchWithKey } from './redirects.js';
+import { patientFetch } from './patience.js';
+import { UnansweredCallError } from '../../../../common/unanswered.js';
+import { fetchFollowing } from './redirects.js';
+
+const DEFAULT_TIMEOUT_MS = 30_000;
 
 export async function callHttpTool(
   config: HttpToolConfig,
@@ -21,7 +25,8 @@ export async function callHttpTool(
   exchange?: HttpExchange,
   onSend?: OnSend,
 ): Promise<McpCallResult> {
-  const params = config.params ?? [];
+  const params = (config.params ?? []).map(param => (namesTarget(param, config.method) ? { ...param, required: true } : param));
+  const timeoutMs = config.timeout_ms ?? DEFAULT_TIMEOUT_MS;
   const url = buildUrl(config.url, args, params);
   // An empty value is no number, boolean or object, and in a path it would address something else.
   const invalid = paramError(params, args, param => param.in === 'path' || (param.format ?? 'string') !== 'string')
@@ -37,6 +42,8 @@ export async function callHttpTool(
     ...(hasBody ? { body: JSON.stringify(body.params) } : {}),
   };
   let sent = false;
+  /** The latest attempt that the API may have acted on. It counts even if a later one could not be sent. */
+  let unanswered: UnansweredCallError | undefined;
   const send = async (signal: AbortSignal) => {
     const authHeaders = await buildHeaders(config, broker);
     const taken = new Set(Object.keys(authHeaders).map(name => name.toLowerCase()));
@@ -47,30 +54,33 @@ export async function callHttpTool(
     signal.throwIfAborted();
     await onSend?.();
     sent = true;
-    const init = { method: request.method, headers, body: request.body, signal };
+    const init = { ...patientFetch(timeoutMs), method: request.method, headers, body: request.body, signal };
     if (exchange) return fetch(request.url, { ...init, redirect: 'error' });
-    return config.auth.type === 'header' ? fetchWithKey(request.url, init, config.auth.name) : fetch(request.url, init);
+    return fetchFollowing(request.url, init, config.auth.type === 'header' ? config.auth.name : undefined);
   };
   const attempt = async () => {
-    const response = exchange
-      ? await exchange(request, send)
-      : await send(AbortSignal.timeout(config.timeout_ms ?? 30_000));
-    const text = await response.text();
-    if (!response.ok) {
-      const safeText = text.slice(0, 512).replace(/[^\x20-\x7E\n]/g, '');
-      return { content: [{ type: 'text' as const, text: `HTTP ${response.status}: ${safeText}` }], isError: true };
+    sent = false;
+    try {
+      const response = exchange ? await exchange(request, send) : await send(AbortSignal.timeout(timeoutMs));
+      const text = await response.text();
+      if (!response.ok) {
+        const safeText = text.slice(0, 512).replace(/[^\x20-\x7E\n]/g, '');
+        return { content: [{ type: 'text' as const, text: `HTTP ${response.status}: ${safeText}` }], isError: true };
+      }
+      return { content: [{ type: 'text' as const, text }] };
+    } catch (error) {
+      const reason = sent ? networkFailure(error) : undefined;
+      if (reason === undefined) throw error;
+      if (neverConnected(error)) throw new Error(`The API cannot be reached: ${reason}`, { cause: error });
+      unanswered = new UnansweredCallError('The API', reason, { readOnly: config.method === 'GET', cause: error });
+      throw unanswered;
     }
-    return { content: [{ type: 'text' as const, text }] };
   };
   try {
     // One approved entry grants one send. Automatic retries would spend it again.
     return await (exchange ? attempt() : retry(config.retry?.max_attempts ?? 1, config.retry?.backoff_ms ?? 500, attempt));
   } catch (error) {
-    const reason = sent ? networkFailure(error) : undefined;
-    if (reason === undefined) throw error;
-    if (neverConnected(error)) throw new Error(`The API cannot be reached: ${reason}`, { cause: error });
-    const note = config.method === 'GET' ? '' : ' The call may have taken effect, so check the state there before you send it again.';
-    return { content: [{ type: 'text', text: `The API returned no result: ${reason}.${note}` }], isError: true };
+    throw unanswered ?? error;
   }
 }
 

@@ -15,6 +15,7 @@ import { agentKeyTag } from '../../../secrets/keys.js';
 import type { McpProxyToolConfig } from '../../../../config/types.js';
 import type { McpToolDef } from '../../../tools/registry.js';
 import { currentCaller } from '../../../../common/request/context.js';
+import { UnansweredCallError } from '../../../../common/unanswered.js';
 import { collectManifest, listAllTools } from './manifest.js';
 import { asksForNewSession, callFailure, failureReason, type CallFailure } from './failure.js';
 import type { AdmissionService } from '../../../mcp-guard/admission.js';
@@ -361,8 +362,8 @@ export class McpProxyDriver {
         if (!call.sent) throw Error('MCP reviewed call did not reach the checked transport');
         return result as ToolResult;
       } catch (error) {
-        this.failed(client, error, call.sent); // Never sent again: the review covers one request.
-        throw error;
+        // Never sent again: the review covers one request.
+        throw this.failed(client, error, call.sent) === 'unknown' ? this.withoutResult(error) : error;
       }
     });
   }
@@ -412,11 +413,11 @@ export class McpProxyDriver {
       try {
         client = await this.session();
       } catch (error) {
-        if (unanswered) return this.withoutResult(unanswered.error);
-        throw error;
+        throw unanswered ? this.withoutResult(unanswered.error) : error;
       }
       if (!this.knownTools.has(name) || this.toolDefinition(name) !== definition) {
-        return unanswered ? this.withoutResult(unanswered.error) : this.notAdmitted(name);
+        if (unanswered) throw this.withoutResult(unanswered.error);
+        return this.notAdmitted(name);
       }
       const call: OutgoingCall = { params, onSend, sent: false };
       try {
@@ -426,8 +427,7 @@ export class McpProxyDriver {
         if (failure === 'unknown') unanswered = { error };
         if (failure === 'not_run' && !resent) resent = true;
         else if (attempt < max) await new Promise(res => setTimeout(res, backoff * 2 ** (attempt++ - 1)));
-        else if (failure !== 'answered' && unanswered) return this.withoutResult(unanswered.error);
-        else throw error;
+        else throw failure !== 'answered' && unanswered ? this.withoutResult(unanswered.error) : error;
       }
     }
   }
@@ -439,10 +439,8 @@ export class McpProxyDriver {
     return failure;
   }
 
-  private withoutResult(error: unknown): McpCallResult {
-    const text = `Upstream '${this.config.name}' returned no result: ${failureReason(error)}. ` +
-      'The call may have taken effect, so check the state there before you send it again.';
-    return { content: [{ type: 'text', text }], isError: true };
+  private withoutResult(error: unknown): UnansweredCallError {
+    return new UnansweredCallError(`Upstream '${this.config.name}'`, failureReason(error), { cause: error });
   }
 
   private notConnected(): McpCallResult {

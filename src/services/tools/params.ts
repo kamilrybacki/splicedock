@@ -17,6 +17,14 @@ export function withoutNulls(params: readonly Param[], args: Readonly<Record<str
 }
 
 /**
+ * True when a request without the parameter would change something else than the caller means, often
+ * everything: `DELETE /items/`. An empty `default` in the config allows it.
+ */
+export function namesTarget(param: Param, method: HttpToolConfig['method']): boolean {
+  return param.in === 'path' && method !== 'GET' && param.default !== '';
+}
+
+/**
  * Why the arguments do not fit the declared parameters. The drivers get every argument as text.
  * `emptyIsMissing`: an empty value of this required parameter would change what the call does.
  */

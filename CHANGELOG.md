@@ -74,7 +74,9 @@ All notable changes to this project are recorded here. The format follows
   without a required parameter went out with an empty value, so `DELETE /items/{id}` became
   `DELETE /items/` and `/data/{dir}` became `/data/`. It is now refused. In the path of a
   URL and in a command an empty value counts as missing. A path value of `.` or `..`, which
-  would address another resource, is refused as well.
+  would address another resource, is refused as well. An `http` tool that is not a `GET`
+  needs its path parameters also without `required: true`, unless they have a `default`;
+  `default: ""` lets the path end there.
 - For an `http` or `cli` tool the argument `null` means that the parameter is left out, for
   the `args` rules as well. It was sent as the text `null`, for example `DELETE /items/null`.
   A `json` parameter still sends it.
@@ -89,12 +91,20 @@ All notable changes to this project are recorded here. The format follows
   breaks around a value are removed.
 - An `http` tool says why it has no result, for example `ENOTFOUND`, an expired certificate or
   a timeout, where the agent used to read only `fetch failed`. If the request was sent, the
-  error adds that the call may have taken effect.
+  error adds that the call may have taken effect, also when the API then redirected to a
+  dead address or a repeated attempt failed. Such an error is a failed result now and not a
+  protocol error, after which some clients send the call again.
+- `timeout_ms` of an `http` tool works up to its limit of 20 minutes. Every call ended after
+  five, because the HTTP client of Node.js has a limit of its own.
 - An `http` tool with a key in a header sends the key only to the server in its `url`, not
-  to another server that the API redirects to.
+  to another server that the API redirects to. A redirect from `http` to `https` on the same
+  host keeps the credential, whatever its type.
 - A `cli` tool fills in the parameters it declares and nothing else. Other braces in `args`,
   as in `awk '{print}'`, were taken for a parameter. Names with a dash, such as
   `{max-count}`, work now.
+- Long output of a `cli` tool keeps its letters. One that is not ASCII sometimes became `�`.
+  When a command prints more than 10 MiB, the text ends with a note that it is cut. The rest
+  used to be missing without a word, also for `cli_passthrough` tools.
 - The `url` of an `http` tool may hold a query of its own, and the same parameter more than
   once.
 - `result_files` keeps a file that an earlier result refers to when a later result with the

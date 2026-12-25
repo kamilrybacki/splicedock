@@ -1,6 +1,7 @@
 import type { ToolRegistry } from './registry.js';
 import type { McpToolDef } from '../../contracts/internal/mcp/tool.js';
 import type { HttpToolConfig, CliToolConfig, CliPassthroughToolConfig } from '../../config/types.js';
+import { namesTarget } from './params.js';
 
 const JSON_TYPES = { string: 'string', number: 'number', boolean: 'boolean', json: 'object' } as const;
 
@@ -22,7 +23,7 @@ export class ToolService implements ToolDefinitions {
         type: JSON_TYPES[param.format ?? 'string'],
         description: `${param.in} parameter${param.format === 'json' ? ' (JSON value)' : ''}`,
       };
-      if (param.required) required.push(param.name);
+      if (param.required || (param.default === undefined && namesTarget(param, config.method))) required.push(param.name);
     }
     return {
       name: id,

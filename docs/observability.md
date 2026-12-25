@@ -76,7 +76,7 @@ Label values are bounded. `upstream` is the tool's namespace from the configurat
 | `splicedock_upstream_connect_duration_seconds` | histogram | `upstream` |
 | `splicedock_upstream_connect_failures_total` | counter | `upstream` |
 
-`kind` is `tool_error` (the call returned an error result, which includes CLI calls that policy denied or held for approval) or `exception` (the call threw). Calls that an `args` rule denied or held are not counted.
+`kind` is `tool_error` (the call returned an error result, which includes CLI calls that policy denied or held for approval) or `exception` (the call failed or got no answer). Calls that an `args` rule denied or held are not counted.
 
 `splicedock_upstream_connect_failures_total` counts only failed first connections. When a connected upstream goes down, its calls count in `splicedock_tool_call_errors_total` and failed refreshes in `splicedock_refresh_failures_total`.
 

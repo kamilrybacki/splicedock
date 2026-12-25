@@ -41,6 +41,7 @@ import type { MetricsPort } from '../../../../contracts/outbound/metrics.js';
 import { resolveBoundProfile, type ProfileTokenLookup } from '../../base.js';
 import { clientLogFields } from './client/info.js';
 import { LEGACY_QUERY_TOKEN_ID, currentCaller, runWithCaller } from '../../../../common/request/context.js';
+import { UnansweredCallError } from '../../../../common/unanswered.js';
 import type { SkillRegistry } from '../../../skills/base.js';
 import type { SkillReadEvent } from '../../../skills/usage.js';
 import { registerSkillHandlers, SKILLS_CAPABILITY, SKILLS_EXTENSION_ID } from './skills.js';
@@ -347,6 +348,7 @@ export function buildMcpServer(
       errorKind = 'exception';
       span.recordException(err instanceof Error ? err : String(err));
       await settleCall(false);
+      if (err instanceof UnansweredCallError) return { content: [{ type: 'text', text: err.message }], isError: true };
       throw err;
     } finally {
       const durationMs = Date.now() - start;

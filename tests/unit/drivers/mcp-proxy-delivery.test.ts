@@ -67,6 +67,8 @@ class Upstream {
   }
 }
 
+const MAY_HAVE_RUN = /^Upstream 'up' returned no result: .+\. The call may have taken effect/;
+
 describe('one call reaches an MCP upstream once', () => {
   let upstream: Upstream;
   let driver: McpProxyDriver;
@@ -87,9 +89,7 @@ describe('one call reaches an MCP upstream once', () => {
   ])('does not send it again when %s, and says that it may have run', async (_when, reply) => {
     await connect();
     upstream.replies = [reply];
-    const result = await write(1);
-    expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.content)).toContain('may have taken effect');
+    await expect(write(1)).rejects.toThrow(MAY_HAVE_RUN);
     expect(upstream.calls).toEqual([{ session: 's1', args: { n: 1 } }]);
 
     // The next call gets a new session.
@@ -144,8 +144,7 @@ describe('one call reaches an MCP upstream once', () => {
 
     // An attempt that may have run is still reported when a later one never arrived.
     upstream.replies = [hangUp, status(503), status(503), status(503)];
-    const result = await write(2);
-    expect(JSON.stringify(result.content)).toContain('may have taken effect');
+    await expect(write(2)).rejects.toThrow(MAY_HAVE_RUN);
   });
 
   it('lets running calls finish when another call needs a new session', async () => {
@@ -154,7 +153,7 @@ describe('one call reaches an MCP upstream once', () => {
     upstream.replies = [(res, rpc) => { finish = () => answer('slow')(res, rpc); }, hangUp];
     const slow = write(1);
     await vi.waitFor(() => expect(upstream.calls).toHaveLength(1));
-    await write(2);
+    await expect(write(2)).rejects.toThrow(MAY_HAVE_RUN);
     expect((await write(3)).content).toEqual([{ type: 'text', text: 'done' }]);
     finish();
     expect((await slow).content).toEqual([{ type: 'text', text: 'slow' }]);
@@ -177,7 +176,7 @@ describe('one call reaches an MCP upstream once', () => {
     const admit = vi.fn().mockResolvedValueOnce({ admitted: true }).mockResolvedValue({ admitted: false });
     await connect({}, { admit });
     upstream.replies = [hangUp];
-    await write(1);
+    await expect(write(1)).rejects.toThrow(MAY_HAVE_RUN);
     const held = await write(2);
     expect(held.isError).toBe(true);
     expect(upstream.calls.map(call => call.args)).toEqual([{ n: 1 }]);
@@ -191,6 +190,8 @@ describe('one call reaches an MCP upstream once', () => {
     expect(upstream.calls).toEqual([]);
     expect((await reviewed(2)).content).toEqual([{ type: 'text', text: 'done' }]);
     expect(upstream.calls).toEqual([{ session: 's2', args: { n: 2 } }]);
+    upstream.replies = [hangUp];
+    await expect(reviewed(3)).rejects.toThrow(MAY_HAVE_RUN);
   });
 });
 
@@ -230,7 +231,7 @@ describe('MCP upstreams over SSE', () => {
       refusals.push(refused);
       expect((await driver.callTool('up__write', { n: 1 })).content).toEqual([{ type: 'text', text: 'done' }]);
       refusals.push([502, 'bad gateway']);
-      expect(JSON.stringify(await driver.callTool('up__write', { n: 2 }))).toContain('may have taken effect');
+      await expect(driver.callTool('up__write', { n: 2 })).rejects.toThrow(MAY_HAVE_RUN);
       expect((await driver.callTool('up__write', { n: 3 })).isError).toBeFalsy();
       expect(calls).toEqual([{ n: 1 }, { n: 3 }]);
     } finally {

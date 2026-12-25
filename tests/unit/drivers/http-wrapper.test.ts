@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { callHttpTool } from '../../../src/services/tools/adapters/http/driver.js';
+import { UnansweredCallError } from '../../../src/common/unanswered.js';
 import type { HttpToolConfig } from '../../../src/config/types.js';
 import { unusedBroker } from '../../helpers/broker.js';
 
@@ -17,7 +18,7 @@ function makeConfig(overrides: Partial<HttpToolConfig> = {}): HttpToolConfig {
   };
 }
 
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe('callHttpTool', () => {
   it('passes a materialized request to the simulator without resolving live auth or calling fetch', async () => {
@@ -319,17 +320,57 @@ describe('callHttpTool', () => {
     expect(await calledUrl(`${API}/search?format=json`, [q], { q: 'a&b' })).toBe(`${API}/search?format=json&q=a%26b`);
   });
 
+  const failed = (code: string, message = 'fetch failed') => new TypeError(message, { cause: { code, message: `${code} 10.0.0.5:80` } });
+  const CHECK_FIRST = ' The call may have taken effect, so check the state there before you send it again.';
   it.each([
-    ['refused', 'GET', new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED', message: 'connect ECONNREFUSED 10.0.0.5:80' } }), 'throws', 'The API cannot be reached: ECONNREFUSED'],
-    ['certificate', 'POST', new TypeError('fetch failed', { cause: { code: 'CERT_HAS_EXPIRED' } }), 'throws', 'The API cannot be reached: CERT_HAS_EXPIRED'],
-    ['reset', 'GET', new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } }), 'answers', 'The API returned no result: the connection was lost (ECONNRESET).'],
-    ['reset', 'POST', new TypeError('terminated', { cause: { code: 'UND_ERR_SOCKET' } }), 'answers', 'The API returned no result: the connection was lost (UND_ERR_SOCKET). The call may have taken effect, so check the state there before you send it again.'],
-    ['timeout', 'DELETE', new DOMException('The operation was aborted due to timeout', 'TimeoutError'), 'answers', 'The API returned no result: it did not answer in time. The call may have taken effect, so check the state there before you send it again.'],
-  ] as const)('says why there is no result: %s on %s', async (_case, method, error, how, text) => {
+    ['refused', 'GET', failed('ECONNREFUSED'), Error, 'The API cannot be reached: ECONNREFUSED'],
+    ['certificate', 'POST', failed('CERT_HAS_EXPIRED'), Error, 'The API cannot be reached: CERT_HAS_EXPIRED'],
+    ['no http:// in the URL', 'POST', new TypeError('fetch failed', { cause: new Error('unknown scheme') }), Error, 'The API cannot be reached: unknown scheme'],
+    ['reset', 'GET', failed('ECONNRESET'), UnansweredCallError, 'The API returned no result: the connection was lost (ECONNRESET).'],
+    ['reset', 'POST', failed('UND_ERR_SOCKET', 'terminated'), UnansweredCallError, `The API returned no result: the connection was lost (UND_ERR_SOCKET).${CHECK_FIRST}`],
+    ['timeout', 'DELETE', new DOMException('The operation was aborted due to timeout', 'TimeoutError'), UnansweredCallError, `The API returned no result: it did not answer in time.${CHECK_FIRST}`],
+  ] as const)('says why there is no result: %s on %s', async (_case, method, error, type, text) => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(error));
-    const call = callHttpTool(makeConfig({ method }), {}, unusedBroker());
-    if (how === 'throws') await expect(call).rejects.toThrow(text);
-    else expect(await call).toEqual({ content: [{ type: 'text', text }], isError: true });
+    const reason = await callHttpTool(makeConfig({ method }), {}, unusedBroker()).catch((thrown: unknown) => thrown);
+    expect(reason).toBeInstanceOf(type);
+    expect((reason as Error).message).toBe(text);
+  });
+
+  it('says that a call may have run when an earlier attempt lost its connection', async () => {
+    const fetch = vi.fn().mockRejectedValueOnce(failed('ECONNRESET')).mockRejectedValue(failed('ECONNREFUSED'));
+    vi.stubGlobal('fetch', fetch);
+    const config = makeConfig({ method: 'POST', retry: { max_attempts: 3, backoff_ms: 1 } });
+    await expect(callHttpTool(config, {}, unusedBroker())).rejects.toThrow(`The API returned no result: the connection was lost (ECONNRESET).${CHECK_FIRST}`);
+    expect(fetch).toHaveBeenCalledTimes(3);
+
+    // The credential is gone at the second attempt: the first one still counts.
+    vi.stubEnv('TEST_RETRY_TOKEN', 'x');
+    fetch.mockReset().mockImplementation(async () => { vi.stubEnv('TEST_RETRY_TOKEN', undefined); throw failed('ECONNRESET'); });
+    await expect(callHttpTool({ ...config, auth: { type: 'bearer', token: { from: 'env:TEST_RETRY_TOKEN' } } }, {}, unusedBroker())).rejects.toThrow('may have taken effect');
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    // No attempt arrived.
+    fetch.mockReset().mockRejectedValue(failed('ECONNREFUSED'));
+    await expect(callHttpTool(config, {}, unusedBroker())).rejects.toThrow('The API cannot be reached: ECONNREFUSED');
+  });
+
+  it('sends a change only with the path parameter that names its object', async () => {
+    const fetch = vi.fn(async (_url: string) => new Response('ok'));
+    vi.stubGlobal('fetch', fetch);
+    const call = async (method: HttpToolConfig['method'], param: Partial<typeof optional> & { default?: string }, args: Record<string, string>) =>
+      (await callHttpTool(makeConfig({ method, url: `${API}/items/{id}`, params: [{ ...optional, ...param }] }), args, unusedBroker())).content[0]!.text;
+    const missing = "Missing required parameter 'id'";
+    for (const method of ['DELETE', 'POST', 'PUT', 'PATCH'] as const) {
+      expect(await call(method, {}, {})).toBe(missing);
+      expect(await call(method, {}, { id: '' })).toBe(missing);
+      expect(await call(method, { default: '7' }, { id: '' })).toBe(missing);
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    await call('DELETE', {}, { id: '1' });
+    await call('DELETE', { default: '7' }, {});
+    await call('POST', { default: '' }, {}); // the config says that the path may end there
+    await call('GET', {}, {});
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([`${API}/items/1`, `${API}/items/7`, `${API}/items/`, `${API}/items/`]);
   });
 
   it('does not blame the API when the request was never sent', async () => {

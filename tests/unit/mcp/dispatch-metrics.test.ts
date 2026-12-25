@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ProfileService } from '../../../src/services/profiles/base.js';
 import { ToolRegistry } from '../../../src/services/tools/registry.js';
 import { ProfileRegistry } from '../../../src/services/profiles/registry.js';
+import { UnansweredCallError } from '../../../src/common/unanswered.js';
 import { createPrometheusMetrics } from '../../../src/services/metrics/adapters/prometheus/index.js';
 import { unusedBroker } from '../../helpers/broker.js';
 import { mcpProxyTool } from '../../helpers/config.js';
@@ -63,5 +64,12 @@ describe('tool call metrics', () => {
     const out = await metrics.registry.metrics();
     expect(out).toMatch(/splicedock_tool_call_errors_total\{[^}]*kind="exception"[^}]*\} 1/);
     expect(out).toMatch(/splicedock_tool_call_duration_seconds_count\{[^}]*\} 1/);
+  });
+
+  it('counts a call without an answer the same way, and tells the agent in the result', async () => {
+    driver.callTool.mockRejectedValue(new UnansweredCallError("Upstream 'alpha'", 'it did not answer in time'));
+    const text = "Upstream 'alpha' returned no result: it did not answer in time. The call may have taken effect, so check the state there before you send it again.";
+    expect(await call({ params: { name: 'alpha__search', arguments: {} } })).toEqual({ content: [{ type: 'text', text }], isError: true });
+    expect(await metrics.registry.metrics()).toMatch(/splicedock_tool_call_errors_total\{[^}]*kind="exception"[^}]*\} 1/);
   });
 });

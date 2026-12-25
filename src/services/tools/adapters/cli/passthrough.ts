@@ -6,10 +6,10 @@ import { NO_CLI_PROFILES, type CliProfile } from '../../../policy/cli/profiles/i
 import { requireSecret } from '../../../secrets/adapters/vault/guard.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
 import { createIsolatedHome, toolEnvPins, type IsolatedHome } from './isolation.js';
+import { collectOutput, CUT_NOTE, type CliOutput } from './output.js';
 import { collectSecretValues, redactSecrets } from './redact.js';
 import { credentialDenyMessage } from '../../../policy/cli/credential-deny.js';
 import { builtinVerdict } from '../../../policy/cli/builtin.js';
-import { StringDecoder } from 'node:string_decoder';
 import { KUBECONFIG_RELATIVE_MESSAGE, KUBECONFIG_VAR, kubeconfigIsRelative } from '../../../policy/cli/kubeconfig/path.js';
 import { spawn } from 'node:child_process';
 import { accessSync, constants as fsConstants, realpathSync, statSync } from 'node:fs';
@@ -69,8 +69,6 @@ function envRefName(ref: CliPassthroughToolConfig['env'][number]): string {
 }
 
 export type CliPassthroughKind = 'help' | 'run';
-
-const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 
 /**
  * Cache of CompiledCliPolicy keyed by CliPassthroughToolConfig identity. The
@@ -397,8 +395,8 @@ export async function callCliPassthrough(
     const result = await runProcess(config.command, cmdArgs, env, config.timeout_ms, cwd, hooks);
     const { exitCode } = result;
     // Scrub the credentials this child was given from everything it printed.
-    const stdout = redactSecrets(result.stdout, secrets ?? [], { truncated: result.stdoutTruncated });
-    const stderr = redactSecrets(result.stderr, secrets ?? [], { truncated: result.stderrTruncated });
+    const clean = ({ text, truncated }: CliOutput): string => redactSecrets(text, secrets ?? [], { truncated }) + (truncated ? CUT_NOTE : '');
+    const [stdout, stderr] = [clean(result.stdout), clean(result.stderr)];
     if (kind === 'run') {
       injected.metricsSink?.({
         tool: config.name,
@@ -550,14 +548,7 @@ function runProcess(
   timeoutMs: number,
   cwd?: string,
   hooks: SpawnHooks = {},
-): Promise<{
-  stdout: string;
-  stderr: string;
-  exitCode: number;
-  /** Output beyond MAX_OUTPUT_BYTES was dropped, so it may end inside a secret. */
-  stdoutTruncated: boolean;
-  stderrTruncated: boolean;
-}> {
+): Promise<{ stdout: CliOutput; stderr: CliOutput; exitCode: number }> {
   return new Promise((resolve, reject) => {
     let child: ReturnType<typeof spawn>;
     try {
@@ -579,22 +570,8 @@ function runProcess(
       spawned = true;
       void safeHook(hooks.onSpawn, 'finalize');
     });
-    let stdout = '';
-    let stderr = '';
-    let stdoutBytes = 0;
-    let stderrBytes = 0;
-    // One decoder per stream so a multibyte character split across chunks
-    // decodes intact; redaction runs on the assembled text after close.
-    const stdoutDecoder = new StringDecoder('utf8');
-    const stderrDecoder = new StringDecoder('utf8');
-    child.stdout?.on('data', (chunk: Buffer) => {
-      stdoutBytes += chunk.byteLength;
-      if (stdoutBytes <= MAX_OUTPUT_BYTES) stdout += stdoutDecoder.write(chunk);
-    });
-    child.stderr?.on('data', (chunk: Buffer) => {
-      stderrBytes += chunk.byteLength;
-      if (stderrBytes <= MAX_OUTPUT_BYTES) stderr += stderrDecoder.write(chunk);
-    });
+    // Redaction runs on the assembled text after close.
+    const [stdout, stderr] = [collectOutput(child.stdout), collectOutput(child.stderr)];
     // A timeout before 'spawn' neither finalizes nor releases: the
     // reservation expires and is not refunded.
     const timer = setTimeout(() => {
@@ -602,13 +579,7 @@ function runProcess(
       finish(() => reject(new Error(`CLI command '${command}' timed out after ${timeoutMs}ms`)));
     }, timeoutMs);
     child.on('close', (code) => {
-      finish(() => resolve({
-        stdout: stdout + (stdoutBytes <= MAX_OUTPUT_BYTES ? stdoutDecoder.end() : ''),
-        stderr: stderr + (stderrBytes <= MAX_OUTPUT_BYTES ? stderrDecoder.end() : ''),
-        exitCode: code ?? 1,
-        stdoutTruncated: stdoutBytes > MAX_OUTPUT_BYTES,
-        stderrTruncated: stderrBytes > MAX_OUTPUT_BYTES,
-      }));
+      finish(() => resolve({ stdout: stdout(), stderr: stderr(), exitCode: code ?? 1 }));
     });
     child.on('error', (err) => {
       if (!spawned) void safeHook(hooks.onPreSpawnError, 'release');
