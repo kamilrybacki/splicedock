@@ -21,6 +21,11 @@ All notable changes to this project are recorded here. The format follows
   in a temporary database that was gone after a restart. An empty `SPLICEDOCK_BIN` lost the
   folder for installed commands, and an empty `SPLICEDOCK_GRANT_THRESHOLD` stopped the start.
   Only an empty `SPLICEDOCK_DB_DSN` still stops it.
+- `splicedock --help` and `splicedock --version` answer, and an argument that the command does
+  not know, such as `--config`, ends with the usage text. All of them were ignored and the
+  gateway started.
+- Profiles and learned-grant exceptions are listed by name. Their order in the admin UI and in
+  the exported manifest changed with a restart.
 - A mistake in the YAML is one sentence in the log, such as
   `tools.github.auth.token: missing, expected object`. It was a block of JSON, with the number
   of the tool in the list and not its name.

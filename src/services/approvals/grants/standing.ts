@@ -53,7 +53,7 @@ export class StandingGrants {
     return strong || isBuiltInGrantException(tool,verb) || !!await this.db.prepare("SELECT 1 FROM grant_exceptions WHERE tool=? AND verb_path IN (?, '*')").get(tool,verb);
   }
   async list():Promise<GrantRow[]> {return await this.db.prepare('SELECT * FROM standing_grants ORDER BY created_at DESC LIMIT 500').all() as GrantRow[];}
-  async exceptions():Promise<GrantException[]>{await this.seeded;return await this.db.prepare('SELECT tool,verb_path FROM grant_exceptions').all() as GrantException[];}
+  async exceptions():Promise<GrantException[]>{await this.seeded;return await this.db.prepare('SELECT tool,verb_path FROM grant_exceptions ORDER BY tool,verb_path').all() as GrantException[];}
   async setException(tool:string,verb:string,add:boolean,actor:string):Promise<void> {
     await this.seeded;
     if(add){await this.db.prepare('INSERT INTO grant_exceptions VALUES (?,?,?,?) ON CONFLICT(tool,verb_path) DO UPDATE SET added_at=excluded.added_at,added_by=excluded.added_by').run(tool,verb,this.now(),actor);await this.db.prepare("UPDATE standing_grants SET revoked_at=?,revoked_by=? WHERE tool=? AND (?='*' OR verb_path=?) AND revoked_at IS NULL").run(this.now(),actor,tool,verb,verb);}

@@ -22,13 +22,11 @@ describe('ProfileRegistry', () => {
     expect(profile?.source).toBe('runtime');
   });
 
-  it('getAllProfiles returns all file and runtime profiles', () => {
-    registry.addFileProfile('p1', { tools: ['a'] });
-    registry.addFileProfile('p2', { tools: ['b'] });
-    registry.addRuntimeProfile('p3', { tools: ['c'] });
-    const all = registry.getAllProfiles();
-    expect(all).toHaveLength(3);
-    expect(all.map(p => p.name)).toEqual(expect.arrayContaining(['p1', 'p2', 'p3']));
+  it('getAllProfiles returns all file and runtime profiles by name', () => {
+    registry.addFileProfile('p3', { tools: ['a'] });
+    registry.addFileProfile('p1', { tools: ['b'] });
+    registry.addRuntimeProfile('p2', { tools: ['c'] });
+    expect(registry.getAllProfiles().map(p => p.name)).toEqual(['p1', 'p2', 'p3']);
   });
 
   it('runtime profile overrides file profile with same name', () => {

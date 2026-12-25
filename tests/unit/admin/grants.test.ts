@@ -13,6 +13,7 @@ it('protects grant controls with admin authentication, CSRF and authenticated ac
   const headers={authorization:'Bearer fixture',[CSRF_HEADER]:'1'};
   expect((await app.inject({url:'/api/v1/grants',headers})).json().enabled).toBe(true);
   expect((await app.inject({method:'POST',url:'/api/v1/grant-exceptions',headers,payload:{tool:'kubectl',verb_path:'delete'}})).statusCode).toBe(200);
+  expect((await app.inject({url:'/api/v1/grants',headers})).json().exceptions.map((entry:{verb_path:string})=>entry.verb_path)).toEqual(['cordon','delete','drain','uncordon']);
   expect(await svc.grants.exception('kubectl','delete',false)).toBe(true);
   expect(await store.consentDatabase().prepare("SELECT added_by FROM grant_exceptions WHERE tool='kubectl' AND verb_path='delete'").get()).toEqual({added_by:'admin'});
   expect((await app.inject({method:'POST',url:'/api/v1/grant-exceptions',headers,payload:{tool:'kubectl',verb_path:'delete',remove:true}})).statusCode).toBe(200);

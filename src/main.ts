@@ -38,6 +38,7 @@ import { hostname } from 'node:os';
 import { loadConfig } from './config-file.js';
 import { logger, setLogFormat, setLogLevel, setLogSink } from './common/logger.js';
 import { given } from './common/env.js';
+import { answerTo } from './command-line.js';
 import { envWarnings } from './env-check.js';
 import { logFormatFromEnv, logLevelFromEnv } from './env-config.js';
 import { resolveOtlpSettings, startTracing } from './telemetry.js';
@@ -682,8 +683,12 @@ async function main(): Promise<void> {
   logger.info('MCP server listening', { host: listen.host, port: listen.port });
 }
 
+const answer = answerTo(process.argv[2]);
 if (process.argv[2] === 'db') {
   void import('./services/database/adapters/cli/migrate.js').then(m => m.runDbCli(process.argv.slice(3), process.env)).then(code => process.exit(code));
+} else if (answer) {
+  process.stdout.write(`${answer.text}\n`);
+  process.exit(answer.code);
 } else main().catch(err => {
   logger.error('startup failed', {
     error: err instanceof Error ? err.message : String(err),

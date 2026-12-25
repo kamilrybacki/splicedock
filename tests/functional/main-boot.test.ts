@@ -17,6 +17,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { SplicedockStore } from '../../src/services/database/adapters/store.js';
 import { createRuntimeSettingsStore } from '../../src/services/database/adapters/runtime-settings-store.js';
 import { ADMIN_TOKEN, bootMain, waitReady, type BootOptions, type Booted } from './main-boot-harness.js';
+import { PACKAGE_VERSION } from '../../src/version.js';
 
 const booted: Booted[] = [];
 
@@ -310,6 +311,18 @@ describe('main.ts failed boots', () => {
 
   it('exits 1 when postgres is required but no DSN is set', async () => {
     await expectFailure({ config: { profiles: PROFILES }, env: { SPLICEDOCK_REQUIRE_POSTGRES: '1' } }, 'SPLICEDOCK_REQUIRE_POSTGRES is on');
+  });
+});
+
+describe('main.ts arguments', () => {
+  it.each([
+    ['--version', 0, `${PACKAGE_VERSION}\n`],
+    ['--help', 0, 'usage: splicedock '],
+    ['--config', 2, 'unknown argument: --config\nusage: splicedock '],
+  ])('answers %s instead of starting the gateway', async (subcommand, code, text) => {
+    const b = await boot({ subcommand, config: { profiles: PROFILES } });
+    expect(await b.exited).toBe(code);
+    expect(b.output.join('').startsWith(text)).toBe(true);
   });
 });
 
