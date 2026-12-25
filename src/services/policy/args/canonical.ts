@@ -2,6 +2,8 @@
 export const ARGS_APPROVAL_CWD = 'args:v1';
 export const MAX_CANONICAL_CHARS = 65_536;
 const MAX_DEPTH = 32;
+/** What `ArgsCanonicalError` stands for, in words for the agent. */
+export const UNEVALUABLE = `the arguments are longer than ${MAX_CANONICAL_CHARS} characters as JSON, nested deeper than ${MAX_DEPTH} levels, or no JSON`;
 
 export class ArgsCanonicalError extends Error {
   constructor(public readonly code: 'too_deep' | 'too_large' | 'unsupported') {

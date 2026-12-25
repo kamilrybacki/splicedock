@@ -34,6 +34,7 @@ async function setup(change: Partial<ApprovalRowInsert> = {}) {
   return { app, store, consent, link };
 }
 
+/** Status 0: the connection breaks. */
 interface Answer { status: number; body?: unknown }
 type Reply = (path: string, body: unknown) => Answer | Promise<Answer>;
 
@@ -51,6 +52,7 @@ function browser(html: string, reply: Reply, credentials: Record<string, unknown
     fetch: async (path: string, init: { body: string }) => {
       asked.push(path);
       const { status, body } = await reply(path, JSON.parse(init.body));
+      if (status === 0) throw new TypeError('Failed to fetch');
       return { ok: status < 400, status, json: async () => { if (body === undefined) throw new SyntaxError('not JSON'); return body; } };
     },
   });
@@ -59,12 +61,13 @@ function browser(html: string, reply: Reply, credentials: Record<string, unknown
   return { part, asked, press, off };
 }
 
-/** The page of the open request, with its requests answered by the routes. */
-async function approvalPage({ app, link }: Awaited<ReturnType<typeof setup>>, credentials: Record<string, unknown>) {
+/** The page of the open request, with its requests answered by the routes. With `lost` that answer arrives in
+ *  place of the one to a decision. */
+async function approvalPage({ app, link }: Awaited<ReturnType<typeof setup>>, credentials: Record<string, unknown>, lost?: Answer) {
   const path = `/consent/${link}`;
   return browser((await app.inject(path)).body, async (url, payload) => {
     const res = await app.inject({ method: 'POST', url, headers: { origin: ORIGIN }, payload: payload as object });
-    return { status: res.statusCode, body: res.json() };
+    return lost && !url.endsWith('/options') ? lost : { status: res.statusCode, body: res.json() };
   }, credentials, path);
 }
 
@@ -101,6 +104,13 @@ describe('the page where a security key approves', () => {
     expect(page.body).toMatch(/<dd>20\d\d-\d\d-\d\d \d\d:\d\d:\d\d UTC<\/dd>/);
     expect(page.body).toContain('width=device-width');
     expectOwnPolicy(page);
+  });
+
+  it('writes out what nobody can see, also in the directory, and keeps the order of the arguments', async () => {
+    const { app, link } = await setup({ argv_json: JSON.stringify(['pr', 'merge', 'אב', '7\u200b']), cwd: '/srv/\u202eppa' });
+    const { body } = await app.inject(`/consent/${link}`);
+    expect(body).toContain('<pre>gh pr merge <bdi>אב</bdi> 7\\u200b</pre>');
+    expect(body).toContain('<dd>/srv/\\u202eppa</dd>');
   });
 
   it('shows the arguments of a tool call without secrets, and no directory', async () => {
@@ -169,9 +179,9 @@ describe('the page where a security key approves', () => {
   });
 
   it.each<[string, Answer, string]>([
-    ['another address', { status: 403, body: { error: { code: 'origin_refused' } } }, 'Open this page at the address in server.consent.origin.'],
-    ['the rate limit', { status: 429, body: { statusCode: 429, error: 'Too Many Requests', message: 'Rate limit exceeded' } }, 'Too many tries. Wait a minute.'],
+    ['the gateway', { status: 403, body: { error: { code: 'some_code', message: 'A reason in words.' } } }, 'A reason in words.'],
     ['a proxy in front', { status: 403 }, 'The gateway answered with HTTP 403.'],
+    ['a proxy that sends JSON', { status: 429, body: { error: 'Too Many Requests' } }, 'The gateway answered with HTTP 429.'],
   ])('gives the reason of a refusal by %s, and can be used again', async (_name, answer, reason) => {
     const { app, link } = await setup();
     const page = browser((await app.inject(`/consent/${link}`)).body, () => answer);
@@ -180,11 +190,46 @@ describe('the page where a security key approves', () => {
     expect(page.off()).toEqual([false, false]);
   });
 
+  it.each<[string, Answer, string]>([
+    ['the connection breaks', { status: 0 }, 'The gateway did not answer.'],
+    ['a proxy gives up', { status: 504 }, 'The gateway answered with HTTP 504.'],
+  ])('claims nothing about a decision whose answer got lost: %s', async (_name, lost, reason) => {
+    const s = await setup();
+    const page = await approvalPage(s, { get: await enrolledKey(s.store) }, lost);
+    const unsure = `${reason} Your decision may have arrived all the same. The approvals page shows the status.`;
+    expect(await page.press('approve')).toBe(unsure);
+    expect((await s.store.get('op'))?.status).toBe('approved');
+    expect(await page.press('reject')).toBe(unsure);
+    expect(page.off()).toEqual([false, false]);
+    expect(await page.press('approve')).toMatch(/^This link no longer works\. The request was decided /);
+    expect(page.off()).toEqual([true, true]);
+  });
+
+  it('does not blame the key when somebody else was faster', async () => {
+    const s = await setup();
+    const sign = await enrolledKey(s.store);
+    const page = await approvalPage(s, { get: async (options: Parameters<typeof sign>[0]) => { await s.store.reject(s.link, Date.now()); return await sign(options); } });
+    expect(await page.press('approve')).toMatch(/^This link no longer works\. The request was decided /);
+    expect(page.off()).toEqual([true, true]);
+  });
+
+  it('does not blame the key for a database that fails, and counts no attempt', async () => {
+    const s = await setup();
+    const sign = await enrolledKey(s.store);
+    s.store.takeChallenge = async () => { throw new Error('no such table'); };
+    const { id } = await s.consent.options(s.link);
+    const { response, ...key } = await sign({ publicKey: { challenge: bytes('YQ') } });
+    const text = (part: Uint8Array) => Buffer.from(part).toString('base64url');
+    const assertion = { ...key, rawId: key.id, clientExtensionResults: {}, response: { clientDataJSON: text(response.clientDataJSON), authenticatorData: text(response.authenticatorData), signature: text(response.signature) } };
+    await expect(s.consent.verify(s.link, id, assertion as never)).rejects.toThrow('no such table');
+    expect((await s.store.get('op'))?.consent_attempts).toBe(0);
+  });
+
   it('ends when the link stops working while the page is open', async () => {
     const s = await setup();
     const page = await approvalPage(s, {});
     await s.store.bind('op');
-    expect(await page.press('approve')).toContain('Not approved. This link no longer works.');
+    expect(await page.press('approve')).toMatch(/^This link no longer works\./);
     expect(page.off()).toEqual([true, true]);
   });
 });
@@ -206,7 +251,7 @@ describe('a link that does not work', () => {
     consent.config.enabled = false;
     await dead(`/consent/${newer}`);
     const post = await app.inject({ method: 'POST', url: `/consent/${newer}/options`, headers: { origin: ORIGIN } });
-    expect([post.statusCode, post.json()]).toEqual([404, { error: { code: 'not_found' } }]);
+    expect([post.statusCode, post.json().error]).toEqual([403, { code: 'disabled', message: 'server.consent.enabled is false.' }]);
   });
 });
 
@@ -242,22 +287,26 @@ describe('the page that enrolls a security key', () => {
     expect(view.part('enroll').disabled).toBe(false);
   });
 
-  it.each([
-    ['disabled', 'server.consent.enabled is false.'],
-    ['origin_refused', 'Open this page at the address in server.consent.origin.'],
-    ['hardware_trust_unconfigured', 'server.consent.hardware_roots is empty.'],
-    ['hardware_trust_unreadable', 'An entry of server.consent.hardware_roots is not a certificate.'],
-  ])('gives the reason of a refusal: %s', async (code, reason) => {
-    const view = await page('primary', () => ({ status: 403, body: { error: { code } } }));
-    expect(await view.press('enroll')).toBe(`Not enrolled: ${code}. ${reason}`);
+  it.each<[string, Answer, string]>([
+    ['the gateway', { status: 403, body: { error: { code: 'some_code', message: 'A reason in words.' } } }, 'some_code. A reason in words.'],
+    ['a proxy in front', { status: 502 }, 'The gateway answered with HTTP 502.'],
+  ])('gives the reason of a refusal by %s, and can be used again', async (_name, answer, reason) => {
+    const view = await page('primary', () => answer);
+    expect(await view.press('enroll')).toBe(`Not enrolled: ${reason}`);
     expect(view.part('enroll').disabled).toBe(false);
   });
 
   it('is refused by both routes for the reason that applies', async () => {
+    const reasons = {
+      disabled: 'server.consent.enabled is false', origin_refused: 'server.consent.origin', bad_attestation: 'fits this key',
+      hardware_trust_unconfigured: 'hardware_roots is empty', hardware_trust_unreadable: 'is not a certificate',
+    };
     const { app, consent } = await setup();
     const post = async (step: string, headers: Record<string, string> = { origin: ORIGIN }) => {
       const res = await app.inject({ method: 'POST', url: `/api/v1/webauthn/register/${step}`, headers, payload: {} });
-      return res.json().error?.code ?? res.statusCode;
+      const { error } = res.json();
+      if (error) expect(error.message).toContain(reasons[error.code as keyof typeof reasons]);
+      return error?.code ?? res.statusCode;
     };
     const both = async (headers?: Record<string, string>) => [await post('options', headers), await post('verify', headers)];
     const twice = (code: string) => [code, code];

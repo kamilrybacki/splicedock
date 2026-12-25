@@ -21,7 +21,8 @@ const deny = (rule: string, message: string): CallPreview => ({ ok: false, decis
 const approval = (rule: string, matched: string): CallPreview =>
   ({ ok: false, decision: 'approval', rule, matched, message: `'${matched}' waits for a person's approval` });
 
-function previewCli(argv: readonly string[], compiled: CompiledCliPolicy, profile: CliProfile | undefined): CallPreview {
+/** The same for the `cli` rules alone. */
+export function previewCli(argv: readonly string[], compiled: CompiledCliPolicy, profile: CliProfile | undefined): CallPreview {
   const builtin = builtinVerdict(argv, profile);
   if (builtin.credentialDeny) return deny('credential_print', credentialDenyMessage(builtin.credentialDeny));
   if (builtin.brokerRequired) return deny('broker_required', 'the gateway never runs this command');
@@ -41,7 +42,7 @@ function previewArgs(tool: string, argv: readonly string[], rules: ToolAccessPol
   const result = evaluateArgsPolicy(compileArgsPolicy(rules), tool, { args: argv });
   if (result.decision === 'allow') return { ok: true, decision: 'allow' };
   const rule = `args_policy.${result.rule}`;
-  return result.decision === 'approval' ? approval(rule, result.rule) : deny(rule, `the args rule '${result.rule}' denies it`);
+  return result.decision === 'approval' ? approval(rule, result.rule) : deny(rule, result.why ?? `the args rule '${result.rule}' denies it`);
 }
 
 /** The stricter of the `cli` rules (with the CLI's built-in refusals) and the `args` rules.

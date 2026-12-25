@@ -1,11 +1,11 @@
 import { minimatch } from 'minimatch';
-import { ArgsCanonicalError, canonicalJson } from './canonical.js';
+import { ArgsCanonicalError, canonicalJson, UNEVALUABLE } from './canonical.js';
 import { parsePath, resolvePath, type PathSegment } from './path.js';
 import type { ArgsCondition, ArgsPolicyConfig } from './schema.js';
 
 export type ArgsDecision =
   | { decision: 'allow' }
-  | { decision: 'deny'; rule: string }
+  | { decision: 'deny'; rule: string; why?: string }
   | { decision: 'approval'; rule: string; canonical: string };
 
 interface CompiledCondition {
@@ -123,7 +123,7 @@ export function evaluateArgsPolicy(policy: CompiledArgsPolicy, tool: string, arg
   try {
     canonical = canonicalJson(root);
   } catch (err) {
-    if (err instanceof ArgsCanonicalError) return { decision: 'deny', rule: 'unevaluable' };
+    if (err instanceof ArgsCanonicalError) return { decision: 'deny', rule: 'unevaluable', why: UNEVALUABLE };
     throw err;
   }
   const hits = applicable.filter(r => r.conditions.every(c => conditionMatches(c, root)));

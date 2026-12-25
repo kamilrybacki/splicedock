@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderApprovalsPage, type ApprovalRowSummary } from '../../../src/services/admin/adapters/fastify/web/pages/approvals.js';
+import { renderOverviewPage } from '../../../src/services/admin/adapters/fastify/web/pages/overview.js';
 
 const row: ApprovalRowSummary = {
   id: 'a1', tool: 'gh', argv: ['pr', 'merge', '1'], rule: 'approval_subcommand_paths', matched: 'pr merge', status: 'pending',
@@ -51,10 +52,18 @@ describe('the card of a held call', () => {
     expect(command(card({ argv: ['pr', 'merge', '1 --admin'] }))).toBe('$ gh pr merge &quot;1 --admin&quot;');
   });
 
-  it('writes out characters that nobody can see, in the command and in the raw payload', () => {
-    const html = card({ argv: ['pr', 'comment', 'a\u202eb'] });
-    expect(html).not.toContain('\u202e');
+  it('writes out characters that nobody can see, in the command, the raw payload, the tool and the directory', () => {
+    const html = card({ tool: 'files__\u200bread', argv: ['pr', 'comment', 'a\u202eb'], cwd: '/srv/\u202eppa' });
+    expect(html).not.toMatch(/[\u200b\u202e]/);
     expect(html.split('a\\u202eb')).toHaveLength(3);
+    expect(html).toContain('<h2 id="req-active" class="q-tool">files__\\u200bread</h2>');
+    expect(fact(html, 'Where')).toBe('/srv/\\u202eppa');
+    expect(fact(card({ cwd: '/srv/app\n/srv/other' }), 'Where')).toBe('&quot;/srv/app\\n/srv/other&quot;');
+  });
+
+  it('keeps the order of arguments with right-to-left letters', () => {
+    const html = card({ argv: ['pr', 'merge', 'אב', '2024'], matched: 'pr merge' });
+    expect(html).toContain('<mark>pr merge</mark> <bdi>אב</bdi> 2024');
   });
 
   it('still marks what the rule matched', () => {
@@ -70,5 +79,16 @@ describe('the card of a held call', () => {
     const start = performance.now();
     expect(card({ argv: [`${'"'.repeat(200_000)}pr merge`] })).toContain('<mark>pr merge</mark>');
     expect(performance.now() - start).toBeLessThan(2000);
+  });
+
+  it('lists many long calls without a delay, each with its start', () => {
+    const long = { argv: ['pr', 'comment', '👨'.repeat(500_000)] };
+    const rows = [row, ...Array.from({ length: 100 }, (_, i) => ({ ...row, ...long, id: `long-${i}` }))];
+    const start = performance.now();
+    const html = renderApprovalsPage({ rows, activeTab: 'pending', lastDecision: { ...row, ...long, status: 'approved' } });
+    const overview = renderOverviewPage({ toolNames: [], metrics: [], recent: [], recentDenies: [], pending: rows, skills: null });
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(html.match(/pr comment (?:👨)+(?:\ud83d)?…/g)).toHaveLength(101);
+    expect(html.length + overview.length).toBeLessThan(500_000);
   });
 });

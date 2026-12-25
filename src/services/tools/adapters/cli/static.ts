@@ -4,9 +4,25 @@ import type { OnSend } from '../../../../contracts/outbound/on-send.js';
 import { spawn } from 'node:child_process';
 import type { CliToolConfig } from '../../../../config/types.js';
 import { paramError } from '../../params.js';
+import { findTooLong, tooLongMessage } from './argument-size.js';
 import { collectOutput, CUT_NOTE, type CliOutput } from './output.js';
 import type { McpCallResult } from '../../../../contracts/internal/mcp/result.js';
 export type { McpCallResult } from '../../../../contracts/internal/mcp/result.js';
+
+/** The arguments of the command, or why none can start with them. */
+function prepare(config: CliToolConfig, args: Record<string, string>): { argv: string[] } | { error: string } {
+  const error = paramError(config.params, args, () => true);
+  if (error !== undefined) return { error };
+  const argv = config.args.map(arg => substituteArg(arg, args, config.params));
+  const long = findTooLong(argv);
+  return long < 0 ? { argv } : { error: tooLongMessage(`'${config.args[long]}'`) };
+}
+
+/** Why no command can start with these arguments. */
+export function cliProblem(config: CliToolConfig, args: Record<string, string>): string | undefined {
+  const prepared = prepare(config, args);
+  return 'error' in prepared ? prepared.error : undefined;
+}
 
 export async function callCliTool(
   config: CliToolConfig,
@@ -19,15 +35,15 @@ export async function callCliTool(
   if (!whitelist.includes(config.command)) {
     return { content: [{ type: 'text', text: `Command '${config.command}' is not in whitelist` }], isError: true };
   }
-  const invalid = paramError(config.params, args, () => true);
-  if (invalid) return { content: [{ type: 'text', text: invalid }], isError: true };
-  const resolvedArgs = config.args.map(arg => substituteArg(arg, args, config.params));
+  const prepared = prepare(config, args);
+  if ('error' in prepared) return { content: [{ type: 'text', text: prepared.error }], isError: true };
+  const { argv } = prepared;
   const cwd = exchange ? process.cwd() : undefined;
   const invoke = async (): Promise<McpCallResult> => {
     signal?.throwIfAborted();
     const env = buildRestrictedEnv(config.env);
     try {
-      const { stdout, stderr, exitCode } = await runProcess(config.command, resolvedArgs, env, config.timeout_ms, cwd, onSend);
+      const { stdout, stderr, exitCode } = await runProcess(config.command, argv, env, config.timeout_ms, cwd, onSend);
       if (exitCode !== 0) return { content: [{ type: 'text', text: `Exit ${exitCode}: ${stderr || stdout}` }], isError: true };
       return { content: [{ type: 'text', text: stdout || stderr }] };
     } catch (err) {
@@ -35,7 +51,7 @@ export async function callCliTool(
     }
   };
   return exchange
-    ? exchange({ driver: 'cli', command: config.command, argv: resolvedArgs, cwd: cwd! }, async () => await invoke() as ToolResult)
+    ? exchange({ driver: 'cli', command: config.command, argv, cwd: cwd! }, async () => await invoke() as ToolResult)
     : await invoke() as ToolResult;
 }
 

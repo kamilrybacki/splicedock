@@ -29,8 +29,8 @@ server:
 
 `origin` is the address of the admin UI without a slash at the end. `rp_id` is its host name, or a
 domain above it. The gateway does not start without the two, unless you set `enabled: false`.
-`hardware_roots` takes one certificate per entry. `server.consent` is read at the start, so restart the
-gateway after each change.
+`hardware_roots` takes one certificate per entry, as PEM text or as the base64 text in it.
+`server.consent` is read at the start, so restart the gateway after each change.
 
 Every key that a certificate in `hardware_roots` vouches for can be enrolled. List only certificates
 that stand for hardware keys, and compare the fingerprint with the one the maker publishes:
@@ -46,7 +46,8 @@ A key has to meet all of these:
 - It is a separate FIDO2 key, not one built into the computer or the phone.
 - It checks a PIN or a fingerprint each time.
 - It proves its maker with a `packed` attestation, and the certificate chain ends at one of
-  `hardware_roots`.
+  `hardware_roots`. No certificate of the chain is revoked. If a certificate names a list of revoked
+  certificates, the gateway loads it while you enroll. A list that cannot be loaded does not stop you.
 - Its signature counter starts at 1 or more and grows with each use.
 - The credential stays on the key. Synced passkeys are refused.
 
@@ -62,8 +63,8 @@ The page shows the id of each key. A refusal comes with its reason:
 | Answer | Meaning |
 | --- | --- |
 | `hardware_trust_unconfigured` | `hardware_roots` is empty. |
-| `hardware_trust_unreadable` | An entry of `hardware_roots` is not a certificate. |
-| `bad_attestation` | No certificate in `hardware_roots` fits this key, for example because the intermediate one is missing, or it is not [a key that works](#which-keys-work). |
+| `hardware_trust_unreadable` | An entry of `hardware_roots` cannot be read as a certificate. |
+| `bad_attestation` | No certificate in `hardware_roots` fits this key, for example because the intermediate one is missing, one of its certificates is revoked, or it is not [a key that works](#which-keys-work). |
 | `origin_refused` | The page is open at another address than `server.consent.origin`. |
 | `disabled` | `server.consent.enabled` is `false`. |
 | A message of the browser | The key was not touched within two minutes, or somebody cancelled. |
@@ -133,8 +134,9 @@ and nobody can approve them: they never fall back to a normal approval. An appro
 before the change does not count either. The enrolled keys stay in the database.
 
 To let a tool run with a normal approval, remove `require_strong` from its policy entry. Two cases need a
-key all the same: `gh repo delete`, and CLI passthrough calls while the circuit breaker is open in
-`enforce` mode.
+key all the same: `gh repo delete`, and CLI passthrough calls after the
+[circuit breaker](https://docs.splicedock.dev/policy-mechanisms.html#breaker) has opened in `enforce`
+mode, until it is closed again.
 
 ## One-time credentials for scripts
 

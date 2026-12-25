@@ -20,7 +20,7 @@ export const MAX_CANONICAL_ARGS = 4096;
 /** Cap on the total size of argv (UTF-16 code units), as a DoS guard. */
 export const MAX_CANONICAL_ARGV_CHARS = 1 << 20;
 
-export type ArgvRejectReason = 'not_array' | 'not_string' | 'nul' | 'ill_formed' | 'too_many' | 'too_large';
+export type ArgvRejectReason = 'not_array' | 'not_string' | 'nul' | 'ill_formed' | 'too_many' | 'too_large' | 'argument_too_long';
 
 export class ArgvCanonicalizationError extends Error {
   constructor(

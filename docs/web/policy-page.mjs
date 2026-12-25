@@ -33,7 +33,7 @@ export function policyMechanismsSections({ terminal, table, paragraph }) {
     ['order', 'Evaluation order', paragraph('A CLI passthrough call goes through these steps in this order. The first step that refuses the call ends it. Within the ' + c('cli') + ' rules approval is last, so a ' + c('cli') + ' deny rule beats a ' + c('cli') + ' approval rule.') +
       '<ol>' +
       '<li>The profile must list the tool. Otherwise it is not visible and cannot be called.</li>' +
-      '<li>The ' + c('args') + ' rules of the policy entry run. They can deny the call or hold it for approval.</li>' +
+      '<li>The ' + c('args') + ' rules of the policy entry run. They can deny the call or hold it for approval. Before such a rule asks a person, the gateway looks at the ' + c('cli') + ' rules and at the arguments: a call that they refuse anyway is denied at once.</li>' +
       '<li>The executable must be in ' + c('server.cli_whitelist') + '.</li>' +
       '<li>The argument array is made canonical. The help call accepts command words only.</li>' +
       '<li>Credential-print denies. They run before any ' + c('cli') + ' rule and no approval can override them.</li>' +
@@ -81,7 +81,7 @@ export function policyMechanismsSections({ terminal, table, paragraph }) {
       terminal('tool YAML', 'tools:\n  - type: cli_passthrough\n    name: kubectl\n    description: kubectl\n    command: kubectl\n    value_flags: ["--output-dir"]\n    boolean_flags: ["--dry"]')],
     ['known', 'Unknown subcommands', paragraph('For tools with a known command table, a first subcommand that is not in the table is refused as ' + c('unknown_subcommand') + '. Set ' + c('known_subcommands') + ' to ' + c('off') + ' only for a tool you cannot describe this way.') +
       terminal('tool YAML', 'known_subcommands: enforce')],
-    ['audit', 'Audit', paragraph('The audit log has a row for each call that was denied (' + c('deny') + ') or held for approval (' + c('approval') + '), with the name of the rule. Refusals that come before the policy rules are ' + c('deny') + ' rows named ' + c('cli_whitelist') + ', ' + c('credential_print') + ' or ' + c('broker_required') + '. Allowed calls of ' + c('http') + ', ' + c('mcp_proxy') + ' and ' + c('cli') + ' tools are there too. Allowed CLI passthrough calls, also those that a person approved, are added when you set ' + c('audit') + ':') +
+    ['audit', 'Audit', paragraph('The audit log has a row for each call that was denied (' + c('deny') + ') or held for approval (' + c('approval') + '), with the name of the rule. Refusals that come before the policy rules are ' + c('deny') + ' rows named ' + c('cli_whitelist') + ', ' + c('credential_print') + ' or ' + c('broker_required') + '. A row named ' + c('invalid_arguments') + ' is a call that an ' + c('args') + ' rule would have held, but that could not run, for example without a required parameter. Allowed calls of ' + c('http') + ', ' + c('mcp_proxy') + ' and ' + c('cli') + ' tools are there too. Allowed CLI passthrough calls, also those that a person approved, are added when you set ' + c('audit') + ':') +
       terminal('policy_defaults', 'policy_defaults:\n  kubectl:\n    cli:\n      audit: true') +
       paragraph('These are not in the audit log: calls to tools that the profile does not list, calls to the own tools of the gateway such as ' + c('approvals__wait') + ', and what you decide on the approvals page. Decisions are in the approvals history. The log keeps the latest 2000 entries.')],
     ['breaker', 'Circuit breaker', paragraph('The breaker counts denials per scope in a time window. When the count reaches ' + c('deny_threshold') + ' inside ' + c('window_seconds') + ', it opens. In ' + c('enforce') + ' mode, while it is open, a CLI passthrough call that policy would allow needs strong approval. Other tools still run. In ' + c('observe') + ' mode (the default) it holds nothing and only counts in ' + c('/metrics') + ' what it would have done.') +
@@ -115,7 +115,7 @@ export function policyMechanismsSections({ terminal, table, paragraph }) {
     ['limits', 'Limits to remember', '<ul>' +
       '<li>' + c('cli') + ' rules work on CLI passthrough tools only. ' + c('args') + ' rules work on every tool type.</li>' +
       '<li>' + c('deny_args_regex') + ' and ' + c('deny_argv_regex') + ' only deny. An ' + c('args') + ' rule with ' + c('regex') + ' can also ask for approval.</li>' +
-      '<li>Within the ' + c('cli') + ' rules, and within the ' + c('args') + ' rules, deny beats approval. The ' + c('args') + ' rules run first, so a person can be asked to approve a call that a ' + c('cli') + ' rule then denies.</li>' +
+      '<li>Within the ' + c('cli') + ' rules, and within the ' + c('args') + ' rules, deny beats approval. Nobody is asked to approve a call that one of the two denies.</li>' +
       '<li>Profile globs limit which tools the agent can see and call, not the arguments.</li>' +
       '<li>An override replaces the file policy. Copy the rules you want to keep.</li>' +
       '<li>An allow list is a safer base than a deny list.</li>' +

@@ -24,7 +24,10 @@ import {
   type CompiledCliPolicy,
 } from '../../../policy/cli/rules.js';
 import type { McpCallResult } from '../../../../contracts/internal/mcp/result.js';
-import { ArgvCanonicalizationError, canonicalizeArgv } from '../../../policy/operation.js';
+import { ArgvCanonicalizationError, canonicalizeArgv, type CanonicalArgv } from '../../../policy/operation.js';
+import { findTooLong, tooLongMessage } from './argument-size.js';
+import { previewCli } from '../../../policy/preview.js';
+import { INVALID_ARGUMENTS, type CallRefusal } from '../../../policy/args/guard.js';
 export type { McpCallResult } from '../../../../contracts/internal/mcp/result.js';
 
 export type {
@@ -122,6 +125,28 @@ async function policyFor(config: CliPassthroughToolConfig): Promise<ResolvedCliP
   return { compiled, requireStrong };
 }
 
+/** The argv of a call. Throws an `ArgvCanonicalizationError` when no command can start with it. */
+function runnableArgv(input: unknown): CanonicalArgv {
+  const argv = canonicalizeArgv(input);
+  const long = findTooLong(argv);
+  if (long >= 0) throw new ArgvCanonicalizationError('argument_too_long', long);
+  return argv;
+}
+
+/** Why the command rules refuse a call whatever a person decides, or what is wrong with its argv. */
+export async function commandRefusal(config: CliPassthroughToolConfig, args: Record<string, unknown>): Promise<CallRefusal | undefined> {
+  let argv: CanonicalArgv;
+  try {
+    argv = runnableArgv(args['args']);
+  } catch (err) {
+    if (!(err instanceof ArgvCanonicalizationError)) throw err;
+    return { rule: INVALID_ARGUMENTS, text: argvErrorMessage(err) };
+  }
+  const { decision, rule = 'cli', message = '' } = previewCli(argv, (await policyFor(config)).compiled, cliProfileOf(config.command));
+  if (decision !== 'deny') return undefined;
+  return { rule, text: rule === 'credential_print' ? message : `Denied by policy.${rule}: ${message}` };
+}
+
 /** A refusal that no policy rule made. Recorded like a denial by a rule. */
 function refuse(config: CliPassthroughToolConfig, rule: string, argvLen: number, message: string): McpCallResult {
   injected.auditSink?.({ tool: config.name, decision: 'deny', rule, argv_len: argvLen });
@@ -151,7 +176,7 @@ export async function callReviewedCliPassthrough(
       if (parts.some(part => !/^[a-zA-Z0-9][a-zA-Z0-9-]*$/.test(part))) return errorResult('Help subcommand must contain command words only') as ToolResult;
       argv = ['--help', ...parts];
     } else {
-      argv = canonicalizeArgv(args.args);
+      argv = runnableArgv(args.args);
     }
   } catch (err) {
     if (!(err instanceof ArgvCanonicalizationError)) throw err;
@@ -199,7 +224,7 @@ export async function callCliPassthrough(
     // Validated BEFORE the policy runs, so an approval is never reserved for
     // a call that cannot start.
     try {
-      cmdArgs = reviewed?.argv ?? canonicalizeArgv(args['args']);
+      cmdArgs = reviewed?.argv ?? runnableArgv(args['args']);
     } catch (err) {
       if (!(err instanceof ArgvCanonicalizationError)) throw err;
       return errorResult(argvErrorMessage(err));
@@ -431,6 +456,8 @@ function argvErrorMessage(err: ArgvCanonicalizationError): string {
       return "all items in 'args' must be strings";
     case 'nul':
       return "'args' must not contain NUL characters";
+    case 'argument_too_long':
+      return tooLongMessage(`'args' item ${err.index}`);
     default:
       return `'args' rejected (${err.reason}${err.index === undefined ? '' : ` at position ${err.index}`})`;
   }

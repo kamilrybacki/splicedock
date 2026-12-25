@@ -50,6 +50,14 @@ describe('callCliTool', () => {
     }
   });
 
+  it('says which argument is too long for the system', async () => {
+    const config = makeConfig({ args: ['--text={text}'], params: [{ name: 'text', in: 'query', required: true }] });
+    expect(textOf(await callCliTool(config, { text: 'x'.repeat(131_064) }, ['echo']))).toHaveLength(131_072);
+    expect(await callCliTool(config, { text: 'x'.repeat(131_065) }, ['echo'])).toMatchObject({
+      isError: true, content: [{ text: "'--text={text}' has more than 131071 bytes. The system starts no command with it" }],
+    });
+  });
+
   it('fills in declared parameters only', async () => {
     const config = makeConfig({
       args: ['{print}', 'stash@{0}', '--n={max-count}', '{left}'],

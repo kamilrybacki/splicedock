@@ -80,6 +80,22 @@ describe('args guard', () => {
     expect(out).toEqual({ kind: 'blocked', message: 'Denied by policy.args_policy.big' });
   });
 
+  it.each([
+    ['by the other rules of its tool', { rule: 'hard_deny', text: 'Denied by policy.hard_deny: a reason' }, 'securityDenial'],
+    ['because of its arguments', { rule: 'invalid_arguments', text: "Missing required parameter 'id'" }, 'record'],
+  ] as const)('asks nobody about a call that is refused anyway %s', async (_name, refusal, counted) => {
+    const breaker = { securityDenial: vi.fn(async () => undefined), record: vi.fn(async () => undefined), config: { mode: 'observe' } };
+    const d = deps({ breaker: breaker as never });
+    const call = { tool: 't__run', configName: 't', refusal: async () => refusal };
+    expect(await createArgsGuard(d.base)({ ...call, args: { amount: 500 } })).toEqual({ kind: 'blocked', message: refusal.text });
+    expect(d.approve).not.toHaveBeenCalled();
+    expect(d.audit).toHaveBeenCalledWith({ tool: 't', decision: 'deny', rule: refusal.rule, argv_len: 1 });
+    expect(breaker[counted]).toHaveBeenCalledTimes(1);
+    // A rule that denies comes first, and a call that no rule holds is the driver's.
+    expect(await createArgsGuard(d.base)({ ...call, args: { body: 'password' } })).toEqual({ kind: 'blocked', message: 'Denied by policy.args_policy.secret' });
+    expect((await createArgsGuard(d.base)({ ...call, args: { amount: 5 } })).kind).toBe('proceed');
+  });
+
   it('refuses callers without a profile token', async () => {
     const d = deps({ approve: vi.fn(() => vi.fn(async () => ({ approved: false as const, refused: 'approval_requires_profile_token' as const }))) });
     const out = await createArgsGuard(d.base)({ tool: 't', configName: 't', args: { amount: 500 } });
@@ -117,10 +133,13 @@ describe('args guard', () => {
     expect(d.settler.release).toHaveBeenCalledWith('a3');
   });
 
-  it('denies unevaluable args', async () => {
+  it.each([['no JSON', Number.NaN], ['too long', 'x'.repeat(65_536)]])('denies arguments that are %s, and says so', async (_name, amount) => {
     const d = deps();
-    const out = await createArgsGuard(d.base)({ tool: 't', configName: 't', args: { amount: Number.NaN, body: 'x' } });
-    expect(out.kind).toBe('blocked');
+    const out = await createArgsGuard(d.base)({ tool: 't', configName: 't', args: { amount, body: 'x' } });
+    expect(out).toEqual({
+      kind: 'blocked',
+      message: 'Denied by policy.args_policy.unevaluable: the arguments are longer than 65536 characters as JSON, nested deeper than 32 levels, or no JSON',
+    });
   });
 
   it('reads the access policy of the called tool by its config name', async () => {

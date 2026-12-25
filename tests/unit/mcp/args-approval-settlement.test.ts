@@ -56,7 +56,7 @@ describe('approvals of args rules', () => {
     store = await SplicedockStore.open(':memory:');
     approvals = new ApprovalService({ store, sweepIntervalMs: 0 });
     configurePassthrough({
-      effectivePolicyResolver: () => ({ cli: cliPolicy({ approval_subcommands: ['undo'] }) }),
+      effectivePolicyResolver: () => ({ cli: cliPolicy({ approval_subcommands: ['undo'], deny_subcommands: ['redo'] }) }),
       approvalHookFactory: (tool, { cwd }) => approvals.makeHook(tool, cwd),
       approvalSettler: approvals,
     });
@@ -120,11 +120,21 @@ describe('approvals of args rules', () => {
 
   it('http: null is a parameter that was left out, for the rule and for the request', async () => {
     vi.stubEnv('SETTLEMENT_TEST_CREDENTIAL', 'placeholder');
-    const result = await approved('pay__send', { amount: null, note: null });
-    expect(result).toMatchObject({ isError: true, content: [{ text: "Missing required parameter 'amount'" }] });
+    expect((await approved('pay__send', { amount: '5', note: null })).isError).toBeFalsy();
+    expect(await approvals.list({})).toMatchObject([{ status: 'consumed', argv: ['{"amount":"5"}'] }]);
+  });
+
+  it.each<[string, string, Record<string, unknown>, string]>([
+    ['http, without a parameter', 'pay__send', {}, "Missing required parameter 'amount'"],
+    ['http, with null for it', 'pay__send', { amount: null }, "Missing required parameter 'amount'"],
+    ['cli, without a parameter', 'ops__exit', {}, "Missing required parameter 'code'"],
+    ['cli, with a parameter that is too long', 'ops__exit', { code: '€'.repeat(50_000) }, "'{code}' has more than 131071 bytes. The system starts no command with it"],
+    ['cli_passthrough, which a cli rule denies', 'say__run', { args: ['redo'] }, "Denied by policy.deny_subcommands: subcommand 'redo' is denied"],
+    ['cli_passthrough, without its list', 'say__run', {}, "'args' must be an array of strings"],
+  ])('asks nobody about a call that cannot run: %s', async (_name, tool, args, text) => {
+    expect(await call(tool, args)).toMatchObject({ isError: true, content: [{ text }] });
+    expect(await approvals.list({})).toEqual([]);
     expect(sent).toBe(0);
-    expect(await approvals.list({})).toMatchObject([{ status: 'approved', argv: ['{}'] }]);
-    expect((await call('pay__send', {})).content).toEqual(result.content);
   });
 
   it('cli: a command that cannot start keeps it, a started one spends it', async () => {

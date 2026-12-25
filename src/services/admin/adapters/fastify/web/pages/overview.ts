@@ -5,7 +5,7 @@
 // real call counts instead. The traffic sparkline is the 24 hourly buckets
 // from ToolMetrics, labelled as such.
 
-import { commandText } from '../../../../../policy/args/preview.js';
+import { callHtml, commandStart, showExactly } from '../../../../../policy/call-text.js';
 import { escapeHtml } from '../components.js';
 import { clock, icon, kpi, linkBtn, pageHead, panel, panelLink, sparkline, tag } from '../ui.js';
 import { skillsKpi, skillsPanel, type OverviewSkills } from './overview-skills.js';
@@ -124,16 +124,13 @@ function toolsPanel(input: OverviewInput): string {
   return panel({ title: 'Registered tools', action: panelLink('/admin/tools', 'All tools'), body });
 }
 
-/** The page behind "Review" shows all of it. */
-const shorten = (command: string): string => (command.length > 300 ? `${command.slice(0, 300)}…` : command);
-
 function pendingItem(a: OverviewPending): string {
   const strong = a.level === 'strong' ? tag('pending', 'Security key') : '';
   return `<li class="flex flex-col gap-3 py-3.5 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between">
 <div class="min-w-0 flex-1">
 <div class="flex flex-wrap items-center gap-2">${tag('pending', 'Needs approval')}${strong}<span class="text-xs text-faint">Rule: <code class="font-mono text-muted-foreground">${escapeHtml(a.rule)}</code></span></div>
-<p class="mt-1.5 text-[15px] font-semibold text-foreground"><code class="font-mono text-sm">${escapeHtml(a.tool)}</code> is waiting for your approval</p>
-<code class="mt-1 block break-all rounded-md bg-secondary/70 px-2.5 py-1 font-mono text-xs text-muted-foreground">${escapeHtml(shorten(commandText(a.rule, a.argv)))}</code>
+<p class="mt-1.5 text-[15px] font-semibold text-foreground"><code class="font-mono text-sm">${callHtml(showExactly(a.tool), escapeHtml)}</code> is waiting for your approval</p>
+<code class="mt-1 block break-all rounded-md bg-secondary/70 px-2.5 py-1 font-mono text-xs text-muted-foreground">${callHtml(commandStart(a.rule, a.argv, 300), escapeHtml)}</code>
 </div>
 <div class="shrink-0 self-end sm:self-auto">${linkBtn(`/admin/approvals?status=pending&id=${encodeURIComponent(a.id)}`, 'Review', 'primary')}</div>
 </li>`;

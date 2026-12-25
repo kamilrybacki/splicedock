@@ -163,12 +163,13 @@ policy_defaults:
         ['<code>decision: deny</code>, rule <code>args_policy.huge-payment</code>', 'That rule denied the call.'],
         ['<code>decision: approval</code>, rule <code>args_policy.big-payment</code>', 'That rule held the call for approval. It did not run. The request is on the approvals page.'],
         ['<code>decision: allow</code>, rule <code>args_policy.big-payment</code>', 'An approval for that rule was used. The call itself can still fail.'],
-        ['rule <code>args_policy.unevaluable</code>', 'The arguments could not be read as plain JSON, for example a number that is not finite. The call is denied.'],
+        ['rule <code>args_policy.unevaluable</code>', 'The arguments are longer than 65536 characters as JSON or nested deeper than 32 levels, so the rules cannot check them. The call is denied, and the agent is told why.'],
         ['<code>argv_len</code>', 'The number of top-level argument keys. Argument values are never written to the audit log or metrics.'],
       ])],
 
     ['approval', 'How approval is bound to the call', paragraph('An approval is one-shot and tied to the exact call. The hash covers the tool id and the arguments as canonical JSON with sorted keys. Key order does not matter, but any changed value does. The approval is spent when the request leaves the gateway or the command starts, even if the backend then fails. When nothing left, for example because a credential was missing or another rule held the call, you can still use it until it expires.') +
-      paragraph('The approvals card shows all arguments. Values that look like secrets are hidden, and so are the values of keys such as <code>password</code> or <code>api_key</code>. The approval always covers the real values, so reject a call when a hidden part matters for your decision. The agent gets back only the first 1000 characters of its arguments.')],
+      paragraph('Nobody is asked to approve a call that cannot run, for example one without a required parameter, or a CLI call that a <code>cli</code> rule denies. The agent gets the reason at once.') +
+      paragraph('The approvals card shows all arguments. Values that look like secrets are hidden, and so are the values of keys such as <code>password</code> or <code>api_key</code>. The approval always covers the real values, so reject a call when a hidden part matters for your decision. A code such as <code>\\u200b</code> stands for a character that has no visible form, or for a letter of another alphabet inside a Latin word. The agent gets back only the first 1000 characters of its arguments.')],
 
     ['troubleshooting', 'Troubleshooting', table(['Startup message', 'Cause and fix'], [
       ['<code>invalid path: …</code>', 'The path does not parse. Check dots, brackets and empty segments, for example <code>a..b</code> or <code>a[</code>.'],
@@ -192,7 +193,7 @@ policy_defaults:
       '<h3>What is require_strong?</h3>' + paragraph('<code>require_strong: true</code> on the policy entry makes every approval for that tool a strong one (WebAuthn), for both <code>cli</code> and <code>args</code> approvals.') +
       '<h3>What if no approval service is running?</h3>' + paragraph('An <code>approval</code> rule then acts as a deny.') +
       '<h3>Other limits</h3><ul>' +
-      '<li>Canonical arguments must be at most 65536 characters. Larger calls are denied.</li>' +
+      '<li>The arguments of a call may have at most 65536 characters as JSON and 32 levels. A larger call is denied as soon as one rule covers its tool, also when no rule matches it.</li>' +
       '<li>There are no wildcards in paths.</li>' +
       '<li>The <code>tool</code> glob in a rule is for <code>mcp_proxy</code> only. On any other tool type the gateway refuses to start.</li>' +
       '<li>For <code>mcp_proxy</code>, upstream tool names are not checked at startup.</li>' +

@@ -26,11 +26,11 @@ import { projectEntry } from '../../../mcp-guard/projection.js';
 import type { Projection, ReplayProjectionRepository } from '../../../../contracts/outbound/replay-projection.js';
 import { localPreflightServices } from '../../../code-mode/adapters/http/preflight.js';
 import type { TraceReview } from '../../../code-mode/trace-review.js';
-import { callHttpTool, type HttpExchange } from '../../../tools/adapters/http/driver.js';
-import { callCliTool } from '../../../tools/adapters/cli/static.js';
-import { callCliPassthrough, callReviewedCliPassthrough } from '../../../tools/adapters/cli/passthrough.js';
+import { callHttpTool, httpProblem, type HttpExchange } from '../../../tools/adapters/http/driver.js';
+import { callCliTool, cliProblem } from '../../../tools/adapters/cli/static.js';
+import { callCliPassthrough, callReviewedCliPassthrough, commandRefusal } from '../../../tools/adapters/cli/passthrough.js';
 import { logger } from '../../../../common/logger.js';
-import type { ArgsGuard, ArgsGuardOutcome, ArgsSettle } from '../../../policy/args/guard.js';
+import { INVALID_ARGUMENTS, type ArgsGuard, type ArgsGuardOutcome, type ArgsSettle, type CallRefusal } from '../../../policy/args/guard.js';
 import { PACKAGE_VERSION } from '../../../../version.js';
 import { createQueryFallbackWarner, type ProfileSelectionSource } from './profiles/selection.js';
 import { randomUUID } from 'node:crypto';
@@ -306,10 +306,17 @@ export function buildMcpServer(
     const stringArgs = Object.fromEntries(
       Object.entries(rawArgs).map(([k, v]) => [k, typeof v === 'string' ? v : typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v)])
     );
+    /** What the driver would answer without sending or starting anything. */
+    const refusal = async (): Promise<CallRefusal | undefined> => {
+      if (toolName.endsWith('__run') && entry.driver === 'cli_passthrough') return commandRefusal(entry.config as CliPassthroughToolConfig, rawArgs);
+      const text = entry.driver === 'http' ? httpProblem(entry.config as HttpToolConfig, stringArgs)
+        : entry.driver === 'cli' ? cliProblem(entry.config as CliToolConfig, stringArgs) : undefined;
+      return text === undefined ? undefined : { rule: INVALID_ARGUMENTS, text };
+    };
     let settle: ArgsSettle | undefined;
     if (argsGuard) {
       const gate = await argsGuard({
-        tool: toolName, configName: entry.config.name, args: rawArgs, ...(simulated ? { simulated: preflight.mode } : {}),
+        tool: toolName, configName: entry.config.name, args: rawArgs, refusal, ...(simulated ? { simulated: preflight.mode } : {}),
       });
       if (gate.kind === 'blocked') return { content: [{ type: 'text', text: gate.message }], isError: true } as ToolResult;
       if (simulated) preflight.hold(gate.settle);

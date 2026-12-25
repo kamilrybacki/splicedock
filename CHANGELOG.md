@@ -145,15 +145,24 @@ All notable changes to this project are recorded here. The format follows
 - **A request says when it needs a security key.** The approvals page showed **Standard** for
   every waiting request, and the Overview did not tell them apart either. Both now do, and so
   does the **Approve** button. A request also names the profile that asks, puts an argument with
-  a space in quotes, and writes out characters that have no visible form.
+  a space in quotes, and keeps the order of arguments in Hebrew or Arabic. Characters without a
+  visible form, and letters of another alphabet inside a Latin word, are written as codes such as
+  `\u200b`.
+- **Nobody is asked to approve a call that cannot run.** When an `args` rule holds a call that the
+  `cli` rules deny, that lacks a required parameter, or that has an argument longer than Linux
+  allows (131,071 bytes), the agent gets the reason at once. You used to approve such a call first,
+  and then it failed, for example with `spawn E2BIG`. The agent also learns when its arguments are
+  too long for the `args` rules, which deny them as before.
 - **The pages for security keys work on a phone and give their reasons.** The page that enrolls
   a key says why it refused one, and shows the id of a new key. The page that approves with a key
-  says when no enrolled key can approve, the link no longer works, or too many checks failed. A
-  used link opens a page that explains it, not JSON. `GET /api/v1/webauthn/credentials` lists the
-  enrolled keys.
+  says when no enrolled key can approve, the link no longer works, or too many checks failed, and
+  when it does not know whether your decision arrived. Only a failed check of a key counts as an
+  attempt, not an error inside the gateway. A used link opens a page that explains it, not JSON.
+  `GET /api/v1/webauthn/credentials` lists the enrolled keys.
 - The order of the certificates in `server.consent.hardware_roots` no longer decides which keys
   can be enrolled. A key that sends its intermediate certificate was refused when the list named
-  that one before the root.
+  that one before the root. A certificate that lost its line breaks, as in YAML without `|`, is
+  read as well.
 - **An approval for an `args` rule is spent when the call leaves the gateway.** For an
   `http` tool it was spent before the credential was read, so a missing credential cost
   the approval. For CLI tools it was never marked as used, and when a `cli` rule held the same

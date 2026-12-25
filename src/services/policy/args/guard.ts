@@ -17,7 +17,16 @@ export interface ArgsGuardCall {
    *  `enforce`: the real run follows, so the approval must exist now, before anything is
    *  sent. The reservation is the caller's to give back (`preSendFailure`) before that run. */
   readonly simulated?: 'observe' | 'enforce';
+  /** Why the call fails whatever a person decides. Nobody is asked to approve such a call. */
+  readonly refusal?: () => Promise<CallRefusal | undefined>;
 }
+
+export interface CallRefusal {
+  readonly rule: string;
+  readonly text: string;
+}
+/** The rule of a refusal that no policy made: the arguments do not fit the tool. */
+export const INVALID_ARGUMENTS = 'invalid_arguments';
 
 /** Settles the approval reserved for an approved call. All no-ops without one. */
 export interface ArgsSettle {
@@ -57,7 +66,7 @@ const NOOP_SETTLE: ArgsSettle = {
 const ruleId = (label: string): string => `args_policy.${label}`;
 const proceed = (settle: ArgsSettle = NOOP_SETTLE): ArgsGuardOutcome => ({ kind: 'proceed', settle });
 const blocked = (message: string): ArgsGuardOutcome => ({ kind: 'blocked', message });
-const denied = (label: string): ArgsGuardOutcome => blocked(`Denied by policy.${ruleId(label)}`);
+const denied = (label: string, why?: string): ArgsGuardOutcome => blocked(`Denied by policy.${ruleId(label)}${why ? `: ${why}` : ''}`);
 
 function settleFor(id: string, settler: ApprovalSettler | undefined): ArgsSettle {
   if (!settler) return NOOP_SETTLE;
@@ -90,7 +99,7 @@ export function createArgsGuard(deps: ArgsGuardDeps): ArgsGuard {
     if (decision === 'deny') logger.warn('args policy deny', { tool, rule, argv_len: argc });
   };
 
-  return async ({ tool, configName, args, simulated }) => {
+  return async ({ tool, configName, args, simulated, refusal }) => {
     const access = await deps.accessPolicy(configName);
     if (!access?.args) return proceed();
     const result = evaluateArgsPolicy(compileArgsPolicy(access.args), tool, args);
@@ -100,9 +109,15 @@ export function createArgsGuard(deps: ArgsGuardDeps): ArgsGuard {
     if (result.decision === 'deny') {
       if (!await breakerOk(true)) return blocked('breaker_unavailable');
       emit(tool, configName, 'deny', rule, argc);
-      return denied(result.rule);
+      return denied(result.rule, result.why);
     }
     if (simulated === 'observe') return proceed();
+    const refused = await refusal?.();
+    if (refused) {
+      if (!await breakerOk(refused.rule !== INVALID_ARGUMENTS)) return blocked('breaker_unavailable');
+      emit(tool, configName, 'deny', refused.rule, argc);
+      return blocked(refused.text);
+    }
     if (!deps.approve) {
       emit(tool, configName, 'deny', rule, argc);
       return denied(result.rule);

@@ -18,6 +18,25 @@ import { fetchFollowing } from './redirects.js';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
+/** The address and the body of a request, or why the arguments make none. */
+function prepare(config: HttpToolConfig, args: Record<string, string>): { url: string; body: Record<string, unknown> } | { error: string } {
+  const params = (config.params ?? []).map(param => (namesTarget(param, config.method) ? { ...param, required: true } : param));
+  const url = buildUrl(config.url, args, params);
+  // An empty value is no number, boolean or object, and in a path it would address something else.
+  const error = paramError(params, args, param => param.in === 'path' || (param.format ?? 'string') !== 'string')
+    ?? (hasNewDotSegment(config.url, url) ? "A path parameter must not be '.' or '..'" : undefined)
+    ?? addressError(url);
+  if (error !== undefined) return { error };
+  const body = buildBody(params, args);
+  return 'error' in body ? body : { url, body: body.params };
+}
+
+/** Why no request can be sent with these arguments. */
+export function httpProblem(config: HttpToolConfig, args: Record<string, string>): string | undefined {
+  const prepared = prepare(config, args);
+  return 'error' in prepared ? prepared.error : undefined;
+}
+
 export async function callHttpTool(
   config: HttpToolConfig,
   args: Record<string, string>,
@@ -25,22 +44,14 @@ export async function callHttpTool(
   exchange?: HttpExchange,
   onSend?: OnSend,
 ): Promise<McpCallResult> {
-  const params = (config.params ?? []).map(param => (namesTarget(param, config.method) ? { ...param, required: true } : param));
+  const prepared = prepare(config, args);
+  if ('error' in prepared) return { content: [{ type: 'text', text: prepared.error }], isError: true };
   const timeoutMs = config.timeout_ms ?? DEFAULT_TIMEOUT_MS;
-  const url = buildUrl(config.url, args, params);
-  // An empty value is no number, boolean or object, and in a path it would address something else.
-  const invalid = paramError(params, args, param => param.in === 'path' || (param.format ?? 'string') !== 'string')
-    ?? (hasNewDotSegment(config.url, url) ? "A path parameter must not be '.' or '..'" : undefined)
-    ?? addressError(url);
-  const body = invalid === undefined ? buildBody(params, args) : { error: invalid };
-  if ('error' in body) {
-    return { content: [{ type: 'text', text: body.error }], isError: true };
-  }
-  const hasBody = Object.keys(body.params).length > 0 && !['GET', 'DELETE'].includes(config.method);
+  const hasBody = Object.keys(prepared.body).length > 0 && !['GET', 'DELETE'].includes(config.method);
   const request: HttpRequest = {
-    url,
+    url: prepared.url,
     method: config.method,
-    ...(hasBody ? { body: JSON.stringify(body.params) } : {}),
+    ...(hasBody ? { body: JSON.stringify(prepared.body) } : {}),
   };
   let sent = false;
   /** The latest attempt that the API may have acted on. It counts even if a later one could not be sent. */

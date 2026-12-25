@@ -1,5 +1,5 @@
 import { isoCBOR } from '@simplewebauthn/server/helpers';
-import { describe,it,expect } from 'vitest';
+import { describe,it,expect,vi } from 'vitest';
 import { createHash,sign } from 'node:crypto';
 import Fastify from 'fastify';
 import rateLimit from '@fastify/rate-limit';
@@ -81,20 +81,11 @@ it('emits assertion, lockout, approval latency and binding metrics',async()=>{
 import {readFileSync} from 'node:fs';
 import {X509Certificate} from 'node:crypto';
 // Cryptographically valid synthetic manufacturer fixtures, NEVER production roots.
-it.each([
- {listed:['root'],sent:['leaf'],trusted:true},
- // An unrelated but valid self-signed root.
- {listed:['unrelated'],sent:['leaf'],trusted:false},
- // A key may send the listed certificate as well, whatever its place in the list.
- {listed:['root','unrelated'],sent:['leaf','root'],trusted:true},
- {listed:['unrelated','root'],sent:['leaf','root'],trusted:true},
- {listed:['unrelated'],sent:['leaf','root'],trusted:false},
- // The certificate of the key itself is none that vouches for it.
- {listed:['leaf'],sent:['leaf'],trusted:false},
-])('full packed enrollment trust path: $listed listed, $sent sent, trusted=$trusted',async ({listed,sent,trusted})=>{
+const fixture=(name:string)=>readFileSync(new URL(`../../fixtures/attestation-only/${name}`,import.meta.url)).toString();
+/** What enrolling a software key gives that sends the certificates `sent`. */
+async function enroll(hardware_roots:string[],sent:string[]):Promise<boolean> {
  const s=await setup();
- const fixture=(name:string)=>readFileSync(new URL(`../../fixtures/attestation-only/${name}`,import.meta.url));
- s.c.config.hardware_roots=listed.map(name=>fixture(`${name}.pem`).toString());
+ s.c.config.hardware_roots=hardware_roots;
  const o=await s.c.registrationOptions('admin');
  const {cose}=softKey();
  const credential=Buffer.from('enrollment-fixture');const length=Buffer.alloc(2);length.writeUInt16BE(credential.length);
@@ -106,7 +97,43 @@ it.each([
  const encoded=isoCBOR.encode(new Map<string,unknown>([['fmt','packed'],['attStmt',stmt],['authData',auth]]) as never);
  const id=credential.toString('base64url');
  const response={id,rawId:id,type:'public-key',authenticatorAttachment:'cross-platform',clientExtensionResults:{},response:{attestationObject:Buffer.from(encoded).toString('base64url'),clientDataJSON:client.toString('base64url'),transports:['usb']}};
- expect(await s.c.register('admin',o.id,'fixture ONLY',response as never)).toBe(trusted);
- expect((await s.store.credentials()).some(c=>c.id===id)).toBe(trusted);
+ const enrolled=await s.c.register('admin',o.id,'fixture ONLY',response as never);
+ expect((await s.store.credentials()).some(c=>c.id===id)).toBe(enrolled);
  await s.db.close();
+ return enrolled;
+}
+it.each([
+ {listed:['root'],sent:['leaf'],trusted:true},
+ // An unrelated but valid self-signed root.
+ {listed:['unrelated'],sent:['leaf'],trusted:false},
+ // A key may send the listed certificate as well, whatever its place in the list.
+ {listed:['root','unrelated'],sent:['leaf','root'],trusted:true},
+ {listed:['unrelated','root'],sent:['leaf','root'],trusted:true},
+ {listed:['unrelated'],sent:['leaf','root'],trusted:false},
+ // The certificate of the key itself is none that vouches for it.
+ {listed:['leaf'],sent:['leaf'],trusted:false},
+])('full packed enrollment trust path: $listed listed, $sent sent, trusted=$trusted',async ({listed,sent,trusted})=>{
+ expect(await enroll(listed.map(name=>fixture(`${name}.pem`)),sent)).toBe(trusted);
+});
+it.each<[string,(pem:string)=>string]>([
+ ['text before it, as openssl prints it',pem=>`subject=CN = Fixture Root\n${pem}`],
+ ['spaces for line breaks, as YAML folds it',pem=>`root: ${pem.trim().replace(/\n/g,' ')}`],
+ ['base64 alone',pem=>pem.replace(/-----[^-]+-----/g,'')],
+])('reads a certificate with %s',async (_name,written)=>{
+ expect(await enroll([written(fixture('root.pem'))],['leaf'])).toBe(true);
+});
+it('trusts no chain with a certificate that its issuer revoked, even if that one is listed',async()=>{
+ const listed=['revoking-root','intermediate'].map(name=>fixture(`${name}.pem`));
+ const sent=['leaf-of-intermediate','intermediate'];
+ const revocations=vi.fn(async():Promise<Response>=>{throw new TypeError('fetch failed');});
+ vi.stubGlobal('fetch',revocations);
+ try{
+  // The list of revoked certificates cannot be loaded.
+  expect(await enroll(listed,sent)).toBe(true);
+  const der=Buffer.from(fixture('revoking-root.crl.pem').replace(/-----[^-]+-----/g,''),'base64');
+  revocations.mockImplementation(async()=>new Response(der));
+  expect(await enroll(listed,sent)).toBe(false);
+  expect(await enroll([...listed].reverse(),sent)).toBe(false);
+  expect(revocations).toHaveBeenCalledWith('http://crl.example.com/root.crl');
+ }finally{vi.unstubAllGlobals();}
 });

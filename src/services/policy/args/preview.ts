@@ -82,23 +82,6 @@ export function displayArgv(rule: string | undefined, argvJson: string, tool?: s
   return [script ?? redactArgs(list[0] ?? '')];
 }
 
-/** An emoji, or in the group a character without a visible form of its own: controls, format characters,
- *  blanks and every space but the ordinary one. Line breaks and tabs stay. */
-const INVISIBLE = new RegExp(String.raw`\p{RGI_Emoji}|((?![\n\t ])[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800\u{1d159}])`, 'gv');
-
-/** Writes the characters nobody can see as `\uXXXX`, as JSON and JavaScript do. An emoji can have some in it and stays whole. */
-export function showInvisible(text: string): string {
-  return text.replace(/\r\n/g, '\n').replace(INVISIBLE, (match, hidden: string | undefined) =>
-    hidden === undefined ? match : hidden.split('').map(unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''));
-}
-
-/** A held call on one line, from `displayArgv`. An argument that is empty or has a space, a quote or a
- *  backslash in it is written as a JSON string, so two different calls never look the same. */
-export function commandText(rule: string, argv: readonly string[]): string {
-  const quote = (arg: string): string => (/^$|[\s"\\]/.test(arg) ? JSON.stringify(arg) : arg);
-  return showInvisible((rule === ARGS_POLICY_RULE ? argv : argv.map(quote)).join(' '));
-}
-
 /** What the agent gets back about its own held call. */
 export function agentArgv(argvJson: string): string[] {
   const list = storedArgv(argvJson);

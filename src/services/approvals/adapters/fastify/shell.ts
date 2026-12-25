@@ -34,14 +34,20 @@ button:disabled{cursor:default;opacity:.4}
 #status:not(:empty){color:var(--fg);overflow-wrap:anywhere}
 `;
 
-/** Helpers both pages need. The theme follows the choice made in the admin UI. */
+/** Helpers both pages need. The theme follows the choice made in the admin UI. The error of `send` has the
+ *  code of a refusal. Without one, for example when a proxy gave up, nobody knows whether the gateway did
+ *  what a request `decides`: the error is `unsure`. */
 const SCRIPT = `
 try{if(localStorage.getItem('sd-theme')==='light')document.documentElement.classList.add('light')}catch{}
 const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
 const bytes=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
 const at=id=>document.getElementById(id);
 const show=text=>{at('status').textContent=text};
-const reason=async r=>(await r.json().catch(()=>({}))).error?.code;
+const send=async(url,body,decides)=>{
+const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','x-splicedock-csrf':'1'},body:JSON.stringify(body||{})}).catch(()=>({status:0,json:async()=>({})}));
+const answer=await r.json().catch(()=>({}));if(r.ok)return answer;
+const {code,message}=answer.error??{};
+throw Object.assign(Error(message??(r.status?'The gateway answered with HTTP '+r.status+'.':'The gateway did not answer.')),{refusal:code,unsure:decides&&!code&&(!r.status||r.status>499)})};
 `;
 
 /** A page of its own for a security key. `body` is trusted HTML and `script` runs after it. */

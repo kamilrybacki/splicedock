@@ -20,7 +20,8 @@
 //   POST /api/v1/approvals/:id/reject
 //   POST /api/v1/approvals/:id/consent-link (when webauthn_required)
 
-import { ARGS_POLICY_RULE, commandText, showInvisible } from '../../../../../policy/args/preview.js';
+import { ARGS_POLICY_RULE } from '../../../../../policy/args/preview.js';
+import { callHtml, commandParts, commandStart, commandText, directoryText, isolateRtl, showExactly } from '../../../../../policy/call-text.js';
 import { escapeHtml } from '../components.js';
 import { btnCls, icon, strongConsentHint, tag } from '../ui.js';
 import type { SkillReviewView } from '../types.js';
@@ -299,27 +300,22 @@ function drainRatio(requestedAt: number, expiresAt: number, now: number): string
   return Math.max(0, Math.min(1, rem / span)).toFixed(4);
 }
 
-function formatCommand({ tool, rule, argv }: ApprovalRowSummary): string {
-  return argv.length > 0 ? `${tool} ${commandText(rule, argv)}` : tool;
-}
-
-/** A quoted argument, which may lack its closing quote, or a gap. What lies between is a plain word.
- *  A quote always matches, so the time stays proportional to the length. */
-const WORDS = /("(?:[^"\\]|\\[^])*(?:"|\\?$)|\s+)/;
+const exactHtml = (text: string): string => callHtml(showExactly(text), escapeHtml);
 
 /** The whole command as HTML, with muted flags and the text that matched the rule in one `<mark>`. */
-function renderCommandHtml(row: ApprovalRowSummary): string {
-  const cmd = formatCommand(row);
-  const from = row.matched ? cmd.indexOf(row.matched) : -1;
-  const to = from + (row.matched?.length ?? 0);
+function renderCommandHtml({ tool, rule, argv, matched }: ApprovalRowSummary): string {
+  const cmd = [showExactly(tool), ...(argv.length > 0 ? [commandText(rule, argv)] : [])].join(' ');
+  const wordHtml = (word: string): string => isolateRtl(escapeHtml(word));
+  const from = matched ? cmd.indexOf(matched) : -1;
+  const to = from + (matched?.length ?? 0);
   let end = 0;
-  return cmd.split(WORDS).map((word) => {
+  return commandParts(cmd).map((word) => {
     const start = end;
     end += word.length;
     if (from < 0 || end <= from || start >= to) {
-      return word.length > 1 && word.startsWith('-') ? `<span class="q-flag">${escapeHtml(word)}</span>` : escapeHtml(word);
+      return word.length > 1 && word.startsWith('-') ? `<span class="q-flag">${wordHtml(word)}</span>` : wordHtml(word);
     }
-    const part = (a: number, b: number): string => escapeHtml(cmd.slice(Math.max(a, start), Math.min(b, end)));
+    const part = (a: number, b: number): string => wordHtml(cmd.slice(Math.max(a, start), Math.min(b, end)));
     return part(start, from) + (from >= start ? '<mark>' : '') + part(from, to) + (to <= end ? '</mark>' : '') + part(to, end);
   }).join('');
 }
@@ -338,7 +334,7 @@ function callerFacts({ rule, profile, cwd }: ApprovalRowSummary): string[] {
   const facts = profile ? [`<div><dt>Profile</dt><dd><code>${escapeHtml(profile)}</code></dd></div>`] : [];
   if (rule === ARGS_POLICY_RULE) return facts;
   const where = cwd
-    ? `<code>${escapeHtml(cwd)}</code>`
+    ? `<code>${callHtml(directoryText(cwd), escapeHtml)}</code>`
     : `<code class="text-warning">(legacy: none recorded; cannot be consumed)</code>`;
   return [...facts, `<div><dt title="Working directory (cwd)">Where</dt><dd>${where}</dd></div>`];
 }
@@ -425,14 +421,14 @@ function renderActiveRequest(
     }
   }
 
-  const json = escapeHtml(showInvisible(JSON.stringify({ tool: row.tool, argv: row.argv }, null, 2)));
+  const json = exactHtml(JSON.stringify({ tool: row.tool, argv: row.argv }, null, 2));
   const permalinkHtml = showPermalink
     ? `<div class="pb-2 pl-[18px] text-xs"><a href="/admin/approvals/${escapeHtml(encodeURIComponent(row.id))}" class="font-mono text-primary hover:underline">Permalink →</a></div>`
     : '';
 
   const data = `data-id="${id}" data-redirect="${escapeHtml(redirect)}"`;
   const decisionBar = pending
-    ? `<div class="q-decide" role="group" aria-label="Decision for ${escapeHtml(row.tool)}">
+    ? `<div class="q-decide" role="group" aria-label="Decision for ${escapeHtml(showExactly(row.tool))}">
         <button type="button" class="q-btn q-reject" ${data} onclick="handleApproval(this,'reject')">${icon('x', 'size-[18px]')}Reject</button>
         <button type="button" class="q-btn q-approve" ${data} onclick="handleApproval(this,'approve')">${icon('check', 'size-[18px]')}Approve${row.level === 'strong' ? icon('keyRound', 'size-[15px]') : ''}</button>
       </div>`
@@ -440,7 +436,7 @@ function renderActiveRequest(
 
   return `<article class="q-req approval-card" aria-labelledby="req-active">
   <div class="q-req-top">
-    <h2 id="req-active" class="q-tool">${escapeHtml(row.tool)}</h2>
+    <h2 id="req-active" class="q-tool">${exactHtml(row.tool)}</h2>
     ${rightHeader}
   </div>
   ${drainBar}
@@ -470,7 +466,7 @@ function renderQueueStrip(rows: readonly ApprovalRowSummary[], activeTab: string
         r.status === 'pending'
           ? `<span class="q-strip-t${rem < 60_000 ? ' is-urgent' : ''}" data-q-countdown data-expires="${escapeHtml(String(r.expires_at))}">${escapeHtml(fmtMMSS(rem))}</span>`
           : `<span class="q-strip-n">${escapeHtml(r.status)}</span>`;
-      return `<li id="approval-${escapeHtml(r.id)}"${on ? ' class="is-on"' : ''}><a href="${escapeHtml(href)}" class="q-strip-a"${on ? ' aria-current="true"' : ''}><span class="q-strip-n">${idx + 1}</span><span>${escapeHtml(r.tool)}</span>${timeHtml}</a></li>`;
+      return `<li id="approval-${escapeHtml(r.id)}"${on ? ' class="is-on"' : ''}><a href="${escapeHtml(href)}" class="q-strip-a"${on ? ' aria-current="true"' : ''}><span class="q-strip-n">${idx + 1}</span><span>${exactHtml(r.tool)}</span>${timeHtml}</a></li>`;
     })
     .join('');
   return `<ol class="q-strip" aria-label="Requests in queue">${items}</ol>`;
@@ -484,7 +480,7 @@ function renderUpNext(rows: readonly ApprovalRowSummary[], activeTab: string, se
   const items = rest
     .map(({ row, num }) => {
       const href = `/admin/approvals?status=${encodeURIComponent(activeTab)}&id=${encodeURIComponent(row.id)}`;
-      const cmd = row.argv.length > 0 ? commandText(row.rule, row.argv) : row.rule;
+      const cmd = row.argv.length > 0 ? commandStart(row.rule, row.argv, 80) : row.rule;
       const rem = row.expires_at - now;
       const timeHtml =
         row.status === 'pending'
@@ -492,7 +488,7 @@ function renderUpNext(rows: readonly ApprovalRowSummary[], activeTab: string, se
           : `<span class="q-row-t is-muted">${escapeHtml(utcClock(row.requested_at).slice(0, 5))}</span>`;
       return `<a href="${escapeHtml(href)}" class="q-row">
   <span class="q-row-n">${num}</span>
-  <span class="q-row-main"><b>${escapeHtml(row.tool)}</b><code>${escapeHtml(truncate(cmd, 80))}</code></span>
+  <span class="q-row-main"><b>${exactHtml(row.tool)}</b><code>${callHtml(cmd, escapeHtml)}</code></span>
   ${timeHtml}${icon('chevronRight', 'size-4')}
 </a>`;
     })
@@ -505,9 +501,9 @@ function renderUpNext(rows: readonly ApprovalRowSummary[], activeTab: string, se
 
 function renderLastDecision(last: ApprovalRowSummary | null | undefined, now: number): string {
   if (!last) return '';
-  const cmd = truncate(formatCommand(last), 56);
+  const cmd = `${exactHtml(last.tool)} ${callHtml(commandStart(last.rule, last.argv, 56), escapeHtml)}`;
   const verbCls = last.status === 'rejected' || last.status === 'failed' ? ' class="is-no"' : '';
-  return `<p class="q-done">Last decision · <b${verbCls}>${escapeHtml(last.status)}</b> <code>${escapeHtml(cmd)}</code> · <span data-q-rel="${escapeHtml(String(last.requested_at))}">${escapeHtml(relAge(last.requested_at, now))}</span></p>`;
+  return `<p class="q-done">Last decision · <b${verbCls}>${escapeHtml(last.status)}</b> <code>${cmd}</code> · <span data-q-rel="${escapeHtml(String(last.requested_at))}">${escapeHtml(relAge(last.requested_at, now))}</span></p>`;
 }
 
 function renderHistorySheet(
@@ -606,7 +602,7 @@ export function renderApprovalDetail(view: ApprovalDetailInput): string {
   <div class="q-head">
     <div>
       <div class="q-eyebrow">Approval request</div>
-      <h1 class="q-title">${escapeHtml(row.tool)}</h1>
+      <h1 class="q-title">${exactHtml(row.tool)}</h1>
     </div>
   </div>
   ${renderActiveRequest(row, redirect, now, false)}
