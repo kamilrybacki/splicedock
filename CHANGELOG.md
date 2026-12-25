@@ -6,6 +6,37 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [8.0.0] - 2026-12-25
+
+### Upgrade notes
+
+Back up the database, update, and then read the warnings that the log shows after the first
+start. Most of them name a setting that the gateway ignored without a word until now.
+
+- **`skills` globs of a profile** match the path and the URI of a skill from an MCP server, not
+  its bare name. Name the path, for example `acme/**`.
+- **`http` and `cli` calls without a required parameter are refused.** An `http` tool that is
+  not a `GET` also needs its path parameters. Set `default: ""` where the path may end there.
+- **Two entries under `tools` with one name:** the last one is used. Look for
+  `config tools share a name` and `refresh_names_taken` in the log.
+- **Held calls in the audit log** have the decision `approval`, not `deny`. Adapt filters and
+  alerts.
+- **Errors of the admin API** all have the form `{"error": {"code", "message"}}`. Adapt scripts
+  that read `statusCode` or `message` at the top.
+- **An API that redirects to another server** gets the request without the credential. Point
+  `url` at the final server if it needs one.
+- **`SPLICEDOCK_REQUIRE_POSTGRES`** is on with every value except `0`, `false`, `off` and `no`.
+  The gateway then does not start without `SPLICEDOCK_DB_DSN`.
+- **An empty `SPLICEDOCK_DB_PATH`** means the default file,
+  `/var/splicedock/data/splicedock.db`. Check that the gateway can write there.
+- **`APPROVAL_TTL_SEC`** takes only whole seconds. `10m` used to mean ten seconds; now the
+  configuration applies.
+- **`splicedock` with an argument that it does not know** does not start.
+- **The metrics** `splicedock_sessions_active`, `splicedock_sessions_total` and
+  `splicedock_upstream_connections_active` are gone. Nothing ever set them.
+- **An SQLite file** keeps its size although old threat lists are deleted. To give the space
+  back, see "Make an SQLite file smaller" in [self-hosting](docs/self-hosting.md).
+
 ### Added
 
 - **Parameters of `http` and `cli` tools can be numbers and booleans.** `format: number` or
