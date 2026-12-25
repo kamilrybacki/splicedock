@@ -546,11 +546,6 @@ li { margin-bottom: 9px; }
   color: var(--code-bar-fg);
   border-bottom: 1px solid var(--border);
 }
-.terminal figcaption span:last-child {
-  font-size: 10px;
-  opacity: 0.45;
-  white-space: nowrap;
-}
 .terminal pre {
   padding: 16px 18px 42px;
   margin: 0;
@@ -1044,7 +1039,6 @@ footer a:hover { color: var(--fg); }
   .path-split { grid-template-columns: 1fr; }
   .terminal pre { font-size: 12px; padding: 14px 14px 40px; }
   .terminal figcaption { font-size: 10.5px; padding: 9px 12px; }
-  .terminal figcaption span:last-child { display: none; }
   .demo-bar { padding: 9px 12px; }
   .demo-caption { padding: 11px 12px; font-size: 12px; }
   .flow { flex-direction: column; align-items: stretch; }

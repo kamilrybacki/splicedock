@@ -231,7 +231,7 @@ All notable changes to this project are recorded here. The format follows
   reviews, credentials and strong approvals work, and what policy rules, the circuit
   breaker and Code Mode preflight do not cover. Configuration examples that did not load
   or start were repaired. The Guard page describes `mcp_guard.sensitive_namespaces`, which
-  no page mentioned.
+  no page mentioned. Code examples show their title on phones as well.
 
 ## [7.7.2] - 2026-12-22
 
