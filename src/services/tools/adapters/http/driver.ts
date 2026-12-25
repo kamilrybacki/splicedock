@@ -9,12 +9,14 @@ export type { McpCallResult } from '../../../../contracts/internal/mcp/result.js
 
 import type { HttpExchange, HttpRequest } from '../../../../contracts/outbound/http/exchange.js';
 export type { HttpExchange, HttpRequest } from '../../../../contracts/outbound/http/exchange.js';
+import type { OnSend } from '../../../../contracts/outbound/on-send.js';
 
 export async function callHttpTool(
   config: HttpToolConfig,
   args: Record<string, string>,
   broker: CredentialBroker,
   exchange?: HttpExchange,
+  onSend?: OnSend,
 ): Promise<McpCallResult> {
   const body = buildBody(config.params ?? [], args);
   if ('error' in body) {
@@ -34,6 +36,7 @@ export async function callHttpTool(
     );
     const headers = { ...callerHeaders, ...authHeaders };
     signal.throwIfAborted();
+    await onSend?.();
     return fetch(request.url, {
       method: request.method, headers, body: request.body, signal,
       ...(exchange ? { redirect: 'error' as const } : {}),

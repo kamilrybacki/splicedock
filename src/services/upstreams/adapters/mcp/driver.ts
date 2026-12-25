@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { OperationExchange } from '../../../../contracts/outbound/operation/exchange.js';
+import type { OnSend } from '../../../../contracts/outbound/on-send.js';
 import type { ToolResult } from '../../../../contracts/outbound/tool-result.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
@@ -110,12 +111,20 @@ export function proxyDriverNamespace(key: string): string {
   return key.split(DRIVER_KEY_SEPARATOR)[0]!;
 }
 
+/** One `tools/call` on its way out. */
+interface OutgoingCall {
+  readonly params: { name: string; arguments: Record<string, unknown> };
+  readonly onSend: OnSend | undefined;
+  /** The URL that Code Mode preflight reviewed: only this request may leave, and only once. */
+  readonly reviewedUrl?: string;
+  /** Whether the request left the gateway. */
+  sent: boolean;
+}
+
 interface ManifestTool { name: string; description?: string; inputSchema: McpToolDef['inputSchema'] }
 
 export class McpProxyDriver {
-  private readonly reviewedCall = new AsyncLocalStorage<{ url: string; params: { name: string; arguments: Record<string, unknown> }; sent: boolean }>();
-  /** Set for each `tools/call`: whether its request left the gateway. */
-  private readonly outgoing = new AsyncLocalStorage<{ sent: boolean }>();
+  private readonly outgoing = new AsyncLocalStorage<OutgoingCall>();
   /** Requests running on each session. A replaced session closes after its last one. */
   private readonly inFlight = new Map<Client, number>();
   private client: Client | null = null;
@@ -182,21 +191,22 @@ export class McpProxyDriver {
     }
     // Resolve on every transport request, including reconnects and retries.
     const upstreamFetch: typeof fetch = async (input, init) => {
-      const reviewed = this.reviewedCall.getStore();
-      if (reviewed) {
+      const call = this.outgoing.getStore();
+      if (call?.reviewedUrl !== undefined) {
         const destination = input instanceof Request ? input.url : String(input);
         const rpc = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
-        if (reviewed.sent || destination !== reviewed.url || init?.method !== 'POST' ||
-            rpc?.method !== 'tools/call' || JSON.stringify(rpc.params) !== JSON.stringify(reviewed.params)) {
+        if (call.sent || destination !== call.reviewedUrl || init?.method !== 'POST' ||
+            rpc?.method !== 'tools/call' || JSON.stringify(rpc.params) !== JSON.stringify(call.params)) {
           throw Error('Unexpected transport request during Code Mode replay');
         }
-        reviewed.sent = true;
       }
       const headers = new Headers(init?.headers);
       for (const [name, value] of Object.entries(await buildAuthHeaders(this.config.auth, this.mintIdentity(), this.config.name, this.broker))) headers.set(name, value);
-      const call = this.outgoing.getStore();
-      if (call) call.sent = true;
-      return fetch(input, { ...init, headers, ...(reviewed ? { redirect: 'error' as const } : {}) });
+      if (call && !call.sent) {
+        await call.onSend?.();
+        call.sent = true;
+      }
+      return fetch(input, { ...init, headers, ...(call?.reviewedUrl !== undefined ? { redirect: 'error' as const } : {}) });
     };
 
     if (this.config.transport === 'sse') {
@@ -326,7 +336,9 @@ export class McpProxyDriver {
     }
   }
 
-  async callReviewedTool(namespacedName: string, args: Record<string, unknown>, exchange: OperationExchange, signal: AbortSignal): Promise<ToolResult> {
+  async callReviewedTool(
+    namespacedName: string, args: Record<string, unknown>, exchange: OperationExchange, signal: AbortSignal, onSend?: OnSend,
+  ): Promise<ToolResult> {
     this.assertCallerMayUseMintedAuth();
     const name = namespacedName.replace(`${this.config.name}__`, '');
     if (this.config.transport === 'sse') {
@@ -343,19 +355,19 @@ export class McpProxyDriver {
       if (this.client !== client || await this.mintedCredentialRotated() || this.client !== client) {
         throw Error('MCP session changed before reviewed call');
       }
-      const context = { url, params, sent: false };
+      const call: OutgoingCall = { params, onSend, reviewedUrl: url, sent: false };
       try {
-        const result = await this.using(client, c => this.reviewedCall.run(context, () => c.callTool(params, undefined, { signal })));
-        if (!context.sent) throw Error('MCP reviewed call did not reach the checked transport');
+        const result = await this.using(client, c => this.outgoing.run(call, () => c.callTool(params, undefined, { signal })));
+        if (!call.sent) throw Error('MCP reviewed call did not reach the checked transport');
         return result as ToolResult;
       } catch (error) {
-        this.failed(client, error, context.sent); // Never sent again: the review covers one request.
+        this.failed(client, error, call.sent); // Never sent again: the review covers one request.
         throw error;
       }
     });
   }
 
-  async callTool(namespacedName: string, args: Record<string, unknown>): Promise<UpstreamCallResult> {
+  async callTool(namespacedName: string, args: Record<string, unknown>, onSend?: OnSend): Promise<UpstreamCallResult> {
     this.assertCallerMayUseMintedAuth();
     const originalName = namespacedName.replace(`${this.config.name}__`, '');
     if (!this.knownTools.has(originalName) && this.assessmentUnadmitted) {
@@ -375,7 +387,7 @@ export class McpProxyDriver {
     if (await this.mintedCredentialRotated()) {
       try { await this.reopen(); } catch { return this.notConnected(); }
     }
-    return await this.deliver(originalName, args);
+    return await this.deliver(originalName, args, onSend);
   }
 
   /**
@@ -385,7 +397,7 @@ export class McpProxyDriver {
    * It did not take the call then, so the call goes out again on a new session. After any other
    * failure it can have run, and only `retry` in the config allows a second attempt.
    */
-  private async deliver(name: string, args: Record<string, unknown>): Promise<UpstreamCallResult> {
+  private async deliver(name: string, args: Record<string, unknown>, onSend: OnSend | undefined): Promise<UpstreamCallResult> {
     const params = { name, arguments: args };
     const definition = this.toolDefinition(name);
     const { max_attempts: max = 1, backoff_ms: backoff = 500 } = this.config.retry ?? {};
@@ -406,11 +418,11 @@ export class McpProxyDriver {
       if (!this.knownTools.has(name) || this.toolDefinition(name) !== definition) {
         return unanswered ? this.withoutResult(unanswered.error) : this.notAdmitted(name);
       }
-      const request = { sent: false };
+      const call: OutgoingCall = { params, onSend, sent: false };
       try {
-        return await this.using(client, c => this.outgoing.run(request, () => c.callTool(params))) as UpstreamCallResult;
+        return await this.using(client, c => this.outgoing.run(call, () => c.callTool(params))) as UpstreamCallResult;
       } catch (error) {
-        const failure = this.failed(client, error, request.sent);
+        const failure = this.failed(client, error, call.sent);
         if (failure === 'unknown') unanswered = { error };
         if (failure === 'not_run' && !resent) resent = true;
         else if (attempt < max) await new Promise(res => setTimeout(res, backoff * 2 ** (attempt++ - 1)));

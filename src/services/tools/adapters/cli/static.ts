@@ -1,5 +1,6 @@
 import type { ToolResult } from '../../../../contracts/outbound/tool-result.js';
 import type { OperationExchange } from '../../../../contracts/outbound/operation/exchange.js';
+import type { OnSend } from '../../../../contracts/outbound/on-send.js';
 import { spawn } from 'node:child_process';
 import type { CliToolConfig } from '../../../../config/types.js';
 import type { McpCallResult } from '../../../../contracts/internal/mcp/result.js';
@@ -11,6 +12,7 @@ export async function callCliTool(
   whitelist: string[],
   exchange?: OperationExchange,
   signal?: AbortSignal,
+  onSend?: OnSend,
 ): Promise<ToolResult> {
   if (!whitelist.includes(config.command)) {
     return { content: [{ type: 'text', text: `Command '${config.command}' is not in whitelist` }], isError: true };
@@ -21,7 +23,7 @@ export async function callCliTool(
     signal?.throwIfAborted();
     const env = buildRestrictedEnv(config.env);
     try {
-      const { stdout, stderr, exitCode } = await runProcess(config.command, resolvedArgs, env, config.timeout_ms, cwd);
+      const { stdout, stderr, exitCode } = await runProcess(config.command, resolvedArgs, env, config.timeout_ms, cwd, onSend);
       if (exitCode !== 0) return { content: [{ type: 'text', text: `Exit ${exitCode}: ${stderr || stdout}` }], isError: true };
       return { content: [{ type: 'text', text: stdout || stderr }] };
     } catch (err) {
@@ -59,9 +61,10 @@ function buildRestrictedEnv(declaredVars: string[]): NodeJS.ProcessEnv {
 
 const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 
-function runProcess(command: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number, cwd?: string): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+function runProcess(command: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number, cwd?: string, onSend?: OnSend): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { env, cwd, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
+    child.once('spawn', () => { onSend?.().catch(() => undefined); }); // The caller awaits the same promise.
     let stdout = ''; let stderr = '';
     let stdoutBytes = 0; let stderrBytes = 0;
     child.stdout.on('data', (chunk: Buffer) => {

@@ -245,7 +245,7 @@ export function makePages(config, quickstart) {
       ['approval', 'What happens to a held call', paragraph('When a call hits an approval rule, Splicedock does not run it. The agent gets a tool error with an <code>approval_id</code> and <code>expires_at</code>, and the request appears on the <strong>Approvals</strong> page. Devices that turned on <a href="webui.html#phone">phone notifications</a> get an alert. The agent can wait for the decision with <code>approvals__wait</code>, up to 120 seconds per call, and then has to retry the call itself.') +
         '<div class="path-split">' +
           '<div class="path-box happy"><h3>Approved</h3><ul>' +
-            '<li>The operator checks the request and taps <strong>Approve</strong>, then confirms with a security key when strong approval is required. For a <code>cli</code> rule the page shows the exact arguments. For an <code>args</code> rule it shows a preview: text over 200 characters is cut and values that look like secrets are hidden.</li>' +
+            '<li>The operator checks the request and taps <strong>Approve</strong>, then confirms with a security key when strong approval is required. For a <code>cli</code> rule the page shows the exact arguments. For an <code>args</code> rule it shows all arguments and hides values that look like secrets.</li>' +
             '<li>The approval is good for <strong>one run</strong>. It is bound to the profile token, the tool, the arguments and the working directory, and it stays valid until <code>expires_at</code>.</li>' +
             '<li>The agent retries the same call. The command runs and the approval is used up when it starts.</li>' +
           '</ul></div>' +

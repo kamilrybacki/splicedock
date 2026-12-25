@@ -1,5 +1,6 @@
 import type { ToolResult } from '../../../../contracts/outbound/tool-result.js';
 import type { OperationExchange } from '../../../../contracts/outbound/operation/exchange.js';
+import type { OnSend } from '../../../../contracts/outbound/on-send.js';
 import type { PolicyDecisionEvent, ToolHooks } from '../../hooks.js';
 import { NO_CLI_PROFILES, type CliProfile } from '../../../policy/cli/profiles/index.js';
 import { requireSecret } from '../../../secrets/adapters/vault/guard.js';
@@ -131,6 +132,7 @@ export async function callReviewedCliPassthrough(
   broker: CredentialBroker,
   exchange: OperationExchange,
   signal: AbortSignal,
+  onSend?: OnSend,
 ): Promise<ToolResult> {
   if (!whitelist.includes(config.command)) return errorResult('Command is not in cli_whitelist') as ToolResult;
   const approvalContext = args.approval_context;
@@ -152,7 +154,7 @@ export async function callReviewedCliPassthrough(
   }
   const cwd = kind === 'run' ? resolveRunCwd(args.cwd) : process.cwd();
   return exchange({ driver: 'cli_passthrough', command: config.command, argv, cwd, approvalContext }, async () =>
-    await callCliPassthrough(config, kind, args, whitelist, broker, { argv, cwd, signal }) as ToolResult);
+    await callCliPassthrough(config, kind, args, whitelist, broker, { argv, cwd, signal }, onSend) as ToolResult);
 }
 
 export async function callCliPassthrough(
@@ -162,6 +164,8 @@ export async function callCliPassthrough(
   whitelist: string[],
   broker: CredentialBroker,
   reviewed?: { argv: readonly string[]; cwd: string; signal: AbortSignal },
+  /** For an approval that an `args` rule asked for; `cli` rules settle their own below. */
+  onSend?: OnSend,
 ): Promise<McpCallResult> {
   reviewed?.signal.throwIfAborted();
   if (args.approval_context !== undefined && (typeof args.approval_context !== 'string' || args.approval_context.length > 500)) return errorResult('approval_context must be at most 500 characters');
@@ -348,7 +352,12 @@ export async function callCliPassthrough(
   // The spawn listener cannot await, so keep the finalize promise: the
   // execution result is recorded only once the approval is consumed.
   let finalizing: Promise<void> = Promise.resolve();
-  hooks.onSpawn = () => { spawned = true; finalizing = safeHook(onSpawn, 'finalize'); return finalizing; };
+  hooks.onSpawn = () => {
+    spawned = true;
+    void safeHook(onSend, 'finalize');
+    finalizing = safeHook(onSpawn, 'finalize');
+    return finalizing;
+  };
   const settleResult = async (success: boolean): Promise<void> => {
     if (!reservedId || !spawned || resultSettled) return;
     resultSettled = true;

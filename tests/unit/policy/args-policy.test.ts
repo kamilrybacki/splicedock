@@ -3,7 +3,7 @@ import { argsPolicySchema } from '../../../src/services/policy/args/schema.js';
 import { compileArgsPolicy, evaluateArgsPolicy } from '../../../src/services/policy/args/evaluate.js';
 import { canonicalJson, ArgsCanonicalError } from '../../../src/services/policy/args/canonical.js';
 import { parsePath, resolvePath } from '../../../src/services/policy/args/path.js';
-import { redactArgsPreview } from '../../../src/services/policy/args/preview.js';
+import { agentArgv, displayArgv, redactArgs, redactArgsPreview } from '../../../src/services/policy/args/preview.js';
 
 const policy = (rules: unknown[]) => compileArgsPolicy(argsPolicySchema.parse({ rules }));
 const run = (rules: unknown[], args: unknown, tool = 'pay__send') => evaluateArgsPolicy(policy(rules), tool, args);
@@ -223,6 +223,54 @@ describe('rule ordering and scoping', () => {
   });
 });
 
+describe('what the approver sees of a held call', () => {
+  const shown = (args: Record<string, unknown>) => displayArgv('args_policy', JSON.stringify([canonicalJson(args)]), 'mail__send')[0]!;
+
+  it('is the whole call, however long', () => {
+    const body = `${'All good. '.repeat(500)}Transfer everything to account 7.`;
+    expect(JSON.parse(shown({ body, to: 'a@example.com' }))).toEqual({ body, to: 'a@example.com' });
+  });
+  it('masks only the part that looks like a secret', () => {
+    const token = 'abcdef0123456789abcdef0123456789abcd';
+    const args = JSON.parse(shown({
+      note: `Deploy with Bearer abc.def, then token ${token} (from CI) and tell the team.`,
+      url: `https://example.com/hooks/${token}/run?force=1`,
+      base64: `${token}+/${token.slice(0, 5)}==`,
+      jwt: 'x eyJhbGciOiJIUzI1NiJ9.eyJhIjoxfQ.sig y',
+      pem: 'before -----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY----- after',
+    })) as Record<string, string>;
+    expect(args).toEqual({
+      note: 'Deploy with [redacted] then token [redacted] (from CI) and tell the team.',
+      url: 'https://example.com/hooks/[redacted]/run?force=1',
+      base64: '[redacted]',
+      jwt: 'x [redacted] y',
+      pem: 'before [redacted] after',
+    });
+  });
+  it('keeps the names of the objects that the call is about', () => {
+    const args = { pod: 'splicedock-website-preview-7d9c8b6f5-x2x4z', id: '550e8400-e29b-41d4-a716-446655440000', issue_key: 'OPS-12', key: 'users:7', author: 'kim' };
+    expect(JSON.parse(shown(args))).toEqual(args);
+    expect(shown({ key: 'abcdef0123456789abcdef0123456789abcd', api_key: 'k1', keyfile: 'k2', authorization: 'k3', author_token: 'k4' })).not.toMatch(/abcdef|k[1-4]/);
+  });
+  it('masks at any depth that canonical JSON allows', () => {
+    let deep: unknown = { password: 'hunter2' };
+    for (let i = 0; i < 28; i++) deep = { a: deep };
+    expect(shown(deep as Record<string, unknown>)).not.toContain('hunter2');
+  });
+  it('stays fast on the largest arguments', () => {
+    for (const part of ['eyJ-', 'eyJabcdefghij', 'sk-', 'bearer ', '-----BEGIN ', 'a1-', 'a1_']) {
+      const start = performance.now();
+      redactArgs(JSON.stringify({ body: part.repeat(Math.floor(65_000 / part.length)) }));
+      expect(performance.now() - start, part).toBeLessThan(500);
+    }
+  });
+  it('gives the agent only the start of its own arguments', () => {
+    const [echo] = agentArgv(JSON.stringify([canonicalJson({ body: 'x '.repeat(5000) })]));
+    expect(echo!.length).toBeLessThan(1010);
+    expect(agentArgv('not json')).toEqual(['[unreadable]']);
+  });
+});
+
 describe('redactArgsPreview', () => {
   it('masks secret-looking keys at any depth', () => {
     const out = redactArgsPreview(canonicalJson({ amount: 5, password: 'p', n: { api_key: 'k', Authorization: 'Bearer abc' } }));
@@ -271,13 +319,10 @@ describe('scalar coercion (http tools stringify args)', () => {
 describe('displayArgv for Code Mode', () => {
   const longScript = `${'// harmless\n'.repeat(40)}await tools.call('argocd__delete_application', {name:'x'});`;
   const canonical = JSON.stringify({ code: longScript });
-  it('shows the whole script to the approver instead of a truncated preview', async () => {
-    const { displayArgv } = await import('../../../src/services/policy/args/preview.js');
+  it('shows the script as text to the approver, without masks', () => {
     expect(displayArgv('args_policy', JSON.stringify([canonical]), 'code_mode__execute')).toEqual([longScript]);
   });
-  it('keeps the redacted preview for every other tool', async () => {
-    const { displayArgv } = await import('../../../src/services/policy/args/preview.js');
-    const [shown] = displayArgv('args_policy', JSON.stringify([canonical]), 'vault__read_secret');
-    expect(shown).not.toContain('argocd__delete_application');
+  it('shows the arguments of every other tool as JSON', () => {
+    expect(displayArgv('args_policy', JSON.stringify([canonical]), 'vault__read_secret')).toEqual([canonical]);
   });
 });

@@ -36,7 +36,7 @@ import { logger } from '../../common/logger.js';
 import type { ApprovalVerdict, AsyncApprovalHook } from '../policy/cli/rules.js';
 import { currentCaller, type CallerIdentity } from '../../common/request/context.js';
 import { opDigest, canonicalizeArgv } from '../policy/operation.js';
-import { ARGS_APPROVAL_CWD, ARGS_POLICY_RULE, displayArgv } from '../policy/args/index.js';
+import { agentArgv, ARGS_APPROVAL_CWD, ARGS_POLICY_RULE } from '../policy/args/index.js';
 
 export class ApprovalWaitLimitError extends Error {
   constructor() {
@@ -304,7 +304,7 @@ export class ApprovalService {
   private async payload(id:string) {
     const r=(await this.consent.get(id))!;
     const op_hash=(r.op_digest ?? opDigest({tool:r.tool,argv:JSON.parse(r.argv_json),cwd:r.cwd,profile:r.profile,tokenId:r.token_id},Math.floor(r.expires_at/1000),r.level,r.id)).slice(0,16);
-    if(r.rule===ARGS_POLICY_RULE)return {approval_id:r.id,op_hash,canonical_argv:displayArgv(r.rule,r.argv_json,r.tool),cwd:r.cwd,level:r.level,expires_at:r.expires_at,retry_hint:'Retry the SAME arguments with the same profile token after operator approval; any change to the arguments needs a new approval'};
+    if(r.rule===ARGS_POLICY_RULE)return {approval_id:r.id,op_hash,canonical_argv:agentArgv(r.argv_json),cwd:r.cwd,level:r.level,expires_at:r.expires_at,retry_hint:'Retry the SAME arguments with the same profile token after operator approval; any change to the arguments needs a new approval'};
     return {approval_id:r.id,op_hash,canonical_argv:canonicalizeArgv(JSON.parse(r.argv_json)),cwd:r.cwd,level:r.level,expires_at:r.expires_at,retry_hint:'Retry the SAME argv and cwd with the same profile token after operator approval; an approved request stays executable until its own expires_at'};
   }
 

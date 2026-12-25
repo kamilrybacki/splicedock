@@ -45,6 +45,14 @@ All notable changes to this project are recorded here. The format follows
   answer no longer throws the session away, and a server that was down while the gateway
   renewed its credential works again without a restart. Code Mode preflight opens the
   connection to an MCP server itself, and does not need an earlier call any more.
+- **The approver sees the whole call.** The card for an `args` rule cut text after 200
+  characters and all arguments after 1000, so the end of a long call was invisible. It now
+  shows everything and hides only the parts that look like secrets. Names such as
+  `issue_key`, Kubernetes object names and UUIDs stay readable.
+- **An approval for an `args` rule is spent when the call leaves the gateway.** For an
+  `http` tool it was spent before the credential was read, so a missing credential cost
+  the approval. For CLI tools it was never marked as used, and when a `cli` rule held the same
+  call as well, the first approval was lost while you gave the second one.
 - **Each Code Mode script runs in a sandbox of its own.** All scripts used to share one, and
   a script that recursed too deeply could damage it: later scripts then returned `null`
   until the next restart. Too deep recursion now ends only that script, with

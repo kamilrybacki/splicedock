@@ -35,8 +35,8 @@ policy_defaults:
       terminal('Result seen by the agent (isError: true)', 'Approval required: {"approval_id":"7b1c…","op_hash":"…","canonical_argv":["{\\"amount\\":500,\\"recipient\\":\\"acme\\"}"],"cwd":"args:v1","level":"weak","expires_at":1767000000000,"retry_hint":"Retry the SAME arguments with the same profile token after operator approval; any change to the arguments needs a new approval"}. Retry the SAME arguments within 600s after approval (approval id: 7b1c…).') +
       paragraph('The agent then waits for you with the approvals tool, up to 120 seconds per call:') +
       terminal('Arguments for approvals__wait', '{"id":"7b1c…","timeout_s":120}') +
-      '<ol start="6"><li><strong>You approve on your phone</strong> in the approvals page. The card shows the tool, the rule name and a preview of the arguments. Values that look like secrets are hidden and text over 200 characters is cut.</li>' +
-      '<li><strong>The agent retries the exact same call.</strong> It runs. The approval is spent when the gateway starts the request, so a third call needs a new one.</li></ol>' +
+      '<ol start="6"><li><strong>You approve on your phone</strong> in the approvals page. The card shows the tool, the rule name and all arguments. Values that look like secrets are hidden.</li>' +
+      '<li><strong>The agent retries the exact same call.</strong> It runs. The approval is spent when the request leaves the gateway, so a third call needs a new one.</li></ol>' +
       paragraph('A rule with <code>action: deny</code> never waits. The agent sees this and the call is not sent:') +
       terminal('Result seen by the agent (isError: true)', 'Denied by policy.args_policy.secret')],
 
@@ -166,7 +166,8 @@ policy_defaults:
         ['<code>argv_len</code>', 'The number of top-level argument keys. Argument values are never written to the audit log or metrics.'],
       ])],
 
-    ['approval', 'How approval is bound to the call', paragraph('An approval is one-shot and tied to the exact call. The hash covers the tool id and the arguments as canonical JSON with sorted keys. Key order does not matter, but any changed value does. The approval is spent when the gateway starts the request, even if the backend cannot be reached or a credential is missing. It is released only when the gateway has no connection to the MCP server and cannot open one. An MCP server can receive an approved call twice if the connection breaks in the middle; see <a href="tools.html#mcp">MCP server</a>. The approvals card shows a preview of the arguments, not all of them: values that look like secrets are hidden, text over 200 characters is cut, and the preview ends after 1000 characters. The approval still covers the full arguments, so reject a call when the part you need to see is cut.')],
+    ['approval', 'How approval is bound to the call', paragraph('An approval is one-shot and tied to the exact call. The hash covers the tool id and the arguments as canonical JSON with sorted keys. Key order does not matter, but any changed value does. The approval is spent when the request leaves the gateway or the command starts, even if the backend then fails. When nothing left, for example because a credential was missing or another rule held the call, you can still use it until it expires.') +
+      paragraph('The approvals card shows all arguments. Values that look like secrets are hidden, and so are the values of keys such as <code>password</code> or <code>api_key</code>. The approval always covers the real values, so reject a call when a hidden part matters for your decision. The agent gets back only the first 1000 characters of its arguments.')],
 
     ['troubleshooting', 'Troubleshooting', table(['Startup message', 'Cause and fix'], [
       ['<code>invalid path: …</code>', 'The path does not parse. Check dots, brackets and empty segments, for example <code>a..b</code> or <code>a[</code>.'],

@@ -13,6 +13,7 @@ import {
 } from '@modelcontextprotocol/server';
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import type { ToolResult } from '../../../../contracts/outbound/tool-result.js';
+import type { OnSend } from '../../../../contracts/outbound/on-send.js';
 import type { ProfileAccess } from '../../../profiles/base.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
 import type { ToolRegistry } from '../../../tools/registry.js';
@@ -303,8 +304,20 @@ export function buildMcpServer(
       if (simulated) preflight.hold(gate.settle);
       else settle = gate.settle;
     }
-    let sent = false;
-    const markSent = async (): Promise<void> => { sent = true; await settle?.dispatched(); };
+    // An approval is spent when the call leaves the gateway. Until then a failure gives it back.
+    let sending: Promise<void> | undefined;
+    const onSend: OnSend = () => (sending ??= settle?.dispatched() ?? Promise.resolve());
+    /** Never throws: a call that ran must not look failed because its approval could not be updated. */
+    const settleCall = async (success: boolean): Promise<void> => {
+      if (!settle) return;
+      try {
+        if (!sending) return await settle.preSendFailure();
+        await sending;
+        await settle.result(success);
+      } catch (err) {
+        logger.error('approval settle failed', { tool: safeName, error: err instanceof Error ? err.message : String(err) });
+      }
+    };
 
     const start = Date.now();
     // Bounded labels only: the registered tool name and its config namespace, never arguments.
@@ -321,14 +334,13 @@ export function buildMcpServer(
     });
     try {
       const result = await route();
-      await settle?.result(!result.isError);
+      await settleCall(!result.isError);
       if (result.isError) errorKind = 'tool_error';
       return result;
     } catch (err) {
       errorKind = 'exception';
       span.recordException(err instanceof Error ? err : String(err));
-      if (!sent) await settle?.preSendFailure();
-      else await settle?.result(false);
+      await settleCall(false);
       throw err;
     } finally {
       const durationMs = Date.now() - start;
@@ -506,21 +518,19 @@ export function buildMcpServer(
           }
         }
         if (!driver) throw new Error(`No proxy driver for namespace '${namespace}'`);
-        await markSent();
         const result = operation && signal
-          ? await driver.callReviewedTool(toolName, rawArgs, operation, signal)
-          : await driver.callTool(toolName, rawArgs) as ToolResult;
+          ? await driver.callReviewedTool(toolName, rawArgs, operation, signal, onSend)
+          : await driver.callTool(toolName, rawArgs, onSend) as ToolResult;
         return await spillFor(backendConfig ?? entry.config as McpProxyToolConfig, result);
       }
 
       if (entry.driver === 'http') {
         const httpConfig = entry.config as HttpToolConfig;
-        await markSent();
-        return await callHttpTool(httpConfig, stringArgs, broker, exchange) as ToolResult;
+        return await callHttpTool(httpConfig, stringArgs, broker, exchange, onSend) as ToolResult;
       }
 
       if (entry.driver === 'cli') {
-        return await callCliTool(entry.config as CliToolConfig, stringArgs, cliWhitelist, operation, signal) as ToolResult;
+        return await callCliTool(entry.config as CliToolConfig, stringArgs, cliWhitelist, operation, signal, onSend) as ToolResult;
       }
 
       if (entry.driver === 'cli_passthrough') {
@@ -529,8 +539,8 @@ export function buildMcpServer(
         if (!kind) {
           return { content: [{ type: 'text', text: `Unknown passthrough variant for '${safeName}'` }], isError: true } as ToolResult;
         }
-        if (operation && signal) return callReviewedCliPassthrough(entry.config as CliPassthroughToolConfig, kind, rawArgs, cliWhitelist, broker, operation, signal);
-        return await callCliPassthrough(entry.config as CliPassthroughToolConfig, kind, rawArgs, cliWhitelist, broker) as ToolResult;
+        if (operation && signal) return callReviewedCliPassthrough(entry.config as CliPassthroughToolConfig, kind, rawArgs, cliWhitelist, broker, operation, signal, onSend);
+        return await callCliPassthrough(entry.config as CliPassthroughToolConfig, kind, rawArgs, cliWhitelist, broker, undefined, onSend) as ToolResult;
       }
 
       return { content: [{ type: 'text', text: 'Unknown driver type' }], isError: true } as ToolResult;

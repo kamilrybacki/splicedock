@@ -173,7 +173,7 @@ describe('buildMcpServer — call routing', () => {
 
     // Call alpha tool
     const alphaResult = await callHandler({ params: { name: 'alpha__search', arguments: { q: 'test' } } });
-    expect(driverAlpha.callTool).toHaveBeenCalledWith('alpha__search', { q: 'test' });
+    expect(driverAlpha.callTool).toHaveBeenCalledWith('alpha__search', { q: 'test' }, expect.any(Function));
     expect(driverBeta.callTool).not.toHaveBeenCalled();
     expect(alphaResult.content[0].text).toBe('alpha result');
     expect(alphaResult.isError).toBeUndefined();
@@ -181,7 +181,7 @@ describe('buildMcpServer — call routing', () => {
     // Reset and call beta tool
     vi.clearAllMocks();
     const betaResult = await callHandler({ params: { name: 'beta__list', arguments: {} } });
-    expect(driverBeta.callTool).toHaveBeenCalledWith('beta__list', {});
+    expect(driverBeta.callTool).toHaveBeenCalledWith('beta__list', {}, expect.any(Function));
     expect(driverAlpha.callTool).not.toHaveBeenCalled();
     expect(betaResult.content[0].text).toBe('beta result');
     expect(betaResult.isError).toBeUndefined();
