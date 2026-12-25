@@ -61,7 +61,7 @@ ${driverCard('http', icon('globe', 'size-6'), 'HTTP endpoint', 'Expose one opera
 ${driverCard('cli', icon('terminal', 'size-6'), 'Fixed CLI command', 'Run a configured executable with an argument template.')}
 ${driverCard('mcp_proxy', icon('network', 'size-6'), 'MCP server', 'Proxy every tool of an upstream MCP server on an allowlisted host.')}
 </div>
-<p class="mt-3 ${HINT}">CLI passthrough is configured in the <a class="text-primary hover:underline" href="https://kamilrybacki.github.io/splicedock/tools.html#drivers">gateway YAML</a>.</p>
+<p class="mt-3 ${HINT}">CLI passthrough is configured in the <a class="text-primary hover:underline" href="https://docs.splicedock.dev/tools.html#drivers">gateway YAML</a>.</p>
 </section>`;
 }
 

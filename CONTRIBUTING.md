@@ -36,7 +36,7 @@ exists, so the first version was published by hand; the `npm` job skips any
 version that is already on the registry.
 
 The user guide is built from `docs/web/` and deployed to GitHub Pages
-(`https://kamilrybacki.github.io/splicedock/`) by `.github/workflows/pages.yml`
+(`https://docs.splicedock.dev/`) by `.github/workflows/pages.yml`
 on every push to `main` that changes it.
 
 Record user-visible changes in [CHANGELOG.md](CHANGELOG.md) before tagging.

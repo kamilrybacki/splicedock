@@ -3,7 +3,7 @@
 ## Learned standing grants
 
 `SPLICEDOCK_GRANTS=1` enables learned standing grants; the default is off. The full algorithm is on the
-[Learned grants](https://kamilrybacki.github.io/splicedock/grants.html) docs page (source: `docs/web/grants-page.mjs`).
+[Learned grants](https://docs.splicedock.dev/grants.html) docs page (source: `docs/web/grants-page.mjs`).
 Only two operations can be learned: `kubectl delete pod` and `kubectl delete job`,
 called through a `cli_passthrough` tool named `kubectl`. Every other held operation
 always asks a person.

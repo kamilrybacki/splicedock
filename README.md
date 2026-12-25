@@ -16,18 +16,18 @@ A single MCP gateway for tools, profiles, policies, and Code Mode.</p>
 </p>
 
 <p align="center">
-  <a href="https://kamilrybacki.github.io/splicedock/start.html"><strong>Quickstart</strong></a> ·
-  <a href="https://kamilrybacki.github.io/splicedock/demos.html"><strong>Demos</strong></a> ·
-  <a href="https://kamilrybacki.github.io/splicedock/tools.html#drivers">Integration examples</a> ·
-  <a href="https://kamilrybacki.github.io/splicedock/guard.html">Guard &amp; threat sources</a> ·
-  <a href="https://kamilrybacki.github.io/splicedock/">User guide</a>
+  <a href="https://docs.splicedock.dev/start.html"><strong>Quickstart</strong></a> ·
+  <a href="https://docs.splicedock.dev/demos.html"><strong>Demos</strong></a> ·
+  <a href="https://docs.splicedock.dev/tools.html#drivers">Integration examples</a> ·
+  <a href="https://docs.splicedock.dev/guard.html">Guard &amp; threat sources</a> ·
+  <a href="https://docs.splicedock.dev/">User guide</a>
 </p>
 
 <p align="center">
-  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-overview-tool"><img src="docs/web/assets/demos/demo-01-overview-and-add-tool.jpg" width="720" alt="The Splicedock admin UI: Overview page and adding a tool"></a>
+  <a href="https://docs.splicedock.dev/demos.html#demo-overview-tool"><img src="docs/web/assets/demos/demo-01-overview-and-add-tool.jpg" width="720" alt="The Splicedock admin UI: Overview page and adding a tool"></a>
 </p>
 
-<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-overview-tool">Watch: Overview and adding a tool in the web UI</a></sub></p>
+<p align="center"><sub>▶ <a href="https://docs.splicedock.dev/demos.html#demo-overview-tool">Watch: Overview and adding a tool in the web UI</a></sub></p>
 
 <p align="center">
   <img src="docs/assets/cable-divider.svg" width="216" height="18" alt="">
@@ -68,10 +68,10 @@ Claude Code calls `gh` through Splicedock. The policy allows the first call and
 denies the second one before `gh` starts.
 
 <p align="center">
-  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-policy-guard"><img src="docs/web/assets/demos/demo-10-claude-policy-guard-live.jpg" width="720" alt="Claude Code calls gh through Splicedock; the policy allows one call and denies another"></a>
+  <a href="https://docs.splicedock.dev/demos.html#demo-policy-guard"><img src="docs/web/assets/demos/demo-10-claude-policy-guard-live.jpg" width="720" alt="Claude Code calls gh through Splicedock; the policy allows one call and denies another"></a>
 </p>
 
-<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-policy-guard">Watch: one call allowed, one denied</a></sub></p>
+<p align="center"><sub>▶ <a href="https://docs.splicedock.dev/demos.html#demo-policy-guard">Watch: one call allowed, one denied</a></sub></p>
 
 ### Add your own OSINT source from the UI
 
@@ -81,12 +81,12 @@ the source as inactive. After you activate it, it only logs matches until you
 change its mode. Sources are fetched only with `mcp_guard.enabled: true`.
 
 <p align="center">
-  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-custom-source"><img src="docs/web/assets/demos/demo-11-custom-osint-source.jpg" width="720" alt="The Dockwatch source wizard: TypeScript editor with a type hover on dw.host"></a>
+  <a href="https://docs.splicedock.dev/demos.html#demo-custom-source"><img src="docs/web/assets/demos/demo-11-custom-osint-source.jpg" width="720" alt="The Dockwatch source wizard: TypeScript editor with a type hover on dw.host"></a>
 </p>
 
-<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-custom-source">Watch: Add a custom OSINT source from scratch</a></sub></p>
+<p align="center"><sub>▶ <a href="https://docs.splicedock.dev/demos.html#demo-custom-source">Watch: Add a custom OSINT source from scratch</a></sub></p>
 
-[Connect your own MCP client](https://kamilrybacki.github.io/splicedock/connect.html)
+[Connect your own MCP client](https://docs.splicedock.dev/connect.html)
 
 ## <img src="docs/assets/section-terminal.svg" width="30" height="24" alt="">Quickstart
 
@@ -124,10 +124,10 @@ The example creates a short-lived profile token, lists tools, calls
 `demo__version`, and revokes the token. The result should match `node --version`.
 
 <p align="center">
-  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-quickstart"><img src="docs/web/assets/demos/demo-09-easy-setup-and-quickstart.jpg" width="720" alt="A terminal with the quickstart configuration, the gateway start and the first tool call"></a>
+  <a href="https://docs.splicedock.dev/demos.html#demo-quickstart"><img src="docs/web/assets/demos/demo-09-easy-setup-and-quickstart.jpg" width="720" alt="A terminal with the quickstart configuration, the gateway start and the first tool call"></a>
 </p>
 
-<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-quickstart">Watch: the quickstart, from a built checkout to the first tool call</a></sub></p>
+<p align="center"><sub>▶ <a href="https://docs.splicedock.dev/demos.html#demo-quickstart">Watch: the quickstart, from a built checkout to the first tool call</a></sub></p>
 
 ### Let your agent install it
 
@@ -159,8 +159,8 @@ curl -fsSL https://raw.githubusercontent.com/kamilrybacki/splicedock/main/skills
 ```
 
 To leave the demo running and connect your own client, follow the
-[Quickstart guide](https://kamilrybacki.github.io/splicedock/start.html) and
-[issue a profile token](https://kamilrybacki.github.io/splicedock/connect.html#create-token).
+[Quickstart guide](https://docs.splicedock.dev/start.html) and
+[issue a profile token](https://docs.splicedock.dev/connect.html#create-token).
 
 ## <img src="docs/assets/section-build.svg" width="30" height="24" alt="">Install
 
@@ -247,24 +247,24 @@ guide has a minimal [Kubernetes manifest](docs/self-hosting.md#kubernetes),
 
 Start with the [annotated configuration](splicedock.example.yaml). Add the tool
 to the gateway configuration, then add its exposed MCP name to the client’s
-[profile manifest](https://kamilrybacki.github.io/splicedock/profiles.html#manifest).
+[profile manifest](https://docs.splicedock.dev/profiles.html#manifest).
 
 | Driver | Use it to | Example |
 | --- | --- | --- |
-| `mcp_proxy` | Forward calls to an existing MCP server | [Look up a product with `catalog__lookup_product`](https://kamilrybacki.github.io/splicedock/tools.html#mcp) |
-| `http` | Wrap one HTTP API operation as a tool | [Map an argument into a URL with `catalog__product`](https://kamilrybacki.github.io/splicedock/tools.html#http) |
-| `cli` | Run a fixed executable with a declared argument template | [Read the Node.js version with `demo__version`](https://kamilrybacki.github.io/splicedock/tools.html#fixed-cli) |
-| `cli_passthrough` | Run an allowlisted executable with a caller-supplied argument array | [Allow `git version` and deny `git status` with `git__run`](https://kamilrybacki.github.io/splicedock/tools.html#cli) |
+| `mcp_proxy` | Forward calls to an existing MCP server | [Look up a product with `catalog__lookup_product`](https://docs.splicedock.dev/tools.html#mcp) |
+| `http` | Wrap one HTTP API operation as a tool | [Map an argument into a URL with `catalog__product`](https://docs.splicedock.dev/tools.html#http) |
+| `cli` | Run a fixed executable with a declared argument template | [Read the Node.js version with `demo__version`](https://docs.splicedock.dev/tools.html#fixed-cli) |
+| `cli_passthrough` | Run an allowlisted executable with a caller-supplied argument array | [Allow `git version` and deny `git status` with `git__run`](https://docs.splicedock.dev/tools.html#cli) |
 
 CLI passthrough checks its policy before running the command. The policy lives in
 `policy_defaults.<tool>.cli` or `profiles.<profile>.policy.<tool>.cli`, not on the tool.
 A rule can allow the call, deny it, or require an
-[approval](https://kamilrybacki.github.io/splicedock/policies.html#approval).
+[approval](https://docs.splicedock.dev/policies.html#approval).
 
 ![CLI policy decisions after checking the argument array: allow, require approval, or deny](docs/assets/cli-policy.svg)
 
 For backends that need credentials, set the
-[backend credential](https://kamilrybacki.github.io/splicedock/credentials.html)
+[backend credential](https://docs.splicedock.dev/credentials.html)
 on the tool definition, separately from the client’s profile token. The full
 [backend authentication guide](docs/authentication.md) covers every tool type.
 
@@ -272,7 +272,7 @@ on the tool definition, separately from the client’s profile token. The full
 
 A call runs unless a rule says otherwise. The policies you write for a tool can
 deny a call or hold it for a person on the
-[approvals queue](https://kamilrybacki.github.io/splicedock/policies.html#approval).
+[approvals queue](https://docs.splicedock.dev/policies.html#approval).
 
 MCP Guard is a separate check for upstream MCP servers. It is off until you set
 `mcp_guard.enabled: true`, and it does not look at HTTP or CLI tools. It compares
@@ -284,19 +284,19 @@ or result that contains a credential is still blocked. The switches for this and
 for single built-in feeds are in **Guard → Guard settings**. You can also name tools of
 your own that read private data: an agent that has called one can reach no MCP server
 for an hour.
-See [Guard &amp; threat sources](https://kamilrybacki.github.io/splicedock/guard.html).
+See [Guard &amp; threat sources](https://docs.splicedock.dev/guard.html).
 
 <p align="center">
-  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-guard-sources"><img src="docs/web/assets/demos/demo-03-guard-sources-policies-settings.jpg" width="720" alt="The Guard pages in the admin UI: threat sources, injection patterns and the payload simulator"></a>
+  <a href="https://docs.splicedock.dev/demos.html#demo-guard-sources"><img src="docs/web/assets/demos/demo-03-guard-sources-policies-settings.jpg" width="720" alt="The Guard pages in the admin UI: threat sources, injection patterns and the payload simulator"></a>
 </p>
 
-<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-guard-sources">Watch: threat sources, payload simulator and LLM judge settings</a></sub></p>
+<p align="center"><sub>▶ <a href="https://docs.splicedock.dev/demos.html#demo-guard-sources">Watch: threat sources, payload simulator and LLM judge settings</a></sub></p>
 
 <p align="center">
-  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-approvals-audit"><img src="docs/web/assets/demos/demo-04-approvals-and-audit.jpg" width="720" alt="The approvals page at phone width and the audit log in the admin UI"></a>
+  <a href="https://docs.splicedock.dev/demos.html#demo-approvals-audit"><img src="docs/web/assets/demos/demo-04-approvals-and-audit.jpg" width="720" alt="The approvals page at phone width and the audit log in the admin UI"></a>
 </p>
 
-<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-approvals-audit">Watch: the approvals page on a phone and the audit log</a></sub></p>
+<p align="center"><sub>▶ <a href="https://docs.splicedock.dev/demos.html#demo-approvals-audit">Watch: the approvals page on a phone and the audit log</a></sub></p>
 
 ## <img src="docs/assets/section-code.svg" width="30" height="24" alt="">Run a Code Mode workflow
 
@@ -338,7 +338,7 @@ cannot be reached or when the script has used up its calls.
 The workflow returns the tool result and a call summary. Each call uses the
 same profile and policies as a direct MCP call. The JavaScript runs in QuickJS
 with tool calls mediated by the gateway. See the
-[Code Mode guide](https://kamilrybacki.github.io/splicedock/code-mode.html)
+[Code Mode guide](https://docs.splicedock.dev/code-mode.html)
 for parallel calls, resource limits, and optional preflight review.
 
 Agents can chain several tools in one `code_mode__execute` call instead of
@@ -383,10 +383,10 @@ Claude Code is asked to use `code_mode__execute`. One script goes through the 24
 tools of its profile inside the sandbox and returns a four-line summary.
 
 <p align="center">
-  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-code-mode"><img src="docs/web/assets/demos/demo-06-claude-code-mode.jpg" width="720" alt="Claude Code runs a Code Mode script through Splicedock"></a>
+  <a href="https://docs.splicedock.dev/demos.html#demo-code-mode"><img src="docs/web/assets/demos/demo-06-claude-code-mode.jpg" width="720" alt="Claude Code runs a Code Mode script through Splicedock"></a>
 </p>
 
-<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-code-mode">Watch: Code Mode in Claude Code</a></sub></p>
+<p align="center"><sub>▶ <a href="https://docs.splicedock.dev/demos.html#demo-code-mode">Watch: Code Mode in Claude Code</a></sub></p>
 
 ## <img src="docs/assets/section-code.svg" width="30" height="24" alt="">Skills over MCP
 
@@ -396,10 +396,10 @@ the MCP Skills extension (`io.modelcontextprotocol/skills`); see
 [ADR 0012](docs/adrs/0012-skills-over-mcp.md). It is off by default.
 
 <p align="center">
-  <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-skills-mcp"><img src="docs/web/assets/demos/demo-07-claude-mcp-skills.jpg" width="720" alt="Claude Code reads a skill from Splicedock over MCP"></a>
+  <a href="https://docs.splicedock.dev/demos.html#demo-skills-mcp"><img src="docs/web/assets/demos/demo-07-claude-mcp-skills.jpg" width="720" alt="Claude Code reads a skill from Splicedock over MCP"></a>
 </p>
 
-<p align="center"><sub>▶ <a href="https://kamilrybacki.github.io/splicedock/demos.html#demo-skills-mcp">Watch: reading a skill over MCP</a></sub></p>
+<p align="center"><sub>▶ <a href="https://docs.splicedock.dev/demos.html#demo-skills-mcp">Watch: reading a skill over MCP</a></sub></p>
 
 ```yaml
 skills:
@@ -527,14 +527,14 @@ served to every agent, so leave it off unless you need it. See
 
 - **Access.** Profile tokens are required by default (`server.require_profile_token: true`).
   To keep the unauthenticated `?profile=` selection, set it to `false` explicitly.
-  [Create, rotate, or revoke a token](https://kamilrybacki.github.io/splicedock/connect.html).
+  [Create, rotate, or revoke a token](https://docs.splicedock.dev/connect.html).
 - **Admin UI.** Edit profile YAML under **Settings**, including each profile's `skills` globs
   (the legacy JSON profile API also accepts and preserves `skills`), review approvals, and
   inspect the audit log. The Skills page lists served, pending and blocked skills with a **Rescan** button, and can
   upload a skill folder when `skills.upload.enabled` is on (see "Uploading from the admin UI" above).
   The admin listener defaults to port `8789` and exposes Prometheus metrics
   at `/metrics`. Outside a container, set `server.admin_host: 127.0.0.1` unless a
-  reverse proxy on another host must reach it. [Admin UI and observability](https://kamilrybacki.github.io/splicedock/webui.html).
+  reverse proxy on another host must reach it. [Admin UI and observability](https://docs.splicedock.dev/webui.html).
 - **Observability.** Prometheus metrics, configurable JSON logs and optional OTLP traces,
   with Grafana, Loki and Alloy examples. [Observability guide](docs/observability.md).
 - **Storage.** Run a single replica with SQLite or use shared PostgreSQL for
@@ -544,7 +544,7 @@ served to every agent, so leave it off unless you need it. See
 - **Argument policy.** Add an `args` policy to any tool, under `policy_defaults.<tool>` or
   `profiles.<profile>.policy.<tool>`, to deny a call or hold it for phone approval based on its
   arguments, for example a spend limit or a recipient allowlist.
-  [Argument policy](https://kamilrybacki.github.io/splicedock/args-policy.html).
+  [Argument policy](https://docs.splicedock.dev/args-policy.html).
 - **Access policy.** CLI rules, argument rules and strong approval live on the profile side, in
   `policy_defaults` and `profiles.<profile>.policy`. See [Access policy](docs/access-policy.md).
 - **Scripts.** The [admin API](https://docs.splicedock.dev/admin-api.html) creates tokens, changes
