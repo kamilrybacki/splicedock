@@ -33,6 +33,7 @@ import { compileClassifier, compileProcessor } from './services/dockwatch-source
 import { mergeStarterPackSources } from './services/dockwatch-sources/starter-pack.js';
 import { buildDockwatchEvents } from './dockwatch-events.js';
 import { createMcpGuardStore } from './services/database/adapters/mcp-guard-store.js';
+import { once } from 'node:events';
 import { hostname } from 'node:os';
 import { loadConfig } from './config-file.js';
 import { logger, setLogFormat, setLogLevel, setLogSink } from './common/logger.js';
@@ -676,9 +677,9 @@ async function main(): Promise<void> {
   installShutdown(env, reg, db, svc, adminServer, stopTracing);
   // Accept MCP calls only after the catalog and the policy and approval hooks are ready.
   const listen = mcpListenOptions(config.server);
-  db.mcpServer.listen(listen, () => {
-    logger.info('MCP server listening', { host: listen.host, port: listen.port });
-  });
+  db.mcpServer.listen(listen);
+  await once(db.mcpServer, 'listening'); // Rejects when the port is in use.
+  logger.info('MCP server listening', { host: listen.host, port: listen.port });
 }
 
 if (process.argv[2] === 'db') {

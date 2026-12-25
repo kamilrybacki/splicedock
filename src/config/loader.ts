@@ -1,4 +1,5 @@
 import { splicedockConfigSchema, type SplicedockConfig } from './schema.js';
+import { schemaErrorText } from './schema-errors.js';
 import { authMintSources } from './tool-credentials.js';
 import { AccessPolicyError, createAccessPolicyValidator } from '../services/policy/access.js';
 import type { ToolAccessPolicy } from './types.js';
@@ -118,13 +119,15 @@ function validateAgentSkillFlags(config: SplicedockConfig): SplicedockConfig {
 }
 
 /** Validate an already-parsed config document. Parsing (YAML) and reading the
- *  file live in the composition root; `env` is the process environment. */
-/** Validate a parsed config. `cliProfiles` must be the registry the runtime
- *  uses, so load-time compilation matches what calls are checked against. */
+ *  file live in the composition root; `env` is the process environment.
+ *  `cliProfiles` must be the registry the runtime uses, so load-time
+ *  compilation matches what calls are checked against. */
 export function validateConfig(parsed: unknown, env: ConfigEnv, cliProfiles: CliProfileRegistry): SplicedockConfig {
   if (parsed === null || parsed === undefined) {
     throw new Error('Config is empty or contains only comments');
   }
-  const config = applyProfileSkillsDefault(splicedockConfigSchema.parse(parsed));
+  const result = splicedockConfigSchema.safeParse(parsed);
+  if (!result.success) throw new Error(schemaErrorText(result.error, parsed), { cause: result.error });
+  const config = applyProfileSkillsDefault(result.data);
   return validateAgentSkillFlags(validateCredentialBindings(validateAccessPolicies(config, env, cliProfiles)));
 }

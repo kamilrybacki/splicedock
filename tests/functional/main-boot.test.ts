@@ -286,6 +286,14 @@ describe('main.ts failed boots', () => {
     await expectFailure({ config: { profiles: PROFILES, server: { consent: { enabled: true } } } }, 'rp_id');
   });
 
+  it.each(['mcpPort', 'adminPort'] as const)('exits 1 when something else uses the %s', async port => {
+    const other = createServer();
+    await expectFailure({
+      config: { profiles: PROFILES },
+      prepare: async paths => { await new Promise<void>(resolve => { other.listen(paths[port], '127.0.0.1', resolve); }); return undefined; },
+    }, 'EADDRINUSE').finally(() => { other.close(); });
+  });
+
   it('names the SQLite file that it cannot use', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'splicedock-no-file-'));
     await expectFailure({ config: { profiles: PROFILES }, env: { SPLICEDOCK_DB_PATH: folder } }, `cannot use the SQLite file ${folder}: unable to open`)

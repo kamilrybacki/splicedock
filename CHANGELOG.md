@@ -21,14 +21,19 @@ All notable changes to this project are recorded here. The format follows
   in a temporary database that was gone after a restart. An empty `SPLICEDOCK_BIN` lost the
   folder for installed commands, and an empty `SPLICEDOCK_GRANT_THRESHOLD` stopped the start.
   Only an empty `SPLICEDOCK_DB_DSN` still stops it.
+- A mistake in the YAML is one sentence in the log, such as
+  `tools.github.auth.token: missing, expected object`. It was a block of JSON, with the number
+  of the tool in the list and not its name.
 - An error about the SQLite file names the file. `unable to open database file` alone did not
-  help to find a volume that the gateway cannot write.
+  help to find a volume that the gateway cannot write. An MCP port that is in use ends the start
+  with `startup failed` in the log, as every other error does, and not with a bare stack trace.
 - **The gateway says which variable it cannot use.** It ignored wrong values without a word,
   or read `APPROVAL_TTL_SEC=10m` as ten seconds. A warning at the start now names the variable
   and what applies instead. That covers the log settings, `SPLICEDOCK_DRAIN_TIMEOUT_MS`,
   `SPLICEDOCK_GRANTS`, `VAULT_ADDR`, the keys for phone notifications and for URLhaus, the
   starter pack and the settings of the review models and of the Code Mode simulation.
-  `SPLICEDOCK_REQUIRE_POSTGRES` takes `true` as well as `1`.
+  Any value of `SPLICEDOCK_REQUIRE_POSTGRES` except `0`, `false`, `off` and `no` turns it on;
+  until now only `1` did.
 - **Tokens from a file work.** A Kubernetes Secret made from a file ends with a line break.
   With one in the admin token, nobody could sign in, and nothing said why. The gateway drops
   the line break of the admin, metrics and Authelia values and of `basic` credentials.

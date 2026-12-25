@@ -75,13 +75,9 @@ for (const b of blocks) {
     else if (ignored.length > 0) failures.push(`${b.where}: keys that the gateway ignores: ${ignored.join(', ')}`);
     else ok++;
   } catch (err) {
-    if (b.legacy) rejected++; else failures.push(`${b.where}: ${summarize(err)}\n${b.text.split('\n').slice(0, 6).join('\n')}`);
+    if (b.legacy) rejected++; else failures.push(`${b.where}: ${(err as Error).message.slice(0, 300)}\n${b.text.split('\n').slice(0, 6).join('\n')}`);
   }
 }
 console.log(`valid: ${ok}, legacy rejected: ${rejected}, skipped (not config): ${skipped}, failures: ${failures.length}`);
 for (const f of failures) console.log('\nFAIL ' + f);
 process.exit(failures.length ? 1 : 0);
-function summarize(err: unknown): string {
-  const issues = (err as { issues?: { path: unknown[]; message: string }[] }).issues;
-  return issues ? issues.map(i => `${i.path.join('.')}: ${i.message}`).join('; ').slice(0, 300) : (err as Error).message.slice(0, 300);
-}
