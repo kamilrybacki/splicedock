@@ -1,6 +1,6 @@
 import type { DockwatchRepository } from './contracts/outbound/dockwatch.js';
 import type { DockwatchSourcesRepository, SourceStateRow, SourceVersionRow } from './contracts/outbound/dockwatch-sources.js';
-import type { FeedProvider } from './contracts/outbound/dockwatch/provider.js';
+import { FeedNotConfiguredError, RateLimitedError, type FeedProvider } from './contracts/outbound/dockwatch/provider.js';
 import type { CustomSourceSummary, CustomSourcesPort } from './services/admin/adapters/fastify/web/types.js';
 import { API_VERSION, parseSourceDefinition, type SourceDefinition } from './services/dockwatch-sources/definition.js';
 import type { GuardedFetchText } from './services/dockwatch-sources/adapters/fetcher.js';
@@ -43,6 +43,21 @@ async function loadErrors(d: CustomSourcesAdminDeps, definition: SourceDefinitio
     else errors.push(`${field}.source: ${compiled.error}`);
   }
   return errors;
+}
+
+/** Texts that the gateway words itself, so they hold nothing that a server sent. */
+const OWN_TEXT = /^(?:http \d{3}|timeout|redirect refused|response too large|blocked address|(?:signature|parser): [a-z ]+|(?:Processor|Classifier) failed to load)$/i;
+
+/** Why a test failed, for the person who writes the definition. An agent does not get it: it tells which
+ *  names and addresses exist in the gateway's network. */
+function testReason(error: unknown): string | undefined {
+  if (error instanceof FeedNotConfiguredError) return 'the key that fetch.secretRef names is not set';
+  if (error instanceof RateLimitedError) return 'the server asks to wait (HTTP 429 or 503)';
+  if (error instanceof SyntaxError) return 'the answer is not valid JSON';
+  if (!(error instanceof Error)) return undefined;
+  if (OWN_TEXT.test(error.message)) return error.message;
+  const { code } = error as NodeJS.ErrnoException;
+  return typeof code === 'string' && /^[A-Z][A-Z0-9_]+$/.test(code) ? `no connection (${code})` : undefined;
 }
 
 async function previewSource(d: CustomSourcesAdminDeps, definition: SourceDefinition) {
@@ -172,10 +187,12 @@ export function createCustomSourcesPort(d: CustomSourcesAdminDeps): CustomSource
     async test(definition) {
       try {
         const parsed = parseSourceDefinition(definition);
-        if (!parsed.ok) return { ok: false, error: 'Invalid source definition' };
+        if (!parsed.ok) return { ok: false, error: 'Invalid source definition', details: parsed.errors };
         return await previewSource(d, parsed.value);
       } catch (error) {
-        return { ok: false, error: error instanceof SandboxBrokenError ? `Source test failed: ${error.message}` : 'Source test failed' };
+        if (error instanceof SandboxBrokenError) return { ok: false, error: `Source test failed: ${error.message}` };
+        const reason = testReason(error);
+        return { ok: false, error: 'Source test failed', ...(reason ? { reason } : {}) };
       }
     },
     dryRun: input => runDryRun(input, {

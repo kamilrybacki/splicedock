@@ -13,6 +13,9 @@ import { PolicyStore } from '../../src/services/policy/base.js';
 import { AuditBuffer } from '../../src/services/audit/base.js';
 import { ToolMetrics } from '../../src/services/metrics/base.js';
 import { CircuitBreaker } from '../../src/services/policy/breaker/index.js';
+import { ADMIN_SESSION_COOKIE } from '../../src/services/admin/adapters/fastify/auth.js';
+import type { CustomSourcesPort } from '../../src/services/admin/adapters/fastify/web/types.js';
+import { setLogSink } from '../../src/common/logger.js';
 
 const TOKEN = 'admin-errors-test-placeholder';
 const TOKEN_ENV = 'GATEWAY_ADMIN_TOKEN';
@@ -23,6 +26,7 @@ describe('errors of the admin API', () => {
   let admin: FastifyInstance;
   let tools: ToolRegistry;
   let approvals: ApprovalService;
+  const deactivate = vi.fn(async (_id: string, _actor: string) => undefined);
 
   beforeEach(async () => {
     vi.stubEnv(TOKEN_ENV, TOKEN);
@@ -41,6 +45,7 @@ describe('errors of the admin API', () => {
     admin = await createAdminServer(tools, profiles, service, new ProfileService(profiles, tools), new Map(), config, undefined, {
       store, approvalService: approvals, breaker: await CircuitBreaker.create(store.consentDatabase(), config.server.breaker),
       policyStore: new PolicyStore(store, () => undefined), auditBuffer: new AuditBuffer(), toolMetrics: new ToolMetrics(store), cliProfiles: builtinCliProfiles,
+      dockwatchSources: { deactivate } as unknown as CustomSourcesPort,
     });
   });
   afterEach(async () => { await admin.close(); await store.close(); vi.unstubAllEnvs(); });
@@ -97,6 +102,50 @@ describe('errors of the admin API', () => {
     save.mockRestore();
     expect((await call('PUT', '/api/v1/tools/crm__get_user', { ...httpTool, description: 'Changed' })).statusCode).toBe(200);
     expect(tools.getTool('crm__get_user')?.config.description).toBe('Changed');
+  });
+
+  describe('answers of the web framework', () => {
+    const json = { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' };
+
+    it.each([
+      ['a path that does not exist', { url: '/api/v1/nowhere?q=typed' }, 404, 'not_found', 'There is no GET /api/v1/nowhere'],
+      ['an address that is encoded wrongly', { url: '/api/v1/tools/%E0%A4%A' }, 400, 'bad_request', 'is not a valid url component'],
+      ['a body that is not JSON', { method: 'POST', url: '/api/v1/tools', payload: '{"type":' }, 400, 'bad_request', 'not valid JSON'],
+      ['a body that is too large', { method: 'POST', url: '/api/v1/tools', payload: `"${'x'.repeat(1_100_000)}"` }, 413, 'too_large', 'too large'],
+    ] as const)('have the same shape: %s', async (_name, request, status, code, message) => {
+      const res = await admin.inject({ headers: json, ...request });
+      expect([res.statusCode, res.json()]).toEqual([status, { error: { code, message: expect.stringContaining(message) } }]);
+    });
+
+    it('have the same shape: too many requests', async () => {
+      const answers = [];
+      for (let sent = 0; sent < 121; sent++) answers.push(await admin.inject({ url: '/api/v1/status', headers: json }));
+      expect(answers.slice(0, 120).every(res => res.statusCode === 200)).toBe(true);
+      const last = answers.at(-1)!;
+      expect([last.statusCode, last.json()]).toEqual([429, { error: { code: 'rate_limited', message: 'Too many requests. Wait a minute.' } }]);
+      expect(last.headers['retry-after']).toBeDefined();
+    });
+
+    it('put the reason of an exception in the log, and not in the answer', async () => {
+      const lines: string[] = [];
+      setLogSink(line => lines.push(line));
+      vi.spyOn(store, 'upsertRuntimeTool').mockRejectedValueOnce(new Error('no space left on /data'));
+      const res = await call('POST', '/api/v1/tools', httpTool);
+      setLogSink(() => {});
+      expect([res.statusCode, res.json().error.code]).toEqual([500, 'internal_error']);
+      expect(res.body).not.toContain('no space left');
+      expect(JSON.parse(lines[0]!)).toMatchObject({ level: 'error', message: 'admin request failed', method: 'POST', route: '/api/v1/tools', error: 'no space left on /data' });
+    });
+  });
+
+  it('takes a request that names JSON as its type and has no body', async () => {
+    const { id } = (await call('POST', '/api/v1/profile-tokens', { profile: 'dev', expires_in_seconds: 60 })).json().data;
+    const bare = (url: string, headers: Record<string, string>) => admin.inject({ method: 'POST', url, headers: { 'content-type': 'application/json', ...headers } });
+    expect((await bare(`/api/v1/profile-tokens/${id}/rotate`, { authorization: `Bearer ${TOKEN}` })).statusCode).toBe(201);
+    // The page of the threat sources sends its "Deactivate" like this.
+    const off = await bare('/admin/dockwatch/sources/my-list/deactivate', { cookie: `${ADMIN_SESSION_COOKIE}=${TOKEN}`, 'x-splicedock-csrf': '1' });
+    expect([off.statusCode, off.json()]).toEqual([200, { ok: true }]);
+    expect(deactivate).toHaveBeenCalledWith('my-list', 'admin');
   });
 
   it('names the configured variable on the sign-in page', async () => {

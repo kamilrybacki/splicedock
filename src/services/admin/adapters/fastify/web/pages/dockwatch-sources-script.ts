@@ -749,10 +749,10 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
     }
     return box;
   }
-  function renderDryRun(j) {
+  function renderDryRun(res, j) {
     clearNode(wizClassifyOut);
-    if (!j || j.ok !== true) {
-      wizClassifyOut.textContent = 'Sample run failed: ' + String((j && (j.error || j.message)) || 'unknown error');
+    if (!res.ok || !j || j.ok !== true) {
+      wizClassifyOut.textContent = 'Sample run failed: ' + (res.ok && j && j.error ? String(j.error) : why(res, j));
       if (wizClassifySummary) wizClassifySummary.textContent = '';
       return;
     }
@@ -777,7 +777,7 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
     runSampleBtn.disabled = true;
     send('/admin/dockwatch/sources/dry-run', 'POST', wizardContext())
       .then(function (r) {
-        return handle(r, function (_r, j) { renderDryRun(j); });
+        return handle(r, renderDryRun);
       })
       .catch(function () { wizClassifyOut.textContent = 'Could not reach the gateway.'; })
       .then(function () { runSampleBtn.disabled = false; });
@@ -809,6 +809,13 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
     return r.json().catch(function () { return {}; }).then(function (j) { onJson(r, j); });
   }
   function unreachable() { say('Could not reach the gateway.', false); }
+  // Why the gateway refused a request.
+  function why(res, j) { return j && j.error && j.error.message ? String(j.error.message) : 'HTTP ' + res.status; }
+  // A test that ran and failed: a mistake in the definition, or a list that could not be read.
+  function showProblem(j) {
+    if (Array.isArray(j.details)) { showErrors(j.details); say('The definition is not valid.', false); }
+    else say(String(j.error) + (j.reason ? ': ' + String(j.reason) : '') + '.', false);
+  }
 
   // Initialize wizard from starter template in editor if present, else static-dataset preset
   var initialParsed = parse();
@@ -835,9 +842,9 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
     if (!p.ok) { say('Definition is not valid JSON.', false); return; }
     send('/admin/dockwatch/sources/test', 'POST', p.value).then(function (r) {
       return handle(r, function (res, j) {
-        if (j && j.ok === true) { say('Valid — ' + String(j.indicators) + ' indicators.', true); }
-        else if (j && j.ok === false) { showErrors([String(j.error)]); say('The definition is not valid.', false); }
-        else { say('Could not validate (HTTP ' + res.status + ').', false); }
+        if (!res.ok) { say('Could not validate the definition: ' + why(res, j), false); }
+        else if (j.ok === true) { say('Valid — ' + String(j.indicators) + ' indicators.', true); }
+        else showProblem(j);
       });
     }).catch(unreachable);
   });
@@ -849,7 +856,8 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
     if (!p.ok) { say('Definition is not valid JSON.', false); return; }
     send('/admin/dockwatch/sources/test', 'POST', p.value).then(function (r) {
       return handle(r, function (res, j) {
-        if (!j || j.ok !== true) { showErrors([String(j && j.error)]); say('The definition is not valid.', false); return; }
+        if (!res.ok) { say('Could not test the definition: ' + why(res, j), false); return; }
+        if (j.ok !== true) { showProblem(j); return; }
         say('Test OK — ' + String(j.indicators) + ' indicators.', true);
         if (!out) return;
         var labels = j.labels || {};
@@ -887,7 +895,7 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
           say('The definition was refused — fix the issues below.', false);
           return;
         }
-        if (!res.ok || !j || j.ok !== true) { say('Could not save the definition (HTTP ' + res.status + ').', false); return; }
+        if (!res.ok || !j || j.ok !== true) { say('Could not save the definition: ' + why(res, j), false); return; }
         say('Saved version ' + String(j.version) + '. Reloading…', true);
         window.location.reload();
       });
@@ -952,8 +960,8 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
   function act(url, button) {
     button.disabled = true;
     send(url, 'POST').then(function (r) {
-      return handle(r, function (res) {
-        if (!res.ok) { say('The change was refused (HTTP ' + res.status + ').', false); button.disabled = false; return; }
+      return handle(r, function (res, j) {
+        if (!res.ok) { say('The change was refused: ' + why(res, j), false); button.disabled = false; return; }
         window.location.reload();
       });
     }).catch(function () { button.disabled = false; unreachable(); });
@@ -970,8 +978,8 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
         if (mode !== 'audit' && !window.confirm('Activate version ' + version + ' of ' + id + '? The source is in ' + mode + ' mode, so its findings are enforced.')) return;
         el.disabled = true;
         send('/admin/dockwatch/sources/' + encodeURIComponent(id) + '/activate', 'POST', { version: version }).then(function (r) {
-          return handle(r, function (res) {
-            if (!res.ok) { say('Could not activate (HTTP ' + res.status + ').', false); el.disabled = false; return; }
+          return handle(r, function (res, j) {
+            if (!res.ok) { say('Could not activate the source: ' + why(res, j), false); el.disabled = false; return; }
             window.location.reload();
           });
         }).catch(function () { el.disabled = false; unreachable(); });
@@ -1003,8 +1011,8 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
         }
         el.disabled = true;
         send('/admin/dockwatch/sources/' + encodeURIComponent(id) + '/mode', 'PUT', { mode: next, confirm: next !== 'audit' }).then(function (r) {
-          return handle(r, function (res) {
-            if (!res.ok) { say('Could not change the mode (HTTP ' + res.status + ').', false); el.value = prev; el.disabled = false; return; }
+          return handle(r, function (res, j) {
+            if (!res.ok) { say('Could not change the mode: ' + why(res, j), false); el.value = prev; el.disabled = false; return; }
             window.location.reload();
           });
         }).catch(function () { el.value = prev; el.disabled = false; unreachable(); });

@@ -9,7 +9,7 @@
 // PUT  /admin/dockwatch/sources/:id/mode             -> {mode,confirm?} | 400 bad_request/confirm_required
 // Writes need the session + CSRF header and are limited to 10/min. Definition documents and
 // test results are operator data: they are never logged and never echoed in an error.
-import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import { logger } from '../../../../../common/logger.js';
 import { failPolicyRequest, policyActor, policyWriteGuard, safePolicyError } from './scan-policy-route.js';
 import { requireSession, type buildSessionCtx } from './session.js';
@@ -23,15 +23,10 @@ export const SOURCE_ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 const MODES: readonly SourceModeView[] = ['audit', 'review', 'block'];
 
-export function safeSourceError(error: FastifyError, req: FastifyRequest, reply: FastifyReply) {
-  if (error.statusCode === 429) return failPolicyRequest(reply, 429, 'rate_limited', 'Too many requests');
-  return safePolicyError(error, req, reply);
-}
-
 const writeBase = (auth: SessionCtx) => ({
   config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
   onRequest: policyWriteGuard(auth),
-  errorHandler: safeSourceError,
+  errorHandler: safePolicyError,
 });
 
 const bodyOf = (body: unknown): Record<string, unknown> | undefined =>

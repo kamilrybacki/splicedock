@@ -177,6 +177,11 @@ All notable changes to this project are recorded here. The format follows
 - The event log on the Guard page lists a threat source that could not be fetched, with the
   reason. Only the log of the gateway named it. A source that answers `429` is asked again after
   at least a minute and at most an hour.
+- **The Deactivate button of a threat source works.** The gateway refused what the page sent, so
+  a source could not be switched off. Requests without a body may now name JSON as their type.
+- **Validate** and **Test** say why the list of a threat source could not be read, for example
+  `http 404`, and name each mistake in the definition. Both used to say "The definition is not
+  valid" for everything, and showed `[object Object]` after five tries in a minute.
 - The Sources page can show a version before you activate it, with the name of who saved it.
   For a source in `review` or `block` mode an agent can only save a draft, and that draft
   could not be read there. Save refuses code that cannot be loaded, and the page says when
@@ -226,10 +231,13 @@ All notable changes to this project are recorded here. The format follows
   page also names the variable that `server.admin_token_env` sets, not always the default one.
 - **Guard → Automatic approvals** says why a change was refused. A failed **Revoke** or **Add**
   used to do nothing that you could see.
-- Every error of the admin API has a `code` and a `message`. Revoking a grant that does not
-  exist answers `404` instead of `ok`. Changing a tool that does not exist answers `404`, and one
-  from the YAML file or an MCP server `409`; both were `400`. A change that cannot be saved no
-  longer stays in use until the next restart.
+- **Every error of the admin API has the same shape**, `{"error": {"code", "message"}}`, also for a
+  body that is not JSON, too many requests and an unknown path. When something fails inside the
+  gateway, its log has the reason; until now nothing recorded it. The new
+  [Admin API](https://docs.splicedock.dev/admin-api.html) page lists every route.
+- Revoking a grant that does not exist answers `404` instead of `ok`. Changing a tool that does
+  not exist answers `404`, and one from the YAML file or an MCP server `409`; both were `400`. A
+  change that cannot be saved no longer stays in use until the next restart.
 - The Overview says that its deny rate counts held calls.
 - The **Overview** page no longer says "Everything is protected". It said so whenever no
   approval was waiting, even with MCP Guard off. The heading now tells how many calls

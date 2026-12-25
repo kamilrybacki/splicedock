@@ -9,6 +9,7 @@ import rateLimit from '@fastify/rate-limit';
 import formbody from '@fastify/formbody';
 import { renderToolMetrics } from '../../../metrics/adapters/prometheus/tool-metrics.js';
 import { buildAdminAuthHook, buildAdminTokenSet } from './auth.js';
+import { answerError, answerErrors } from './errors.js';
 import { resolveNamedAdminTokens } from './tokens.js';
 import { registerMcpUpstreamRoutes } from './routes/mcp/upstreams.js';
 import type { McpUpstreamManager } from '../../../upstreams/base.js';
@@ -118,11 +119,17 @@ export async function createAdminServer(
   // Legacy token → identity "admin"; each named token → its own name (the approver identity).
   const adminTokens = buildAdminTokenSet(adminToken, resolveNamedAdminTokens(config.server.admin_tokens ?? []));
 
-  const app = Fastify({ logger: false });
+  const app = Fastify({ logger: false, frameworkErrors: answerError });
   app.decorateRequest('adminIdentity', undefined);
+  answerErrors(app);
   app.register(sensible);
   // Needed for the /admin/login form (application/x-www-form-urlencoded).
   await app.register(formbody);
+  // A request without a body may still say that it sends JSON, as the admin UI and many clients do.
+  const json = app.getDefaultJsonParser('error', 'error');
+  app.addContentTypeParser<string>('application/json', { parseAs: 'string' }, (req, body, done) => {
+    if (body === '') done(null, undefined); else json(req, body, done);
+  });
 
   // Policy routes and the WebUI address tools by config name; the registry
   // holds one entry per exposed MCP tool (e.g. <name>__help and <name>__run),

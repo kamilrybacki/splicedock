@@ -379,7 +379,7 @@ export function registerDockwatchBuiltinTools(
         return errJson({ ok: false, error: 'rate_limited', message: `Live dry-run limit (${LIVE_TEST_LIMIT_PER_MIN}/min) exceeded` });
       }
       const res = await port.test(check.definition);
-      return res.ok ? okJson({ mode: 'live-fetch', ...res }) : errJson(res);
+      return res.ok ? okJson({ mode: 'live-fetch', ...res }) : errJson({ ok: false, error: res.error });
     },
   };
 

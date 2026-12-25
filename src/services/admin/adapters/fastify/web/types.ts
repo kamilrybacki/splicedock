@@ -377,7 +377,8 @@ export interface CustomSourcesPort {
   setMode(id: string, mode: SourceModeView, actor: string): Promise<boolean>;
   test(definition: unknown): Promise<
     | { ok: true; indicators: number; labels: Record<string, number>; sample: { kind: string; label: string }[] }
-    | { ok: false; error: string }
+    /** `details`: what is wrong in the definition. `reason`: why the fetch failed, only for a person in the admin UI. */
+    | { ok: false; error: string; details?: readonly string[]; reason?: string }
   >;
   /** Runs the processor/classifier over a pasted sample; no network. Never throws. */
   dryRun(input: unknown): Promise<DryRunResultView>;

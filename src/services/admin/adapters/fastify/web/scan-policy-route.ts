@@ -24,8 +24,10 @@ export function policyWriteGuard(authCtx: SessionCtx) {
 }
 
 /** Parse/size errors: fixed text only, never the framework message (it can quote the body). */
+/** For a body that is no policy document. Anything else, such as too many requests, is answered as everywhere. */
 export function safePolicyError(error: FastifyError, _req: FastifyRequest, reply: FastifyReply) {
   const tooLarge = error.statusCode === 413;
+  if (!tooLarge && error.statusCode !== 400 && error.statusCode !== 415) return reply.send(error);
   return failPolicyRequest(reply, tooLarge ? 413 : 400, tooLarge ? 'too_large' : 'bad_request', tooLarge ? 'Policy is too large' : 'Expected a JSON policy document');
 }
 
