@@ -44,8 +44,9 @@ export function dumpProfileManifest(codec: ProfileManifestCodec, profile: Profil
   return codec.dump(value);
 }
 
-/** Parse one profile document. Existing-profile documents omit `name`; creation
- * documents include it. The codec keeps values to plain JSON types. */
+/** Parse one profile document. Creation documents need a `name`. The document of an
+ * existing profile (`expectedName`) may keep that line, but cannot change it.
+ * The codec keeps values to plain JSON types. */
 export function parseProfileManifest(
   codec: ProfileManifestCodec,
   manifest: string,
@@ -74,10 +75,13 @@ export function parseProfileManifest(
     return { name, profile };
   }
 
-  const parsed = profileSchema.safeParse(document);
+  const parsed = profileSchema.extend({
+    name: z.literal(expectedName, `must stay '${expectedName}'; duplicate the profile to use another name`).optional(),
+  }).safeParse(document);
   if (!parsed.success) throw validationError(parsed.error.issues);
-  assertNoPrototypeKeys(parsed.data);
-  return { name: expectedName, profile: parsed.data };
+  const { name = expectedName, ...profile } = parsed.data;
+  assertNoPrototypeKeys(profile);
+  return { name, profile };
 }
 
 function validationError(issues: z.core.$ZodIssue[]): ProfileManifestError {

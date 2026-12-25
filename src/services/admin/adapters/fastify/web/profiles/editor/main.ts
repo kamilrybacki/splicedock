@@ -253,19 +253,24 @@ function promptForName(action: string, suggestion = ''): string | null {
   return name;
 }
 
+/** The name as a YAML string: a bare `123` or `true` would be read as another type. */
+function yamlName(name: string): string {
+  return /^[a-z]/i.test(name) && !/^(true|false|null)$/i.test(name) ? name : JSON.stringify(name);
+}
+
 function newProfileManifest(name: string): string {
   // This placeholder deliberately matches no installed tool. It satisfies the
   // non-empty tools schema without granting access before the operator edits it.
   // The skills list starts empty: only the globs the operator adds are served.
-  return `name: ${name}\nenable_code_mode: false\ntools:\n  # Replace this inert placeholder with the tool globs this profile may use.\n  - replace_with_tool_glob\nskills: []\npolicy: {}\n`;
+  return `name: ${yamlName(name)}\nenable_code_mode: false\ntools:\n  # Replace this inert placeholder with the tool globs this profile may use.\n  - replace_with_tool_glob\nskills: []\npolicy: {}\n`;
 }
 
 function manifestWithName(manifest: string, name: string): string {
   const topLevelName = /^name\s*:[^\r\n]*/m;
   if (topLevelName.test(manifest)) {
-    return manifest.replace(topLevelName, `name: ${name}`);
+    return manifest.replace(topLevelName, `name: ${yamlName(name)}`);
   }
-  return `name: ${name}\n${manifest}`;
+  return `name: ${yamlName(name)}\n${manifest}`;
 }
 
 function formatIssuePath(path: Array<string | number>): string {

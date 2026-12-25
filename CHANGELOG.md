@@ -31,6 +31,10 @@ All notable changes to this project are recorded here. The format follows
   and says why a clean imported or learned skill waits. **Withdraw** appears only for skills
   in the folder it can write to. Uploading to a read-only mount answers `503` with the
   reason, not `500`.
+- **A profile made with "New profile" or "Duplicate" stays after a restart.** Its saved
+  manifest kept the `name` line, which the gateway refused when it started, so the
+  profile and its tokens stopped working. Profiles that disappeared this way come back
+  with the update.
 - **The tool page can save a policy.** Its save, reset and dry-run buttons asked the server
   for a tool named `undefined` and failed. What the page saves is now what it loaded plus
   what you edited: `approval_subcommands` and `approval_subcommand_paths` have fields of

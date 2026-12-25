@@ -1,4 +1,4 @@
-import { it, expect } from 'vitest';
+import { it, expect, vi } from 'vitest';
 import Fastify from 'fastify';
 import { SplicedockStore } from '../../../src/services/database/adapters/store.js';
 import { ProfileRegistry } from '../../../src/services/profiles/registry.js';
@@ -84,4 +84,41 @@ it('additively merges new config tools into existing file-origin profiles while 
   );
   expect(res2.merged).toBe(0);
  } finally { await app.close(); await store.close(); }
+});
+
+it('keeps a profile that was created from a manifest after a restart, name line included', async () => {
+ const store = await SplicedockStore.open(':memory:');
+ const app = Fastify(); const registry = new ProfileRegistry();
+ const log = { info() {}, warn: vi.fn() };
+ try {
+  registerProfileRoutes(app, registry, new ProfileService(registry, new ToolRegistry()), store);
+  const created = '# for the release job\nname: release\ntools:\n  - gh__run\nskill_learn: true\n';
+  expect((await app.inject({ method: 'POST', url: '/api/v1/profiles/manifest', payload: { manifest: created } })).statusCode).toBe(201);
+
+  const rebooted = new ProfileRegistry();
+  expect(await loadRuntimeProfiles(store, rebooted, log, yamlManifestCodec)).toMatchObject({ loaded: 1, skipped_invalid: 0 });
+  expect(rebooted.getProfile('release')).toMatchObject({ tools: ['gh__run'], skill_learn: true });
+  expect(rebooted.getProfile('release')).not.toHaveProperty('name');
+  expect(log.warn).not.toHaveBeenCalled();
+
+  // The line may stay in later saves, but it cannot rename the profile.
+  const save = (manifest: string, base_revision: number) =>
+   app.inject({ method: 'PUT', url: '/api/v1/profiles/release/manifest', payload: { manifest, base_revision } });
+  expect((await save(created.replace('gh__run', 'gh__*'), 1)).statusCode).toBe(200);
+  const renamed = await save(created.replace('name: release', 'name: other'), 2);
+  expect(renamed.statusCode).toBe(422);
+  expect(renamed.json().error.details).toEqual([{ path: ['name'], message: "must stay 'release'; duplicate the profile to use another name" }]);
+  expect((await store.getRuntimeProfile('release'))?.revision).toBe(2);
+ } finally { await app.close(); await store.close(); }
+});
+
+it('keeps the skill flags of a profile that is changed through the JSON route', async () => {
+ const app = Fastify(); const registry = new ProfileRegistry();
+ registry.loadCatalogProfile('ops', { source: 'runtime', ...profileConfig({ tools: ['a__*'], skill_import: true, skill_learn: true }) });
+ try {
+  registerProfileRoutes(app, registry, new ProfileService(registry, new ToolRegistry()));
+  const res = await app.inject({ method: 'POST', url: '/api/v1/profiles', payload: { name: 'ops', tools: ['b__*'] } });
+  expect(res.statusCode).toBe(201);
+  expect(registry.getProfile('ops')).toMatchObject({ tools: ['b__*'], skill_import: true, skill_learn: true });
+ } finally { await app.close(); }
 });
