@@ -78,6 +78,11 @@ All notable changes to this project are recorded here. The format follows
   `{max-count}`, work now.
 - The `url` of an `http` tool may hold a query of its own, and the same parameter more than
   once.
+- `result_files` keeps a file that an earlier result refers to when a later result with the
+  same file fails, and stores the same file for several calls at once. Such calls used to
+  fail with `ENOENT`.
+- The log says why Vault is unavailable: no address, no token, or no connection. The agent
+  still gets only the code.
 - A failed call no longer ends the other calls that run on the same MCP session, an error
   answer no longer throws the session away, and a server that was down while the gateway
   renewed its credential works again without a restart. Code Mode preflight opens the

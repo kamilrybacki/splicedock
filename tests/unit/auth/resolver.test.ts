@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vites
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { logger } from '../../../src/common/logger.js';
 import { resolveAuthValue, resetVaultTokenCache } from '../../../src/services/secrets/adapters/vault/resolver.js';
 
 // Redirect HOME to an empty tmp dir so the resolver's auto-discovery of ~/.vault-token and
@@ -59,6 +60,24 @@ describe('resolveAuthValue', () => {
   it('throws when VAULT_ADDR is not set', async () => {
     delete process.env.VAULT_ADDR; delete process.env.VAULT_TOKEN;
     await expect(resolveAuthValue('vault:example/path')).rejects.toThrow('vault_unavailable');
+  });
+
+  it('logs why Vault is unavailable, because the agent gets only the code', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    vi.stubEnv('VAULT_ADDR', '');
+    await expect(resolveAuthValue('vault:example/path')).rejects.toThrow('vault_unavailable');
+    expect(warn).toHaveBeenLastCalledWith('vault unavailable', { reason: 'VAULT_ADDR is not set' });
+    vi.stubEnv('VAULT_ADDR', 'http://vault.test:8200');
+    vi.stubEnv('VAULT_TOKEN', '');
+    await expect(resolveAuthValue('vault:example/path')).rejects.toThrow('vault_unavailable');
+    expect(warn).toHaveBeenLastCalledWith('vault unavailable', { reason: 'no Vault token found' });
+    vi.stubEnv('VAULT_TOKEN', 'test-token');
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } })));
+    await expect(resolveAuthValue('vault:example/path')).rejects.toThrow('vault_unavailable');
+    expect(warn).toHaveBeenLastCalledWith('vault unavailable', { reason: 'Vault cannot be reached', code: 'ECONNREFUSED' });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('test-token');
+    vi.unstubAllEnvs();
+    warn.mockRestore();
   });
 });
 

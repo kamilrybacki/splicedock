@@ -271,7 +271,7 @@ profiles:
 |---------|---------------|
 | `secret_missing` | The `env:` variable is unset or empty, or the Vault path/field does not exist or is empty. A `cli_passthrough` tool returns `vault_unavailable` for this. |
 | `vault_unavailable` / `vault_timeout` | Vault unreachable, auth failed, the policy denies the path, or slower than `server.vault.timeout_ms`. |
-| `vault_unavailable` and no Vault line in the log | `VAULT_ADDR` is not set, no Vault token was found (see [Vault access](#vault-access)), or Vault cannot be reached. |
+| Log line `vault unavailable` | Its `reason` says what is wrong: `VAULT_ADDR is not set`, `no Vault token found` (see [Vault access](#vault-access)) or `Vault cannot be reached`, with the network error in `code`. |
 | Log line `vault approle login failed` | The SecretID expired or is wrong; mint a new one. |
 | Log line `vault request failed` with `status: 403` | The Vault policy denies the path. |
 | Log line `vault secret not found` | The path or the mount does not exist. |

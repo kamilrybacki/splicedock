@@ -30,12 +30,16 @@ async function resolveVaultSecret(ref: string, signal?: AbortSignal): Promise<st
   // `secret/data/example/github#runner_pat` — path before #, field after.
   const [path, field = 'value'] = ref.split('#');
   const addr = discoverVaultAddr();
-  if (!addr) throw new Error('VAULT_ADDR not found in env');
+  if (!addr) throw unavailable('VAULT_ADDR is not set');
   const token = await discoverVaultToken(addr, signal);
-  if (!token) throw new Error('VAULT_TOKEN not found in env, or AppRole (~/.vault-approle.yml), or ~/.vault-token');
+  if (!token) throw unavailable('no Vault token found');
   const response = await fetch(`${addr}/v1/${path}`, {
     headers: { 'X-Vault-Token': token, 'Content-Type': 'application/json' },
     signal: signal ?? AbortSignal.timeout(3_000),
+  }).catch((error: unknown) => {
+    if (signal?.aborted) throw error; // The caller reports the timeout.
+    const code = (error as { cause?: { code?: unknown } }).cause?.code;
+    throw unavailable('Vault cannot be reached', typeof code === 'string' ? code : undefined);
   });
   if (!response.ok) {
     if (response.status === 404) {
@@ -51,6 +55,12 @@ async function resolveVaultSecret(ref: string, signal?: AbortSignal): Promise<st
     throw new Error('secret_missing');
   }
   return value;
+}
+
+/** The agent gets only a code, so the log has to say why. */
+function unavailable(reason: string, code?: string): Error {
+  logger.warn('vault unavailable', { reason, ...(code ? { code } : {}) });
+  return new Error('vault_unavailable');
 }
 
 /** Discover VAULT_ADDR from the environment. */

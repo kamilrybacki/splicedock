@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
-import { chmod, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { access, chmod, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ToolContentBlock, ToolResult } from '../../../../contracts/outbound/tool-result.js';
 
@@ -17,6 +17,9 @@ export const RESULT_FILE_KIND = 'splicedock.result_file';
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/** `undo` removes the files that were written for this result only. */
+export interface SpilledResult { result: ToolResult; undo: () => Promise<void> }
 
 function fail(message: string): ToolResult {
   return { content: [{ type: 'text', text: message }], isError: true };
@@ -70,14 +73,14 @@ function payloadOf(block: ToolContentBlock): Payload | null {
  * bytes, otherwise the whole result is an error and nothing is kept.
  * Files are named `<sha256>-<name>`, written 0600 via temp file + rename.
  */
-export async function spillResultFiles(result: ToolResult, cfg: ResultFilesConfig): Promise<ToolResult> {
+export async function spillResultFiles(result: ToolResult, cfg: ResultFilesConfig): Promise<SpilledResult> {
   const blocks = result.content;
-  if (result.isError || !Array.isArray(blocks)) return result;
-  if (!blocks.some(b => payloadOf(b) !== null)) return result;
+  if (result.isError || !Array.isArray(blocks) || !blocks.some(b => payloadOf(b) !== null)) return { result, undo: async () => {} };
 
   let total = 0;
   const spilled: string[] = [];
-  const written: string[] = [];
+  const created: string[] = [];
+  const undo = async (): Promise<void> => { await Promise.all(created.map(f => rm(f, { force: true }))); };
   const content: ToolContentBlock[] = [];
   try {
     await mkdir(cfg.dir, { recursive: true, mode: 0o700 });
@@ -99,34 +102,33 @@ export async function spillResultFiles(result: ToolResult, cfg: ResultFilesConfi
       }
       const name = safeFileName(p.name ?? p.uri);
       const path = join(cfg.dir, `${sha256}-${name}`);
-      const tmp = `${path}.${process.pid}.tmp`;
-      await writeFile(tmp, bytes, { mode: 0o600 });
-      await chmod(tmp, 0o600);
-      await rename(tmp, path);
-      written.push(path);
+      if (await store(path, bytes)) created.push(path);
       const ref = { kind: RESULT_FILE_KIND, path, size_bytes: bytes.length, sha256, sha256_verified: p.declaredSha !== undefined, mime_type: p.mime ?? null, name };
       content.push({ type: 'text', text: JSON.stringify(ref) });
     }
   } catch (err) {
-    await Promise.all(written.map(f => rm(f, { force: true })));
-    return fail(err instanceof Error ? err.message : 'result_files: could not store result');
+    await undo();
+    return { result: fail(err instanceof Error ? err.message : 'result_files: could not store result'), undo };
   }
   // Typed upstream returns (e.g. FastMCP `-> EmbeddedResource`) mirror the
   // content into structuredContent; leaving that copy would re-inline the blob.
   const { structuredContent, ...rest } = result;
   const serialized = structuredContent === undefined ? '' : JSON.stringify(structuredContent);
   const keepStructured = structuredContent !== undefined && !spilled.some(b64 => serialized.includes(b64));
-  return keepStructured ? { ...rest, content, structuredContent } : { ...rest, content };
+  return { result: keepStructured ? { ...rest, content, structuredContent } : { ...rest, content }, undo };
 }
 
-/** Best-effort removal of the files a spilled result references (used when a result is withdrawn after the spill). */
-export async function removeSpilledFiles(result: ToolResult): Promise<void> {
-  if (!Array.isArray(result.content)) return;
-  for (const block of result.content) {
-    if (block.type !== 'text' || typeof block.text !== 'string') continue;
-    try {
-      const ref = JSON.parse(block.text) as { kind?: unknown; path?: unknown };
-      if (ref.kind === RESULT_FILE_KIND && typeof ref.path === 'string') await rm(ref.path, { force: true });
-    } catch { /* not a reference */ }
+/** Writes the file in one step. Says whether it is new: an earlier result may refer to the same content and name. */
+async function store(path: string, bytes: Buffer): Promise<boolean> {
+  const isNew = await access(path).then(() => false, () => true);
+  const tmp = `${path}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tmp, bytes, { mode: 0o600 });
+    await chmod(tmp, 0o600);
+    await rename(tmp, path);
+  } catch (err) {
+    await rm(tmp, { force: true });
+    throw err;
   }
+  return isNew;
 }

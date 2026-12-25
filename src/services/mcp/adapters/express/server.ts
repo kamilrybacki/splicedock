@@ -18,7 +18,7 @@ import type { ProfileAccess } from '../../../profiles/base.js';
 import type { CredentialBroker } from '../../../secrets/base.js';
 import type { ToolRegistry } from '../../../tools/registry.js';
 import type { ToolCallObserver } from '../../../tools/hooks.js';
-import { spillResultFiles, removeSpilledFiles } from '../../../upstreams/adapters/mcp/result-files.js';
+import { spillResultFiles } from '../../../upstreams/adapters/mcp/result-files.js';
 import { McpProxyDriver, proxyDriverKey, usesMintedCredential } from '../../../upstreams/adapters/mcp/driver.js';
 import { executeWithPreflight, type ReplayPhase } from '../../../code-mode/preflight.js';
 import { projectEntry } from '../../../mcp-guard/projection.js';
@@ -410,10 +410,10 @@ export function buildMcpServer(
       // The spill awaits too: a revoke that landed during it must not leave artifacts or references behind.
       const lateAfterSpill = await withheld();
       if (lateAfterSpill) {
-        await removeSpilledFiles(spilled);
+        await spilled.undo();
         return lateAfterSpill;
       }
-      return spilled;
+      return spilled.result;
     }
 
     /**
