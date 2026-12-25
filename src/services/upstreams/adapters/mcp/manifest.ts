@@ -1,5 +1,5 @@
-// Collects the client-visible manifest of a remote MCP server for the guard:
-// every page of tools (and prompts when declared), with title, annotations,
+// Collects the client-visible manifest of a remote MCP server: every page of
+// tools (and, for the guard, prompts when declared), with title, annotations,
 // outputSchema and _meta preserved, as plain JSON.
 
 import type { JsonValue, ManifestProjection, NamedItem } from '../../../../contracts/internal/mcp-guard/subject.js';
@@ -14,24 +14,38 @@ export interface ManifestSource {
   readonly maxPages?: number;
 }
 
-const DEFAULT_MAX_PAGES = 50;
+/** Longest list that is read: a server can page without end. */
+export const DEFAULT_MAX_PAGES = 50;
 
-async function drain(list: Lister, key: 'tools' | 'prompts', maxPages: number): Promise<NamedItem[]> {
-  const out: NamedItem[] = [];
+/** Reads every page. `endless` says why the reading stopped when the server did not end the list. */
+async function readPages(list: Lister, key: 'tools' | 'prompts', maxPages: number): Promise<{ items: NamedItem[]; endless?: string }> {
+  const items: NamedItem[] = [];
   const seen = new Set<string>();
   let cursor: string | undefined;
   for (let page = 0; page < maxPages; page++) {
     const res = await list(cursor === undefined ? undefined : { cursor });
-    const items = res[key];
-    if (!Array.isArray(items)) throw new Error(`manifest: ${key} page is not a list`);
-    for (const item of items) out.push(toNamed(item, key));
+    const found = res[key];
+    if (!Array.isArray(found)) throw new Error(`manifest: ${key} page is not a list`);
+    for (const item of found) items.push(toNamed(item, key));
     const next = res.nextCursor;
-    if (!next) return out;
-    if (seen.has(next)) throw new Error(`manifest: ${key} pagination cursor repeated`);
+    if (!next) return { items };
+    if (seen.has(next)) return { items, endless: 'pagination cursor repeated' };
     seen.add(next);
     cursor = next;
   }
-  throw new Error(`manifest: ${key} exceeds ${maxPages} pages`);
+  return { items, endless: `exceeds ${maxPages} pages` };
+}
+
+/** The guard judges a complete manifest or none. */
+async function drain(list: Lister, key: 'tools' | 'prompts', maxPages: number): Promise<NamedItem[]> {
+  const { items, endless } = await readPages(list, key, maxPages);
+  if (endless !== undefined) throw new Error(`manifest: ${key} ${endless}`);
+  return items;
+}
+
+/** Every tool of a server that is not guarded. A list without an end is cut, not refused. */
+export async function listAllTools(list: Lister, maxPages = DEFAULT_MAX_PAGES): Promise<NamedItem[]> {
+  return (await readPages(list, 'tools', maxPages)).items;
 }
 
 function toNamed(item: unknown, what: string): NamedItem {

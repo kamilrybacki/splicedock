@@ -22,7 +22,8 @@ export interface StubUpstream {
   teardown(): Promise<void>;
 }
 
-export async function createStubUpstream(tools: StubTool[]): Promise<StubUpstream> {
+/** With `pageSize` the server lists its tools in pages, as the MCP specification allows. */
+export async function createStubUpstream(tools: StubTool[], { pageSize = tools.length } = {}): Promise<StubUpstream> {
   const app = express();
   app.use(express.json());
 
@@ -35,13 +36,18 @@ export async function createStubUpstream(tools: StubTool[]): Promise<StubUpstrea
       { capabilities: { tools: {} } },
     );
 
-    mcpServer.setRequestHandler(ListToolsRequestSchema, async () => ({
-      tools: tools.map(t => ({
-        name: t.name,
-        description: t.description,
-        inputSchema: { type: 'object' as const, properties: {} },
-      })),
-    }));
+    mcpServer.setRequestHandler(ListToolsRequestSchema, async ({ params }) => {
+      const start = Number(params?.cursor ?? 0);
+      const end = start + pageSize;
+      return {
+        tools: tools.slice(start, end).map(t => ({
+          name: t.name,
+          description: t.description,
+          inputSchema: { type: 'object' as const, properties: {} },
+        })),
+        ...(end < tools.length ? { nextCursor: String(end) } : {}),
+      };
+    });
 
     mcpServer.setRequestHandler(CallToolRequestSchema, async (req) => {
       const tool = tools.find(t => t.name === req.params.name);

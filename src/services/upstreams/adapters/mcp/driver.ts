@@ -15,7 +15,7 @@ import { agentKeyTag } from '../../../secrets/keys.js';
 import type { McpProxyToolConfig } from '../../../../config/types.js';
 import type { McpToolDef } from '../../../tools/registry.js';
 import { currentCaller } from '../../../../common/request/context.js';
-import { collectManifest } from './manifest.js';
+import { collectManifest, listAllTools } from './manifest.js';
 import { asksForNewSession, callFailure, failureReason, type CallFailure } from './failure.js';
 import type { AdmissionService } from '../../../mcp-guard/admission.js';
 import { PACKAGE_VERSION } from '../../../../version.js';
@@ -466,8 +466,7 @@ export class McpProxyDriver {
 
   private async refreshTools(client: Client): Promise<void> {
     if (!this.guard) {
-      // Guard off: the original single listTools call, no pagination drain, no prompts.
-      const { tools } = await client.listTools();
+      const tools = await listAllTools(p => client.listTools(p) as never);
       this.publishTools(tools as unknown as ReadonlyArray<ManifestTool>);
       return;
     }

@@ -169,6 +169,20 @@ describe('McpUpstreamSkillClient.listSkills', () => {
     );
   });
 
+  it.each([
+    ['repeats a cursor', () => 'same'],
+    ['never ends the list', (page: number) => `page-${page}`],
+  ])('gives up on an upstream that %s', async (_, cursor) => {
+    let page = 0;
+    const request = vi.fn(async () => ({ skills: [], nextCursor: cursor(++page) }));
+    const client = createUpstreamSkillClient(
+      hostFor({ request: request as never, readResource: vi.fn() }, extensionCapabilities()),
+      'upstream',
+    );
+    await expect(client.listSkills()).rejects.toThrow("upstream 'upstream' failed to list skills: the list of skills has no end");
+    expect(request.mock.calls.length).toBeLessThanOrEqual(50);
+  });
+
   it('wraps an upstream failure in UpstreamSkillsError', async () => {
     const request = vi.fn().mockRejectedValue(new Error('upstream exploded'));
     const client = createUpstreamSkillClient(

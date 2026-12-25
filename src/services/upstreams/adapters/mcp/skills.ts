@@ -20,6 +20,7 @@ import {
   type UpstreamSkillClient,
   type UpstreamSkillSummary,
 } from '../../../../contracts/outbound/upstreams/skills.js';
+import { DEFAULT_MAX_PAGES } from './manifest.js';
 
 /** The driver surface the skill client needs: a live client plus its capabilities. */
 export interface McpSkillHost {
@@ -82,8 +83,11 @@ export class McpUpstreamSkillClient implements UpstreamSkillClient {
         this.supported = true;
 
         const summaries: UpstreamSkillSummary[] = [];
+        const asked = new Set<string | undefined>();
         let cursor: string | undefined;
         do {
+          if (asked.has(cursor) || asked.size >= DEFAULT_MAX_PAGES) throw new Error('the list of skills has no end');
+          asked.add(cursor);
           const page = await client.request(
             { method: 'skills/list', params: cursor === undefined ? {} : { cursor } },
             skillsListResultSchema,
@@ -94,7 +98,7 @@ export class McpUpstreamSkillClient implements UpstreamSkillClient {
               resources: (skill.resources ?? []).map((resource) => ({ uri: resource.uri })),
             });
           }
-          cursor = page.nextCursor;
+          cursor = page.nextCursor || undefined;
         } while (cursor !== undefined);
 
         return summaries;

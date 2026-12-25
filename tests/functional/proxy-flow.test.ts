@@ -139,6 +139,24 @@ describe('Proxy flow — tool listing', () => {
   });
 });
 
+describe('Proxy flow — a server that lists its tools in pages', () => {
+  it('offers the tools of every page, and calls one from the last page', async () => {
+    const stub = await createStubUpstream(
+      ['a', 'b', 'c', 'd', 'e'].map(name => ({ name, description: name, response: `ran ${name}` })),
+      { pageSize: 2 },
+    );
+    const driver = new McpProxyDriver(makeProxyConfig('paged', stub), unusedBroker(), stub.host);
+    try {
+      await driver.connect();
+      expect(driver.getToolDefs().map(t => t.name)).toEqual(['a', 'b', 'c', 'd', 'e'].map(name => `paged__${name}`));
+      expect(contentOf(await driver.callTool('paged__e', {}))[0]).toEqual({ type: 'text', text: 'ran e' });
+    } finally {
+      await driver.disconnect();
+      await stub.teardown();
+    }
+  });
+});
+
 describe('Proxy flow — tool calling', () => {
   let h: Harness;
   let stub: StubUpstream;
