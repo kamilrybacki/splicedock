@@ -53,7 +53,7 @@ tools:
   - type: http
     namespace: pay
     name: send
-    description: Send a payment
+    description: Send a payment. Give amount as a plain number.
     method: POST
     url: https://pay.example.com/send
     params:
@@ -73,9 +73,10 @@ policy_defaults:
 
 The rule reads the call arguments, so the tool must declare the parameter the rule tests. An
 `http` tool sends only the declared `params`, and `in: body` puts `amount` in the JSON body.
-`format: json` lets the agent send a number. A call with `{"amount": 40}` runs. A call with
-`{"amount": 250}` is held for approval, and so is every amount sent as text, such as
-`{"amount": "40"}`: a numeric rule counts text as a match.
+With `format: json` the gateway accepts a number and passes it on as one. It describes such a
+parameter to the agent as an object, so the description of the tool says what to send. A call with
+`{"amount": 40}` runs. A call with `{"amount": 250}` is held for approval, and so is every amount
+sent as text, such as `{"amount": "40"}`: a numeric rule counts text as a match.
 
 A denial reads `Denied by policy.args_policy.<rule>`. Decisions are counted in the metric
 `splicedock_policy_decisions_total{rule}`.

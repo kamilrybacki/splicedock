@@ -65,7 +65,7 @@ export function policyGuideSections({ terminal, table, paragraph }) {
       '<li>Check for an override. An override replaces the file policy for that tool whole. Use ' + c('?profile=<name>') + ' on the dry-run to test a profile.</li>' +
       '</ol>' +
       '<h3>How do I read the audit log?</h3>' +
-      paragraph('The audit log has a row for each call that a policy rule denied or held, and for each allowed call of an ' + c('http') + ', ' + c('mcp_proxy') + ' or ' + c('cli') + ' tool. Allowed CLI passthrough calls are there only when ' + c('audit: true') + ' is set. The gateway log then also has a line ' + c('cli_passthrough audit accept') + ', with the argument count and no values. The admin audit page can be filtered by decision: ' + c('allow') + ' or ' + c('deny') + '. A denied or held call shows the rule. What is never in the audit log is listed under <a href="#audit">Audit</a>.') +
+      paragraph('The audit log has a row for each call that a policy rule denied or held, and for each allowed call of an ' + c('http') + ', ' + c('mcp_proxy') + ' or ' + c('cli') + ' tool. Allowed CLI passthrough calls, also approved ones, are there only when ' + c('audit: true') + ' is set. The gateway log then also has a line ' + c('cli_passthrough audit accept') + ', with the argument count and no values. The admin audit page can be filtered by decision: ' + c('allow') + ' or ' + c('deny') + '. A denied or held call shows the rule. What is never in the audit log is listed under <a href="#audit">Audit</a>.') +
       '<h3>Why does the approved call still fail?</h3>' +
       '<ul>' +
       '<li>The retry used a different argument array, cwd or token. Send the exact same call.</li>' +

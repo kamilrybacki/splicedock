@@ -3,7 +3,7 @@ const PAY_TOOL = `tools:
   - type: http
     namespace: pay
     name: send
-    description: Send a payment
+    description: Send a payment. Give amount as a plain number.
     method: POST
     url: https://payments.example.internal/v1/payments
     params:
@@ -18,7 +18,7 @@ export function argsPolicySections({ terminal, table, paragraph }) {
       paragraph('Use it so reads run freely and anything that spends money or messages a new person waits for your yes. CLI passthrough tools also have <code>cli</code> rules that read the argument array. They are on <a href="policy-mechanisms.html">Every policy mechanism</a>. This page covers <code>args</code>, which reads the JSON arguments of a call.') +
       paragraph('<strong>Where it lives.</strong> The tool definition under <code>tools:</code> holds only usage and authentication. Access policy goes under <code>policy_defaults.&lt;tool&gt;</code> for every profile, or <code>profiles.&lt;profile&gt;.policy.&lt;tool&gt;</code> for one profile. The key is the <code>name</code> from the tool config, such as <code>send</code> or <code>crm</code>, not the exposed name <code>pay__send</code>. A profile entry replaces the default whole. See <a href="access-policy.html">Access policy</a>. For <code>mcp_proxy</code> the policy covers every tool of that backend, so each rule can carry a <code>tool</code> glob.')],
 
-    ['quickstart', 'Quick start', '<ol><li><strong>Add the policy.</strong> Define the tool under <code>tools:</code> and put the rule under <code>policy_defaults</code>, keyed by the tool name. Here a payment tool needs approval above 100. <code>format: json</code> lets the agent send the amount as a number.</li></ol>' +
+    ['quickstart', 'Quick start', '<ol><li><strong>Add the policy.</strong> Define the tool under <code>tools:</code> and put the rule under <code>policy_defaults</code>, keyed by the tool name. Here a payment tool needs approval above 100. With <code>format: json</code> the gateway accepts a number and passes it on as one. It describes such a parameter to the agent as an object, so say in the description of the tool that it is a plain number.</li></ol>' +
       terminal('Gateway configuration', PAY_TOOL + `
 
 policy_defaults:
@@ -30,12 +30,12 @@ policy_defaults:
           action: approval`) +
       '<ol start="2"><li><strong>Restart the gateway.</strong> The policy is compiled at startup. A bad path or regex stops the startup with a message (see Troubleshooting).</li>' +
       '<li><strong>Add <code>pay__send</code> to the profile manifest</strong> as usual.</li>' +
-      '<li><strong>The agent calls the tool with the number 50 (<code>amount: 50</code>).</strong> No rule matches, so it runs. An amount sent as text (<code>"50"</code>) always matches a numeric rule and is held. Without <code>format: json</code> the gateway describes every parameter as text, so most agents would send it that way.</li>' +
+      '<li><strong>The agent calls the tool with the number 50 (<code>amount: 50</code>).</strong> No rule matches, so it runs. An amount sent as text (<code>"50"</code>) always matches a numeric rule and is held. Without <code>format: json</code> the gateway describes the parameter as text, so an agent sends it that way.</li>' +
       '<li><strong>The agent calls it with <code>amount: 500</code>.</strong> The call does not reach the API. The agent gets an error result:</li></ol>' +
       terminal('Result seen by the agent (isError: true)', 'Approval required: {"approval_id":"7b1c…","op_hash":"…","canonical_argv":["{\\"amount\\":500,\\"recipient\\":\\"acme\\"}"],"cwd":"args:v1","level":"weak","expires_at":1767000000000,"retry_hint":"Retry the SAME arguments with the same profile token after operator approval; any change to the arguments needs a new approval"}. Retry the SAME arguments within 600s after approval (approval id: 7b1c…).') +
       paragraph('The agent then waits for you with the approvals tool, up to 120 seconds per call:') +
       terminal('Arguments for approvals__wait', '{"id":"7b1c…","timeout_s":120}') +
-      '<ol start="6"><li><strong>You approve on your phone</strong> in the approvals page. The card shows the tool, the rule name and a redacted preview of the arguments.</li>' +
+      '<ol start="6"><li><strong>You approve on your phone</strong> in the approvals page. The card shows the tool, the rule name and a preview of the arguments. Values that look like secrets are hidden and text over 200 characters is cut.</li>' +
       '<li><strong>The agent retries the exact same call.</strong> It runs. The approval is spent when the gateway starts the request, so a third call needs a new one.</li></ol>' +
       paragraph('A rule with <code>action: deny</code> never waits. The agent sees this and the call is not sent:') +
       terminal('Result seen by the agent (isError: true)', 'Denied by policy.args_policy.secret')],
@@ -166,7 +166,7 @@ policy_defaults:
         ['<code>argv_len</code>', 'The number of top-level argument keys. Argument values are never written to the audit log or metrics.'],
       ])],
 
-    ['approval', 'How approval is bound to the call', paragraph('An approval is one-shot and tied to the exact call. The hash covers the tool id and the arguments as canonical JSON with sorted keys. Key order does not matter, but any changed value does. The approval is spent when the gateway starts the request, even if the backend cannot be reached or a credential is missing. It is released only when the gateway cannot connect to an MCP server. An MCP server can receive an approved call twice if the connection breaks in the middle; see <a href="tools.html#mcp">MCP server</a>. The approvals card shows a preview of the arguments with secret-looking values redacted.')],
+    ['approval', 'How approval is bound to the call', paragraph('An approval is one-shot and tied to the exact call. The hash covers the tool id and the arguments as canonical JSON with sorted keys. Key order does not matter, but any changed value does. The approval is spent when the gateway starts the request, even if the backend cannot be reached or a credential is missing. It is released only when the gateway has no connection to the MCP server and cannot open one. An MCP server can receive an approved call twice if the connection breaks in the middle; see <a href="tools.html#mcp">MCP server</a>. The approvals card shows a preview of the arguments, not all of them: values that look like secrets are hidden, text over 200 characters is cut, and the preview ends after 1000 characters. The approval still covers the full arguments, so reject a call when the part you need to see is cut.')],
 
     ['troubleshooting', 'Troubleshooting', table(['Startup message', 'Cause and fix'], [
       ['<code>invalid path: …</code>', 'The path does not parse. Check dots, brackets and empty segments, for example <code>a..b</code> or <code>a[</code>.'],

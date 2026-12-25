@@ -176,14 +176,14 @@ export function makePages(config, quickstart) {
     ]),
     page('profiles', 'Profiles and YAML', 'Configure the tool catalog, Code Mode, and access policy.', 'Give each agent a tool catalog.', 'filter-40.svg',
       'A profile limits the names a client can discover and call. Tool policies still apply to individual calls.', [
-      ['manifest', 'Profile manifest', terminal('Existing profile', 'tools:\n  - "demo__version"\nenable_code_mode: true\npolicy: {}') + paragraph('Use exact tool names or globs. A new manifest includes <code>name</code>. Code Mode has an explicit flag and is disabled by default.')],
+      ['manifest', 'Profile manifest', terminal('Existing profile', 'tools:\n  - "demo__version"\nenable_code_mode: true\npolicy: {}') + paragraph('Use exact tool names or globs. A new manifest includes <code>name</code>. A saved one must not, see <a href="#storage">Storage and restart</a>. Code Mode has an explicit flag and is disabled by default.')],
       ['editor', 'Edit in the browser', paragraph('Open <strong>Settings</strong> (<code>/admin/config</code>), select a profile, edit the YAML, and save. The gateway validates the document before it stores it and keeps your comments.') + demo('credentials')],
       ['conflicts', 'Revisions and conflicts', paragraph('Saves include <code>base_revision</code>. If somebody else has saved since you opened the editor, HTTP 409 asks you to reload and reconcile the changes.')],
       ['storage', 'Storage and restart', paragraph('At its first start the gateway copies each profile from the YAML configuration to the database. From then on the copy in the database is the one in use, and later edits of the YAML reach it only in part:') + table(['Change in the YAML', 'Effect on a stored profile after a restart'], [
         ['A new tool or skill glob', 'It is added. The manifest is written again, so its comments are lost.'],
         ['A tool or skill removed', 'None. Remove it in the editor too.'],
         ['<code>policy</code> or <code>enable_code_mode</code> changed', 'None. Change it in the editor. <code>policy_defaults</code> is different: it is read from the YAML at every start.'],
-      ]) + paragraph('The first row also works against you: a tool that you remove only in the editor comes back at the next restart while the YAML still lists it. To take a tool away for good, remove it in both places.') + paragraph('A configuration profile that you delete stays deleted across restarts. The YAML never changes a profile that you created in the editor.')],
+      ]) + paragraph('The first row also works against you: a tool that you remove only in the editor comes back at the next restart while the YAML still lists it. To take a tool away for good, remove it in both places.') + paragraph('A configuration profile that you delete stays deleted across restarts. The YAML never changes a profile that you created in the editor.') + paragraph('<strong>Known issue:</strong> a profile that you create with <strong>New profile</strong> or <strong>Duplicate</strong> is gone after the next restart, because its saved manifest still has the <code>name</code> line. Open the new profile, delete that line and save it once more. Then it stays.')],
       ['api', 'Manifest API', paragraph('List profiles with <code>GET /api/v1/profiles</code>. Request the YAML catalog with <code>?format=yaml</code>. Use the profile editor for revision-aware updates.')],
     ]),
     page('tools', 'Backends and tools', 'Connect MCP, HTTP and CLI backends.', 'Bring your tools to one endpoint.', 'toolbox-80.svg',
@@ -245,7 +245,7 @@ export function makePages(config, quickstart) {
       ['approval', 'What happens to a held call', paragraph('When a call hits an approval rule, Splicedock does not run it. The agent gets a tool error with an <code>approval_id</code> and <code>expires_at</code>, and the request appears on the <strong>Approvals</strong> page. Devices that turned on <a href="webui.html#phone">phone notifications</a> get an alert. The agent can wait for the decision with <code>approvals__wait</code>, up to 120 seconds per call, and then has to retry the call itself.') +
         '<div class="path-split">' +
           '<div class="path-box happy"><h3>Approved</h3><ul>' +
-            '<li>The operator checks the exact arguments and taps <strong>Approve</strong>, then confirms with a security key when strong approval is required.</li>' +
+            '<li>The operator checks the request and taps <strong>Approve</strong>, then confirms with a security key when strong approval is required. For a <code>cli</code> rule the page shows the exact arguments. For an <code>args</code> rule it shows a preview: text over 200 characters is cut and values that look like secrets are hidden.</li>' +
             '<li>The approval is good for <strong>one run</strong>. It is bound to the profile token, the tool, the arguments and the working directory, and it stays valid until <code>expires_at</code>.</li>' +
             '<li>The agent retries the same call. The command runs and the approval is used up when it starts.</li>' +
           '</ul></div>' +

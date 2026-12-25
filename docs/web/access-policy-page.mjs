@@ -23,7 +23,7 @@ policy_defaults:
   - type: http
     namespace: pay
     name: send
-    description: Send a payment
+    description: Send a payment. Give amount as a plain number.
     method: POST
     url: https://pay.example.com/send
     params:
@@ -38,7 +38,7 @@ policy_defaults:
       rules:
         - name: big-payment
           when: { path: amount, gt: 100 }
-          action: approval`) + paragraph('The rule reads the call arguments, so the tool must declare the parameter it tests. An <code>http</code> tool sends only declared <code>params</code>, and <code>in: body</code> puts <code>amount</code> in the JSON body. <code>format: json</code> lets the agent send a number. A call with <code>{"amount": 40}</code> runs; <code>{"amount": 250}</code> is held for approval. So is every amount sent as text, such as <code>{"amount": "40"}</code>.') + paragraph('A denial reads <code>Denied by policy.args_policy.&lt;rule&gt;</code>.')],
+          action: approval`) + paragraph('The rule reads the call arguments, so the tool must declare the parameter it tests. An <code>http</code> tool sends only declared <code>params</code>, and <code>in: body</code> puts <code>amount</code> in the JSON body. With <code>format: json</code> the gateway accepts a number and passes it on as one. It describes such a parameter to the agent as an object, so the description of the tool says what to send. A call with <code>{"amount": 40}</code> runs; <code>{"amount": 250}</code> is held for approval. So is every amount sent as text, such as <code>{"amount": "40"}</code>.') + paragraph('A denial reads <code>Denied by policy.args_policy.&lt;rule&gt;</code>.')],
     ['strong', 'Strong approval', terminal('Example', `server:
   consent:
     rp_id: example.com
