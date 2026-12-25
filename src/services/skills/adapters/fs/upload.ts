@@ -62,6 +62,19 @@ function classify(err: unknown): SkillUploadError {
   return new SkillUploadError(code !== undefined && READ_ONLY_CODES.has(code) ? 'read-only' : 'io');
 }
 
+/**
+ * `mkdir -p`. On a read-only mount Node answers ENOENT when `recursive` is set;
+ * asking again without it gives the real reason.
+ */
+async function ensureDir(fs: UploadFs, dir: string): Promise<void> {
+  try {
+    await fs.mkdir(dir, { recursive: true, mode: DIR_MODE });
+  } catch (err) {
+    if (codeOf(err) !== 'ENOENT') throw err;
+    await fs.mkdir(dir, { mode: DIR_MODE });
+  }
+}
+
 async function stageBundle(fs: UploadFs, stage: string, commit: BundleCommit): Promise<void> {
   await fs.mkdir(stage, { recursive: true, mode: DIR_MODE });
   await fs.chmod(stage, DIR_MODE);
@@ -86,7 +99,7 @@ async function stageBundle(fs: UploadFs, stage: string, commit: BundleCommit): P
 /** Moves `<dir>/<name>` into `<dir>/.trash`; resolves to the absolute trash path, or undefined when absent. */
 export async function moveToTrash(fs: UploadFs, dir: string, name: string): Promise<string | undefined> {
   const trashDir = path.join(dir, TRASH);
-  await fs.mkdir(trashDir, { recursive: true, mode: DIR_MODE });
+  await ensureDir(fs, trashDir);
   const candidate = path.join(trashDir, `${name}-${Date.now()}-${randomBytes(4).toString('hex')}`);
   try {
     await fs.rename(path.join(dir, name), candidate);
@@ -181,11 +194,14 @@ export function createFsBundleWriter(options: FsBundleWriterOptions): SkillBundl
     const stagingRoot = path.join(dir, STAGING);
     const stage = path.join(stagingRoot, randomBytes(8).toString('hex'));
     try {
-      await fs.mkdir(stagingRoot, { recursive: true, mode: DIR_MODE });
+      await ensureDir(fs, stagingRoot);
       await stageBundle(fs, stage, commit);
       await install(fs, dir, stage, commit);
     } catch (err) {
-      throw classify(err);
+      const failure = classify(err);
+      // The client only sees the kind; the operator needs the reason.
+      if (failure.kind === 'io') logger.warn('skill could not be written', { skill_name: commit.name, code: codeOf(err) ?? 'unknown' });
+      throw failure;
     } finally {
       await fs.rm(stage, { recursive: true, force: true }).catch(() => undefined);
     }

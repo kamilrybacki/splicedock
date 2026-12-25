@@ -46,7 +46,7 @@ describe('SkillReviewCoordinator', () => {
 
   it('creates exactly one pending approval per (path, digest), deduped via skill_reviews', async () => {
     expect(await coord.requestReview('alpha', DIGEST, FINDINGS)).toBe(true);
-    expect(await coord.requestReview('alpha', DIGEST, FINDINGS)).toBe(true);
+    expect(await coord.requestReview('alpha', DIGEST, FINDINGS)).toBe('open');
 
     const approvals = await service.list({ status: 'pending' });
     expect(approvals).toHaveLength(1);
@@ -104,6 +104,71 @@ describe('SkillReviewCoordinator', () => {
     expect(refresh).toHaveBeenCalledOnce();
   });
 
+  describe('when the files change while a request is open', () => {
+    const NEXT = `sha256:${'b'.repeat(64)}`;
+    const NEXT_FINDINGS: Finding[] = [{ ruleId: 'credential-path', severity: 'high', file: 'run.sh', line: 1, excerpt: 'x' }];
+
+    beforeEach(async () => {
+      expect(await coord.requestReview('alpha', DIGEST, FINDINGS)).toBe(true);
+      await store.upsertPendingSkillReview('alpha', NEXT, 'suspicious', JSON.stringify(NEXT_FINDINGS), nowValue + 1);
+    });
+
+    it('opens a new request for the new content and closes the old one', async () => {
+      const [first] = await service.list({ status: 'pending' });
+      expect(await coord.requestReview('alpha', NEXT, NEXT_FINDINGS)).toBe(true);
+      const pending = await service.list({ status: 'pending' });
+      expect(pending).toHaveLength(1);
+      expect(pending[0]?.id).not.toBe(first?.id);
+      expect((await service.get(pending[0]!.id))?.argv).toEqual(['skill:alpha', NEXT]);
+      expect((await service.get(first!.id))?.status).toBe('expired');
+      expect(await service.approve(first!.id, 'alice')).toBe(false);
+      expect((await store.getSkillReview('alpha', DIGEST))?.status).toBe('pending');
+    });
+
+    it('asks again when the old content comes back', async () => {
+      await coord.requestReview('alpha', NEXT, NEXT_FINDINGS);
+      expect(await coord.requestReview('alpha', DIGEST, FINDINGS)).toBe(true);
+      const pending = await service.list({ status: 'pending' });
+      expect(pending.map((row) => row.argv[1])).toEqual([DIGEST]);
+    });
+
+    it('applies a decision only to the content the request names', async () => {
+      const [first] = await service.list({ status: 'pending' });
+      // Rows written by an earlier version may share one request.
+      await store.setSkillReviewApprovalId('alpha', NEXT, first!.id);
+      expect(await service.approve(first!.id, 'alice')).toBe(true);
+      expect((await store.getSkillReview('alpha', DIGEST))?.status).toBe('approved');
+      expect((await store.getSkillReview('alpha', NEXT))?.status).toBe('pending');
+      expect(await coord.requestReview('alpha', NEXT, NEXT_FINDINGS)).toBe(true);
+      expect((await service.list({ status: 'pending' }))[0]?.argv[1]).toBe(NEXT);
+    });
+
+    it('reads the content of an older request from its shortened digest', async () => {
+      const old = await service.requestSystemApproval({
+        tool: SKILL_REVIEW_TOOL, argv: ['skill:alpha'], rule: 'skill_review', matched: DIGEST.slice(0, 23),
+        profile: 'system', tokenId: 'system', cwd: '/skill-review',
+      });
+      await store.setSkillReviewApprovalId('alpha', DIGEST, old.id);
+      await store.setSkillReviewApprovalId('alpha', NEXT, old.id);
+      expect(await service.approve(old.id, 'alice')).toBe(true);
+      expect((await store.getSkillReview('alpha', DIGEST))?.status).toBe('approved');
+      expect((await store.getSkillReview('alpha', NEXT))?.status).toBe('pending');
+    });
+  });
+
+  it('applies an approval that never reached the review row', async () => {
+    const lateStore = await SplicedockStore.open(':memory:');
+    const late = new SkillReviewCoordinator({ reviews: lateStore, now: () => nowValue });
+    // No onDecision hook: the approval lands on the request only.
+    const lateService = new ApprovalService({ store: lateStore, ttlMs: 600_000, sweepIntervalMs: 0, now: () => nowValue });
+    late.bindApprovals(lateService);
+    await lateStore.upsertPendingSkillReview('alpha', DIGEST, 'suspicious', '[]', nowValue);
+    await late.requestReview('alpha', DIGEST, FINDINGS);
+    await lateService.approve((await lateService.list({ status: 'pending' }))[0]!.id, 'alice');
+    expect(await late.requestReview('alpha', DIGEST, FINDINGS)).toBe('open');
+    expect((await lateStore.getSkillReview('alpha', DIGEST))?.status).toBe('approved');
+  });
+
   it('leaves suspicious content rejected when approvals are unavailable', async () => {
     const offline = new SkillReviewCoordinator({ reviews: store, now: () => nowValue });
     expect(await offline.requestReview('alpha', DIGEST, FINDINGS)).toBe(false);
@@ -126,7 +191,7 @@ describe('SkillReviewCoordinator', () => {
     await service.reject(created.id, 'alice');
     const row = await store.getSkillReview('beta', DIGEST);
     expect(row?.status).toBe('rejected');
-    expect(await coord.requestReview('beta', DIGEST, FINDINGS)).toBe(true);
+    expect(await coord.requestReview('beta', DIGEST, FINDINGS)).toBe('open');
     expect(await service.list({ status: 'pending' })).toHaveLength(0);
   });
   describe('onDecided observer', () => {
@@ -178,7 +243,7 @@ describe('SkillReviewCoordinator', () => {
       await obsCoord.requestReview('beta', DIGEST, FINDINGS);
       const id = (await obsService.list({ status: 'pending' }))[0]!.id;
       await obsService.reject(id, 'alice');
-      expect(await obsCoord.requestReview('beta', DIGEST, FINDINGS)).toBe(true);
+      expect(await obsCoord.requestReview('beta', DIGEST, FINDINGS)).toBe('open');
       expect(seen).toEqual([{ path: 'beta', digest: DIGEST, decision: 'rejected', by: null }]);
     });
   });

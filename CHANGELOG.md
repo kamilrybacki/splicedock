@@ -21,6 +21,16 @@ All notable changes to this project are recorded here. The format follows
   at its last use, and three new manual approvals form the next one. Automatic runs
   still never count as evidence, and the limits of a grant stay at three days and 20
   uses (ADR 0009).
+- **A skill review counts only for the files it was made for.** The request now names the
+  digest of the skill's files, and a decision applies to that digest only. When the files
+  change, the open request ends and a new one is created. When a request expires, the next
+  catalog scan or **Rescan** creates a new one; until now that took a restart.
+- A saved scan rule or judge setting makes every replica scan its skills again at once, and
+  **Rescan** asks a judge again that did not answer before, without the back-off.
+- The Skills page shows the findings of the version it holds, not of a newer or older one,
+  and says why a clean imported or learned skill waits. **Withdraw** appears only for skills
+  in the folder it can write to. Uploading to a read-only mount answers `503` with the
+  reason, not `500`.
 - **Guard → Automatic approvals** states the limits the gateway enforces, three days or
   20 uses. It used to say seven days. A grant without uses left is listed as "used up"
   instead of "active".
@@ -49,6 +59,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- **The name of an upstream's skill no longer matches a profile's `skills` globs**, only its
+  path and URI do. A glob without a slash, such as `refunds`, used to let in
+  `acme/billing/refunds` too. If a profile needs a skill of an upstream, name its path, for
+  example `acme/**`. Your own skills still match by path, name or URI.
 - The documentation and the description of the installed app no longer mention swiping,
   which also ended with the 7.1.0 redesign. Approve or reject with the buttons on
   `/admin/approvals`; `/admin/swipe` still redirects there.

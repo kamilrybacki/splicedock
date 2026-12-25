@@ -144,6 +144,8 @@ export interface SkillRejection {
   uri?: string;
   reason: SkillRejectionReason;
   message: string;
+  /** Digest over all files, when the scanner held or blocked this content. */
+  digest?: string;
   fileCount?: number;
   byteCount?: number;
 }

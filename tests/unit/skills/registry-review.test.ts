@@ -252,7 +252,7 @@ describe('SkillRegistry: dangerous scans', () => {
 });
 
 describe('SkillRegistry: suspicious scans', () => {
-  it('hides a new suspicious skill as pending and requests review once per digest', async () => {
+  it('hides a new suspicious skill as pending and asks for a review on every refresh', async () => {
     const source = new FakeSource();
     const entry = seed(source, 'alpha', SUSPICIOUS);
     const store = new FakeReviewStore();
@@ -271,9 +271,10 @@ describe('SkillRegistry: suspicious scans', () => {
       expect.objectContaining({ ruleId: 'suspicious-unicode' }),
     ]));
 
+    // The hook avoids duplicates; it is asked again so that it can replace an expired request.
     await registry.refresh();
-    expect(onReviewNeeded).toHaveBeenCalledOnce();
-    expect(registry.rejections[0]?.reason).toBe('pending_review');
+    expect(onReviewNeeded).toHaveBeenCalledTimes(2);
+    expect(registry.rejections[0]).toMatchObject({ reason: 'pending_review', digest: digestOf(entry) });
   });
 
   it('serves a suspicious skill whose review was approved', async () => {
@@ -410,20 +411,67 @@ describe('SkillRegistry: review request batching', () => {
   it('caps review requests per refresh and picks up the rest on the next refresh', async () => {
     const source = new FakeSource();
     for (let i = 0; i < 25; i++) seed(source, `s${i}`, SUSPICIOUS);
-    const store = new FakeReviewStore();
-    const onReviewNeeded = vi.fn(() => true);
+    const open = new Set<string>();
+    const sent: string[] = [];
     const registry = await SkillRegistry.create({
       source,
-      reviewStore: store,
+      reviewStore: new FakeReviewStore(),
       scan: { enabled: true },
-      onReviewNeeded,
+      onReviewNeeded: (path) => {
+        if (open.has(path)) return 'open';
+        open.add(path);
+        sent.push(path);
+        return true;
+      },
     });
 
-    expect(onReviewNeeded).toHaveBeenCalledTimes(20);
+    expect(sent).toHaveLength(20);
     await registry.refresh();
-    expect(onReviewNeeded).toHaveBeenCalledTimes(25);
+    expect(new Set(sent).size).toBe(25);
     await registry.refresh();
-    expect(onReviewNeeded).toHaveBeenCalledTimes(25);
+    expect(sent).toHaveLength(25);
+
+    // All requests expired: the cap still holds, and nobody is left out for good.
+    open.clear();
+    await registry.refresh();
+    expect(sent).toHaveLength(45);
+    await registry.refresh();
+    expect(sent).toHaveLength(50);
+    expect(open.size).toBe(25);
+  });
+
+  it('asks about skills nobody was asked about before it renews expired requests', async () => {
+    const source = new FakeSource();
+    for (let i = 0; i < 3; i++) seed(source, `s${i}`, SUSPICIOUS);
+    const sent: string[] = [];
+    const registry = await SkillRegistry.create({
+      source,
+      reviewStore: new FakeReviewStore(),
+      scan: { enabled: true },
+      // Every request has expired by the next refresh.
+      onReviewNeeded: (path) => { sent.push(path); return true; },
+      maxReviewRequestsPerRefresh: 2,
+    });
+    await registry.refresh();
+    expect(sent.slice(0, 3)).toEqual(['s0', 's1', 's2']);
+  });
+
+  it('goes on with the next skill when the hook throws', async () => {
+    const source = new FakeSource();
+    seed(source, 'alpha', SUSPICIOUS);
+    seed(source, 'beta', SUSPICIOUS);
+    const asked: string[] = [];
+    const registry = await SkillRegistry.create({
+      source,
+      reviewStore: new FakeReviewStore(),
+      scan: { enabled: true },
+      onReviewNeeded: (path) => {
+        asked.push(path);
+        if (path === 'alpha') throw new Error('push service down');
+      },
+    });
+    expect(asked).toEqual(['alpha', 'beta']);
+    expect(registry.rejections).toHaveLength(2);
   });
 
   it('does not consume the cap or dedupe when the hook reports it cannot handle the review yet', async () => {

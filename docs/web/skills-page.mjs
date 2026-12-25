@@ -22,7 +22,7 @@ export function skillsSections({ terminal, table, paragraph, demo }) {
       ['<code>skills.maxFiles</code>', '<code>512</code>', 'Per-skill file cap. A skill over the cap is not served.'],
       ['<code>skills.maxTotalBytes</code>', '<code>16777216</code>', 'Per-skill byte cap (16 MiB), enforced while walking.'],
       ['<code>skills.maxResponseBytes</code>', '<code>1048576</code>', 'Cap on one <code>skills__read</code> / <code>skills__bundle</code> response, counted on the wire (base64 and JSON escaping included, plus 512 bytes for the JSON-RPC wrapper). Larger responses fail with an error that points at <code>skills__read</code>, or at <code>resources/read</code> for a single file.'],
-      ['<code>skills.ttlMs</code>', '<code>300000</code>', 'Freshness hint returned to clients. It does not schedule a rescan; the catalog is scanned at startup, after each review decision, upload, withdrawal or agent draft, and on <strong>Rescan</strong> in the admin UI.'],
+      ['<code>skills.ttlMs</code>', '<code>300000</code>', 'Freshness hint returned to clients. It does not schedule a rescan; the catalog is scanned at startup, after each review decision, upload, withdrawal, agent draft or saved scan rule, and on <strong>Rescan</strong> in the admin UI.'],
       ['<code>skills.upload.enabled</code>', '<code>false</code>', 'Adds an <strong>Upload</strong> form to the admin Skills page (<code>POST /admin/skills/upload</code>). Needs a writable skills mount; see <a href="#upload">Uploading from the admin UI</a>.'],
       ['<code>skills.upload.dir</code>', 'first of <code>dirs</code>', 'Root that uploads are written into. Must be one of <code>skills.dirs</code>.'],
       ['<code>skills.scan.enabled</code>', '<code>true</code>', 'Scan the files of every skill that is not exempted. Turning it off serves skills unscanned.'],
@@ -62,7 +62,8 @@ export function skillsSections({ terminal, table, paragraph, demo }) {
         '        detach: ["vault__delete"]',
       ].join('\n'))],
     ['review', 'Reviewing a held skill', paragraph('A suspicious skill creates an approval of kind <code>skill_review</code>. Approve it to serve the skill, reject it to keep it blocked. The request shows the findings, not the files, so read the files before you decide.') +
-      paragraph('The request expires after 10 minutes by default. The skill then stays held, and the gateway asks again only after a restart or when the skill’s files change. The decision is stored with a digest of all of the skill’s files, so unchanged content keeps it. Changed content is scanned again: if it is clean it is served at once, and if it is suspicious it is held.')],
+      paragraph('The request expires after 10 minutes by default. The skill then stays held, and the gateway asks again at the next catalog scan: press <strong>Rescan</strong> on the Skills page.') +
+      paragraph('A request and its decision count for exactly the files they were made for, by a digest of all of them. Unchanged content keeps its decision. When the files change, an open request ends and the skill is scanned again: if it is clean it is served at once, and if it is suspicious a new request is created.')],
     ['client', 'Client usage', demo('skillSlash') + '<ul>' +
       '<li>Read skills with <code>resources/list</code> and <code>resources/read</code> at <code>skill://&lt;path&gt;/SKILL.md</code>.</li>' +
       '<li><code>skills/list</code> returns the catalog; <code>skills/get</code> returns frontmatter and a manifest of uri, digest and size.</li>' +
@@ -74,6 +75,6 @@ export function skillsSections({ terminal, table, paragraph, demo }) {
       '<li><code>skills.enabled</code> is off, or the profile has no matching glob.</li>' +
       '<li>The frontmatter <code>name</code> does not match the directory.</li>' +
       '<li>The skill is over <code>maxFiles</code> or <code>maxTotalBytes</code>, or its directory or <code>SKILL.md</code> is a symlink.</li>' +
-      '<li>The scanner blocked it, or it is waiting for review. Check the <code>skill scan outcome</code> log line for the rule ids. If its request has expired, restart the gateway to get a new one.</li></ul>'],
+      '<li>The scanner blocked it, or it is waiting for review. Check the <code>skill scan outcome</code> log line for the rule ids. If its request has expired, press <strong>Rescan</strong> on the Skills page to get a new one.</li></ul>'],
   ];
 }

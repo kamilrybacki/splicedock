@@ -57,15 +57,17 @@ import {
 export type OnSuspicious = 'review' | 'reject';
 
 /**
- * Called when a suspicious skill needs a review. Returning `false` (or
- * rejecting) tells the registry the request was not handled, so the next scan
- * can retry it; `void`/`true` records the (path, digest) as asked.
+ * Asks for a decision on a held skill. Called on every refresh while the skill
+ * waits, so the hook can replace a request that expired; avoiding duplicates is
+ * the hook's job. `'open'`: a request is open already, nothing was sent.
+ * `false` (or a rejection): nobody was asked. `void`/`true`: a new request went
+ * out, which counts against the per-refresh cap.
  */
 export type SkillReviewNeeded = (
   path: string,
   digest: string,
   findings: readonly Finding[],
-) => void | boolean | Promise<void | boolean>;
+) => void | boolean | 'open' | Promise<void | boolean | 'open'>;
 
 /** Default ceiling on fresh review requests one catalog refresh may make. */
 export const DEFAULT_MAX_REVIEW_REQUESTS_PER_REFRESH = 20;
@@ -78,13 +80,6 @@ export interface SkillScanOptions {
   /** Also ask the `semanticReview` port about new content; needs that port. */
   semantic?: boolean;
 }
-
-/**
- * Per-process dedupe for review notifications, keyed by the callback. A hook is
- * told about one (path, digest) at most once even across refreshes and
- * registries, while a fresh callback (a fresh process/test) starts clean.
- */
-const reviewNotifications = new WeakMap<SkillReviewNeeded, Set<string>>();
 
 export interface SkillRegistryOptions {
   source: SkillSource;
@@ -118,7 +113,7 @@ export interface SkillRegistryOptions {
   scan?: SkillScanOptions;
   /** Durable decisions the scanner consults before re-scanning unchanged content. */
   reviewStore?: SkillReviewStore;
-  /** Called when a suspicious skill has no decision yet (deduped per content). */
+  /** Called for every skill that waits for a decision. */
   onReviewNeeded?: SkillReviewNeeded;
   /**
    * Fresh review requests a single refresh may make. Undecided skills beyond
@@ -191,9 +186,16 @@ function scanErrorFinding(): Finding {
   return { ruleId: 'scan-error', severity: 'medium', file: '', line: 0, excerpt: '' };
 }
 
-/** Counters for one refresh; local so overlapping refreshes stay independent. */
+/** A skill that waits for a decision on exactly this content. */
+interface HeldSkill {
+  readonly path: string;
+  readonly digest: string;
+  readonly findings: readonly Finding[];
+}
+
+/** State of one refresh; local so overlapping refreshes stay independent. */
 interface RefreshBudget {
-  reviewRequests: number;
+  readonly held: HeldSkill[];
   semanticCalls: number;
   epoch: number;
   /** Rules and policy are one snapshot for the whole refresh. */
@@ -231,6 +233,8 @@ export class SkillRegistry {
   /** Refresh counter and semantic failures, for back-off between refreshes. */
   private refreshEpoch = 0;
   private readonly semanticFailures = new Map<string, { count: number; retryAtEpoch: number }>();
+  /** Held content somebody was already asked about; the others go first. */
+  private askedReviews: ReadonlySet<string> = new Set();
 
   private entries: RegisteredSkill[] = [];
   private byUri = new Map<string, RegisteredSkill>();
@@ -460,7 +464,7 @@ export class SkillRegistry {
     scanning.catch(() => undefined); // awaited below; avoids an unhandled-rejection window
     const policy = await this.policySnapshot();
     const budget: RefreshBudget = {
-      reviewRequests: 0,
+      held: [],
       semanticCalls: 0,
       epoch: ++this.refreshEpoch,
       rules: effectiveRules(policy),
@@ -524,7 +528,16 @@ export class SkillRegistry {
 
     this.notifyCatalogChanged();
     for (const refused of rejections) this.onReject?.(refused);
+    await this.requestReviews(budget.held);
     return [...rejections];
+  }
+
+  /**
+   * Ask the model again about skills it could not judge, instead of waiting out
+   * their back-off. For an operator's rescan, or when the endpoint changed.
+   */
+  resetModelBackoff(): void {
+    this.semanticFailures.clear();
   }
 
   /**
@@ -554,7 +567,11 @@ export class SkillRegistry {
     const digest = aggregateDigest(files.map(([path, resource]) => ({ path, digest: resource.digest })));
     const refuse = (reason: 'blocked' | 'pending_review', found: readonly Finding[]): SkillRejection => {
       this.noteOutcome(entry.path, digest, reason, found);
-      return this.scanRejection(entry, reason, found);
+      return this.scanRejection(entry, digest, reason, found);
+    };
+    const hold = (found: readonly Finding[]): SkillRejection => {
+      budget.held.push({ path: entry.path, digest, findings: found });
+      return refuse('pending_review', found);
     };
 
     const bytes: Array<{ path: string; bytes: Uint8Array }> = [];
@@ -660,26 +677,17 @@ export class SkillRegistry {
     if (verdict === 'clean') {
       const outcome = agentReviewOutcome(row.status);
       if (outcome === 'serve') return undefined;
-      if (outcome === 'block') return refuse('blocked', findings);
-      await this.requestReview(entry.path, digest, findings, budget);
-      return refuse('pending_review', findings);
+      return outcome === 'block' ? refuse('blocked', findings) : hold(findings);
     }
 
     // Suspicious or unrecognised: an explicit approval is the only way through.
     // A read failure means integrity could not be confirmed, so it never serves
     // even if an older row for this digest was approved.
-    if (readFailed) {
-      if (this.onSuspicious === 'reject') return refuse('blocked', findings);
-      await this.requestReview(entry.path, digest, findings, budget);
-      return refuse('pending_review', findings);
-    }
+    if (readFailed) return this.onSuspicious === 'reject' ? refuse('blocked', findings) : hold(findings);
     const status: SkillReviewStatus = row.status ?? 'pending';
     if (status === 'approved') return undefined;
     if (status === 'rejected') return refuse('blocked', findings);
-    if (this.onSuspicious === 'reject') return refuse('blocked', findings);
-
-    await this.requestReview(entry.path, digest, findings, budget);
-    return refuse('pending_review', findings);
+    return this.onSuspicious === 'reject' ? refuse('blocked', findings) : hold(findings);
   }
 
   /**
@@ -712,31 +720,29 @@ export class SkillRegistry {
   }
 
   /**
-   * Ask for a review at most once per (path, digest) for this callback, and at
-   * most `maxReviewRequestsPerRefresh` fresh requests per refresh. Returns true
-   * when the request is handled or already was; false when it should be retried.
+   * Ask for a decision on every held skill, with at most
+   * `maxReviewRequestsPerRefresh` new requests. Skills nobody was asked about
+   * go first, so renewed requests cannot crowd them out.
    */
-  private async requestReview(path: string, digest: string, findings: readonly Finding[], budget: RefreshBudget): Promise<boolean> {
+  private async requestReviews(held: readonly HeldSkill[]): Promise<void> {
     const callback = this.onReviewNeeded;
-    if (callback === undefined) return false;
-    let notified = reviewNotifications.get(callback);
-    if (notified === undefined) {
-      notified = new Set();
-      reviewNotifications.set(callback, notified);
+    if (callback === undefined) return;
+    const keyOf = (skill: HeldSkill): string => `${skill.path}\0${skill.digest}`;
+    const known = held.filter((skill) => this.askedReviews.has(keyOf(skill)));
+    const asked = new Set(known.map(keyOf));
+    let sent = 0;
+    for (const skill of [...held.filter((entry) => !asked.has(keyOf(entry))), ...known]) {
+      if (sent >= this.maxReviewRequestsPerRefresh) break;
+      try {
+        const answer = await callback(skill.path, skill.digest, skill.findings);
+        if (answer === false) continue;
+        asked.add(keyOf(skill));
+        if (answer !== 'open') sent += 1;
+      } catch {
+        // The hook only asks for a review; a failure must not break the refresh.
+      }
     }
-    const key = `${path}\0${digest}`;
-    if (notified.has(key)) return true;
-    if (budget.reviewRequests >= this.maxReviewRequestsPerRefresh) return false;
-    try {
-      const handled = await callback(path, digest, findings);
-      if (handled === false) return false;
-    } catch {
-      // The hook only requests a review; a failure must not break the refresh.
-      return false;
-    }
-    notified.add(key);
-    budget.reviewRequests += 1;
-    return true;
+    this.askedReviews = asked;
   }
 
   /** Report a hold-back once per (path, digest, outcome); a hook failure never breaks a refresh. */
@@ -756,17 +762,21 @@ export class SkillRegistry {
   /** A rejection carrying rule ids only, never the matching content. */
   private scanRejection(
     entry: RegisteredSkill,
+    digest: string,
     reason: 'blocked' | 'pending_review',
     findings: readonly Finding[],
   ): SkillRejection {
     const ruleIds = [...new Set(findings.map((finding) => finding.ruleId))];
-    const detail = ruleIds.length > 0 ? ruleIds.join(', ') : 'scan-error';
+    // Without findings it is a clean imported or learned skill (a failed scan has its own finding).
+    const clean = reason === 'blocked' ? 'rejected in a review' : 'imported and learned skills always need one';
+    const detail = ruleIds.length > 0 ? ruleIds.join(', ') : clean;
     const prefix = reason === 'blocked' ? 'blocked by skill scanner' : 'pending skill review';
     return {
       path: entry.path,
       uri: entry.skill.uri,
       reason,
       message: `${prefix}: ${detail}`,
+      digest,
     };
   }
 
@@ -780,13 +790,16 @@ export class SkillRegistry {
 
   /**
    * Whether a profile's globs admit a skill. Globs are matched against the
-   * skill name, path and URI. An absent glob list means "no gating"; an empty
-   * list means the profile sees no skills.
+   * skill's path, URI and name. The name of an upstream's skill does not count:
+   * the upstream chooses it, so it must not be able to enter a profile by it.
+   * An absent glob list means "no gating"; an empty list means the profile sees
+   * no skills.
    */
   allows(profileGlobs: readonly string[] | undefined, skill: Skill): boolean {
     if (profileGlobs === undefined) return true;
     if (profileGlobs.length === 0) return false;
-    const targets = [skillPathOf(skill), skill.frontmatter.name, skill.uri];
+    const targets = [skillPathOf(skill), skill.uri];
+    if (this.byUri.get(skill.uri)?.thirdParty !== true) targets.push(skill.frontmatter.name);
     return profileGlobs.some((glob) => targets.some((target) => minimatch(target, glob, { dot: true })));
   }
 

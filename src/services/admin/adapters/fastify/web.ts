@@ -174,6 +174,16 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
       return undefined;
     }
   }
+  /** Skills that live in the writable root; none (never throws) when withdrawing is off or the lookup fails. */
+  async function withdrawableSkills(): Promise<ReadonlySet<string>> {
+    if (!opts.skillsWithdraw) return new Set();
+    try {
+      return new Set(await opts.skillsWithdraw.withdrawable());
+    } catch (error) {
+      logger.warn('withdrawable skills unavailable', { error: error instanceof Error ? error.message : String(error) });
+      return new Set();
+    }
+  }
   /** Overview block; null when skills are not wired or the catalog failed. */
   async function skillsOverview(): Promise<OverviewSkills | null> {
     if (!opts.skillsCatalog) return null;
@@ -395,9 +405,10 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     } catch (error) {
       logger.warn('skills catalog unavailable', { error: error instanceof Error ? error.message : String(error) });
     }
-    const [usage, links, pending, heldCount] = await Promise.all([
+    const [usage, links, withdraw, pending, heldCount] = await Promise.all([
       catalog?.enabled ? skillUsage() : Promise.resolve(undefined),
       catalog?.enabled ? skillLinks() : Promise.resolve(undefined),
+      withdrawableSkills(),
       pendingCount(),
       heldReviewCount(),
     ]);
@@ -405,7 +416,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
       title: 'Skills · Centralize',
       navKey: 'centralize',
       subKey: 'skills',
-      body: renderSkillsPage({ ...(catalog ? { catalog } : {}), ...(usage ? { usage } : {}), ...(links ? { links } : {}), ...(opts.skillsContents ? { contents: true } : {}), ...(opts.skillsWithdraw ? { withdraw: true } : {}), ...(opts.skillsUpload ? { upload: opts.skillsUpload.limits } : {}) }),
+      body: renderSkillsPage({ ...(catalog ? { catalog } : {}), ...(usage ? { usage } : {}), ...(links ? { links } : {}), ...(opts.skillsContents ? { contents: true } : {}), withdraw, ...(opts.skillsUpload ? { upload: opts.skillsUpload.limits } : {}) }),
       pendingCount: pending,
       dockwatchHeldCount: heldCount,
     }));

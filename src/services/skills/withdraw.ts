@@ -23,6 +23,8 @@ export class SkillWithdrawError extends Error {
 export interface SkillWithdrawStore {
   /** Resolves to the trash entry's BASENAME, or undefined when there is no such directory. */
   withdraw(name: string): Promise<string | undefined>;
+  /** Names of the plain directories in the writable root. */
+  list(): Promise<readonly string[]>;
 }
 
 export interface WithdrawRegistryPort {
@@ -44,6 +46,8 @@ export type SkillWithdrawOutcome =
 
 export interface SkillWithdrawer {
   withdraw(name: string): Promise<SkillWithdrawOutcome>;
+  /** Skills `withdraw` can move: the ones that live in the writable root. */
+  withdrawable(): Promise<readonly string[]>;
 }
 
 export interface SkillWithdrawDeps {
@@ -127,5 +131,5 @@ export function createSkillWithdrawer(deps: SkillWithdrawDeps): SkillWithdrawer 
     return { ok: true, name, trashEntry, state: 'withdrawn' };
   }
 
-  return { withdraw };
+  return { withdraw, withdrawable: async () => (await store.list()).filter(isWithdrawableName) };
 }

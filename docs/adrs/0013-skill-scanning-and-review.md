@@ -70,8 +70,10 @@ happens on a positive finding, not the rule set.
    review row. A pending, unexpired request is reused rather than duplicated; an
    approved request is terminal for that digest; an expired request is replaced.
    A rejection that never reached the decision hook still counts, so a rejected
-   review cannot reappear as pending. The scanner also dedupes per callback: one
-   `(path, digest)` is reported at most once per process.
+   review cannot reappear as pending. The scanner reports a held skill on every
+   refresh, so an expired request is replaced by the next one. A request names the
+   digest it is about, and its decision applies to that digest only. When the files
+   change, the open request for the older content ends.
 
 7. **Per-refresh cap.** A single catalog refresh issues at most 20 fresh review
    requests (`DEFAULT_MAX_REVIEW_REQUESTS_PER_REFRESH`). Undecided skills beyond

@@ -29,7 +29,7 @@ function contentsPort(list: SkillsContentsListOutcome = LIST_OK, read: SkillsCon
 
 function withdrawPort(outcome: SkillsWithdrawOutcome = WD_OK) {
   const withdraw = vi.fn<(name: string) => Promise<SkillsWithdrawOutcome>>(async () => outcome);
-  const value: SkillsWithdrawPort = { withdraw };
+  const value: SkillsWithdrawPort = { withdraw, withdrawable: async () => ['alpha'] };
   return { withdraw, value };
 }
 
@@ -237,7 +237,7 @@ describe('POST /admin/skills/withdraw', () => {
   it('returns a generic 500 and leaks nothing when withdraw throws', async () => {
     const withdraw = vi.fn(async () => { throw new Error('EACCES /secret/path'); });
     const publish = vi.fn(async () => undefined);
-    const a = await build({ skillsWithdraw: { withdraw }, invalidation: { publish } });
+    const a = await build({ skillsWithdraw: { withdraw, withdrawable: async () => [] }, invalidation: { publish } });
     const res = await post(a, { name: 'alpha' });
     expect(res.statusCode).toBe(500);
     expect(res.json()).toEqual({ ok: false, error: { code: 'withdraw_failed', message: 'Skill withdraw failed' } });

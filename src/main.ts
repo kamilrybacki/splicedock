@@ -438,6 +438,10 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const publishSharedChange = async (kind: 'skills') => {
     await Promise.all([invalidationBus.publish(kind), invalidationBus.publish('mcp-guard')]);
     void reloadMcpGuard().catch(() => logger.warn('Dockwatch policy reload failed'));
+    // The bus only reaches the other replicas; this one applies the new rules or judge itself.
+    // Not awaited: the model may be asked about up to 20 skills.
+    skills?.resetModelBackoff();
+    void skills?.refresh().catch((err: unknown) => logger.warn('skill rescan after a policy change failed', { error: err instanceof Error ? err.message : String(err) }));
   };
   // A skill_review decision must reach sibling replicas, which only rescan on a 'skills' message.
   skillReviews.bindPublisher(invalidationBus);
@@ -589,6 +593,8 @@ async function startAdminServer(config: Config, reg: Registries, db: Persistence
       ...(db.skillHints ? { skillLinks: { links: db.skillHints.links } } : {}),
       skillsCatalog: createSkillsCatalog({ skills: db.skills, store: db.store, profiles: reg.profileRegistry, pod: hostname() }),
       refreshSkills: skillRegistry === undefined ? undefined : async () => {
+        // An operator asks for this, so do not wait out the back-off of a judge that failed before.
+        skillRegistry.resetModelBackoff();
         await skillRegistry.refresh();
         return { count: skillRegistry.count, rejections: skillRegistry.rejections.length };
       },
@@ -597,14 +603,14 @@ async function startAdminServer(config: Config, reg: Registries, db: Persistence
       skillsWithdraw: createSkillsWithdraw({ skills: config.skills, registry: skillRegistry }),
       skillsStatus: async () => {
         if (db.skills === undefined) return { enabled: false, count: 0, rejections: [] };
-        let findingsByPath = new Map<string, ReturnType<typeof parseFindings>>();
+        const contentKey = (path: string, digest: string | undefined): string => `${path}\0${digest ?? ''}`;
+        const findingsOf = new Map<string, ReturnType<typeof parseFindings>>();
         try {
-          const reviews = await db.store.listSkillReviews();
-          for (const review of reviews) {
-            if (!findingsByPath.has(review.skill_path)) findingsByPath.set(review.skill_path, parseFindings(review.findings_json));
+          for (const review of await db.store.listSkillReviews()) {
+            findingsOf.set(contentKey(review.skill_path, review.aggregate_digest), parseFindings(review.findings_json));
           }
         } catch {
-          findingsByPath = new Map();
+          // Findings are a convenience; the status must not fail without them.
         }
         return {
           enabled: true,
@@ -613,7 +619,7 @@ async function startAdminServer(config: Config, reg: Registries, db: Persistence
             path: r.path,
             reason: r.reason,
             ...(r.reason === 'blocked' || r.reason === 'pending_review'
-              ? { findings: findingsByPath.get(r.path)?.map(f => ({ ...f })) ?? [] }
+              ? { findings: findingsOf.get(contentKey(r.path, r.digest))?.map(f => ({ ...f })) ?? [] }
               : {}),
           })),
         };

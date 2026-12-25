@@ -205,8 +205,8 @@ Skills (ADR 0012) are directories with a `SKILL.md`, served to MCP clients as
   again. Both SQLite and Postgres adapters implement `SkillReviewRepository`.
 - **Review coordinator** (`src/services/skills/review-approvals.ts`): bridges the
   scanner and `ApprovalService`. It opens a `skill_review` request on the system
-  identity, dedupes it, asks again after a restart when the old request has
-  expired, writes the decision back to `skill_reviews`, and refreshes the catalog. `skills.scan.onSuspicious` chooses
+  identity for one digest, dedupes it, replaces it when it has expired or the files
+  changed, writes the decision back to `skill_reviews`, and refreshes the catalog. `skills.scan.onSuspicious` chooses
   `review` or `reject`; findings never enter push payloads.
 
 Every surface passes the caller's profile `skills` globs to the same registry, so

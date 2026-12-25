@@ -95,6 +95,21 @@ describe('createSkillsWithdraw', () => {
     }
   });
 
+  it('lists only the plain directories of the writable root', async () => {
+    const other = await fs.mkdtemp(path.join(os.tmpdir(), 'skills-wd-other-'));
+    try {
+      await fs.mkdir(path.join(root, 'alpha'));
+      await fs.mkdir(path.join(root, '.trash'));
+      await fs.mkdir(path.join(other, 'beta'));
+      await fs.symlink(path.join(other, 'beta'), path.join(root, 'linked'));
+      await fs.writeFile(path.join(root, 'notes.md'), 'x');
+      const port = createSkillsWithdraw({ skills: skills({ dirs: [root, other] }), registry: registry().port });
+      expect(await port?.withdrawable()).toEqual(['alpha']);
+    } finally {
+      await fs.rm(other, { recursive: true, force: true });
+    }
+  });
+
   it('is 404 for an unknown name', async () => {
     const port = createSkillsWithdraw({ skills: skills({ dirs: [root] }), registry: registry().port });
     expect(await port?.withdraw('ghost')).toMatchObject({ ok: false, status: 404, code: 'not_found' });

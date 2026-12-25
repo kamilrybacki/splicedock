@@ -51,5 +51,7 @@ export function createFsWithdrawStore(options: FsWithdrawStoreOptions): SkillWit
       mutex.run(name, () => place(name)).catch((err: unknown) => {
         throw classify(err);
       }),
+    list: async (): Promise<readonly string[]> =>
+      (await nodeFs.readdir(dir, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name),
   };
 }

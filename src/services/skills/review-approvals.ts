@@ -26,9 +26,19 @@ export const SKILL_REVIEW_IDENTITY = 'system:skill-review';
 /** Synthetic cwd bound into the row hash; the row never spawns anything. */
 export const SKILL_REVIEW_CWD = '/skill-review';
 
+/** What the coordinator reads from an approval row. */
+interface ReviewRequest {
+  readonly id: string;
+  readonly status: string;
+  readonly expires_at: number;
+  readonly argv: readonly string[];
+  readonly matched: string | null;
+}
+
 /** The slice of ApprovalService the coordinator depends on. */
 export interface SkillReviewApprovals {
-  get(id: string): Promise<{ id: string; status: string; expires_at: number } | null>;
+  get(id: string): Promise<ReviewRequest | null>;
+  withdrawSystemApproval(id: string): Promise<boolean>;
   requestSystemApproval(input: {
     tool: string;
     argv: readonly string[];
@@ -59,6 +69,12 @@ export interface SkillReviewCoordinatorOptions {
 /** Keep an untrusted path short; the findings themselves never enter the row. */
 function trim(value: string, max: number): string {
   return value.length <= max ? value : value.slice(0, max);
+}
+
+/** Whether a request is about exactly this content. Older rows carry only the start of the digest. */
+function isAbout(request: ReviewRequest, digest: string): boolean {
+  const named = request.argv[1];
+  return named === undefined ? request.matched !== null && digest.startsWith(request.matched) : named === digest;
 }
 
 export class SkillReviewCoordinator {
@@ -103,19 +119,20 @@ export class SkillReviewCoordinator {
   }
 
   /**
-   * SkillRegistry.onReviewNeeded hook. Returns false while approvals are not
-   * wired yet so the registry retries on its next refresh instead of treating
-   * the review as already requested.
+   * SkillRegistry.onReviewNeeded hook, called on every refresh while a skill
+   * waits. Returns false while approvals are not wired yet.
    */
-  readonly onReviewNeeded = async (path: string, digest: string, findings: readonly Finding[]): Promise<boolean> =>
+  readonly onReviewNeeded = async (path: string, digest: string, findings: readonly Finding[]): Promise<boolean | 'open'> =>
     await this.requestReview(path, digest, findings);
 
   /**
    * Create one pending approval for (path, digest) unless a live one already
-   * exists. The durable skill_reviews row holds the decision; its approval_id
-   * is the dedupe key so an expired request is replaced, not duplicated.
+   * exists (`'open'`). The durable skill_reviews row holds the decision; its
+   * approval_id is the dedupe key, so an expired request is replaced, not
+   * duplicated. A request belongs to one digest: when the files change, the
+   * open request for the older content ends and a new one is created.
    */
-  async requestReview(path: string, digest: string, findings: readonly Finding[]): Promise<boolean> {
+  async requestReview(path: string, digest: string, findings: readonly Finding[]): Promise<boolean | 'open'> {
     const approvals = this.approvals;
     if (approvals === undefined) return false;
     const now = this.now();
@@ -132,22 +149,22 @@ export class SkillReviewCoordinator {
     }
 
     if (row.approval_id !== null) {
-      let existing: { status: string; expires_at: number } | null = null;
+      let existing: ReviewRequest | null = null;
       try {
         existing = await approvals.get(row.approval_id);
       } catch {
         // Treat an unreadable approval as absent and request a fresh one.
       }
-      if (existing !== null) {
-        if (existing.status === 'approved') return true;
-        if (existing.status === 'pending' && existing.expires_at > now) return true;
-        if (existing.status === 'rejected') {
-          // A rejection that never reached the decision hook still stands.
+      if (existing !== null && isAbout(existing, digest)) {
+        if (existing.status === 'pending' && existing.expires_at > now) return 'open';
+        if (existing.status === 'approved' || existing.status === 'rejected') {
+          // A decision that never reached the decision hook still stands.
+          const decision = existing.status;
           try {
-            const changed = await this.reviews.decideSkillReview(path, digest, 'rejected', null, now);
-            if (changed) this.notifyDecided({ path, digest, decision: 'rejected', by: null });
+            const changed = await this.reviews.decideSkillReview(path, digest, decision, null, now);
+            if (changed) this.notifyDecided({ path, digest, decision, by: null });
           } catch { /* keep pending */ }
-          return true;
+          return 'open';
         }
       }
     }
@@ -155,7 +172,8 @@ export class SkillReviewCoordinator {
     try {
       const created = await approvals.requestSystemApproval({
         tool: SKILL_REVIEW_TOOL,
-        argv: [`skill:${trim(path, 120)}`],
+        // The digest is part of the request, so an open one is reused for this content only.
+        argv: [`skill:${trim(path, 120)}`, digest],
         rule: SKILL_REVIEW_RULE,
         matched: trim(digest, 23),
         profile: SKILL_REVIEW_IDENTITY,
@@ -164,10 +182,23 @@ export class SkillReviewCoordinator {
         approvalContext: `skill review: ${trim(path, 160)}`,
       });
       await this.reviews.setSkillReviewApprovalId(path, digest, created.id);
+      await this.withdrawOlder(approvals, path, created.id);
       return true;
     } catch (err) {
       logger.warn('skill review approval request failed', { skill_path: path, error: (err as Error).message });
       return false;
+    }
+  }
+
+  /** End the open requests for other content of the same skill; deciding them would change nothing. */
+  private async withdrawOlder(approvals: SkillReviewApprovals, path: string, currentId: string): Promise<void> {
+    try {
+      for (const row of await this.reviews.listSkillReviews({ status: 'pending' })) {
+        if (row.skill_path !== path || row.approval_id === null || row.approval_id === currentId) continue;
+        await approvals.withdrawSystemApproval(row.approval_id);
+      }
+    } catch (err) {
+      logger.warn('skill review: older request not closed', { skill_path: path, error: (err as Error).message });
     }
   }
 
@@ -181,8 +212,11 @@ export class SkillReviewCoordinator {
 
     let row;
     try {
+      const request = await this.approvals?.get(event.id);
+      if (!request) return false;
       const pending = await this.reviews.listSkillReviews({ status: 'pending' });
-      row = pending.find((candidate) => candidate.approval_id === event.id);
+      // The answer counts for the content the request was about.
+      row = pending.find((candidate) => candidate.approval_id === event.id && isAbout(request, candidate.aggregate_digest));
     } catch (err) {
       logger.warn('skill review decision lookup failed', { approval_id: event.id, error: (err as Error).message });
       return false;

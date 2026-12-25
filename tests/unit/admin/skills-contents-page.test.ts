@@ -64,7 +64,7 @@ describe('skills page — withdraw action', () => {
   });
 
   it('renders a confirm-guarded withdraw button that posts with the CSRF header', () => {
-    const html = renderSkillsPage({ catalog: catalog(), withdraw: true });
+    const html = renderSkillsPage({ catalog: catalog(), withdraw: new Set(['alpha']) });
     expect(html).toContain('data-withdraw="alpha"');
     expect(html).toContain('window.confirm(');
     expect(html).toContain("fetch('/admin/skills/withdraw'");
@@ -72,14 +72,19 @@ describe('skills page — withdraw action', () => {
     expect(html).toContain("credentials: 'same-origin'");
   });
 
+  it('offers no withdraw button for a skill outside the writable root', () => {
+    const html = renderSkillsPage({ catalog: catalog('splicedock/alpha'), withdraw: new Set(['alpha']) });
+    expect(html).not.toContain('data-withdraw=');
+  });
+
   it('escapes the skill path in the withdraw attribute and adds no profile checkboxes', () => {
-    const html = renderSkillsPage({ catalog: catalog(XSS), withdraw: true });
+    const html = renderSkillsPage({ catalog: catalog(XSS), withdraw: new Set([XSS]) });
     expect(html).not.toContain(XSS);
     expect(html).not.toContain('type="checkbox"');
   });
 
   it('shows a fixed message on failure, never the response body', () => {
-    const html = renderSkillsPage({ catalog: catalog(), withdraw: true });
+    const html = renderSkillsPage({ catalog: catalog(), withdraw: new Set(['alpha']) });
     expect(html).toContain("'Withdraw failed (' + res.status + ')'");
     expect(html).not.toMatch(/res\.text\(\)|innerHTML/);
   });

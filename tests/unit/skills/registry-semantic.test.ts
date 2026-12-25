@@ -252,6 +252,21 @@ describe('SkillRegistry: semantic review', () => {
     expect(store.rows.size).toBe(1);
   });
 
+  it('asks again at once when an operator resets the back-off', async () => {
+    const source = new FakeSource();
+    seed(source, 'alpha', CLEAN);
+    const review = vi.fn<SemanticReview>().mockResolvedValue({ kind: 'unavailable' });
+    const registry = await create(source, new FakeReviewStore(), review);
+    for (let i = 0; i < 6; i += 1) await registry.refresh();
+    const before = review.mock.calls.length;
+    review.mockResolvedValue({ kind: 'allow' });
+    await registry.refresh();
+    expect(review).toHaveBeenCalledTimes(before);
+    registry.resetModelBackoff();
+    await registry.refresh();
+    expect(registry.list(['**']).skills).toHaveLength(1);
+  });
+
   it('treats a throwing port as an outage', async () => {
     const source = new FakeSource();
     seed(source, 'alpha', CLEAN);

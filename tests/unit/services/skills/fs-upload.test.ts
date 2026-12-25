@@ -230,6 +230,28 @@ describe('createFsBundleWriter', () => {
     });
   }
 
+  it('sees a read-only mount although Node reports ENOENT for a recursive mkdir', async () => {
+    const failing: UploadFs = {
+      ...fs,
+      mkdir: (async (_path: string, options?: { recursive?: boolean }) => {
+        throw errno(options?.recursive ? 'ENOENT' : 'EROFS');
+      }) as UploadFs['mkdir'],
+    };
+    await expect(
+      createFsBundleWriter({ dir, fs: failing }).commit({ name: 'alpha', replace: false, files: files('alpha') }),
+    ).rejects.toMatchObject({ kind: 'read-only' });
+  });
+
+  it('logs the reason of any other write error, without the path', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const failing: UploadFs = { ...fs, writeFile: async () => { throw errno('ENOSPC'); } };
+    await expect(
+      createFsBundleWriter({ dir, fs: failing }).commit({ name: 'alpha', replace: false, files: files('alpha') }),
+    ).rejects.toMatchObject({ kind: 'io' });
+    expect(warn).toHaveBeenCalledWith('skill could not be written', { skill_name: 'alpha', code: 'ENOSPC' });
+    warn.mockRestore();
+  });
+
   it.skipIf(isRoot)('reports a really read-only directory as read-only', async () => {
     await fs.chmod(dir, 0o555);
     await expect(
@@ -304,7 +326,7 @@ describe('createFsBundleWriter', () => {
     }
   });
 
-  it('does not log when the rollback succeeds', async () => {
+  it('logs the write error but no rollback when the rollback succeeds', async () => {
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
     try {
       await createFsBundleWriter({ dir }).commit({ name: 'alpha', replace: false, files: files('alpha') });
@@ -319,7 +341,7 @@ describe('createFsBundleWriter', () => {
       await expect(
         createFsBundleWriter({ dir, fs: failing }).commit({ name: 'alpha', replace: true, files: files('alpha', { 'x.md': 'n' }) }),
       ).rejects.toMatchObject({ kind: 'io' });
-      expect(warn).not.toHaveBeenCalled();
+      expect(warn.mock.calls).toEqual([['skill could not be written', { skill_name: 'alpha', code: 'EIO' }]]);
     } finally {
       warn.mockRestore();
     }

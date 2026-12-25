@@ -173,6 +173,8 @@ export type SkillsWithdrawOutcome =
 /** Recoverable withdraw (move to the root's `.trash`). Present only when upload is enabled. */
 export interface SkillsWithdrawPort {
   withdraw(name: string): Promise<SkillsWithdrawOutcome>;
+  /** Paths of the skills that can be withdrawn; bundled skills and other roots are not among them. */
+  withdrawable(): Promise<readonly string[]>;
 }
 
 /** Structural Dockwatch status port (admin layer must not import dockwatch/mcp-guard). */

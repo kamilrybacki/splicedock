@@ -423,9 +423,9 @@ is a template; the frontmatter `name` must equal the directory name.
 upstreams in the YAML file through this gateway. `true` selects all of them; a list such as
 `["docs-server", "acme"]` selects those by tool name. Each upstream is namespaced by its
 name, so a skill the upstream calls `skill://billing/refunds/SKILL.md` is listed here as
-`skill://acme/billing/refunds/SKILL.md`. Profile globs match that prefixed path, and also the
-skill's own name and URI: `refunds` alone also lets in `acme/billing/refunds`. To let in one
-local skill only, use its URI, such as `skill://hello-skill/SKILL.md`. The feature is off by
+`skill://acme/billing/refunds/SKILL.md`. Profile globs match that prefixed path and its URI. The
+name inside the skill counts only for your own skills, so an upstream cannot enter a profile by
+picking a name: `refunds` alone never lets in `acme/billing/refunds`. The feature is off by
 default. Upstream content is treated as untrusted: Splicedock fetches
 every file itself, recomputes `sha256` and size, refuses traversal and absolute paths, and
 enforces the same per-skill caps. An upstream that is unreachable or errors is logged and
@@ -477,10 +477,11 @@ is `reject`, which blocks it without asking.
 
 The approval request expires after 10 minutes by default
 (`server.consent.approval_ttl_seconds`). The skill then stays held, and the gateway
-asks again only after a restart or when the skill's files change. The decision is
-stored with a digest over all of a skill's files, so unchanged content keeps it.
-Changed content is scanned again: if it is clean it is served at once, and if it is
-suspicious it is held. Skills from `skills.import.dir` and `skills.learn.dir` always wait
+asks again at the next catalog scan: press **Rescan** on the Skills page. A request and
+its decision count for exactly the files they were made for, by a digest over all of
+them. Unchanged content keeps its decision. When the files change, an open request ends
+and the skill is scanned again: if it is clean it is served at once, and if it is
+suspicious a new request is created. Skills from `skills.import.dir` and `skills.learn.dir` always wait
 for a review, even when the scan finds nothing. A read re-checks the digest against the
 manifest. A skill is not served when the gateway cannot scan it or reach the review store.
 `skills.scan.enabled: false` turns scanning off.

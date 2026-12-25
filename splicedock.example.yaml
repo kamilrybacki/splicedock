@@ -126,8 +126,9 @@ profiles:
   default:
     tools:
       - "*"
-    # Skills this profile may see, as minimatch globs on the skill's path, name or URI.
-    # Omitted means no skills; the top-level skills section must be enabled.
+    # Skills this profile may see, as minimatch globs on the skill's path or URI, or on
+    # the name of one of your own skills. Omitted means no skills; the top-level skills
+    # section must be enabled.
     # skills:
     #   - "acme/**"
     #   - "refunds"

@@ -230,7 +230,7 @@ export function renderSkillScanSection(view: ScanPolicyView | undefined, unavail
 
   const body = `<div id="skill-scan-editor" data-policy-version="${escapeHtml(String(view.policy.version))}" class="space-y-5">
 ${renderDockwatchAuthoringBanner('skill-scan')}
-<p class="text-sm text-muted-foreground">The rules for scanning skills. Saved changes apply at the next catalog scan: press <strong>Rescan</strong> on the <a href="/admin/skills" class="text-primary hover:underline">Skills</a> page. Other replicas rescan on their own.</p>
+<p class="text-sm text-muted-foreground">The rules for scanning skills. A saved change applies at once: every replica scans its <a href="/admin/skills" class="text-primary hover:underline">skills</a> again.</p>
 ${builtinsSection(view)}
 ${customRulesSection(view.policy.custom)}
 ${judgeSection(view)}

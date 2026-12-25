@@ -437,6 +437,19 @@ export class ApprovalService {
     return { id, expires_at };
   }
 
+  /**
+   * End an open request of the server itself because its subject changed. This is
+   * not a decision, so no decision hook runs. False when it was no longer open.
+   */
+  async withdrawSystemApproval(id: string): Promise<boolean> {
+    const now = this.now();
+    const { changes } = await this.store.consentDatabase()
+      .prepare("UPDATE pending_approvals SET expires_at=? WHERE id=? AND status='pending' AND expires_at>?")
+      .run(now, id, now);
+    if (changes > 0) await this.expireAll(now);
+    return changes > 0;
+  }
+
   private async emitFor(id: string, event: ApprovalEvent): Promise<void> {
     const row = await this.store.getApproval(id);
     if (row) this.emit(row.tool, event);

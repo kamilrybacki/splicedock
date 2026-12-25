@@ -268,15 +268,16 @@ Dangerous content is blocked, unless an operator exempts the skill or turns the 
 configuration* below). A suspicious skill is held as `pending_review` and creates a `skill_review` approval;
 approving serves it, rejecting keeps it blocked. The request shows the findings, not the files, so read the
 files before you decide. It expires after 10 minutes by default; the skill then stays held, and the gateway
-asks again only after a restart or when the skill's files change.
+asks again at the next catalog scan. Press **Rescan** on the Skills page to get a new request.
 
-Decisions are stored with a digest of all the skill's files, so unchanged content keeps its decision. Changed
-content is scanned again: if it is clean it is served at once, and if it is suspicious it is held. Skills from
+A request and its decision count for exactly the files they were made for, by a digest of all of them.
+Unchanged content keeps its decision. When the files change, an open request ends and the skill is scanned
+again: if it is clean it is served at once, and if it is suspicious a new request is created. Skills from
 `skills.import.dir` and `skills.learn.dir` always wait for a review. If the scanner or review store is
 unavailable the skill is not served.
 
-The catalog is scanned at startup and after each review decision, upload, withdrawal and agent draft. After
-editing skills on disk, open `/admin/skills` and press **Rescan** (or restart the gateway).
+The catalog is scanned at startup and after each review decision, upload, withdrawal, agent draft and saved
+change to the scan rules or the judge. After editing skills on disk, open `/admin/skills` and press **Rescan** (or restart the gateway).
 A rescan and every review decision also notify the other replicas through the invalidation bus, so each
 replica rescans its own disk. That page describes the pod that served it: served skills, the profiles that
 can use each one, pending reviews (linked to their approval), blocked skills with their findings, invalid ones
@@ -291,9 +292,9 @@ by default; while it is off the route answers 404 and the form is hidden. Enabli
 is a config error, as is turning `skills.scan.enabled` off (uploads are scanned and held for review), and
 `skills.upload.dir` must be one of `skills.dirs`.
 
-- **Writable mount required.** Keep the skills mount read-only unless you use upload. Without write permission
-  an upload fails with `503 skills directory is read-only; enable a writable mount`, and on a read-only mount
-  with `500`. Nothing is written in either case.
+- **Writable mount required.** Keep the skills mount read-only unless you use upload. On a read-only mount, or
+  without write permission, an upload fails with `503 skills directory is read-only; enable a writable mount`
+  and nothing is written.
 - **Security.** A writable mount lets the gateway change content that is served to every agent. The scanner and
   the review limit the damage: changed content is scanned again and held if it is suspicious, and nothing is
   ever approved by the upload itself. Uploads need an admin session and the CSRF header, are limited to 10 per
@@ -322,8 +323,8 @@ is a config error, as is turning `skills.scan.enabled` off (uploads are scanned 
 
 Watch `splicedock_skill_events_total{event}` and the `skill scan outcome` and `skill review decision` log
 lines (see [Observability](observability.md)). A skill held back longer than expected usually means that
-nobody answered its approval in time. The request expires after 10 minutes by default; restart the gateway to
-get a new one.
+nobody answered its approval in time. The request expires after 10 minutes by default; press **Rescan** on the
+Skills page to get a new one.
 
 ### Skills semantic judge
 
@@ -340,13 +341,13 @@ shared judge connection. Without a valid one, new skills stay held, without an a
 | `SPLICEDOCK_SKILLS_JUDGE_TIMEOUT_MS` | `15000` | Per-request timeout. |
 | `SPLICEDOCK_SKILLS_JUDGE_MAX_CHARS` | `16000` | Larger skills are escalated without being sent. |
 
-**Panel configuration.** The rules and the judge connection can also be managed in `/admin/dockwatch` → *Defense Policies* → *Skill scanning*: built-in rules can be disabled or re-rated, custom regex and LLM-judge rules added, judge settings saved, and operator skill paths exempted. The write-only judge key is saved under **Guard → Guard settings**. A valid environment endpoint and model take precedence over the stored connection. The stored connection uses the effective API key from the existing key store. Changes apply at the next catalog scan, no restart: press **Rescan** on the Skills page after you save. Other replicas rescan on their own.
+**Panel configuration.** The rules and the judge connection can also be managed in `/admin/dockwatch` → *Defense Policies* → *Skill scanning*: built-in rules can be disabled or re-rated, custom regex and LLM-judge rules added, judge settings saved, and operator skill paths exempted. The write-only judge key is saved under **Guard → Guard settings**. A valid environment endpoint and model take precedence over the stored connection. The stored connection uses the effective API key from the existing key store. A saved change applies at once, without a restart: every replica scans its skills again.
 
 Two additional sections on `/admin/dockwatch` manage the other runtime planes: *MCP guard rules* edits built-in check overrides and pattern toggles, custom manifest regex rules, scoring thresholds/weights/caps, and the escalate-only manifest LLM judge criteria; *Code Mode judge* edits the script gate mode, the model for Code Mode, appended script/trace prompts, criteria, and execution limits. Both sections support restoring shipped defaults and reuse the shared judge connection configured under *Skill scanning*.
 
 A refresh makes at most 20 semantic calls. If the endpoint is down, affected skills stay `pending_review`. The
 gateway asks again at the second scan after a failure, and waits longer after each further one (4, 8, 16, then
-32 scans). A restart retries at once.
+32 scans). **Rescan**, a saved judge setting or a restart retries at once.
 
 Static pre-check: before the model is consulted, the script is parsed (never executed) and must be
 provably read-only. The model can only tighten this, never loosen it: it may skip human approval only

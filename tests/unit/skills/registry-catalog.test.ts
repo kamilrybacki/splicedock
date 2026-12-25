@@ -121,6 +121,24 @@ describe('SkillRegistry.profilesFor', () => {
     expect(visible.get('team/beta')).toEqual(['workspace', 'team', 'ungated']);
   });
 
+  it('matches a local skill by path or name, and a skill of an upstream by its path only', async () => {
+    const local = entry('team/deploy', { 'SKILL.md': '# a\n' });
+    const upstream = entry('acme/deploy', { 'SKILL.md': '# b\n' });
+    const registry = await SkillRegistry.create({
+      source: sourceOf([local, { ...upstream, entry: { ...upstream.entry, thirdParty: true } }]),
+    });
+
+    const visible = registry.profilesFor([
+      { name: 'by-name', skills: ['deploy'] },
+      { name: 'by-path', skills: ['acme/*'] },
+      { name: 'by-uri', skills: ['skill://acme/**'] },
+    ]);
+
+    expect(visible.get('team/deploy')).toEqual(['by-name']);
+    expect(visible.get('acme/deploy')).toEqual(['by-path', 'by-uri']);
+    expect(registry.list(['deploy']).skills.map((skill) => skill.uri)).toEqual(['skill://team/deploy/SKILL.md']);
+  });
+
   it('throws before the first load', () => {
     const registry = new SkillRegistry({ source: sourceOf([]) });
     expect(() => registry.profilesFor([])).toThrow(SkillRegistryNotReadyError);

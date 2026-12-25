@@ -92,7 +92,7 @@ function expandedPanel(skill: SkillsCatalogServed, features: SkillsContentsFeatu
 ${linksSection(skill, links)}
 <div><div class="font-mono text-[11px] uppercase tracking-wider text-faint">Location</div><div class="mt-1 break-all font-mono text-xs text-muted-foreground">${escapeHtml(skill.path)}</div></div>
 ${features.contents ? contentsShell(skill) : ''}
-<div class="flex flex-wrap justify-end gap-2 sm:justify-start">${copy}${features.withdraw ? withdrawButton(skill) : ''}</div>
+<div class="flex flex-wrap justify-end gap-2 sm:justify-start">${copy}${features.withdraw.has(skill.path) ? withdrawButton(skill) : ''}</div>
 </div>`;
 }
 
@@ -125,7 +125,7 @@ function filterBar(skills: ReadonlyArray<SkillsCatalogServed>): string {
 </div>`;
 }
 
-const NO_FEATURES: SkillsContentsFeatures = { contents: false, withdraw: false };
+const NO_FEATURES: SkillsContentsFeatures = { contents: false, withdraw: new Set() };
 
 export function servedPanel(
   served: ReadonlyArray<SkillsCatalogServed>,
