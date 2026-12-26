@@ -66,6 +66,23 @@ describe('skills that mention an entry of a threat list', () => {
     expect(t.refused()).toEqual(['helper blocked: blocked by skill scanner: listed:miswires']);
   });
 
+  it('ask again for any new mention, also behind the ones that a review shows', async () => {
+    const t = await setup();
+    const many = Array.from({ length: 60 }, (_, n) => listed(`npm:odd-${n}`, 'medium'));
+    t.state.answer = { action: 'review', findings: many };
+    await t.registry.refresh();
+    const [path, digest, shown] = t.onReviewNeeded.mock.calls[0]!;
+    expect(shown).toHaveLength(50);
+    expect(JSON.parse((await t.reviewStore.get(path, digest))!.findingsJson!)).toHaveLength(50);
+    expect(t.registry.mentions()?.get('helper')).toHaveLength(60);
+    t.reviewStore.decide(path, digest, 'approved');
+    await t.registry.refresh();
+    expect(t.served()).toEqual(['fine', 'helper']);
+    t.state.answer = { action: 'review', findings: [...many, listed('npm:odd-60', 'medium')] };
+    await t.registry.refresh();
+    expect(t.served()).toEqual(['fine']);
+  });
+
   it('are served again when the list withdraws the entry, whatever it did before', async () => {
     const t = await setup();
     t.state.answer = { action: 'block', findings: [listed('npm:evil-mcp')] };

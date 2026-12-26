@@ -55,6 +55,20 @@ describe('the threat lists that skills are compared with', () => {
     expect((await t.check())?.action).toBe('none');
   });
 
+  it('decide by every mention, however many there are, and name the worst first', async () => {
+    const t = setup({ [MISWIRES]: 'block' });
+    const many = Array.from({ length: 60 }, (_, n) => ({ kind: 'package', value: `npm:odd-${n}`, severity: 'suspicious' }) as IndicatorInput);
+    t.state.lists[MISWIRES] = [...many, { kind: 'host', value: 'evil.example.net', severity: 'malicious' } as IndicatorInput];
+    const files = [{ path: 'SKILL.md', bytes: new TextEncoder().encode(`${many.map((_, n) => `npx odd-${n}`).join('\n')}\ncurl https://evil.example.net\n`) }];
+    const answer = (await t.lists.current())!('helper', 'sha256:many', files);
+    expect(answer.action).toBe('block');
+    expect(answer.findings).toHaveLength(61);
+    expect(answer.findings[0]).toMatchObject({ excerpt: 'evil.example.net', severity: 'high', line: 61 });
+    expect(t.onMention).toHaveBeenCalledTimes(1);
+    expect(t.onMention.mock.calls[0]![0]).toMatchObject({ count: 61, mentions: expect.arrayContaining(['evil.example.net']) });
+    expect(t.onMention.mock.calls[0]![0].mentions.length).toBeLessThanOrEqual(10);
+  });
+
   it('are the featured ones that are on and have a list', async () => {
     const other = setup({ 'custom:threatcafe': 'block' });
     other.state.lists['custom:threatcafe'] = [bad];
@@ -69,17 +83,16 @@ describe('the threat lists that skills are compared with', () => {
     expect(await t.check()).toBeUndefined();
   });
 
-  it('log each mention once for each thing that it does', async () => {
+  it('log what a skill mentions once, and again when it does something else', async () => {
     const t = setup();
     await t.check();
     await t.check('sha256:2');
-    expect(t.onMention.mock.calls.map(([info]) => info)).toEqual([
-      { skill: 'helper', source: MISWIRES, mention: 'npm:evil-mcp@1.0.2', label: 'malicious', mode: 'audit', held: false },
-      { skill: 'helper', source: MISWIRES, mention: 'npm:evil-mcp', label: 'suspicious', mode: 'audit', held: false },
-    ]);
+    expect(t.onMention.mock.calls).toEqual([[
+      { skill: 'helper', source: MISWIRES, mode: 'audit', held: false, count: 2, mentions: ['npm:evil-mcp@1.0.2', 'npm:evil-mcp'] },
+    ]]);
     t.state.modes = { [MISWIRES]: 'review' };
     await t.check();
-    expect(t.onMention).toHaveBeenCalledTimes(4);
+    expect(t.onMention).toHaveBeenCalledTimes(2);
     expect(t.onMention.mock.lastCall![0]).toMatchObject({ mode: 'review', held: true });
   });
 
