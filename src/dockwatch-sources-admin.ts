@@ -1,12 +1,14 @@
 import type { DockwatchRepository } from './contracts/outbound/dockwatch.js';
 import type { DockwatchSourcesRepository, SourceStateRow, SourceVersionRow } from './contracts/outbound/dockwatch-sources.js';
 import { FeedNotConfiguredError, RateLimitedError, type FeedProvider } from './contracts/outbound/dockwatch/provider.js';
-import type { CustomSourceSummary, CustomSourcesPort } from './services/admin/adapters/fastify/web/types.js';
+import type { CustomSourceSummary, CustomSourcesPort, FeaturedSourceInfo } from './services/admin/adapters/fastify/web/types.js';
 import { API_VERSION, parseSourceDefinition, type SourceDefinition } from './services/dockwatch-sources/definition.js';
+import { FEATURED_SOURCES, activateFeatured, featuredSource } from './services/dockwatch-sources/featured.js';
 import type { GuardedFetchText } from './services/dockwatch-sources/adapters/fetcher.js';
 import { createCustomSourceProvider } from './services/dockwatch-sources/provider.js';
 import { runDryRun, type DryRunDeps } from './services/dockwatch-sources/dry-run.js';
 import { SandboxBrokenError } from './services/dockwatch-sources/processor-results.js';
+import type { Finding } from './services/skills/base.js';
 import type { CustomSourceRegistry, CustomSourceRegistryDeps } from './dockwatch-custom-sources.js';
 
 interface CustomSourcesAdminDeps {
@@ -19,6 +21,8 @@ interface CustomSourcesAdminDeps {
   readonly maxAgeMs: number;
   /** Whether the gateway fetches active sources (`mcp_guard.enabled`). */
   readonly polling: boolean;
+  /** What the skills mention that is on a featured list, by path; undefined before they are compared. Absent: skills are not scanned. */
+  readonly mentions?: () => ReadonlyMap<string, readonly Finding[]> | undefined;
   readonly now?: () => number;
   readonly onChanged: () => Promise<void>;
 }
@@ -85,6 +89,19 @@ async function previewSource(d: CustomSourcesAdminDeps, definition: SourceDefini
   }
 }
 
+/** The text of the card, and what the skills mention that is on the list. */
+function featuredInfo(d: CustomSourcesAdminDeps, id: string): FeaturedSourceInfo | undefined {
+  const source = featuredSource(id);
+  if (source === undefined) return undefined;
+  const { about, note, homepage } = source;
+  if (d.mentions === undefined) return { about, note, homepage };
+  const found = d.mentions();
+  const mentions = found && [...found].flatMap(([skill, findings]) => findings
+    .filter(({ ruleId }) => ruleId === `listed:${id}`)
+    .map(({ excerpt, severity }) => ({ skill, value: excerpt, label: severity === 'high' ? 'malicious' : 'suspicious' })));
+  return { about, note, homepage, mentions: mentions ?? null };
+}
+
 function sourceViews(d: CustomSourcesAdminDeps, now: () => number): Pick<CustomSourcesPort, 'list' | 'get'> {
   const countCache = new Map<string, number>();
   const indicatorCount = async (source: string, revision: number): Promise<number> => {
@@ -112,22 +129,36 @@ function sourceViews(d: CustomSourcesAdminDeps, now: () => number): Pick<CustomS
     const snap = await dockwatch?.currentSnapshot(source);
     const indicators = snap ? await indicatorCount(source, snap.revision) : 0;
     const stale = !snap || now() - snap.publishedAt > (definition?.fetch.maxAgeMs ?? d.maxAgeMs);
+    const featured = featuredInfo(d, state.id);
     return {
       id: state.id, name: definition?.title ?? state.id,
       activeVersion: state.activeVersion, latestVersion: latest?.version ?? 0,
       mode: state.mode, updatedAt: state.updatedAt,
       snapshot: { fetchedAt: snap?.publishedAt ?? null, indicators, stale },
+      ...(featured ? { featured } : {}),
     };
   };
+
+  /** A featured source that was never switched on, so the database does not know it yet. */
+  const unused = ({ id, title }: SourceDefinition): CustomSourceSummary => ({
+    id, name: title, activeVersion: null, latestVersion: 0, mode: 'audit', updatedAt: 0, featured: featuredInfo(d, id),
+  });
 
   return {
     async list() {
       const states = await d.repo.listStates();
-      return Promise.all(states.map(async (state) => summary(state, (await d.repo.listVersions(state.id, 1))[0])));
+      const known = new Set(states.map(({ id }) => id));
+      const saved = await Promise.all(states.map(async (state) => summary(state, (await d.repo.listVersions(state.id, 1))[0])));
+      return [...saved, ...FEATURED_SOURCES.flatMap(({ definition }) => (known.has(definition.id) ? [] : [unused(definition)]))];
     },
     async get(id, version) {
       const state = await d.repo.getState(id);
-      if (!state) return undefined;
+      const featured = featuredSource(id);
+      if (!state) {
+        return featured && version === undefined
+          ? { ...unused(featured.definition), versions: [], definitionVersion: 0, definition: featured.definition }
+          : undefined;
+      }
       const versions = await d.repo.listVersions(id, Number.MAX_SAFE_INTEGER);
       const latest = versions[0];
       const shown = version === undefined
@@ -163,9 +194,10 @@ export function createCustomSourcesPort(d: CustomSourcesAdminDeps): CustomSource
     async save(definition, actor) {
       const parsed = parseSourceDefinition(definition);
       if (!parsed.ok) return parsed;
+      const { id } = parsed.value;
+      if (featuredSource(id)) return { ok: false, errors: [`id: ${id} is built in. Save your own version under another id.`] };
       const errors = await loadErrors(d, parsed.value);
       if (errors.length > 0) return { ok: false, errors };
-      const { id } = parsed.value;
       const version = await d.repo.saveVersion(id, JSON.stringify(parsed.value), actor, now());
       await d.onChanged();
       return { ok: true, id, version };
@@ -178,6 +210,14 @@ export function createCustomSourcesPort(d: CustomSourcesAdminDeps): CustomSource
     },
     async deactivate(id, _actor) {
       if (await d.repo.deactivate(id, now())) await d.onChanged();
+    },
+    async setFeatured(id, enabled, _actor) {
+      const source = featuredSource(id);
+      if (!source) return false;
+      if (enabled) await activateFeatured(d.repo, source, now());
+      else await d.repo.deactivate(id, now());
+      await d.onChanged();
+      return true;
     },
     async setMode(id, mode, _actor) {
       const changed = await d.repo.setMode(id, mode, now());

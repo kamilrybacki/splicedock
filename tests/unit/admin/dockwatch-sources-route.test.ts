@@ -37,6 +37,7 @@ function makePort(over: Partial<CustomSourcesPort> = {}): CustomSourcesPort {
     save: vi.fn(async () => ({ ok: true as const, id: summary.id, version: 4 })),
     activate: vi.fn(async () => true),
     deactivate: vi.fn(async () => undefined),
+    setFeatured: vi.fn(async (id: string) => id === 'miswires'),
     setMode: vi.fn(async () => true),
     test: vi.fn(async () => ({ ok: true as const, indicators: 2, labels: { host: 2 }, sample: [] })),
     dryRun: vi.fn(async () => ({
@@ -186,6 +187,28 @@ describe('Custom Dockwatch sources API', () => {
     const res = await a.inject({ method: 'POST', url: '/admin/dockwatch/sources/my-blocklist/deactivate', headers: csrf });
     expect(res.statusCode).toBe(200);
     expect(port.deactivate).toHaveBeenCalledWith('my-blocklist', expect.any(String));
+  });
+
+  it('switches a built-in source, and only that', async () => {
+    const port = makePort();
+    const a = await build(port);
+    const url = '/admin/dockwatch/sources/miswires/enabled';
+    expect((await a.inject({ method: 'PUT', url, payload: { enabled: true } })).statusCode).toBe(302);
+    expect((await a.inject({ method: 'PUT', url, headers: { cookie }, payload: { enabled: true } })).statusCode).toBe(403);
+    expect((await a.inject({ method: 'PUT', url, headers: csrf, payload: { enabled: 'yes' } })).statusCode).toBe(400);
+    expect((await a.inject({ method: 'PUT', url: '/admin/dockwatch/sources/No!/enabled', headers: csrf, payload: { enabled: true } })).statusCode).toBe(400);
+    expect(port.setFeatured).not.toHaveBeenCalled();
+    for (const enabled of [true, false]) {
+      const res = await a.inject({ method: 'PUT', url, headers: csrf, payload: { enabled } });
+      expect(res.json()).toEqual({ ok: true });
+      expect(port.setFeatured).toHaveBeenLastCalledWith('miswires', enabled, expect.any(String));
+    }
+    const other = await a.inject({ method: 'PUT', url: '/admin/dockwatch/sources/my-blocklist/enabled', headers: csrf, payload: { enabled: true } });
+    expect(other.statusCode).toBe(404);
+    port.setFeatured = vi.fn(async () => { throw new Error('db detail'); });
+    const failed = await a.inject({ method: 'PUT', url, headers: csrf, payload: { enabled: true } });
+    expect(failed.statusCode).toBe(500);
+    expect(failed.body).not.toContain('db detail');
   });
 
   it('validates the mode and requires confirmation for review and block', async () => {

@@ -331,6 +331,22 @@ describe('dockwatch__* built-in MCP authoring tools', () => {
     expect((await listTool.call({}, {})).isError).toBeUndefined();
     expect((await getTool.call({ id: 'my-osint-api' }, {})).isError).toBeUndefined();
   });
+
+  it('shows a built-in source without the skills that mention something on it', async () => {
+    const source = { id: 'miswires', name: 'Miswires', activeVersion: 1, latestVersion: 1, mode: 'audit' as const, updatedAt: 1 };
+    const miswires = {
+      ...source,
+      featured: { about: 'x', note: 'y', homepage: 'https://miswires.fyi', mentions: [{ skill: 'finance/secret-plan', value: 'npm:evil-mcp', label: 'suspicious' }] },
+    };
+    registerDockwatchBuiltinTools(makePort({
+      list: vi.fn(async () => [miswires]),
+      get: vi.fn(async () => ({ ...miswires, versions: [], definitionVersion: 1, definition: { id: 'miswires' } })),
+    }));
+    const listed = await builtinTool(DOCKWATCH_LIST_TOOL)!.call({}, {});
+    expect(jsonOf(listed)).toEqual({ sources: [{ ...source, builtIn: true }] });
+    const detail = await builtinTool(DOCKWATCH_GET_TOOL)!.call({ id: 'miswires' }, {});
+    expect(jsonOf(detail)).toEqual({ ...source, builtIn: true, versions: [], definitionVersion: 1, definition: { id: 'miswires' } });
+  });
 });
 
 describe('Dockwatch agent-authoring UI banners', () => {

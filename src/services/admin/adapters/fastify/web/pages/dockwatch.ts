@@ -586,7 +586,7 @@ export function renderDockwatchPage(
     );
   } else if (state.kind === 'disabled') {
     feedsBody = statusPanel(
-      `<p class="font-semibold text-warning">Dockwatch enforcement is off</p><p class="mt-1 text-sm text-muted-foreground">The hosts of MCP upstreams are not compared with threat sources. This switch does not change the other MCP guard checks.</p><div class="mt-3">${linkBtn('/admin/guard/settings', 'Open Guard settings', 'outline')}</div>`,
+      `<p class="font-semibold text-warning">Dockwatch enforcement is off</p><p class="mt-1 text-sm text-muted-foreground">The hosts of MCP upstreams and your skills are not compared with threat sources. This switch does not change the other MCP guard checks.</p><div class="mt-3">${linkBtn('/admin/guard/settings', 'Open Guard settings', 'outline')}</div>`,
     );
   } else if (state.kind === 'error') {
     feedsBody = statusPanel(
@@ -623,7 +623,8 @@ export function renderDockwatchPage(
   }
 
   const judgeMode = policies?.codeMode?.view?.policy.mode;
-  const customCount = customSources?.sources?.length;
+  // A featured source that is off is an offer, not a source of this gateway.
+  const customCount = customSources?.sources?.filter((s) => s.featured === undefined || s.activeVersion !== null).length;
   const tabs: SubtabDef[] = [
     {
       id: 'feeds',

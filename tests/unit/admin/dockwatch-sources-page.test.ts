@@ -126,6 +126,58 @@ describe('custom sources section', () => {
   });
 });
 
+describe('the card of a built-in source', () => {
+  const featured = { about: 'An open list.', note: 'Made by the author of Splicedock.', homepage: 'https://miswires.fyi', mentions: [] };
+  const card = (over: Partial<CustomSourceSummary> = {}, polling = true): string => {
+    const html = renderCustomSourcesSection({ sources: [source({ id: 'miswires', name: 'Miswires', featured, ...over }), source()], polling });
+    const found = /<section data-featured-source="miswires"[\s\S]*?<\/section>/.exec(html)?.[0];
+    if (!found) throw new Error('no card');
+    // First on the page, and not once more in the table.
+    expect(html.indexOf(found)).toBe(0);
+    expect(html.match(/data-source-row/g)).toHaveLength(1);
+    expect(html.slice(found.length)).not.toContain('Miswires');
+    return found;
+  };
+
+  it('offers a source that is off, and says who is behind it', () => {
+    const off = card({ activeVersion: null, latestVersion: 0 });
+    expect(off).toContain('role="switch" aria-checked="false" aria-label="Miswires" data-featured-switch="miswires"');
+    for (const text of ['Sister project', featured.about, featured.note, 'href="https://miswires.fyi" target="_blank" rel="noopener noreferrer"', 'View definition']) expect(off).toContain(text);
+    expect(off).not.toMatch(/data-source-mode|indicators|data-featured-wait|Your skills/);
+  });
+
+  it('shows mode, list and skills of a source that is on', () => {
+    const on = card({ mode: 'block', snapshot: { fetchedAt: NOW, indicators: 1387, stale: false } });
+    for (const text of ['aria-checked="true"', 'data-source-mode="miswires" data-mode="block"', '1,387 indicators', 'fresh', 'Your skills mention nothing that is on the list.']) expect(on).toContain(text);
+    expect(card({ snapshot: { fetchedAt: NOW, indicators: 1, stale: true } })).toContain('stale');
+    expect(card({ featured: { ...featured, mentions: undefined } })).not.toContain('Your skills');
+  });
+
+  it('names what the skills mention, up to five', () => {
+    const mentions = Array.from({ length: 7 }, (_, n) => ({ skill: `team/<b>${n}</b>`, value: 'npm:evil-mcp', label: n === 0 ? 'malicious' : 'suspicious' }));
+    const html = card({ featured: { ...featured, mentions } });
+    expect(html).toContain('On the list and in your skills');
+    expect(html.match(/npm:evil-mcp/g)).toHaveLength(5);
+    expect(html).toContain('and 2 more');
+    expect(html).toContain('team/&lt;b&gt;0&lt;/b&gt;');
+    expect(html).not.toContain('<b>');
+  });
+
+  it('waits for the list and then for the skills, and says when nothing will come', () => {
+    expect(card({ snapshot: { fetchedAt: null, indicators: 0, stale: true } })).toMatch(/data-featured-wait="miswires"[^>]*>Downloading the list…/);
+    expect(card({ featured: { ...featured, mentions: null } })).toMatch(/data-featured-wait="miswires"[^>]*>Comparing your skills with the list…/);
+    const never = card({ snapshot: { fetchedAt: null, indicators: 0, stale: true } }, false);
+    expect(never).toContain('mcp_guard.enabled: true');
+    expect(never).not.toContain('data-featured-wait');
+  });
+
+  it('counts as a source of the gateway only while it is on', () => {
+    const page = (activeVersion: number | null) => renderDockwatchPage(state, undefined, undefined, { sources: [source({ id: 'miswires', featured, activeVersion })] } as CustomSourcesView);
+    expect(page(null)).toContain('0 sources');
+    expect(page(1)).toContain('1 source');
+  });
+});
+
 describe('dockwatch page wiring', () => {
   it('places the custom sources section inside the Sources & Wizard tab, and omits it when absent', () => {
     const withNone = renderDockwatchPage(state, undefined, undefined, undefined);
@@ -147,6 +199,7 @@ describe('dockwatch page wiring', () => {
       save: vi.fn(async () => ({ ok: true as const, id: 'x', version: 1 })),
       activate: vi.fn(async () => true),
       deactivate: vi.fn(async () => undefined),
+      setFeatured: vi.fn(async () => true),
       setMode: vi.fn(async () => true),
       test: vi.fn(async () => ({ ok: false as const, error: 'nope' })),
       dryRun: vi.fn(async () => ({ ok: false as const, error: 'nope' })),

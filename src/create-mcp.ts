@@ -31,6 +31,7 @@ import {
   type CompositeSkillSourceChild,
   type SkillRejection,
   type SkillReviewNeeded,
+  type SkillRegistryOptions,
   type SkillScanOptions,
   type SkillSource,
   type SkillReviewStore,
@@ -57,6 +58,8 @@ export interface SkillReviewWiring {
   onScanOutcome?: (event: SkillScanOutcome) => void;
   /** Operator scan policy (custom rules, judge criteria, exemptions); absent = shipped rules only. */
   scanPolicy?: { current(): Promise<ScanPolicy> };
+  /** Lists of malicious packages, repositories and hosts to compare the skills with (ADR 0020). */
+  threatLists?: SkillRegistryOptions['threatLists'];
 }
 
 export interface McpDeps {
@@ -208,6 +211,7 @@ export async function buildSkillRegistry(
       : { scan: review.scan, reviewStore: review.reviewStore, onReviewNeeded: review.onReviewNeeded,
           ...(review.onScanOutcome === undefined ? {} : { onScanOutcome: review.onScanOutcome }),
           ...(review.scanPolicy === undefined ? {} : { scanPolicy: review.scanPolicy }),
+          ...(review.threatLists === undefined ? {} : { threatLists: review.threatLists }),
           // The start does not wait for the model: main.ts refreshes the catalog again right after it.
           ...(review.semanticReview === undefined ? {} : { semanticReview: review.semanticReview, semanticReviewLater: true }) }),
   });

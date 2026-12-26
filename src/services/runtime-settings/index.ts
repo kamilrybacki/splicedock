@@ -46,7 +46,7 @@ export const FEATURES: readonly FeatureDef[] = [
     key: DOCKWATCH_ENFORCEMENT,
     label: 'Dockwatch enforcement',
     description: 'Hold remote MCP proxies until threat feeds are current, and deny known-bad hosts.',
-    warning: 'Off = fail-open: the hosts of MCP upstreams are not compared with threat sources. The other MCP guard checks stay on.',
+    warning: 'Off = fail-open: the hosts of MCP upstreams and your skills are not compared with threat sources. The other MCP guard checks stay on.',
     defaultEnabled: true,
   },
   {
@@ -59,7 +59,7 @@ export const FEATURES: readonly FeatureDef[] = [
   {
     key: DOCKWATCH_BLOCKING,
     label: 'Dockwatch blocking',
-    description: 'Enforce indicator verdicts. Off = audit-only: a match is logged and no longer holds or denies an upstream.',
+    description: 'Enforce indicator verdicts. Off = audit-only: a match is logged and no longer holds or denies an upstream or a skill.',
     warning: 'Off = audit-only: known-bad hosts are logged, NOT blocked.',
     defaultEnabled: true,
   },

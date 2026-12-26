@@ -13,7 +13,7 @@ import { isIP } from 'node:net';
 import type { CompatibilityCallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { logger } from '../../../../../common/logger.js';
 import { currentCaller } from '../../../../../common/request/context.js';
-import type { CustomSourcesPort } from '../../../../admin/adapters/fastify/web/types.js';
+import type { CustomSourceSummary, CustomSourcesPort } from '../../../../admin/adapters/fastify/web/types.js';
 import { isBlockedAddress } from '../../../../dockwatch-sources/adapters/address-guard.js';
 import { createClassifierSandbox, createProcessorSandbox } from '../../../../dockwatch-sources/adapters/sandbox.js';
 import { transpileClassifier, transpileProcessor } from '../../../../dockwatch-sources/adapters/transpile.js';
@@ -226,6 +226,11 @@ const SANDBOX_NOTE =
   + ' (dw.host, dw.pkg, dw.refang, dw.isIP, dw.str, dw.list); no fetch, timers, Buffer, import or async.'
   + ' Full list: skill splicedock/dockwatch-authoring, sandbox.md.';
 
+/** Without the card of a built-in source: it names skills that the profile of the caller may not see. */
+function forAgent({ featured, ...source }: CustomSourceSummary): object {
+  return featured === undefined ? source : { ...source, builtIn: true };
+}
+
 function allowedFor(name: string): (access: BuiltinProfileAccess) => boolean {
   return (access) => access.isToolAllowed(name);
 }
@@ -319,8 +324,7 @@ export function registerDockwatchBuiltinTools(
     listPosition: 'tail',
     availableFor: allowedFor(DOCKWATCH_LIST_TOOL),
     async call() {
-      const sources = await port.list();
-      return okJson({ sources });
+      return okJson({ sources: (await port.list()).map(forAgent) });
     },
   };
 
@@ -333,7 +337,7 @@ export function registerDockwatchBuiltinTools(
       if (!SOURCE_ID_RE.test(id)) return errJson({ error: 'invalid_id', message: 'Invalid source id' });
       const detail = await port.get(id);
       if (!detail) return errJson({ error: 'not_found', message: `Source "${id}" not found` });
-      return okJson(detail);
+      return okJson(forAgent(detail));
     },
   };
 

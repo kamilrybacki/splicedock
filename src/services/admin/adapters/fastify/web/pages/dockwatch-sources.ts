@@ -9,6 +9,7 @@ import type { CustomSourceSummary, SourceModeView } from '../types.js';
 import { FIELD, btn, icon, panel, tag } from '../ui.js';
 import type { DockwatchPageSource } from './dockwatch.js';
 import { renderDockwatchAuthoringBanner } from './dockwatch-authoring-banner.js';
+import { renderFeaturedSources } from './dockwatch-featured.js';
 import { renderSandboxHelp } from './dockwatch-sandbox-help.js';
 import { DOCKWATCH_SOURCES_SCRIPT } from './dockwatch-sources-script.js';
 
@@ -116,7 +117,7 @@ function mobileSourceCard(s: CustomSourceSummary): string {
     <div class="shrink-0">${freshness}</div>
   </div>
   <div class="mt-2.5 flex flex-wrap items-center gap-2">
-    <select data-source-mode="${id}" data-mode="${s.mode}" aria-label="Mode for ${id}" class="h-8 min-w-[9.5rem] flex-1 cursor-pointer rounded-lg border bg-background px-2 text-xs font-semibold focus-visible:outline-2 ${MODE_SELECT_CLS[s.mode]}">${modeOptions(s.mode)}</select>
+    ${modeSelect(s, 'min-w-[9.5rem] flex-1 text-xs')}
     ${btn('Edit', { variant: 'outline', compact: true, attrs: `data-source-edit="${id}"` })}
     ${draftActions(s)}
     ${deactivateBtn}
@@ -124,8 +125,11 @@ function mobileSourceCard(s: CustomSourceSummary): string {
 </div>`;
 }
 
-function modeOptions(selected: SourceModeView): string {
-  return MODES.map((mode) => `<option value="${mode}"${mode === selected ? ' selected' : ''}>${escapeHtml(MODE_LABEL[mode])}</option>`).join('');
+/** `cls`: width and text size, as literal Tailwind classes. */
+function modeSelect(s: CustomSourceSummary, cls: string): string {
+  const id = escapeHtml(s.id);
+  const options = MODES.map((mode) => `<option value="${mode}"${mode === s.mode ? ' selected' : ''}>${escapeHtml(MODE_LABEL[mode])}</option>`).join('');
+  return `<select data-source-mode="${id}" data-mode="${s.mode}" aria-label="Mode for ${id}" class="h-8 cursor-pointer rounded-lg border bg-background px-2 font-semibold focus-visible:outline-2 ${cls} ${MODE_SELECT_CLS[s.mode]}">${options}</select>`;
 }
 
 function snapshotCell(s: CustomSourceSummary): string {
@@ -177,7 +181,7 @@ function row(s: CustomSourceSummary): string {
   <td class="${TD}"><div class="text-sm text-foreground">${escapeHtml(s.name)}</div>${description}</td>
   <td class="${TD}">${versionCell(s)}</td>
   <td class="${TD}">${snapshotCell(s)}</td>
-  <td class="${TD}"><select data-source-mode="${id}" data-mode="${s.mode}" aria-label="Mode for ${id}" class="h-8 w-[9.5rem] cursor-pointer rounded-lg border bg-background px-2 text-[13px] font-semibold focus-visible:outline-2 ${MODE_SELECT_CLS[s.mode]}">${modeOptions(s.mode)}</select></td>
+  <td class="${TD}">${modeSelect(s, 'w-[9.5rem] text-[13px]')}</td>
   <td class="${TD} text-right"><div class="inline-flex flex-nowrap items-center justify-end gap-1.5">
     ${btn('Edit / YAML', { variant: 'outline', compact: true, attrs: `data-source-edit="${id}"` })}
     ${draftActions(s)}
@@ -456,7 +460,8 @@ export function renderCustomSourcesSection(
       body: '<p class="font-semibold text-destructive">Custom sources unavailable</p><p class="mt-1 text-sm text-muted-foreground">Could not read the custom sources.</p>',
     });
   }
-  const sources = view.sources ?? [];
+  const featured = (view.sources ?? []).filter((s) => s.featured !== undefined);
+  const sources = (view.sources ?? []).filter((s) => s.featured === undefined);
   const bundledRows = bundledSources.map(bundledRow).join('');
   const customRows = sources.map(row).join('');
   const allRows = `${bundledRows}${customRows}`;
@@ -475,5 +480,6 @@ export function renderCustomSourcesSection(
     body: `${renderDockwatchAuthoringBanner('sources')}${view.polling === false ? NOT_POLLED : ''}${NOTE}<p id="dw-sources-table-msg" class="mb-2.5 empty:hidden font-mono text-xs text-muted-foreground" role="status" aria-live="polite"></p>${tableHtml}`,
   });
 
-  return `${registryPanel}${wizardPanel(view.template)}<script>${DOCKWATCH_SOURCES_SCRIPT}</script><script src="/admin/sources-editor.js" defer></script>`;
+  const featuredCards = renderFeaturedSources(featured, view.polling !== false, (s) => modeSelect(s, 'w-[10.5rem] text-[13px]'));
+  return `${featuredCards}${registryPanel}${wizardPanel(view.template)}<script>${DOCKWATCH_SOURCES_SCRIPT}</script><script src="/admin/sources-editor.js" defer></script>`;
 }
