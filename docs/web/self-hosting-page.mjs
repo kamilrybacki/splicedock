@@ -96,7 +96,7 @@ spec:
         fsGroup: 1000
       containers:
         - name: splicedock
-          image: ghcr.io/kamilrybacki/splicedock:v8.0.0
+          image: ghcr.io/kamilrybacki/splicedock:v8.1.0
           ports:
             - { name: mcp, containerPort: 8788 }
             - { name: admin, containerPort: 8789 }
@@ -163,7 +163,7 @@ docker start splicedock`;
 
 const SQLITE_COMPACT = `docker stop splicedock
 docker run --rm -v splicedock-data:/var/splicedock/data --user 1000:1000 --entrypoint node \\
-  ghcr.io/kamilrybacki/splicedock:v8.0.0 \\
+  ghcr.io/kamilrybacki/splicedock:v8.1.0 \\
   -e "new (require('better-sqlite3'))('/var/splicedock/data/splicedock.db').exec('VACUUM')"
 docker start splicedock`;
 
@@ -176,7 +176,7 @@ docker run --rm \\
   -v splicedock-data:/var/splicedock/data \\
   --user 1000:1000 \\
   --entrypoint node \\
-  ghcr.io/kamilrybacki/splicedock:v8.0.0 \\
+  ghcr.io/kamilrybacki/splicedock:v8.1.0 \\
   /app/dist/main.js db migrate-sqlite-to-pg --sqlite /var/splicedock/data/splicedock.db`;
 
 const c = text => `<code>${text.replace(/</g, '&lt;')}</code>`;
