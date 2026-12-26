@@ -12,11 +12,12 @@ import { createReplayProjectionStore } from './services/database/adapters/replay
 import { createBoundedReassess } from './services/mcp-guard/reassess.js';
 import { createCallGuard } from './services/mcp-guard/call-guard.js';
 import { createPatternSecretMatcher } from './services/mcp-guard/secret-patterns.js';
+import { createGuardMasking } from './create-guard-masking.js';
 import { createReviewService } from './services/mcp-guard/review.js';
 import { createReviewApprovals, startProposalSweep, type ReviewApprovals } from './services/mcp-guard/review-approvals.js';
 import type { McpReviewPort } from './services/admin/adapters/fastify/routes/mcp-reviews.js';
 import { gateIndicatorHooks } from './dockwatch-gate.js';
-import { createRuntimeFlags, DOCKWATCH_BLOCKING, DOCKWATCH_ENFORCEMENT, DOCKWATCH_FEEDS, MCP_GUARD, MCP_GUARD_BLOCKING, SKILLS_DISCOVERY_HINTS, feedFeatureKey, feedFeatures, isFeedFeatureKey, type RuntimeFlags } from './services/runtime-settings/index.js';
+import { createRuntimeFlags, DOCKWATCH_BLOCKING, DOCKWATCH_ENFORCEMENT, DOCKWATCH_FEEDS, MCP_GUARD, MCP_GUARD_BLOCKING, MCP_GUARD_MASKING, SKILLS_DISCOVERY_HINTS, feedFeatureKey, feedFeatures, isFeedFeatureKey, type RuntimeFlags } from './services/runtime-settings/index.js';
 import { createRuntimeSettingsStore } from './services/database/adapters/runtime-settings-store.js';
 import { createSourceRequirements } from './dockwatch-sources.js';
 import { createFeatureSecretsPort } from './dockwatch-secrets-port.js';
@@ -359,9 +360,10 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   );
   const stopFeeds = () => { customFeeds.stop(); feedLoop?.(); skillListWatch.current?.stop(); };
   let lastReprobe = 0;
+  const masking = config.mcp_guard.enabled ? await createGuardMasking(() => flags.isEnabled(MCP_GUARD_MASKING), logger) : undefined;
   const callGuard = createCallGuard({
     repo: guardRepo, enabled: guardEnabled, now: Date.now,
-    ttlMs: config.mcp_guard.sensitivity_ttl_ms, secrets: createPatternSecretMatcher(),
+    ttlMs: config.mcp_guard.sensitivity_ttl_ms, secrets: createPatternSecretMatcher(), masking,
     onEvent: event => metrics.mcpGuardEvents.inc({ event }),
     evidenceFresh: gate?.evidenceFresh,
     currentEvidence: gate?.evidence,
@@ -534,7 +536,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     judge: judgeResolver,
     exemptedPaths: () => skills?.exemptedPaths() ?? [],
   });
-  return { store, mcpReviews, dockwatch, dockwatchSources, dockwatchPresent, flags, featureSecrets, scanPolicyPort, dockwatchPolicies, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, scanPolicyProvider, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, skillHints, argsGuardSlot, codeModeGateSlot, traceReviewSlot, toolCallObserverSlot, resolveCodeModeJudge, invalidationBus, cacheSync };
+  return { store, mcpReviews, dockwatch, dockwatchSources, dockwatchPresent, canMask: masking !== undefined, flags, featureSecrets, scanPolicyPort, dockwatchPolicies, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, scanPolicyProvider, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, skillHints, argsGuardSlot, codeModeGateSlot, traceReviewSlot, toolCallObserverSlot, resolveCodeModeJudge, invalidationBus, cacheSync };
 }
 
 type Persistence = Awaited<ReturnType<typeof openPersistence>>;
@@ -602,9 +604,9 @@ type PolicyServices = Awaited<ReturnType<typeof buildPolicyServices>>;
 
 /** Admin API entry adapter. */
 /** Adapts RuntimeFlags to the admin's structural port; Dockwatch toggles only act when feeds/sources exist. */
-function createFeatureTogglesPort(flags: RuntimeFlags, dockwatchPresent: () => boolean, guardConfigured: boolean, skillsEnabled: boolean): FeatureTogglesPort {
+function createFeatureTogglesPort(flags: RuntimeFlags, dockwatchPresent: () => boolean, guardConfigured: boolean, canMask: boolean, skillsEnabled: boolean): FeatureTogglesPort {
   const dockwatchKey = (key: string): boolean => key === DOCKWATCH_ENFORCEMENT || key === DOCKWATCH_FEEDS || key === DOCKWATCH_BLOCKING || isFeedFeatureKey(key);
-  const available = (key: string): boolean => key === SKILLS_DISCOVERY_HINTS ? skillsEnabled : key === MCP_GUARD || key === MCP_GUARD_BLOCKING ? guardConfigured : dockwatchPresent() || !dockwatchKey(key);
+  const available = (key: string): boolean => key === SKILLS_DISCOVERY_HINTS ? skillsEnabled : key === MCP_GUARD || key === MCP_GUARD_BLOCKING ? guardConfigured : key === MCP_GUARD_MASKING ? canMask : dockwatchPresent() || !dockwatchKey(key);
   return {
     list: async () => (await flags.list()).map((f) => ({
       key: f.key, label: f.label, description: f.description, warning: f.warning,
@@ -629,7 +631,7 @@ async function startAdminServer(config: Config, reg: Registries, db: Persistence
       auditBuffer: svc.auditBuffer, toolMetrics: svc.toolMetrics, policyStore: svc.policyStore, cliProfiles: builtinCliProfiles, approvalService: svc.approvalService,
       mcpReviews: db.mcpReviews, dockwatch: db.dockwatch,
       ...dockwatchSourceOptions,
-      featureToggles: createFeatureTogglesPort(db.flags, db.dockwatchPresent, config.mcp_guard.enabled, config.skills.enabled),
+      featureToggles: createFeatureTogglesPort(db.flags, db.dockwatchPresent, config.mcp_guard.enabled, db.canMask, config.skills.enabled),
       featureSecrets: db.featureSecrets, scanPolicy: db.scanPolicyPort, dockwatchPolicies: db.dockwatchPolicies,
       store: db.store, mcpUpstreams: db.upstreams, breaker: svc.breaker,
       pushStore: svc.pushStore, pushNotifier: svc.pushNotifier, invalidation: db.invalidationBus,

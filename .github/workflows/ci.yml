@@ -78,6 +78,24 @@ jobs:
           bin_dir="$install_dir/gh_${version}_linux_${arch}/bin"
           "$bin_dir/gh" --version | grep -F "gh version ${version} "
           echo "$bin_dir" >> "$GITHUB_PATH"
+      # The same version and digest as in the Dockerfile; tests/unit/mcp-guard/sito.test.ts compares them.
+      - name: Install pinned sito for the masking tests
+        shell: bash
+        env:
+          SITO_VERSION: 1.7.0
+          SITO_SHA256: 151214113c580b509aa3115a4bf1e34189d1eba4f66a8184979bc1522279f58c
+        run: |
+          set -euo pipefail
+          install_dir="${RUNNER_TEMP}/sito-${SITO_VERSION}"
+          mkdir -p "$install_dir"
+          cd "$install_dir"
+          archive=sito-x86_64-unknown-linux-musl.tar.gz
+          curl --fail --silent --show-error --location --retry 3 -o "$archive" \
+            "https://github.com/kamilrybacki/sito/releases/download/v${SITO_VERSION}/$archive"
+          printf '%s  %s\n' "$SITO_SHA256" "$archive" | sha256sum --check --strict
+          tar -xzf "$archive" ./sito
+          ./sito --version | grep -qx "sito ${SITO_VERSION}"
+          echo "$install_dir" >> "$GITHUB_PATH"
       - run: npm ci
       - run: npx tsc --noEmit
       # Tests were outside every tsconfig, so stale fixtures typed against

@@ -102,6 +102,8 @@ Route every nested `tools.call` through the same admission service. Only the dis
 
 **Inbound.** Buffer within a policy limit and inspect text, structured content, error details and metadata before any model, nested script, log, file spill or cache receives them. Reject unsupported content and incomplete inspection. Block dangerous and suspicious results for every tier in the first release. Redact detected secrets only if the resulting object remains valid and safe across all representations. Otherwise withhold the result. Return a bounded local error with an incident reference. A blocked result may follow a successful remote write.
 
+*Changed by [ADR 0021](0021-mask-secrets-in-results.md):* a detected secret is masked and the rest of the result is passed on. The masked result does not mark the session as sensitive.
+
 ### Sensitive data and concurrency
 
 The MCP transport is stateless (`sessionIdGenerator: undefined`), so no MCP session identifier exists. Track a monotonic sensitivity flag keyed by the authenticated caller identity (`profile`, `agent`, `tokenId`) with a TTL. All Code Mode runs and direct calls under that key share the same state across replicas. This is deliberately conservative: one tainted client taints every concurrent session on the same token until the TTL expires. A server-issued session identifier (stateful transport or signed session token) is a possible later refinement, not part of Phase 1. A tool's source classification comes from policy, including for non-MCP results entering Code Mode. Existing non-MCP drivers retain their own execution policies.

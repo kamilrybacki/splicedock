@@ -6,6 +6,25 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **MCP Guard masks secrets in results** instead of blocking the whole result. The agent gets
+  `[secret-1a2b]` in place of the secret, the rest of the answer, and a line that explains it.
+  [sito](https://github.com/kamilrybacki/sito) finds the secrets, also short passwords and keys
+  without a known form, which reached the agent before. The container image has it; after an installation
+  from npm, put it on the `PATH`. Without it, or with the new switch **MCP guard masking** off, a
+  result with a credential in one of the six known formats is blocked as before. See
+  [ADR 0021](docs/adrs/0021-mask-secrets-in-results.md).
+
+### Added
+
+- **A placeholder cannot be sent back.** With MCP Guard and masking on, a call of any tool with
+  `[secret-1a2b]` in its arguments is refused with `outbound-placeholder`, so an agent cannot write it over the real value.
+- The log says when the arguments of a call to an MCP server have secrets in them that no pattern
+  knows. The call still goes through.
+- `splicedock_mcp_guard_events_total` has the events `mask_result_secret`, `mask_unavailable`,
+  `deny_outbound_placeholder` and `observe_outbound_secret`.
+
 ## [8.1.0] - 2026-12-26
 
 ### Added

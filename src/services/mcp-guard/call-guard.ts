@@ -3,6 +3,9 @@ import type { McpGuardRepository } from '../../contracts/outbound/mcp-guard.js';
 import { inspectResult } from './inbound.js';
 import { changedEvidenceSources } from './snapshot-facts.js';
 import type { SecretMatcher } from '../../contracts/outbound/secret-matcher.js';
+import type { SecretMasker } from '../../contracts/outbound/secret-masker.js';
+import type { ToolResult } from '../../contracts/outbound/tool-result.js';
+import { countSecrets, hasPlaceholder, maskResult, type MaskedResult } from './mask-result.js';
 
 export interface GuardCaller {
   readonly profile: string;
@@ -23,6 +26,22 @@ export type CallVerdict =
       readonly staleSources?: readonly string[];
     };
 
+/** An upstream result: what may be passed on, with secrets masked, or why nothing may. */
+export type ResultVerdict =
+  | ({ readonly ok: true } & MaskedResult)
+  | { readonly ok: false; readonly reason: 'result-too-large' | 'unsupported-content' | 'result-secret' };
+
+/** Masks secrets in results instead of blocking them. */
+export interface Masking {
+  readonly masker: SecretMasker;
+  /** A runtime switch. Off: a result with a secret is blocked. */
+  readonly enabled: () => Promise<boolean>;
+  /** The masker failed, so the guard blocks what the patterns match. The reason never has content in it. */
+  readonly onUnavailable?: (reason: string) => void;
+  /** Observation only: the arguments of an allowed call have secrets in them that no pattern knows. */
+  readonly onOutboundSecret?: (info: { readonly subjectKey: string; readonly count: number }) => void;
+}
+
 export type EvidenceStaleCause = 'revision' | 'snapshot';
 
 /** Why a subject's result may not be released. Fixed enum: safe in logs, audit rules and metric labels. */
@@ -39,6 +58,10 @@ export type GuardEvent =
   | 'deny_evidence_stale'
   | 'deny_outbound_secret'
   | 'deny_outbound_uninspectable'
+  | 'deny_outbound_placeholder'
+  | 'observe_outbound_secret'
+  | 'mask_result_secret'
+  | 'mask_unavailable'
   | 'deny_result_secret'
   | 'deny_result_too_large'
   | 'deny_unsupported_content';
@@ -53,6 +76,8 @@ export interface CallGuardDeps {
   /** How long a sensitive read taints a (profile, agent, token) key. */
   readonly ttlMs: number;
   readonly secrets: SecretMatcher;
+  /** Opt-in: without it, a result with a secret is blocked. */
+  readonly masking?: Masking;
   /** Opt-in: whether the evidence the admission relied on is still current. Checked at dispatch and release; a throw fails closed. */
   readonly evidenceFresh?: () => Promise<boolean>;
   /** Opt-in: token of the evidence revision now current. An admission bound to another (or no) revision is re-assessed, and denied if still behind. */
@@ -72,8 +97,13 @@ export interface CallGuardDeps {
 
 export interface CallGuard {
   checkCall(input: { caller: GuardCaller; subjectKey: string; args: unknown }): Promise<CallVerdict>;
-  /** Inspect an upstream result before it is returned or spilled; null = fine. Always null when the guard is off. */
-  checkResult(result: unknown): Promise<'result-too-large' | 'unsupported-content' | 'result-secret' | null> | 'result-too-large' | 'unsupported-content' | 'result-secret' | null;
+  /** Inspect an upstream result before it is returned or spilled, and mask its secrets. Unchanged when the guard is off. */
+  checkResult(result: ToolResult): Promise<ResultVerdict>;
+  /**
+   * Whether the arguments of a call, of any driver, have a placeholder in them. An agent that read a masked value and
+   * writes it back would replace the real one with `[secret-1a2b]`. Always false while nothing is masked.
+   */
+  sendsPlaceholder(args: unknown): Promise<boolean>;
   /** Whether a subject is currently admitted (always true when the guard is off). */
   isAdmitted(subjectKey: string, generation?: number): Promise<boolean>;
   /** The same check as isAdmitted, naming the cause; null = admitted. */
@@ -145,16 +175,37 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
     return { ...latest, stale: true };
   };
   // Results already passed the byte budget, so scanning every string is bounded; failing to scan blocks.
-  const resultHasSecret = async (result: unknown): Promise<boolean> => {
+  const resultHasSecret = async (result: ToolResult): Promise<boolean> => {
     const strings: string[] = [];
-    const r = result as { content?: unknown; structuredContent?: unknown };
-    const complete = collectStrings(r.content, strings) && collectStrings(r.structuredContent, strings);
+    const complete = collectStrings(result.content, strings) && collectStrings(result.structuredContent, strings);
     try {
       for (const s of strings) if ((await secrets.match(s)).length > 0) return true;
     } catch {
       return true;
     }
     return !complete;
+  };
+  /** Masking that is configured and switched on. An unreadable switch counts as on, as in the other runtime switches. */
+  const activeMasking = async (): Promise<Masking | undefined> => {
+    if (!deps.masking) return undefined;
+    try { return (await deps.masking.enabled()) ? deps.masking : undefined; } catch { return deps.masking; }
+  };
+  const unavailable = (masking: Masking, err: unknown): void => {
+    emit('mask_unavailable');
+    try { masking.onUnavailable?.(err instanceof Error ? err.message : 'unknown'); } catch { /* observation only */ }
+  };
+  /** Counts, but never blocks: more calls carry a credential on purpose than the patterns stop today. */
+  const observeArguments = async (subjectKey: string, args: unknown): Promise<void> => {
+    const masking = await activeMasking();
+    if (!masking) return;
+    try {
+      const count = await countSecrets(args, masking.masker);
+      if (count === 0) return;
+      emit('observe_outbound_secret');
+      masking.onOutboundSecret?.({ subjectKey, count });
+    } catch (err) {
+      unavailable(masking, err);
+    }
   };
   const emit = (event: GuardEvent): void => {
     try { deps.onEvent?.(event); } catch { /* observation only */ }
@@ -188,20 +239,45 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
   return {
     releaseDenial,
     isAdmitted: async (subjectKey, generation) => (await releaseDenial(subjectKey, generation)) === null,
+    async sendsPlaceholder(args) {
+      if (!(await guardOn(deps.enabled)) || !(await activeMasking()) || !hasPlaceholder(args)) return false;
+      emit('deny_outbound_placeholder');
+      return true;
+    },
     async checkResult(result) {
-      if (!(await guardOn(deps.enabled))) return null;
+      if (!(await guardOn(deps.enabled))) return { ok: true, result, masked: 0 };
       const v = inspectResult(result, { maxBytes: deps.maxResultBytes ?? 1_048_576 });
       if (!v.ok) {
         emit(`deny_${v.reason.replaceAll('-', '_')}` as GuardEvent);
-        return v.reason;
+        return { ok: false, reason: v.reason };
+      }
+      const masking = await activeMasking();
+      if (masking) {
+        try {
+          const clean = await maskResult(result, masking.masker);
+          if (clean === null) {
+            emit('deny_result_secret');
+            return { ok: false, reason: 'result-secret' };
+          }
+          if (clean.masked > 0) emit('mask_result_secret');
+          return { ok: true, ...clean };
+        } catch (err) {
+          unavailable(masking, err);
+        }
       }
       if (await resultHasSecret(result)) {
         emit('deny_result_secret');
-        return 'result-secret';
+        return { ok: false, reason: 'result-secret' };
       }
-      return null;
+      return { ok: true, result, masked: 0 };
     },
-    checkCall: async input => ((await guardOn(deps.enabled)) ? settle(await decide(input)) : { allowed: true }),
+    async checkCall(input) {
+      if (!(await guardOn(deps.enabled))) return { allowed: true };
+      const verdict = settle(await decide(input));
+      // Not awaited: the call doesn't wait for something that can't stop it.
+      if (verdict.allowed) void observeArguments(input.subjectKey, input.args);
+      return verdict;
+    },
     async recordSensitiveRead(caller) {
       if (!(await guardOn(deps.enabled)) || !caller.authenticated || !caller.tokenId) return false;
       await repo.markSensitive(keyOf(caller), deps.now() + deps.ttlMs);

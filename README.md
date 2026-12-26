@@ -285,10 +285,11 @@ deny a call or hold it for a person on the
 MCP Guard is a separate check for upstream MCP servers. It is off until you set
 `mcp_guard.enabled: true`, and it does not look at HTTP or CLI tools. It compares
 the host of each server with the threat sources in Dockwatch, scans tool manifests
-for prompt-injection patterns, and checks call arguments and results for secrets.
+for prompt-injection patterns, checks call arguments for credentials, and masks
+secrets in results: the agent sees `[secret-1a2b]` and the rest of the answer.
 A payload simulator and an optional LLM judge for tool manifests come with it. You
 can start in audit-only mode: a finding then no longer hides a server, but a call
-or result that contains a credential is still blocked. The switches for this and
+that contains a credential is still blocked. The switches for this and
 for single built-in feeds are in **Guard → Guard settings**. You can also name tools of
 your own that read private data: an agent that has called one can reach no MCP server
 for an hour.

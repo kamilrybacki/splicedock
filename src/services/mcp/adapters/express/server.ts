@@ -53,6 +53,13 @@ import type { SkillHintsPort } from '../../../skills/hints/service.js';
 /** Points the agent at where an operator admits a held upstream (ADR 0017); names no subject or digest. */
 const NOT_ADMITTED_HINT = ' — this upstream is held for operator review; an admin approves it in the admin UI under Guard → Protections (/admin/dockwatch).';
 
+const PLACEHOLDER_DENIAL_TEXT = 'Call blocked by MCP Guard: outbound-placeholder. A placeholder such as [secret-1a2b] is not the value: '
+  + 'it stands for a secret that was masked, and sending it could overwrite the real one. Leave that field out, or ask the user to set it. '
+  + 'To mention it in a text, write <masked>.';
+
+const maskedNote = (count: number): string =>
+  `MCP Guard masked ${count} ${count === 1 ? 'secret' : 'secrets'} in this result. A placeholder such as [secret-1a2b] is not the value, so do not send it back in a call.`;
+
 const RELEASE_DENIAL_TEXT: Record<ReleaseDenial, string> = {
   'generation-changed': 'the upstream was re-assessed, or its admission revoked, while the call was in flight',
   'not-admitted': 'the upstream admission was revoked or is waiting for review',
@@ -370,7 +377,8 @@ export function buildMcpServer(
         span.setStatus({ code: SpanStatusCode.ERROR });
       }
       // A simulated call reached nothing. Only a refusal is worth a record: it ends the run.
-      if (onToolCall && entry.driver !== 'cli_passthrough' && (!simulated || deniedRule !== undefined)) {
+      // The passthrough driver records its own calls, but it never sees one that was refused before it.
+      if (onToolCall && (entry.driver !== 'cli_passthrough' || deniedRule !== undefined) && (!simulated || deniedRule !== undefined)) {
         const configName = entry.config.name;
         const argc = Object.keys(rawArgs).length;
         if (deniedRule !== undefined) {
@@ -415,11 +423,15 @@ export function buildMcpServer(
       const late = await withheld();
       if (late) return late;
       // Inspect BEFORE spilling: a blocked result must never reach disk or the caller.
-      const blocked = (await callGuard?.checkResult(r)) ?? null;
-      if (blocked) {
-        deniedRule = `mcp_guard.${blocked}`;
-        logger.warn('mcp guard blocked result', { tool: safeName, reason: blocked });
-        return { content: [{ type: 'text', text: `Result blocked by MCP Guard: ${blocked}` }], isError: true } as ToolResult;
+      const verdict = await callGuard?.checkResult(r);
+      if (verdict && !verdict.ok) {
+        deniedRule = `mcp_guard.${verdict.reason}`;
+        logger.warn('mcp guard blocked result', { tool: safeName, reason: verdict.reason });
+        return { content: [{ type: 'text', text: `Result blocked by MCP Guard: ${verdict.reason}` }], isError: true } as ToolResult;
+      }
+      if (verdict && verdict.masked > 0) {
+        logger.info('mcp guard masked result', { tool: safeName, masked: verdict.masked });
+        r = { ...verdict.result, content: [...(verdict.result.content ?? []), { type: 'text', text: maskedNote(verdict.masked) }] };
       }
       // The check above awaits: a revoke that landed meanwhile must still stop the release.
       const lateAfterInspection = await withheld();
@@ -456,6 +468,13 @@ export function buildMcpServer(
       if (callGuard) {
         const caller = currentCaller();
         const guardCaller = { profile, agent: agent ?? null, authenticated: caller?.authenticated === true, tokenId: caller?.tokenId ?? null };
+        // For every driver: a value that was masked in the result of an MCP server can be written with another tool.
+        // First of all, because a refused call reads nothing and must not mark the session.
+        if (await callGuard.sendsPlaceholder(rawArgs)) {
+          deniedRule = 'mcp_guard.outbound-placeholder';
+          logger.warn('mcp guard denied call', { tool: safeName, reason: 'outbound-placeholder' });
+          return { content: [{ type: 'text', text: PLACEHOLDER_DENIAL_TEXT }], isError: true } as ToolResult;
+        }
         // Mark BEFORE the sensitive read runs so no interleaving lets both through.
         if (entry.driver !== 'mcp_proxy' && isSensitive(upstream)) await callGuard.recordSensitiveRead(guardCaller);
         if (entry.driver === 'mcp_proxy') {

@@ -64,19 +64,19 @@ describe('call guard', () => {
   it('inspects upstream results only when enabled and emits a bounded event', async () => {
     const events: string[] = [];
     const g = createCallGuard({ repo: fakeRepo().repo, enabled: true, now: () => 1, ttlMs: 1, secrets: createPatternSecretMatcher(), maxResultBytes: 50, onEvent: e => events.push(e) });
-    expect(await g.checkResult({ content: [{ type: 'text', text: 'ok' }] })).toBeNull();
-    expect(await g.checkResult({ content: [{ type: 'text', text: 'x'.repeat(200) }] })).toBe('result-too-large');
-    expect(await g.checkResult({ content: [{ type: 'bogus' }] })).toBe('unsupported-content');
+    expect(await g.checkResult({ content: [{ type: 'text', text: 'ok' }] })).toMatchObject({ ok: true, masked: 0 });
+    expect(await g.checkResult({ content: [{ type: 'text', text: 'x'.repeat(200) }] })).toEqual({ ok: false, reason: 'result-too-large' });
+    expect(await g.checkResult({ content: [{ type: 'bogus' }] })).toEqual({ ok: false, reason: 'unsupported-content' });
     expect(events).toEqual(['deny_result_too_large', 'deny_unsupported_content']);
-    expect(await mk(fakeRepo().repo, false).checkResult({ content: [{ type: 'bogus' }] })).toBeNull();
+    expect(await mk(fakeRepo().repo, false).checkResult({ content: [{ type: 'bogus' }] })).toMatchObject({ ok: true, masked: 0 });
   });
   it('blocks results that carry a secret, including inside structuredContent', async () => {
     const events: string[] = [];
     const g = createCallGuard({ repo: fakeRepo().repo, enabled: true, now: () => 1, ttlMs: 1, secrets: createPatternSecretMatcher(), onEvent: e => events.push(e) });
     const key = 'sk-ant-api03-secretsecretsecretsecret';
-    expect(await g.checkResult({ content: [{ type: 'text', text: `token ${key}` }] })).toBe('result-secret');
-    expect(await g.checkResult({ content: [], structuredContent: { nested: { k: key } } })).toBe('result-secret');
-    expect(await g.checkResult({ content: [{ type: 'text', text: 'fine' }] })).toBeNull();
+    expect(await g.checkResult({ content: [{ type: 'text', text: `token ${key}` }] })).toEqual({ ok: false, reason: 'result-secret' });
+    expect(await g.checkResult({ content: [], structuredContent: { nested: { k: key } } })).toEqual({ ok: false, reason: 'result-secret' });
+    expect(await g.checkResult({ content: [{ type: 'text', text: 'fine' }] })).toMatchObject({ ok: true, masked: 0 });
     expect(events).toEqual(['deny_result_secret', 'deny_result_secret']);
   });
   it('binds the allowed call to its admitted generation and rejects release after it moved on', async () => {

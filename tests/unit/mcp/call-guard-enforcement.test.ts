@@ -48,6 +48,8 @@ const { buildMcpServer } = await import('../../../src/services/mcp/adapters/expr
 
 
 const calls: unknown[] = [];
+/** A result that the guard passes on as it is. */
+const pass = async (result: unknown) => ({ ok: true, result, masked: 0 });
 const { runWithCaller } = await import('../../../src/common/request/context.js');
 
 function mkTool(reg: ToolRegistry, id: string, driver: 'mcp_proxy' | 'cli') {
@@ -62,7 +64,7 @@ function mkTool(reg: ToolRegistry, id: string, driver: 'mcp_proxy' | 'cli') {
   } as never);
 }
 
-function setup(guard: unknown, sensitive: string[] = [], resultFiles?: unknown, onToolCall?: unknown) {
+function setup(guard: object | undefined, sensitive: string[] = [], resultFiles?: unknown, onToolCall?: unknown) {
   handlers.clear();
   const toolRegistry = new ToolRegistry();
   mkTool(toolRegistry, 'up__echo', 'mcp_proxy');
@@ -74,7 +76,7 @@ function setup(guard: unknown, sensitive: string[] = [], resultFiles?: unknown, 
     { type: 'mcp_proxy', name: 'up', service_dns: 'x.svc', port: 8000, transport: 'streamable_http', refresh_interval_ms: 600000, ...(resultFiles ? { result_files: resultFiles } : {}) },
   ] as McpProxyToolConfig[];
   buildMcpServer('p', new ProfileService(pr, toolRegistry), new Map(), toolRegistry, [], cfgs, { resolve: async () => ['10.0.0.1'] } as never,
-    null, undefined, unusedBroker(), undefined, undefined, undefined, undefined, undefined, undefined, undefined, guard as never, sensitive, undefined, onToolCall as never);
+    null, undefined, unusedBroker(), undefined, undefined, undefined, undefined, undefined, undefined, undefined, (guard && { sendsPlaceholder: async () => false, ...guard }) as never, sensitive, undefined, onToolCall as never);
 }
 const call = (name: string, args: unknown = {}) =>
   runWithCaller({ profile: 'p', tokenId: 't1', authenticated: true } as never, () =>
@@ -147,7 +149,7 @@ describe('express call guard enforcement', () => {
     const records: Array<{ rule?: string; decision: string }> = [];
     setup({
       checkCall: async () => ({ allowed: true, generation: 1 }),
-      checkResult: () => null,
+      checkResult: pass,
       recordSensitiveRead: vi.fn(),
       isAdmitted: async () => true,
       releaseDenial: async () => 'generation-changed',
@@ -169,7 +171,7 @@ describe('express call guard enforcement', () => {
     let admitted = true;
     setup({
       checkCall: async () => ({ allowed: true }),
-      checkResult: () => null,
+      checkResult: pass,
       recordSensitiveRead: vi.fn(),
       isAdmitted: async () => admitted,
       releaseDenial: async () => admitted ? null : 'not-admitted',
@@ -190,7 +192,7 @@ describe('express call guard enforcement', () => {
     let admitted = true;
     setup({
       checkCall: async () => ({ allowed: true }),
-      checkResult: async () => { admitted = false; return null; },
+      checkResult: async (result: unknown) => { admitted = false; return pass(result); },
       recordSensitiveRead: vi.fn(),
       isAdmitted: async () => admitted,
       releaseDenial: async () => admitted ? null : 'not-admitted',
@@ -202,7 +204,7 @@ describe('express call guard enforcement', () => {
 
   it('releases the result against the generation the call was admitted under', async () => {
     const releaseDenial = vi.fn(async () => null);
-    setup({ checkCall: async () => ({ allowed: true, generation: 7 }), checkResult: () => null, recordSensitiveRead: vi.fn(), isAdmitted: async () => true, releaseDenial });
+    setup({ checkCall: async () => ({ allowed: true, generation: 7 }), checkResult: pass, recordSensitiveRead: vi.fn(), isAdmitted: async () => true, releaseDenial });
     await call('up__echo');
     expect(releaseDenial).toHaveBeenCalledWith('mcp_proxy:up', 7);
   });
@@ -210,7 +212,7 @@ describe('express call guard enforcement', () => {
   it('returns the result block reason from checkResult instead of the upstream content', async () => {
     setup({
       checkCall: async () => ({ allowed: true }),
-      checkResult: () => 'result-too-large',
+      checkResult: async () => ({ ok: false, reason: 'result-too-large' }),
       recordSensitiveRead: vi.fn(),
       isAdmitted: async () => true,
       releaseDenial: async () => null,
@@ -218,6 +220,35 @@ describe('express call guard enforcement', () => {
     const r = await call('up__echo');
     expect(r.isError).toBe(true);
     expect(r.content[0]!.text).toContain('result-too-large');
+  });
+
+  it('passes on a masked result with a note, and logs only how many secrets there were', async () => {
+    setup({
+      checkCall: async () => ({ allowed: true }),
+      checkResult: async () => ({ ok: true, result: { content: [{ type: 'text', text: 'key [secret-1a2b]' }], structuredContent: { a: 1 } }, masked: 1 }),
+      recordSensitiveRead: vi.fn(), isAdmitted: async () => true, releaseDenial: async () => null,
+    });
+    const r = await call('up__echo') as Awaited<ReturnType<typeof call>> & { structuredContent?: unknown };
+    expect(r.isError).toBeUndefined();
+    expect(r.content.map(part => part.text)).toEqual(['key [secret-1a2b]', expect.stringContaining('masked 1 secret in this result')]);
+    expect(r.structuredContent).toEqual({ a: 1 });
+  });
+
+  it.each(['up__echo', 'vault__read'])('refuses to send a placeholder with %s, before anything else looks at the call', async tool => {
+    const records: Array<{ rule?: string; decision: string }> = [];
+    const checkCall = vi.fn();
+    const sendsPlaceholder = vi.fn(async () => true);
+    const recordSensitiveRead = vi.fn();
+    setup({ checkCall, sendsPlaceholder, recordSensitiveRead, isAdmitted: async () => true },
+      ['vault'], undefined, (record: { rule?: string; decision: string }) => records.push(record));
+    const args = { password: ['[secret', '-1a2b]'].join('') };
+    const r = await call(tool, args);
+    expect(r.isError).toBe(true);
+    expect(r.content[0]!.text).toContain('outbound-placeholder');
+    expect(sendsPlaceholder).toHaveBeenCalledWith(args);
+    expect(checkCall).not.toHaveBeenCalled();
+    expect(recordSensitiveRead).not.toHaveBeenCalled();
+    expect(records).toEqual([expect.objectContaining({ decision: 'deny', rule: 'mcp_guard.outbound-placeholder' })]);
   });
 
   it('withdraws tools of unadmitted upstreams from tools/list, keeps the rest', async () => {
@@ -248,7 +279,7 @@ describe('express call guard enforcement', () => {
     let n = 0;
     setup({
       checkCall: async () => ({ allowed: true }),
-      checkResult: () => null,
+      checkResult: pass,
       recordSensitiveRead: vi.fn(),
       isAdmitted: async () => true,
       releaseDenial: async () => ++n < 3 ? null : 'not-admitted', // the check after the spill sees the revoke
