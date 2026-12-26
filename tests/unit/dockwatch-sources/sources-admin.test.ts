@@ -74,10 +74,13 @@ describe('custom Dockwatch sources admin port', () => {
 
     it('names what the skills mention that is on this list', async () => {
       const finding = (ruleId: string, severity: 'high' | 'medium', excerpt: string) => ({ ruleId, severity, file: 'SKILL.md', line: 1, excerpt });
-      const found = new Map([['team/helper', [finding('listed:miswires', 'high', 'npm:evil-mcp@1.0.2'), finding('listed:other', 'high', 'x'), finding('listed:miswires', 'medium', 'npm:evil-mcp')]]]);
+      const found = new Map([
+        ['team/first', [finding('listed:miswires', 'medium', 'npm:evil-mcp')]],
+        ['team/helper', [finding('listed:miswires', 'high', 'npm:evil-mcp@1.0.2'), finding('listed:other', 'high', 'x')]],
+      ]);
       const mentions = async (answer: typeof found | undefined) => (await makePort({ mentions: () => answer }).port.list())[0]?.featured?.mentions;
       expect(await mentions(found)).toEqual([
-        { skill: 'team/helper', value: 'npm:evil-mcp@1.0.2', label: 'malicious' }, { skill: 'team/helper', value: 'npm:evil-mcp', label: 'suspicious' },
+        { skill: 'team/helper', value: 'npm:evil-mcp@1.0.2', label: 'malicious' }, { skill: 'team/first', value: 'npm:evil-mcp', label: 'suspicious' },
       ]);
       expect(await mentions(new Map())).toEqual([]);
       expect(await mentions(undefined)).toBeNull(); // not compared yet

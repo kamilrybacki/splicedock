@@ -33,7 +33,7 @@ import { buildSkill, type RegisteredSkill } from './build.js';
 import { SkillBundleReader, createBundleHost, verifyResourceBytes } from './bundle.js';
 import { agentReviewOutcome, isAgentOrigin, unreviewableAgentRejection } from './origin.js';
 import { toCatalogEntry, type SkillCatalogEntry } from './catalog.js';
-import { aggregateDigest, parseFindings, scanSkill, verdictOf, type Finding, type ScanRule } from './scan/index.js';
+import { MAX_STORED_FINDINGS, aggregateDigest, parseFindings, scanSkill, verdictOf, type Finding, type ScanRule } from './scan/index.js';
 import { activeCriteria, effectiveRules, isExempt } from './scan-policy/effective.js';
 import { EMPTY_POLICY, type ScanPolicy } from './scan-policy/types.js';
 import {
@@ -759,15 +759,16 @@ export class SkillRegistry {
       { path: 'content', digest },
       ...findings.map((finding) => ({ path: finding.ruleId, digest: `${finding.severity} ${finding.excerpt}` })),
     ]);
+    const shown = findings.slice(0, MAX_STORED_FINDINGS);
     let status: SkillReviewStatus | undefined;
     try {
-      status = (await this.reviewStore!.upsertPending(entry.path, subject, 'suspicious', JSON.stringify(findings), Date.now())).status;
+      status = (await this.reviewStore!.upsertPending(entry.path, subject, 'suspicious', JSON.stringify(shown), Date.now())).status;
     } catch {
       // An approval that cannot be read is none.
     }
     if (action === 'review' && status === 'approved') return undefined;
     const outcome = action === 'block' || status === 'rejected' || this.onSuspicious === 'reject' ? 'blocked' : 'pending_review';
-    if (outcome === 'pending_review') budget.held.push({ path: entry.path, digest: subject, findings });
+    if (outcome === 'pending_review') budget.held.push({ path: entry.path, digest: subject, findings: shown });
     this.noteOutcome(entry.path, subject, outcome, findings);
     return this.scanRejection(entry, subject, outcome, findings);
   }

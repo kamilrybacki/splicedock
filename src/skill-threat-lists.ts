@@ -22,7 +22,11 @@ export interface SkillThreatListDeps {
   readonly blocking: () => Promise<boolean>;
   /** `custom:<id>` of the sources to compare with; the featured ones by default. */
   readonly sources?: readonly string[];
-  readonly onMention?: (info: { readonly skill: string; readonly source: string; readonly mention: string; readonly label: string; readonly mode: SourceMode; readonly held: boolean }) => void;
+  /** Once for what a skill mentions, and again when that or its effect changes. `mentions` names the first ones. */
+  readonly onMention?: (info: {
+    readonly skill: string; readonly source: string; readonly mode: SourceMode; readonly held: boolean;
+    readonly count: number; readonly mentions: readonly string[];
+  }) => void;
 }
 
 export interface SkillThreatLists {
@@ -45,9 +49,10 @@ interface Loaded {
   readonly fingerprint: string;
 }
 
-/** Findings that one skill carries at most, like the stored findings of the scanner. */
-const MAX_FINDINGS = 50;
+const MAX_LOGGED = 10;
 const MAX_REMEMBERED = 10_000;
+
+const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
 
 export function createSkillThreatLists(d: SkillThreatListDeps): SkillThreatLists {
   const sources = d.sources ?? FEATURED_SOURCES.map(({ definition }) => sourceId(definition));
@@ -66,7 +71,7 @@ export function createSkillThreatLists(d: SkillThreatListDeps): SkillThreatLists
     const indicators = await d.repo.listIndicators(source, snapshot.revision);
     // A list is published every hour, and it is mostly the same one.
     const lines = indicators.map(({ kind, value, severity }) => `${kind} ${value} ${severity}`).sort();
-    const fingerprint = createHash('sha256').update(lines.join('\n')).digest('hex');
+    const fingerprint = sha256(lines.join('\n'));
     const next = { revision: snapshot.revision, fingerprint, entries: known?.fingerprint === fingerprint ? known.entries : threatList(indicators) };
     loaded.set(source, next);
     return next;
@@ -90,17 +95,19 @@ export function createSkillThreatLists(d: SkillThreatListDeps): SkillThreatLists
     const known = results.get(key);
     if (known !== undefined) return known;
     if (results.size >= MAX_REMEMBERED) results.clear();
-    const mentions = mentionsIn(files, list.entries).slice(0, MAX_FINDINGS);
+    // The worst first, because the log, a review and the card show only the first ones.
+    const mentions = mentionsIn(files, list.entries).sort((a, b) => Number(b.label === 'malicious') - Number(a.label === 'malicious'));
     results.set(key, mentions);
     return mentions;
   };
 
-  const report = (skill: string, { source, mode }: List, { value, label }: Mention, held: boolean): void => {
-    const key = JSON.stringify([skill, source, mode, value, label, held]);
+  const report = (skill: string, { source, mode }: List, mentions: readonly Mention[], held: boolean): void => {
+    if (mentions.length === 0) return;
+    const key = sha256(JSON.stringify([skill, source, mode, held, mentions.map(({ value, label }) => [value, label])]));
     if (reported.has(key)) return;
     if (reported.size >= MAX_REMEMBERED) reported.clear();
     reported.add(key);
-    d.onMention?.({ skill, source, mention: value, label, mode, held });
+    d.onMention?.({ skill, source, mode, held, count: mentions.length, mentions: mentions.slice(0, MAX_LOGGED).map(({ value }) => value) });
   };
 
   return {
@@ -111,18 +118,20 @@ export function createSkillThreatLists(d: SkillThreatListDeps): SkillThreatLists
       if (lists.length === 0) return undefined;
       return (skill, digest, files) => {
         let action: 'block' | 'review' | 'none' = 'none';
-        const findings = lists.flatMap((list) => mentionsOf(list, digest, files).map((mention) => {
-          const effect = blocking ? enforcementOf(list.mode, mention.label) : 'none';
-          if (effect === 'critical') action = 'block';
-          else if (effect === 'review' && action === 'none') action = 'review';
-          report(skill, list, mention, effect !== 'none');
-          return {
+        // Every mention decides, also those that nothing shows.
+        const findings = lists.flatMap((list) => {
+          const mentions = mentionsOf(list, digest, files);
+          const effects = blocking ? mentions.map(({ label }) => enforcementOf(list.mode, label)) : [];
+          if (effects.includes('critical')) action = 'block';
+          else if (effects.includes('review') && action === 'none') action = 'review';
+          report(skill, list, mentions, effects.some((effect) => effect !== 'none'));
+          return mentions.map(({ value, label, file, line }) => ({
             ruleId: `listed:${list.source.replace(/^custom:/, '')}`,
-            severity: mention.label === 'malicious' ? 'high' as const : 'medium' as const,
-            file: mention.file, line: mention.line, excerpt: mention.value,
-          };
-        }));
-        return { action, findings };
+            severity: label === 'malicious' ? 'high' as const : 'medium' as const,
+            file, line, excerpt: value,
+          }));
+        });
+        return { action, findings: findings.sort((a, b) => Number(b.severity === 'high') - Number(a.severity === 'high')) };
       };
     },
     async outdated() {

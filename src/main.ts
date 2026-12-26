@@ -333,7 +333,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     active: () => registry.active(),
     enabled: async () => config.mcp_guard.enabled && (await flags.isEnabled(DOCKWATCH_ENFORCEMENT)),
     blocking: () => flags.isEnabled(DOCKWATCH_BLOCKING),
-    onMention: (info) => logger.warn('Skill mentions an entry of a threat list', info),
+    onMention: (info) => logger.warn('Skill mentions entries of a threat list', info),
   });
   const skillListWatch: { current?: ReturnType<typeof watchSkillThreatLists> } = {};
   /** A list, a source or its mode changed: check the MCP servers again, and the skills if it matters to them. */
@@ -420,8 +420,11 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   }, { bundled: true }), upstreams.syncFromStore(), firstCheck]);
   if (skills !== undefined) {
     skillReviews.bindRegistry(skills);
-    skillListWatch.current = watchSkillThreatLists(skillLists, () => skills.refresh({ collect: true }));
-    skillListWatch.current.look(); // a list may have arrived during the first scan
+    // Without the scanner no scan uses the lists, so they would look outdated after each one.
+    if (config.skills.scan.enabled) {
+      skillListWatch.current = watchSkillThreatLists(skillLists, () => skills.refresh({ collect: true }));
+      skillListWatch.current.look(); // a list may have arrived during the first scan
+    }
   }
   // Per-skill read counts: persisted hourly buckets shared by every replica.
   const skillUsage = skills === undefined ? undefined : new SkillUsageRecorder({ store, metrics: reg.metrics });

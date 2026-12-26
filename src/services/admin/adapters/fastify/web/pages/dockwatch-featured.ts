@@ -29,7 +29,7 @@ function wait(id: string, text: string, late: string): string {
 
 function mentions(id: string, info: FeaturedSourceInfo): string {
   if (info.mentions === undefined) return '';
-  if (info.mentions === null) return `<p class="mt-3">${wait(id, 'Comparing your skills with the list…', 'Your skills have not been compared with the list yet.')}</p>`;
+  if (info.mentions === null) return `<p class="mt-3">${wait(id, 'Comparing your skills with the list…', 'Your skills have not been compared with the list. Check in Guard settings whether Dockwatch enforcement is on.')}</p>`;
   if (info.mentions.length === 0) return '<p class="mt-3 text-sm text-muted-foreground">Your skills mention nothing that is on the list.</p>';
   const rows = info.mentions.slice(0, MAX_MENTIONS).map((m) =>
     `<li class="flex flex-wrap items-center gap-x-2 gap-y-1"><span class="break-all font-mono text-xs font-semibold text-foreground">${escapeHtml(m.skill)}</span><span class="text-xs text-faint">mentions</span><span class="break-all font-mono text-xs text-foreground">${escapeHtml(m.value)}</span>${tag(m.label)}</li>`);
@@ -42,7 +42,7 @@ function status(s: CustomSourceSummary, info: FeaturedSourceInfo, polling: boole
     return '<p class="mt-3 rounded-lg border border-warning/60 p-3 text-sm text-warning">This gateway does not download it yet. Set <code>mcp_guard.enabled: true</code> in the configuration and restart the gateway.</p>';
   }
   if (s.snapshot?.fetchedAt == null) {
-    const list = wait(s.id, 'Downloading the list…', 'The list has not arrived yet. The event log under Feeds & Health says why.');
+    const list = wait(s.id, 'Downloading the list…', 'The list has not arrived yet. Look at the event log under Feeds & Health, and check in Guard settings whether Dockwatch feed refresh is on.');
     return `<div class="mt-3 flex flex-wrap items-center gap-2.5">${modeSelect}${list}</div>`;
   }
   const { indicators, stale } = s.snapshot;

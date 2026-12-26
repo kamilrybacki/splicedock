@@ -149,6 +149,9 @@ export function aggregateDigest(files: readonly { path: string; digest: string }
   return `sha256:${createHash('sha256').update(JSON.stringify(pairs)).digest('hex')}`;
 }
 
+/** How many findings a review keeps and shows. */
+export const MAX_STORED_FINDINGS = 50;
+
 /** Parse persisted findings defensively: an unusable blob yields no findings. */
 export function parseFindings(json: string | null | undefined): Finding[] {
   if (typeof json !== 'string' || json.length === 0) return [];
@@ -157,7 +160,7 @@ export function parseFindings(json: string | null | undefined): Finding[] {
   try {
     const parsed: unknown = JSON.parse(json);
     if (!Array.isArray(parsed)) return [];
-    for (const item of parsed.slice(0, 50)) {
+    for (const item of parsed.slice(0, MAX_STORED_FINDINGS)) {
       if (typeof item !== 'object' || item === null) continue;
       const row = item as Record<string, unknown>;
       const ruleId = typeof row.ruleId === 'string' ? row.ruleId.slice(0, 80) : '';

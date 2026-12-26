@@ -98,7 +98,8 @@ function featuredInfo(d: CustomSourcesAdminDeps, id: string): FeaturedSourceInfo
   const found = d.mentions();
   const mentions = found && [...found].flatMap(([skill, findings]) => findings
     .filter(({ ruleId }) => ruleId === `listed:${id}`)
-    .map(({ excerpt, severity }) => ({ skill, value: excerpt, label: severity === 'high' ? 'malicious' : 'suspicious' })));
+    .map(({ excerpt, severity }) => ({ skill, value: excerpt, label: severity === 'high' ? 'malicious' : 'suspicious' })))
+    .sort((a, b) => a.label.localeCompare(b.label)); // malicious first: the card has room for a few
   return { about, note, homepage, mentions: mentions ?? null };
 }
 
