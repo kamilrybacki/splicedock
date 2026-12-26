@@ -39,6 +39,51 @@ describe('custom Dockwatch sources admin port', () => {
   });
   afterEach(() => { raw.close(); });
 
+  describe('with the built-in source', () => {
+    it('offers it before it was ever used, with its definition', async () => {
+      const { port } = makePort();
+      expect(await port.list()).toEqual([{
+        id: 'miswires', name: 'Miswires', activeVersion: null, latestVersion: 0, mode: 'audit', updatedAt: 0,
+        featured: { about: expect.any(String), note: expect.stringContaining('author of Splicedock'), homepage: 'https://miswires.fyi' },
+      }]);
+      expect(await port.get('miswires')).toMatchObject({ definitionVersion: 0, versions: [], definition: { id: 'miswires' } });
+      expect(await port.get('miswires', 1)).toBeUndefined();
+      expect(await port.get('other')).toBeUndefined();
+    });
+
+    it('switches it on and off, and keeps its mode', async () => {
+      const { port, onChanged } = makePort();
+      expect(await port.setFeatured('miswires', true, 'alice')).toBe(true);
+      expect(await port.setMode('miswires', 'block', 'alice')).toBe(true);
+      expect(await port.setFeatured('miswires', false, 'alice')).toBe(true);
+      expect(await repo.getState('miswires')).toMatchObject({ activeVersion: null, mode: 'block' });
+      expect(await port.setFeatured('miswires', true, 'alice')).toBe(true);
+      expect(await repo.getState('miswires')).toMatchObject({ activeVersion: 1, mode: 'block' });
+      expect(onChanged).toHaveBeenCalledTimes(4);
+      expect((await port.list()).map(({ id, activeVersion }) => [id, activeVersion])).toEqual([['miswires', 1]]);
+      expect(await port.setFeatured('my-feed', true, 'alice')).toBe(false);
+      expect(onChanged).toHaveBeenCalledTimes(4);
+    });
+
+    it('keeps its id for the definition of the release', async () => {
+      const { port, onChanged } = makePort();
+      expect(await port.save({ ...definition, id: 'miswires' }, 'agent:x')).toEqual({ ok: false, errors: ['id: miswires is built in. Save your own version under another id.'] });
+      expect(await repo.listStates()).toEqual([]);
+      expect(onChanged).not.toHaveBeenCalled();
+    });
+
+    it('names what the skills mention that is on this list', async () => {
+      const finding = (ruleId: string, severity: 'high' | 'medium', excerpt: string) => ({ ruleId, severity, file: 'SKILL.md', line: 1, excerpt });
+      const found = new Map([['team/helper', [finding('listed:miswires', 'high', 'npm:evil-mcp@1.0.2'), finding('listed:other', 'high', 'x'), finding('listed:miswires', 'medium', 'npm:evil-mcp')]]]);
+      const mentions = async (answer: typeof found | undefined) => (await makePort({ mentions: () => answer }).port.list())[0]?.featured?.mentions;
+      expect(await mentions(found)).toEqual([
+        { skill: 'team/helper', value: 'npm:evil-mcp@1.0.2', label: 'malicious' }, { skill: 'team/helper', value: 'npm:evil-mcp', label: 'suspicious' },
+      ]);
+      expect(await mentions(new Map())).toEqual([]);
+      expect(await mentions(undefined)).toBeNull(); // not compared yet
+    });
+  });
+
   it('refuses invalid definitions with field errors and leaves storage untouched', async () => {
     const { port, onChanged } = makePort();
     const result = await port.save({ ...definition, fetch: { url: 'http://fake-value.example' } }, 'alice');
@@ -125,7 +170,7 @@ describe('custom Dockwatch sources admin port', () => {
   it('uses the id if stored JSON cannot be parsed', async () => {
     const { port } = makePort();
     await repo.saveVersion('old-feed', '{invalid', 'alice', 100);
-    expect(await port.list()).toMatchObject([{ id: 'old-feed', name: 'old-feed' }]);
+    expect((await port.list())[0]).toMatchObject({ id: 'old-feed', name: 'old-feed' });
     expect(await port.get('old-feed')).toMatchObject({ definition: null });
   });
 

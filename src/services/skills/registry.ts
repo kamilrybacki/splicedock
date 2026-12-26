@@ -46,6 +46,7 @@ import {
   type SemanticReview,
 } from './semantic.js';
 import type { SkillReviewRecord, SkillReviewStatus, SkillReviewStore } from './review.js';
+import type { ListedMentions, MentionCheck } from './mentions.js';
 import {
   directoryUri,
   isSafeDirectoryPath,
@@ -139,6 +140,12 @@ export interface SkillRegistryOptions {
    * is taken per refresh. A failing provider falls back to the shipped rules.
    */
   scanPolicy?: { current(): Promise<ScanPolicy> };
+  /**
+   * Threat lists that name packages, repositories and hosts (ADR 0020). One snapshot
+   * is taken per refresh; undefined means that no list is in use. They only apply
+   * while the scanner is on, and lists that cannot be read hold nothing back.
+   */
+  threatLists?: { current(): Promise<MentionCheck | undefined> };
 }
 
 interface Page<T> {
@@ -207,6 +214,9 @@ interface RefreshBudget {
   /** Rules and policy are one snapshot for the whole refresh. */
   rules: readonly ScanRule[];
   policy: ScanPolicy;
+  readonly lists: MentionCheck | undefined;
+  /** What the skills of this refresh mention that is on a list, by path. */
+  readonly mentions: Map<string, readonly Finding[]>;
 }
 
 /** A skill the scanner held back; `ruleIds` never carry matched content. */
@@ -251,6 +261,8 @@ export class SkillRegistry {
   private blockedPaths = new Set<string>();
   private exemptPaths = new Set<string>();
   private readonly scanPolicy: SkillRegistryOptions['scanPolicy'];
+  private readonly threatLists: SkillRegistryOptions['threatLists'];
+  private listedMentions: ReadonlyMap<string, readonly Finding[]> | undefined;
   private rejectionList: SkillRejection[] = [];
   private loaded = false;
   /** The scan running now, the one follow-up queued behind it, and the newest of either. */
@@ -280,6 +292,7 @@ export class SkillRegistry {
     this.extraRejections = options.extraRejections;
     this.reviewStore = options.reviewStore;
     this.scanPolicy = options.scanPolicy;
+    this.threatLists = options.threatLists;
     // Scanning requires both the switch and a store: with no store there is
     // nowhere to persist a decision, so the catalog is left exactly as before.
     this.scanActive = options.scan?.enabled === true && options.reviewStore !== undefined;
@@ -474,6 +487,7 @@ export class SkillRegistry {
     const scanning = this.source.scan({ collect });
     scanning.catch(() => undefined); // awaited below; avoids an unhandled-rejection window
     const policy = await this.policySnapshot();
+    const lists = this.scanActive ? await this.threatLists?.current().catch(() => undefined) : undefined;
     const budget: RefreshBudget = {
       held: [],
       semanticCalls: 0,
@@ -481,6 +495,8 @@ export class SkillRegistry {
       epoch: ++this.refreshEpoch,
       rules: effectiveRules(policy),
       policy,
+      lists,
+      mentions: new Map(),
     };
     const exempt = new Set<string>();
     const scanned = await scanning;
@@ -534,6 +550,7 @@ export class SkillRegistry {
     this.byPath = [...built].sort((a, b) => b.path.length - a.path.length || (a.path < b.path ? -1 : 1));
     this.blockedPaths = blockedPaths;
     this.exemptPaths = exempt;
+    this.listedMentions = lists && budget.mentions;
     this.rejectionList = rejections;
     this.loaded = true;
     this.refreshedAt = Date.now();
@@ -562,6 +579,14 @@ export class SkillRegistry {
   /** Paths served without review under an operator exemption (last refresh). */
   exemptedPaths(): readonly string[] {
     return [...this.exemptPaths].sort();
+  }
+
+  /**
+   * What the skills mention that is on a threat list, by path, as of the last refresh.
+   * Undefined when they were not compared with one.
+   */
+  mentions(): ReadonlyMap<string, readonly Finding[]> | undefined {
+    return this.listedMentions;
   }
 
   private async policySnapshot(): Promise<ScanPolicy> {
@@ -602,6 +627,10 @@ export class SkillRegistry {
         break;
       }
     }
+
+    // Also for a skill that its content holds back: whoever decides about it wants to know.
+    const listed = budget.lists?.(entry.path, digest, bytes);
+    if (listed !== undefined && listed.findings.length > 0) budget.mentions.set(entry.path, listed.findings);
 
     let row: SkillReviewRecord | null;
     try {
@@ -692,11 +721,13 @@ export class SkillRegistry {
       }
     }
 
+    // The content itself may be served; what it mentions can still hold it back.
+    const serve = (): Promise<SkillRejection | undefined> => this.reviewMentions(entry, digest, listed, budget);
     if (verdict === 'dangerous') return refuse('blocked', findings);
-    if (verdict === 'clean' && !isAgentOrigin(entry.origin)) return undefined;
+    if (verdict === 'clean' && !isAgentOrigin(entry.origin)) return serve();
     if (verdict === 'clean') {
       const outcome = agentReviewOutcome(row.status);
-      if (outcome === 'serve') return undefined;
+      if (outcome === 'serve') return serve();
       return outcome === 'block' ? refuse('blocked', findings) : hold(findings);
     }
 
@@ -705,9 +736,40 @@ export class SkillRegistry {
     // even if an older row for this digest was approved.
     if (readFailed) return this.onSuspicious === 'reject' ? refuse('blocked', findings) : hold(findings);
     const status: SkillReviewStatus = row.status ?? 'pending';
-    if (status === 'approved') return undefined;
+    if (status === 'approved') return serve();
     if (status === 'rejected') return refuse('blocked', findings);
     return this.onSuspicious === 'reject' ? refuse('blocked', findings) : hold(findings);
+  }
+
+  /**
+   * Hold a skill back for what it mentions. This is no part of the stored verdict,
+   * which can only get worse: a list can withdraw an entry, and then nothing holds
+   * the skill any more. An approval covers this content with these mentions, so a
+   * new entry on a list asks again.
+   */
+  private async reviewMentions(
+    entry: RegisteredSkill,
+    digest: string,
+    listed: ListedMentions | undefined,
+    budget: RefreshBudget,
+  ): Promise<SkillRejection | undefined> {
+    if (listed === undefined || listed.action === 'none') return undefined;
+    const { action, findings } = listed;
+    const subject = aggregateDigest([
+      { path: 'content', digest },
+      ...findings.map((finding) => ({ path: finding.ruleId, digest: `${finding.severity} ${finding.excerpt}` })),
+    ]);
+    let status: SkillReviewStatus | undefined;
+    try {
+      status = (await this.reviewStore!.upsertPending(entry.path, subject, 'suspicious', JSON.stringify(findings), Date.now())).status;
+    } catch {
+      // An approval that cannot be read is none.
+    }
+    if (action === 'review' && status === 'approved') return undefined;
+    const outcome = action === 'block' || status === 'rejected' || this.onSuspicious === 'reject' ? 'blocked' : 'pending_review';
+    if (outcome === 'pending_review') budget.held.push({ path: entry.path, digest: subject, findings });
+    this.noteOutcome(entry.path, subject, outcome, findings);
+    return this.scanRejection(entry, subject, outcome, findings);
   }
 
   /**

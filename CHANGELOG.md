@@ -6,6 +6,15 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Miswires is a built-in threat source.** [Miswires](https://miswires.fyi) is an open list of
+  malicious agent skills and MCP servers, by the author of Splicedock. It has a card with a switch
+  at the top of **Guard → Protections → Sources & Wizard**, and it is off until you switch it on.
+  Guard then looks up the hosts of your MCP servers in it, and the packages, repositories and sites
+  that your skills mention. It starts in `audit` mode, and it needs `mcp_guard.enabled: true`. If you
+  added a source with the id `miswires` yourself, it stays as it is until you use the switch.
+
 ## [8.0.0] - 2026-12-25
 
 ### Upgrade notes

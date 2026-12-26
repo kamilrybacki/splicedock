@@ -2,14 +2,30 @@
 export function guardSections({ terminal, table, paragraph, demo }) {
   return [
     ['overview', 'What Guard checks', paragraph('<strong>Guard</strong> checks upstream MCP servers (<code>mcp_proxy</code> tools). Before it offers their tools, it compares the host of the server with your threat sources and scans the tool descriptions. On each call it looks for credentials in the arguments and in the result.') +
-      paragraph('Guard is off by default: set <code>mcp_guard.enabled: true</code> in the gateway YAML and restart. From then on each new or changed server stays hidden until you approve it. Guard does not check HTTP and CLI tools. Skills have their own scanner, which does not need this setting.') +
+      paragraph('Guard is off by default: set <code>mcp_guard.enabled: true</code> in the gateway YAML and restart. From then on each new or changed server stays hidden until you approve it. Guard does not check HTTP and CLI tools. Skills have their own scanner, which does not need this setting. Only their comparison with <a href="guard.html#miswires">Miswires</a> does.') +
       demo('guardSources')],
     ['categories', 'Threat source categories', paragraph('A threat source belongs to one of three categories, depending on how it delivers its data. Add your own under <strong>Guard → Protections → Sources &amp; Wizard</strong>, switch on a <a href="guard.html#feeds">built-in feed</a>, or do both.') +
       table(['Category', 'Transport & format', 'Typical use'], [
         ['<code>static-dataset</code>', 'HTTPS plain text or CSV snapshots', 'Blocklists of hosts and domains, one per line or as CSV columns.'],
         ['<code>api</code>', 'Authenticated HTTPS JSON REST endpoints', 'An API of your own or of a partner, with a key from <code>secretRef</code> if it needs one.'],
         ['<code>feed</code>', 'Polling HTTPS JSONL / advisory streams', 'Advisories that arrive as a stream, for example about malicious npm or PyPI packages.'],
-      ]) + paragraph('Only <code>host</code> indicators take part in a decision. <code>package</code> indicators are stored, but Guard does not compare them with anything yet.')],
+      ]) + paragraph('Of your own sources, only <code>host</code> indicators take part in a decision. <code>package</code> indicators are stored, but Guard does not compare them with anything yet. The built-in list <a href="guard.html#miswires">Miswires</a> is the exception: it is also looked up for your skills.')],
+    ['miswires', 'Miswires, the built-in list', paragraph('<a href="https://miswires.fyi">Miswires</a> is an open list of malicious agent skills and MCP servers. Each entry links to a public report. The list has the same author as Splicedock, and it has a card of its own at the top of <strong>Guard → Protections → Sources &amp; Wizard</strong>.') +
+      paragraph('It is off until you use the switch on the card. While it is on, the gateway downloads one public file from <code>miswires.fyi</code> every hour. It sends nothing about your servers or skills. Like every other source it is fetched only with <code>mcp_guard.enabled: true</code>.') +
+      paragraph('Guard then compares two things with the list:') +
+      '<ul>' +
+      '<li>The hosts of your MCP servers.</li>' +
+      '<li>What the files of your skills mention: packages that they install or declare, GitHub repositories, ClawHub listings and hosts. This needs <code>skills.scan.enabled</code>, which is on by default.</li>' +
+      '</ul>' +
+      table(['Mode', 'A skill mentions something <code>malicious</code>', 'A skill mentions something <code>suspicious</code>'], [
+        ['<code>audit</code>', 'The card names it, and the gateway log has a line', 'The same'],
+        ['<code>review</code>', 'The skill is not served until you approve it', 'The same'],
+        ['<code>block</code>', 'The skill is blocked', 'The skill is not served until you approve it'],
+      ]) +
+      paragraph('<code>malicious</code> are listed versions, repositories, listings and hosts. <code>suspicious</code> is the name of a listed package without its version, and a repository that was repaired or has only one bad directory. When somebody altered single releases of a real project, only those versions are listed, never its name.') +
+      paragraph('It starts in <code>audit</code> mode. An approval counts for these files with these mentions: when another entry of the list matches them later, you are asked again. When an entry is withdrawn, the skill is served again. A skill that only warns about a package mentions it too, so exempt such a skill under <strong>Defense Policies</strong> before you use <code>block</code>.') +
+      paragraph('A skill does not say where it came from. A copy of a listed skill is found only if its files name something on the list, so no match does not mean that a skill is safe.') +
+      paragraph('You cannot edit the definition. <strong>View definition</strong> on the card loads it into the wizard, where you can save a version of your own under another id. Skills are compared only with the built-in one.')],
     ['pipeline', 'How a source becomes a decision', paragraph('Every custom threat source goes through the same four steps:') +
       '<div class="lifecycle"><div class="lane"><h3>From source to decision</h3><ol>' +
       '<li><strong>Fetch</strong><small>HTTPS and public hosts only, with a size limit, a timeout and the key from secretRef.</small></li>' +

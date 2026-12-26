@@ -351,6 +351,19 @@ export interface CustomSourceSummary {
   mode: SourceModeView;
   updatedAt: number;
   snapshot?: { fetchedAt: number | null; indicators: number; stale: boolean };
+  /** Set for a source that ships with the gateway and has a card with a switch of its own. */
+  featured?: FeaturedSourceInfo;
+}
+
+/** What the card of a source says that ships with the gateway. */
+export interface FeaturedSourceInfo {
+  /** What the list holds and what the gateway looks up in it. */
+  about: string;
+  /** Who is behind the list, and what switching it on does. */
+  note: string;
+  homepage: string;
+  /** What the skills of this replica mention that is on the list. Null: not compared yet. Absent: skills are not scanned here. */
+  mentions?: readonly { skill: string; value: string; label: string }[] | null;
 }
 
 /** Full detail for editing one source, including the saved definition. */
@@ -374,6 +387,8 @@ export interface CustomSourcesPort {
   ): Promise<{ ok: true; id: string; version: number } | { ok: false; errors: readonly string[] }>;
   activate(id: string, version: number, actor: string): Promise<boolean>;
   deactivate(id: string, actor: string): Promise<void>;
+  /** Switches a featured source on or off. False for any other source. */
+  setFeatured(id: string, enabled: boolean, actor: string): Promise<boolean>;
   setMode(id: string, mode: SourceModeView, actor: string): Promise<boolean>;
   test(definition: unknown): Promise<
     | { ok: true; indicators: number; labels: Record<string, number>; sample: { kind: string; label: string }[] }

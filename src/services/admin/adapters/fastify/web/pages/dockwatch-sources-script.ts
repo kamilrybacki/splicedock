@@ -6,7 +6,8 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
   var editor = document.getElementById('dockwatch-source-editor');
   if (!editor) return;
   var msg = document.getElementById('dockwatch-source-msg');
-  var tableMsg = document.getElementById('dw-sources-table-msg');
+  var defaultMsg = document.getElementById('dw-sources-table-msg');
+  var tableMsg = defaultMsg;
   var errList = document.getElementById('dockwatch-source-errors');
   var out = document.getElementById('dockwatch-source-test-output');
   var editBanner = document.getElementById('dw-wiz-editing-banner');
@@ -164,11 +165,14 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
       msg.textContent = text;
     }
     if (tableMsg) {
-      tableMsg.className = ok
-        ? 'mb-2.5 empty:hidden font-mono text-xs text-success'
-        : 'mb-2.5 empty:hidden font-mono text-xs text-destructive';
+      tableMsg.className = (tableMsg === defaultMsg ? 'mb-2.5' : 'mt-2.5') + ' empty:hidden font-mono text-xs ' + (ok ? 'text-success' : 'text-destructive');
       tableMsg.textContent = text;
     }
+  }
+  // Messages go next to the control that was used: a featured source has its own card.
+  function near(el) {
+    var card = el.closest('[data-featured-source]');
+    tableMsg = card ? card.querySelector('[data-featured-msg]') : defaultMsg;
   }
   function setEditingRow(id) {
     var editBtns = document.querySelectorAll('[data-source-edit]');
@@ -931,7 +935,7 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
           for (var v = 0; v < versions.length; v += 1) {
             if (versions[v].version === j.definitionVersion) author = ' by ' + String(versions[v].author);
           }
-          var shown = 'v' + String(j.definitionVersion) + author;
+          var shown = j.definitionVersion === 0 ? 'the built-in definition' : 'v' + String(j.definitionVersion) + author;
           showEditingBanner(j.id || id, shown, j.activeVersion, j.mode);
           setStep(3);
           focusWizard();
@@ -952,12 +956,14 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
     (function (el) {
       el.addEventListener('click', function () {
         var id = el.getAttribute('data-source-edit');
+        near(el);
         if (id) loadSource(id, el, el.getAttribute('data-source-version'));
       });
     })(edits[e]);
   }
 
   function act(url, button) {
+    near(button);
     button.disabled = true;
     send(url, 'POST').then(function (r) {
       return handle(r, function (res, j) {
@@ -976,6 +982,7 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
         if (!id || !version) return;
         var mode = el.getAttribute('data-mode');
         if (mode !== 'audit' && !window.confirm('Activate version ' + version + ' of ' + id + '? The source is in ' + mode + ' mode, so its findings are enforced.')) return;
+        near(el);
         el.disabled = true;
         send('/admin/dockwatch/sources/' + encodeURIComponent(id) + '/activate', 'POST', { version: version }).then(function (r) {
           return handle(r, function (res, j) {
@@ -997,6 +1004,52 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
     })(deacts[d]);
   }
 
+  var switches = document.querySelectorAll('[data-featured-switch]');
+  for (var w = 0; w < switches.length; w += 1) {
+    (function (el) {
+      el.addEventListener('click', function () {
+        var id = el.getAttribute('data-featured-switch');
+        var next = el.getAttribute('aria-checked') !== 'true';
+        var mode = el.getAttribute('data-mode');
+        if (!id) return;
+        near(el);
+        if (next && mode !== 'audit' && !window.confirm('Switch ' + id + ' on? It is in ' + mode + ' mode, so its findings are enforced.')) return;
+        el.disabled = true;
+        send('/admin/dockwatch/sources/' + encodeURIComponent(id) + '/enabled', 'PUT', { enabled: next }).then(function (r) {
+          return handle(r, function (res, j) {
+            if (!res.ok) { say('Could not switch the source: ' + why(res, j), false); el.disabled = false; return; }
+            window.location.reload();
+          });
+        }).catch(function () { el.disabled = false; unreachable(); });
+      });
+    })(switches[w]);
+  }
+
+  // The list of a source that was just switched on arrives within seconds, and then the skills are compared with it.
+  var waiting = document.querySelector('[data-featured-wait]');
+  if (waiting) {
+    var looks = 0;
+    var lookTimer = setInterval(function () {
+      looks += 1;
+      if (looks > 15) {
+        clearInterval(lookTimer);
+        waiting.textContent = waiting.getAttribute('data-late');
+        return;
+      }
+      fetch('/admin/dockwatch/sources', { credentials: 'same-origin', redirect: 'manual' }).then(function (r) {
+        return r.ok ? r.json() : [];
+      }).then(function (all) {
+        for (var s = 0; s < all.length; s += 1) {
+          if (all[s].id !== waiting.getAttribute('data-featured-wait')) continue;
+          var ready = all[s].snapshot && all[s].snapshot.fetchedAt && all[s].featured && all[s].featured.mentions !== null;
+          var wizard = document.getElementById('dw-source-wizard');
+          // Not while somebody writes in the wizard: a reload would lose the text.
+          if (ready && !(wizard && wizard.contains(document.activeElement))) { clearInterval(lookTimer); window.location.reload(); }
+        }
+      }).catch(function () { /* the next look tries again */ });
+    }, 2000);
+  }
+
   var modes = document.querySelectorAll('[data-source-mode]');
   for (var m = 0; m < modes.length; m += 1) {
     (function (el) {
@@ -1005,6 +1058,7 @@ export const DOCKWATCH_SOURCES_SCRIPT = `(function () {
         var next = String(el.value);
         var prev = el.getAttribute('data-mode') || 'audit';
         if (!id) return;
+        near(el);
         if ((next === 'review' || next === 'block') && !window.confirm('Promote ' + id + ' to ' + next + '? Its findings are enforced from now on.')) {
           el.value = prev;
           return;

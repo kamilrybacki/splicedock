@@ -31,6 +31,8 @@ import { connectCustomSourceFeeds, createCustomSourcesPort } from './dockwatch-s
 import { createGuardedFetchText } from './services/dockwatch-sources/adapters/fetcher.js';
 import { compileClassifier, compileProcessor } from './services/dockwatch-sources/adapters/transpile.js';
 import { mergeStarterPackSources } from './services/dockwatch-sources/starter-pack.js';
+import { updateFeatured } from './services/dockwatch-sources/featured.js';
+import { createSkillThreatLists, watchSkillThreatLists } from './skill-threat-lists.js';
 import { buildDockwatchEvents } from './dockwatch-events.js';
 import { createMcpGuardStore } from './services/database/adapters/mcp-guard-store.js';
 import { once } from 'node:events';
@@ -262,6 +264,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     const seeded = await seedConfiguredCustomSources(sourcesRepo, sourcesToSeed);
     if (seeded > 0) logger.info('Seeded Dockwatch threat sources', { count: seeded });
   }
+  for (const id of await updateFeatured(sourcesRepo, Date.now())) logger.info('Built-in threat source updated to this release', { id });
   const registry = createCustomSourceRegistry({
     repo: sourcesRepo, fetchText, compile: compileClassifier, compileProcessor,
     onIssue: (id, reason) => logger.warn('Custom Dockwatch source issue', { id, reason }),
@@ -278,6 +281,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     extraFeatures: feedFeatures(feeds.providers.map((p) => p.source)),
     onChange: (key, enabled) => {
       logger.warn('runtime feature toggled', { key, enabled });
+      skillListWatch.current?.look();
       return reassessAll();
     },
   });
@@ -323,6 +327,20 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     extraFacts: gate?.extraFacts,
     capture: gate?.capture,
   }));
+  // Skills are compared with the built-in lists (ADR 0020). The watch starts once the skills are loaded.
+  const skillLists = createSkillThreatLists({
+    repo: dockwatchRepo,
+    active: () => registry.active(),
+    enabled: async () => config.mcp_guard.enabled && (await flags.isEnabled(DOCKWATCH_ENFORCEMENT)),
+    blocking: () => flags.isEnabled(DOCKWATCH_BLOCKING),
+    onMention: (info) => logger.warn('Skill mentions an entry of a threat list', info),
+  });
+  const skillListWatch: { current?: ReturnType<typeof watchSkillThreatLists> } = {};
+  /** A list, a source or its mode changed: check the MCP servers again, and the skills if it matters to them. */
+  const listsChanged = async (): Promise<void> => {
+    skillListWatch.current?.look();
+    await refreshService.probeOnce();
+  };
   const firstCheck = up.firstCheck ?? refreshService.probeOnce();
   const feedLoop = config.mcp_guard.enabled ? startFeedLoop({
     repo: dockwatchRepo, built: feeds, intervalMs: config.mcp_guard.feed_refresh_ms,
@@ -334,12 +352,12 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     },
     enabled: async (source) => (await flags.isEnabled(DOCKWATCH_FEEDS))
       && (source.startsWith('custom:') || (await flags.isEnabled(feedFeatureKey(source)))),
-    holder: `${hostname()}:${process.pid}`, onPublished: () => refreshService.probeOnce(),
+    holder: `${hostname()}:${process.pid}`, onPublished: listsChanged,
   }) : undefined;
   const customFeeds = connectCustomSourceFeeds(
-    registry, feeds.providers, (providers) => feedLoop?.reconcile(providers), () => refreshService.probeOnce(),
+    registry, feeds.providers, (providers) => feedLoop?.reconcile(providers), listsChanged,
   );
-  const stopFeeds = () => { customFeeds.stop(); feedLoop?.(); };
+  const stopFeeds = () => { customFeeds.stop(); feedLoop?.(); skillListWatch.current?.stop(); };
   let lastReprobe = 0;
   const callGuard = createCallGuard({
     repo: guardRepo, enabled: guardEnabled, now: Date.now,
@@ -398,8 +416,13 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     // Always present: the endpoint is resolved per call (env, else panel + stored key). An
     // unconfigured judge reports "unavailable", so new skills wait in pending_review.
     semanticReview: createSkillSemanticReview(judgeResolver),
+    threatLists: skillLists,
   }, { bundled: true }), upstreams.syncFromStore(), firstCheck]);
-  if (skills !== undefined) skillReviews.bindRegistry(skills);
+  if (skills !== undefined) {
+    skillReviews.bindRegistry(skills);
+    skillListWatch.current = watchSkillThreatLists(skillLists, () => skills.refresh({ collect: true }));
+    skillListWatch.current.look(); // a list may have arrived during the first scan
+  }
   // Per-skill read counts: persisted hourly buckets shared by every replica.
   const skillUsage = skills === undefined ? undefined : new SkillUsageRecorder({ store, metrics: reg.metrics });
   skillUsage?.start();
@@ -475,6 +498,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   const dockwatchSources = createCustomSourcesPort({
     repo: sourcesRepo, dockwatch: dockwatchRepo, fetchText, compile: compileClassifier, compileProcessor,
     maxAgeMs: config.mcp_guard.indicator_max_age_ms, polling: config.mcp_guard.enabled, onChanged: customFeeds.onChanged,
+    ...(skills !== undefined && config.skills.scan.enabled ? { mentions: () => skills.mentions() } : {}),
   });
   registerDockwatchBuiltinTools(dockwatchSources);
   registerToolAuthoringBuiltinTools({

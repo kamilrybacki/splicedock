@@ -73,6 +73,14 @@ denies the second one before `gh` starts.
 
 <p align="center"><sub>▶ <a href="https://docs.splicedock.dev/demos.html#demo-policy-guard">Watch: one call allowed, one denied</a></sub></p>
 
+### Compare skills and MCP servers with Miswires
+
+[Miswires](https://miswires.fyi) is an open list of malicious agent skills and
+MCP servers, by the author of Splicedock. It is built in and off by default:
+switch it on under **Guard → Protections → Sources & Wizard**. Guard then looks
+up the hosts of your MCP servers in it, and the packages, repositories and
+sites that your skills mention. It only reports them until you change its mode.
+
 ### Add your own OSINT source from the UI
 
 No manifest needed: the Dockwatch wizard takes a URL, shows how a pasted

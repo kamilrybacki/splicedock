@@ -14,3 +14,4 @@ export * from './composite.js';
 export * from './patient-source.js';
 export * from './upstream-selection.js';
 export * from './semantic.js';
+export * from './mentions.js';

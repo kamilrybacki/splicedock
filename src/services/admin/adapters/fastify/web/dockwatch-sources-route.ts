@@ -6,6 +6,7 @@
 // POST /admin/dockwatch/sources/dry-run              -> processor/classifier over a pasted sample, 20/min
 // POST /admin/dockwatch/sources/:id/activate         -> {version} -> {ok} | 404 not_found
 // POST /admin/dockwatch/sources/:id/deactivate       -> {ok}
+// PUT  /admin/dockwatch/sources/:id/enabled          -> {enabled} -> {ok}, for a source that ships with the gateway | 404 not_found
 // PUT  /admin/dockwatch/sources/:id/mode             -> {mode,confirm?} | 400 bad_request/confirm_required
 // Writes need the session + CSRF header and are limited to 10/min. Definition documents and
 // test results are operator data: they are never logged and never echoed in an error.
@@ -133,6 +134,22 @@ export function registerDockwatchSourcesRoutes(
     } catch {
       logger.error('Dockwatch source deactivate failed', { actor, id: req.params.id });
       return failPolicyRequest(reply, 500, 'sources_failed', 'Could not deactivate the source');
+    }
+  });
+
+  app.put<IdParams>('/admin/dockwatch/sources/:id/enabled', base, async (req, reply) => {
+    if (!SOURCE_ID_RE.test(req.params.id)) return invalidId(reply);
+    const enabled = bodyOf(req.body)?.['enabled'];
+    if (typeof enabled !== 'boolean') return failPolicyRequest(reply, 400, 'bad_request', 'Expected {"enabled": boolean}');
+    const actor = policyActor(req, auth);
+    try {
+      const ok = await port.setFeatured(req.params.id, enabled, actor);
+      if (!ok) return failPolicyRequest(reply, 404, 'not_found', 'No built-in source has this id');
+      logger.info('Built-in Dockwatch source switched', { actor, id: req.params.id, enabled });
+      return reply.send({ ok: true });
+    } catch {
+      logger.error('Built-in Dockwatch source switch failed', { actor, id: req.params.id });
+      return failPolicyRequest(reply, 500, 'sources_failed', 'Could not switch the source');
     }
   });
 
