@@ -7,6 +7,8 @@ const module = new WebAssembly.Module(readFileSync(workerData.file));
 /** A module never gives memory back, so after a very long text the next one starts anew. */
 const MOST_MEMORY = 64 * 1_048_576;
 let hooks;
+/** What is wrong with the list of names. */
+let wrong = '';
 
 function run(name, text) {
   const bytes = Buffer.from(text, 'utf8');
@@ -19,14 +21,15 @@ function run(name, text) {
 
 function start() {
   hooks = new WebAssembly.Instance(module, {}).exports;
-  run('list', workerData.names);
+  // The list comes first and only once, because it makes the module forget all that it knew.
+  wrong = run('list', workerData.names);
   run('know', workerData.variables);
 }
 
 parentPort.on('message', ({ id, name, texts }) => {
   try {
     if (hooks === undefined || hooks.memory.buffer.byteLength > MOST_MEMORY) start();
-    parentPort.postMessage({ id, answers: texts.map(text => run(name, text)) });
+    parentPort.postMessage({ id, answers: name === 'check' ? [wrong] : texts.map(text => run(name, text)) });
   } catch {
     // The memory is in no good state after this. What went wrong is in no message, because it could quote the text.
     hooks = undefined;

@@ -41,7 +41,6 @@ export function createHooks(options: HooksOptions = {}): Hooks {
   const open = new Map<number, Call>();
   let worker: Worker | undefined;
   let last = 0;
-  const names = options.names ?? '';
 
   /** Ends the thread. The next call starts a new one. Errors name what happened, never what was in a text. */
   function stop(reason: string): void {
@@ -57,7 +56,7 @@ export function createHooks(options: HooksOptions = {}): Hooks {
   function start(): Worker {
     const variables = Object.entries(options.variables ?? process.env).map(([name, value]) => `${name}=${value ?? ''}\0`).join('');
     const started = new Worker(options.worker ?? new URL('worker.mjs', FOLDER), {
-      workerData: { file: fileURLToPath(options.module ?? new URL('hooks.wasm', FOLDER)), names, variables },
+      workerData: { file: fileURLToPath(options.module ?? new URL('hooks.wasm', FOLDER)), names: options.names ?? '', variables },
       env: {}, execArgv: [],
     });
     // It must not keep the gateway from ending. The timer of a call does that until there is an answer.
@@ -76,7 +75,7 @@ export function createHooks(options: HooksOptions = {}): Hooks {
     return started;
   }
 
-  function run(name: 'list' | 'mask' | 'orders', texts: readonly string[]): Promise<readonly string[]> {
+  function run(name: 'check' | 'mask' | 'orders', texts: readonly string[]): Promise<readonly string[]> {
     return new Promise((resolve, reject) => {
       worker ??= start();
       const id = ++last;
@@ -86,7 +85,7 @@ export function createHooks(options: HooksOptions = {}): Hooks {
   }
 
   return {
-    async check() { return (await run('list', [names]))[0] ?? ''; },
+    async check() { return (await run('check', []))[0] ?? ''; },
     async mask(value) {
       const before = JSON.stringify(value);
       const [after] = await run('mask', [before]);

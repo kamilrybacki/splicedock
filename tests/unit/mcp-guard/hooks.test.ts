@@ -151,6 +151,12 @@ describe('createGuardHooks', () => {
     }
   });
 
+  it('still knows the environment after the check at the start', async () => {
+    const hooks = await createGuardHooks(async () => true, log(), { names: 'DOOR_CODE=\n', variables: { SOME_SERVICE_PASSWORD: word, FRONT_DOOR_CODE: key } });
+    expect(await hooks?.masking.masker.mask([`you sent ${word}`, `and ${key}`])).toEqual(['you sent [secret]', expect.stringMatching(/^and \[secret-/)]);
+    hooks?.close();
+  });
+
   it('logs a failure once a minute, and secrets in arguments without the arguments', async () => {
     const lines = log();
     let now = 0;
