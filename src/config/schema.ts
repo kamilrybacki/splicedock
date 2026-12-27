@@ -89,6 +89,10 @@ const mcpProxyToolSchema = z.object({
     max_bytes: z.number().int().min(1).max(1_073_741_824).default(26_214_400),
     max_total_bytes: z.number().int().min(1).max(1_073_741_824).default(104_857_600),
   }).optional(),
+  // Results of this server reach the agent with the secrets in them: MCP Guard neither
+  // masks nor blocks them. Only for a server whose job is to hand secrets out, such as
+  // Vault. Arguments are checked as before.
+  allow_secrets: z.boolean().optional(),
   // Auth to send to the upstream. Most backends are unauthenticated MCP proxies
   // (netpol-protected), but some require a credential the proxy must attach itself —
   // e.g. a service reached directly instead of via a Bearer-injecting sidecar.

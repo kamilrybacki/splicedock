@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createGuardHooks } from '../../../src/create-guard-hooks.js';
 import { createHooks, type Hooks, type HooksOptions } from '../../../src/services/mcp-guard/adapters/hooks/index.js';
+import { maskExceptHandles } from '../../../src/services/mcp-guard/handles.js';
 import { maskResult } from '../../../src/services/mcp-guard/mask-result.js';
 
 const MODULE = new URL('../../../hooks/hooks.wasm', import.meta.url);
@@ -66,16 +67,22 @@ describe('masking in WebAssembly', () => {
     expect(await start({ names: 'x' }).check()).not.toBe('');
   });
 
+  it('knows without a guess what has a name or comes from the environment, and leaves the rest', async () => {
+    const hooks = start({ variables: { SOME_SERVICE_PASSWORD: word } });
+    expect(await hooks.maskKnown(JSON.stringify({ log: `started ${key}, ${word}`, password: 48151623, port: 5432 })))
+      .toBe(`{"log":"started ${key}, [secret]","password":[secret],"port":5432}`);
+  });
+
   it('returns the same value if there is no secret in it', async () => {
     const value = { a: 1, b: ['zażółć', '金継ぎ', '\u0000'] };
-    expect(await start().mask(value)).toBe(value);
+    expect(await maskExceptHandles(value, start())).toBe(value);
   });
 
   it('answers many calls at once, short and long, each with its own', async () => {
     const hooks = start();
     const lines = 'GET /health 200\n'.repeat(60_000);
     const values = Array.from({ length: 12 }, (_, i) => ({ i, text: i % 4 === 0 ? lines : 'short', password: word }));
-    expect(await Promise.all(values.map(value => hooks.mask(value)))).toEqual(values.map(value => ({ ...value, password: '[secret]' })));
+    expect(await Promise.all(values.map(value => maskExceptHandles(value, hooks)))).toEqual(values.map(value => ({ ...value, password: '[secret]' })));
   });
 });
 
@@ -101,24 +108,23 @@ describe('the thread of the hooks', () => {
       if (texts[0] === '"slow"') for (;;);
       parentPort.postMessage({ id, answers: texts });
     });`) });
-    const [slow, behind] = await Promise.allSettled([hooks.mask('slow'), hooks.mask('fine')]);
+    const [slow, behind] = await Promise.allSettled([hooks.mask('"slow"'), hooks.mask('"fine"')]);
     expect([slow, behind].map(one => String((one as PromiseRejectedResult).reason))).toEqual(['Error: hooks_timeout', 'Error: hooks_timeout']);
-    expect(await hooks.mask('fine')).toBe('fine');
+    expect(await hooks.mask('"fine"')).toBe('"fine"');
   });
 
   it.each([
     ['ends', 'parentPort.once("message", () => process.exit(0));', 'hooks_ended'],
     ['fails', 'parentPort.once("message", () => { throw new Error("quotes the text"); });', 'hooks_crashed'],
     ['gives up', 'parentPort.on("message", ({ id }) => parentPort.postMessage({ id, error: "hooks_failed" }));', 'hooks_failed'],
-    ['babbles', 'parentPort.on("message", ({ id }) => parentPort.postMessage({ id, answers: ["hello"] }));', 'hooks_unexpected_answer'],
   ])('rejects without a word of the text if it %s', async (_name, body, reason) => {
-    await expect(start({ worker: worker(body) }).mask({ a: 1 })).rejects.toThrow(new Error(reason));
+    await expect(start({ worker: worker(body) }).mask('{"a":1}')).rejects.toThrow(new Error(reason));
   });
 
   it('rejects open calls when it is closed, and ignores answers that nobody waits for', async () => {
     const hooks = start({ worker: worker('parentPort.on("message", ({ id, texts }) => { parentPort.postMessage({ id: -1, answers: [] }); if (texts[0] !== "1") parentPort.postMessage({ id, answers: texts }); });') });
-    expect(await hooks.mask(2)).toBe(2);
-    const waiting = hooks.mask(1);
+    expect(await hooks.mask('2')).toBe('2');
+    const waiting = hooks.mask('1');
     hooks.close();
     await expect(waiting).rejects.toThrow('hooks_closed');
   });
@@ -143,7 +149,7 @@ describe('createGuardHooks', () => {
       writeFileSync(file, 'DOOR_CODE=\nx\n');
       const hooks = await createGuardHooks(async () => true, lines);
       expect(lines.warn).toHaveBeenLastCalledWith('mcp guard skipped a part of the list of secrets', expect.objectContaining({ wrong: [expect.any(String)] }));
-      expect(await hooks?.masking.masker.mask({ door_code: 4711 })).toEqual({ door_code: '[secret]' });
+      expect(await hooks?.masking.masker.mask('{"door_code":4711}')).toBe('{"door_code":"[secret]"}');
       hooks?.close();
     } finally {
       vi.unstubAllEnvs();
@@ -153,7 +159,7 @@ describe('createGuardHooks', () => {
 
   it('still knows the environment after the check at the start', async () => {
     const hooks = await createGuardHooks(async () => true, log(), { names: 'DOOR_CODE=\n', variables: { SOME_SERVICE_PASSWORD: word, FRONT_DOOR_CODE: key } });
-    expect(await hooks?.masking.masker.mask([`you sent ${word}`, `and ${key}`])).toEqual(['you sent [secret]', expect.stringMatching(/^and \[secret-/)]);
+    expect(await hooks?.masking.masker.mask(JSON.stringify([`you sent ${word}`, `and ${key}`]))).toMatch(/^\["you sent \[secret\]","and \[secret-[0-9a-f]{4}\]"\]$/);
     hooks?.close();
   });
 

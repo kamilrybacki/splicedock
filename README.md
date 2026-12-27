@@ -327,6 +327,7 @@ MCP Guard is a separate check for upstream MCP servers. It is off until you set
 the host of each server with the threat sources in Dockwatch, scans tool manifests
 for prompt-injection patterns, checks call arguments for credentials, and masks
 secrets in results: the agent sees `[secret-1a2b]` and the rest of the answer.
+For a server that is there to hand out secrets, set `allow_secrets: true`.
 A payload simulator and an optional LLM judge for tool manifests come with it. You
 can start in audit-only mode: a finding then no longer hides a server, but a call
 that contains a credential is still blocked. The switches for this and

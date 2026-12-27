@@ -494,6 +494,8 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   // Re-register UI/API-added tools and profiles persisted from previous runs.
   await loadRuntimeTools(store, toolRegistry, toolService, logger, config.server.cli_whitelist);
   await upstreams.syncFromStore(); // what another replica changed since the first time
+  const openHanded = proxyConfigs.filter(cfg => cfg.allow_secrets).map(cfg => cfg.name);
+  if (config.mcp_guard.enabled && openHanded.length > 0) logger.info('mcp guard lets secrets through', { upstreams: openHanded });
   await loadRuntimeProfiles(store, profileRegistry, logger, yamlManifestCodec);
   const dockwatchPresent = () => config.mcp_guard.enabled || indicatorSources.length > 0 || registry.sources().length > 0;
   const dockwatch: DockwatchStatusPort | undefined = !dockwatchPresent() ? undefined : {

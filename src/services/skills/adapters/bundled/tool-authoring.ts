@@ -113,7 +113,7 @@ Use \`type: "mcp_proxy"\` to register an upstream MCP server whose tools appear 
 ## Rules
 - \`service_dns\` MUST match \`server.mcp_upstream_allowlist\` (check \`tool_authoring__list_tools\`).
 - \`transport\`: \`"streamable_http"\` (\`/mcp\`) or \`"sse"\` (\`/sse\`).
-- \`result_files\` cannot be set by agent proposals.
+- \`result_files\` and \`allow_secrets\` cannot be set by agent proposals.
 - With MCP Guard on, a remote upstream exposes its tools only after a second approval, the \`mcp_review\` request in Guard → Approvals.
 `;
 

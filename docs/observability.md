@@ -194,11 +194,12 @@ These warning lines help explain refused MCP requests:
 | `mcp guard discarded late result` | `tool`, `reason` (`not-admitted`), `cause` (`not-admitted`, `generation-changed`, `evidence-stale` or `guard-unavailable`), `subject` (for example `mcp_proxy:<name>`). The call may already have reached the upstream and taken effect, although no result was returned. The audit rule is `mcp_guard.not_admitted:<cause> <subject>`. |
 | `mcp request failed` | `status`, `error_type`. For a 413 (`entity.too.large`) also `declared_bytes` (the request's `Content-Length`) and `limit_bytes` (`server.max_request_bytes`). |
 
-These lines say what Guard masked. They have level `info` and never contain a secret:
+These lines are about secrets in results and calls. They have level `info` and never contain a secret:
 
 | Message | Fields |
 |---------|--------|
 | `mcp guard masked result` | `tool`, `masked`, the number of placeholders in the result. |
+| `mcp guard lets secrets through` | `upstreams`. Once at the start: the servers with `allow_secrets: true`. Their results are not masked. |
 | `mcp guard saw secrets in arguments` | `subject`, `count`. sito found secrets in the arguments of a call that no pattern knows. The call was sent. |
 
 These lines are about policy and configuration:

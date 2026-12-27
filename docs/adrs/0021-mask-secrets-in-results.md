@@ -28,13 +28,18 @@ author as Splicedock. It runs on the machine of the gateway and connects to noth
   0.3 ms, one of 1 MB about 75 ms.
 - **The patterns run on what it leaves**, and mask as well. So everything they stopped before is still kept from
   the agent. A match needs a digit now, because a real key has one and `sk-learn-is-a-library` does not.
-- **JSON stays JSON.** Pictures and ids stay as they are. Where a masked number stands in JSON that is inside of a text, the placeholder
-  gets quotes.
+- **JSON stays JSON.** Most servers answer with JSON in a text, so it is escaped twice. Guard takes such a text out before sito sees it and
+  puts it back afterwards. Without that, sito reads the line break in front of a commit as a letter of it, masks about one in five and
+  breaks the JSON. A masked number gets quotes.
 - **What the next call has to send back stays.** `nextPageToken`, a cursor, `session_id` or the signature of a link that expires looks like
-  a secret. Masked, it is useless: the agent can't get the second page of a list, because a call with a placeholder is refused. So sito sees such a
-  field under a name that says nothing, for example `etag`. Its value still counts: a password from the environment or a key of a known form is masked
-  under every name. Without this, sito masks at least 9 of 10 page tokens, and with it about 1 in 100. In the projects below, all 1,836 secrets that were
-  found before are still found.
+  a secret. Masked, it is useless: the agent can't get the second page of a list, because a call with a placeholder is refused. So sito looks twice. First
+  only its fixed rules look at everything, and `nextPageToken` has a name that says nothing. What they know is a secret under every name: a password from
+  the environment, a key of a known form. Every other handle gets a checksum in its place, wherever it stands, also in a link or a log. Then sito
+  looks for secrets with its network, and the handles are put back. If something calls a handle a secret, as in `"api_key": "…"`, sito gets to see
+  the value itself and decides.
+- **Ids of an exact form need no name.** These are a UUID, a ULID, an id of MongoDB and the id of a file in the address of a Google document. If
+  there is a word such as `token` or `key` right in front, they are looked at like everything else. An id of another form that only stands
+  in a link or a log can still be masked, because nothing tells it from a key.
 - **The agent is told.** A line at the end of the result says how many secrets were masked and that a placeholder is not the
   value.
 
@@ -42,6 +47,9 @@ author as Splicedock. It runs on the machine of the gateway and connects to noth
 |---|---|---|---|
 | the six patterns | 14.1% | 0.0% | 5 |
 | sito 1.7.0, then the patterns | 83.2% | 79.7% | 656 |
+
+Of the 1,836 marked secrets that sito finds there without a care for handles, 1,831 are still found. The other five are ids of roles, policies and users
+at AWS.
 
 The author of a test is never neutral. The network of sito has not learned from these projects, and
 [its documentation](https://kamilrybacki.github.io/sito/benchmark.html) has the comparison with other scanners.
@@ -64,7 +72,14 @@ ADR 0017 wanted an unexpected secret to mark the session as sensitive, even if t
 call any MCP server for an hour. But the agent never saw the secret, and one false alarm would stop its work.
 Tools that you list under `sensitive_namespaces` still mark the session.
 
-### 5. When it fails, it is as before
+### 5. A server can be allowed to return secrets
+
+Some servers are there to hand out secrets, such as Vault. With `allow_secrets: true` in the definition of such a server, its results reach the agent
+with the secrets in them, neither masked nor blocked. Size and kind of a result are checked as before, and so are the arguments of all calls, so
+a key of a known form can't be sent to another MCP server. An agent can't ask for this in a draft of a tool. The gateway names these
+servers in the log when it starts.
+
+### 6. When it fails, it is as before
 
 The switch **MCP guard masking** (`mcp_guard.masking`, on by default) is in **Guard → Guard settings**. While it is off, a result
 with a secret in one of the six formats is blocked. The same happens for a single result if sito fails or needs more than five seconds. The gateway says so in the log, once a minute at most.
@@ -73,7 +88,7 @@ with a secret in one of the six formats is blocked. The same happens for a singl
 
 - An agent sees more results, and fewer secrets in them.
 - **Some harmless strings are masked**, mostly long random ones that look like a key. If a tool needs such a value from the result of another, the
-  call is refused with `outbound-placeholder`. Then the switch is the way out until sito leaves the value alone.
+  call is refused with `outbound-placeholder`. Then `allow_secrets` for this server is the way out until sito leaves the value alone.
 - **About one in six random keys and one in five short passwords still get through.** This is a safety net, not permission to give an agent
   access to secrets.
 - A server that promises a form for its structured content, such as a number for `password`, gets text in its place. A

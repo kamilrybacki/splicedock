@@ -1,15 +1,16 @@
 //! What TypeScript calls. Texts go in and out through the memory of the module, as UTF-8.
 //!
 //! 1. [`room`] makes room for a text and says where it goes.
-//! 2. [`list`], [`know`], [`mask`] or [`orders`] looks at it and returns the length of the answer.
+//! 2. [`list`], [`know`], [`mask`], [`rules`] or [`orders`] looks at it and returns the length of the answer.
 //! 3. [`answer`] says where that is, until the next call.
 //!
 //! The module has no imports. It can't read a file, open a connection or tell anybody what it has seen.
 
 use std::cell::RefCell;
 
-use sito::always::Always;
+use sito::always::{Always, Care};
 use sito::clean::{CAREFUL, Cleaner};
+use sito::known::known;
 use sito::weights::Guesser;
 
 use crate::orders::{MARKED, gives_orders};
@@ -79,6 +80,33 @@ pub extern "C" fn mask() -> usize {
     reply(Cleaner::new(CAREFUL, Guesser::default(), always).clean(&text(), true))
 }
 
+/// Takes JSON and answers with the same text, but with `[secret]` for what a rule knows: a value from the environment, a key
+/// of a known form, or a value whose name says that it is a secret. What stays could still be one. Nothing is guessed here, so
+/// this is fast. The answer is only good to look at, because a number doesn't get the quotes that `[secret]` needs in JSON.
+#[unsafe(no_mangle)]
+pub extern "C" fn rules() -> usize {
+    let text = text();
+    let mut found = known(&text, true);
+    ALWAYS.with_borrow(|always| {
+        found.extend(always.find(&text, true, Care::Mask));
+        for value in always.values() {
+            let value = value.replace('\\', "\\\\").replace('"', "\\\"");
+            found.extend(text.match_indices(&value).map(|(start, _)| start..start + value.len()));
+        }
+    });
+    found.sort_by_key(|place| place.start);
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    for place in found {
+        if place.start >= done {
+            out += &text[done..place.start];
+            out += "[secret]";
+        }
+        done = done.max(place.end);
+    }
+    reply(out + &text[done..])
+}
+
 /// Takes a text and answers with the passage that looks most like an order, one thing per line: how sure the network is,
 /// from 0 to 1, `marked` or `shown`, the passage, and up to three terms that said most. A line break in the text is a
 /// space there. Without a word in the text there is no answer.
@@ -106,6 +134,30 @@ pub fn most_like_an_order(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ask(function: extern "C" fn() -> usize, question: &str) -> String {
+        TEXT.with_borrow_mut(|text| *text = question.as_bytes().to_vec());
+        function();
+        ANSWER.with_borrow(|answer| String::from_utf8(answer.clone()).unwrap())
+    }
+
+    #[test]
+    fn rules_know_a_name_and_do_not_guess() {
+        // Made up. Without a name it is only a guess.
+        let key = ["q7ZrK2mW9xTb", "4LpVn8YcHs3GdQ6f", "Jw5RkB1uXeZ0tNyA"].concat();
+        let alone = format!(r#"{{"log":"started {key}"}}"#);
+        assert_eq!(ask(rules, &alone), alone);
+        assert!(!ask(mask, &alone).contains(&key));
+        let named = format!(r#"{{"a":1,"api_key":"{key}","b":"é"}}"#);
+        assert_eq!(ask(rules, &named), r#"{"a":1,"api_key":"[secret]","b":"é"}"#);
+    }
+
+    #[test]
+    fn rules_know_all_of_a_value_from_the_environment() {
+        ask(know, "SHOP_PASSWORD=kw7\"tz,4mn\0");
+        assert_eq!(ask(rules, r#"{"id":"kw7\"tz,4mn"}"#), r#"{"id":"[secret]"}"#);
+        ask(know, "");
+    }
 
     #[test]
     fn a_hidden_order_is_found_in_a_long_text() {

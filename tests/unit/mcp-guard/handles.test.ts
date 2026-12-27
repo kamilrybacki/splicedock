@@ -50,7 +50,7 @@ describe('maskExceptHandles', () => {
   it('keeps the ids by which a workflow names its credentials, and masks the credentials themselves', async () => {
     const ids = Array.from({ length: 20 }, (_, i) => key.slice(i % 9, (i % 9) + 16 - (i % 3)));
     const workflow = { nodes: ids.map(id => ({ credentials: { githubApi: { id, name: 'GitHub' } } })) };
-    expect(await mask(workflow)).toEqual(workflow);
+    for (const form of forms(workflow)) expect(await mask(form)).toEqual(form);
     expect(JSON.stringify(await mask({ credentials: { githubApi: { id: '1', name: 'GitHub', data: { accessToken: key } } } }))).not.toContain(key);
   });
 
@@ -79,15 +79,95 @@ describe('maskExceptHandles', () => {
     }
   });
 
-  it('leaves texts alone that look like the names it uses meanwhile', async () => {
-    const value = { a: 'etag_h0_ and etag_hh0_', etag_h0_: 1, cursor: key };
-    expect(await mask(value)).toEqual(value);
+  describe('ids', () => {
+    // Made up. The first begin with the time, as real ones do.
+    const ulid = ['01JGQX4M', '7Z5T9K2W', 'HB3RNV8CDE'].join('');
+    const mongo = ['676ea1f0', 'c3d94b7a', '51e8f2ab'].join('');
+    const uuid = '0b2c9a4e-1f7d-4c2b-9e55-3a7d1c0f8b21';
+    const file = ['1q7ZrK2mW9xTb', '4LpVn8YcHs3GdQ6f', '_Jw5RkB1uXeZ0-NyA'].join('');
+
+    it.each([['a ULID', ulid], ['in small letters', ulid.toLowerCase()], ['of MongoDB', mongo], ['with a word', `job_${ulid}`], ['of any form', key]])('keeps one wherever it stands: %s', async (_, id) => {
+      const value = {
+        id, parent: { ref: id }, [id]: 1, url: `https://app.example.com/jobs/${id}/logs`, file: `https://files.example.com/${id}.pdf`,
+        message: `Job ${id} is done\n${id}\t${id}`, next: `https://api.example.com/jobs?cursor=${id}&limit=50`,
+      };
+      for (const form of forms(value)) expect(await mask(form)).toEqual(form);
+    });
+
+    it.each([ulid, ulid.toLowerCase(), mongo, uuid, `job_${ulid}`, `runner-${uuid}-x7k2p`, `web-${mongo}-7c9f8b6d5-x7k2p`])('knows one of an exact form without a name: %s', async id => {
+      for (const value of forms({ log: `12:03:44 started ${id}\n${id} https://app.example.com/jobs/${id}/logs` })) expect(await mask(value)).toEqual(value);
+    });
+
+    it('keeps the address of a file at Google', async () => {
+      const value = { text: `Plan: https://docs.google.com/document/d/${file}/edit, https://drive.google.com/drive/folders/${file}?usp=sharing` };
+      expect(await mask(value)).toEqual(value);
+    });
+
+    it.each([
+      ['a name says so', { api_key: ulid }], ['a name says so, next to its id', { id: key, api_key: key }], ['a parameter says so', { url: `https://app.example.com/login?token=${ulid}` }],
+      ['a header says so', { id: ulid, curl: `-H "Authorization: Bearer ${ulid}"` }], ['a word says so', { text: `the secret is ${ulid}` }],
+    ])('masks one if %s', async (_, value) => {
+      for (const form of forms(value)) {
+        const masked = JSON.stringify(await mask(form));
+        expect(masked).not.toContain(ulid);
+        expect(masked).not.toContain(key);
+      }
+    });
+
+    it('gives a secret the same placeholder, whether it is called an id elsewhere or not', async () => {
+      const [placeholder] = /\[secret-[0-9a-f]{4}\]/.exec(JSON.stringify(await mask({ api_key: key }))) ?? [];
+      expect(await mask({ id: key, api_key: key })).toEqual({ id: placeholder, api_key: placeholder });
+    });
+
+    it('does not take names in code for secrets', async () => {
+      const text = 'login(user_id: Optional[int], password: Optional[str])\nclient_id = CLIENT_ID_2\nserialVersionUID = 6285873427974823019L;';
+      expect(await mask({ text })).toEqual({ text });
+    });
+
+    it('keeps numbers without quotes, long digits and a checksum next to an id', async () => {
+      const value = { id: 1234567890123, uid: 1.2345678901234567e+30, message: `\b${mongo}\f${key}`, sha: 'ab'.repeat(40), run_id: key };
+      expect(await mask(value)).toEqual(value);
+    });
+  });
+
+  it('finds a token next to a handle as well as without one', async () => {
+    for (const value of forms({ id: key, access_token: `evt_${key}`, cursor: key })) {
+      const masked = JSON.stringify(await mask(value));
+      expect(masked).not.toContain(`evt_${key}`);
+      expect(masked).toContain(key);
+    }
+  });
+
+  it('takes a name for its own use that no text has', async () => {
+    const value = { a: 'item_aaaa0_ item_aaab0_ item_item_aaac', item_aaaa1_: 1, cursor: key };
+    for (const form of forms(value)) expect(await mask(form)).toEqual(form);
   });
 
   it('asks only once if there is no handle, and rejects if the masker does', async () => {
-    const plain = { mask: vi.fn(async (value: unknown) => value) } satisfies SecretMasker;
+    const plain = { mask: vi.fn(async (json: string) => json), maskKnown: vi.fn(async (json: string) => json) } satisfies SecretMasker;
     await maskExceptHandles({ a: 'b' }, plain);
     expect(plain.mask).toHaveBeenCalledTimes(1);
-    await expect(maskExceptHandles({ cursor: key }, { mask: async () => { throw new Error('hooks_timeout'); } })).rejects.toThrow('hooks_timeout');
+    expect(plain.maskKnown).not.toHaveBeenCalled();
+    const fails = async (): Promise<never> => { throw new Error('hooks_timeout'); };
+    await expect(maskExceptHandles({ cursor: key }, { ...plain, mask: fails })).rejects.toThrow('hooks_timeout');
+    await expect(maskExceptHandles({ cursor: key }, { ...plain, maskKnown: fails })).rejects.toThrow('hooks_timeout');
+  });
+
+  it('does without its own ways if the answer is no JSON after them, and rejects if it never is', async () => {
+    const value = { cursor: key, a: 'hunter7' };
+    const odd: SecretMasker = { mask: async json => (json.includes('cursor') ? json.replace('hunter7', '[secret]') : `${json}}`), maskKnown: async json => json };
+    expect(await maskExceptHandles(value, odd)).toEqual({ cursor: key, a: '[secret]' });
+    await expect(maskExceptHandles(value, { ...odd, mask: async () => 'hello' })).rejects.toThrow(new Error('hooks_unexpected_answer'));
+  });
+
+  it('shows the masker everything as it is if it keeps taking checksums for secrets', async () => {
+    const seen: string[] = [];
+    const eager: SecretMasker = {
+      mask: async json => { seen.push(json); return json.replace(/[0-9a-f]{32}/, '[secret]'); },
+      maskKnown: async json => json,
+    };
+    const value = { items: ['a', 'b', 'c', 'd'].map(letter => ({ id: letter + key })) };
+    expect(await maskExceptHandles(value, eager)).toEqual(value);
+    expect(seen).toHaveLength(3);
   });
 });

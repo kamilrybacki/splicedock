@@ -97,8 +97,11 @@ export interface CallGuardDeps {
 
 export interface CallGuard {
   checkCall(input: { caller: GuardCaller; subjectKey: string; args: unknown }): Promise<CallVerdict>;
-  /** Inspect an upstream result before it is returned or spilled, and mask its secrets. Unchanged when the guard is off. */
-  checkResult(result: ToolResult): Promise<ResultVerdict>;
+  /**
+   * Inspect an upstream result before it is returned or spilled, and mask its secrets. Unchanged when the guard is off. With
+   * `allowSecrets` it only has to be small enough and of a known kind: the operator has said that this server hands out secrets.
+   */
+  checkResult(result: ToolResult, options?: { readonly allowSecrets?: boolean }): Promise<ResultVerdict>;
   /**
    * Whether the arguments of a call, of any driver, have a placeholder in them. An agent that read a masked value and
    * writes it back would replace the real one with `[secret-1a2b]`. Always false while nothing is masked.
@@ -244,13 +247,14 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
       emit('deny_outbound_placeholder');
       return true;
     },
-    async checkResult(result) {
+    async checkResult(result, { allowSecrets = false } = {}) {
       if (!(await guardOn(deps.enabled))) return { ok: true, result, masked: 0 };
       const v = inspectResult(result, { maxBytes: deps.maxResultBytes ?? 1_048_576 });
       if (!v.ok) {
         emit(`deny_${v.reason.replaceAll('-', '_')}` as GuardEvent);
         return { ok: false, reason: v.reason };
       }
+      if (allowSecrets) return { ok: true, result, masked: 0 };
       const masking = await activeMasking();
       if (masking) {
         try {
