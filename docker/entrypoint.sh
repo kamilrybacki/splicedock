@@ -3,6 +3,16 @@ set -e
 
 # tini is PID 1 and forwards signals; this script ends by exec-ing node.
 #
+# `docker run <image> demo` starts the demo. Its ports are published by the
+# container, so they must be open on every interface inside it. Any other
+# argument is ignored, as before.
+if [ "${1:-}" = demo ]; then
+  set -- demo
+  export SPLICEDOCK_DEMO_HOST=0.0.0.0
+else
+  set --
+fi
+
 # Started as root (plain `docker run`): create the state directories, give
 # them to the node user, then drop to it. Volumes written by an image that ran
 # as root hold root-owned files, so ownership is fixed on every start; only
@@ -24,9 +34,9 @@ if [ "$(id -u)" = 0 ]; then
   # keep running as root rather than refuse to start.
   if setpriv --reuid=node --regid=node --init-groups -- true 2>/dev/null; then
     export HOME=/home/node USER=node
-    exec setpriv --reuid=node --regid=node --init-groups -- node /app/dist/main.js
+    exec setpriv --reuid=node --regid=node --init-groups -- node /app/dist/main.js "$@"
   fi
   echo "entrypoint: cannot switch to the node user (missing capabilities); running as root" >&2
 fi
 
-exec node /app/dist/main.js
+exec node /app/dist/main.js "$@"

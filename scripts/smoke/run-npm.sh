@@ -86,5 +86,13 @@ NODE
   usage="$(splicedock db 2>&1 || true)"
   case "$usage" in *migrate-sqlite-to-pg*) ;; *) echo "splicedock db usage is missing migrate-sqlite-to-pg: $usage" >&2; exit 1 ;; esac
   echo "PASS splicedock db usage"
+  # The gateway above still holds the usual ports, so the demo has to find others.
+  splicedock demo >"$data/demo.log" 2>&1 &
+  demo=$!
+  for _ in $(seq 150); do grep -q "waits for you" "$data/demo.log" && break; sleep 0.2; done
+  grep -q "waits for you" "$data/demo.log" || { cat "$data/demo.log" >&2; exit 1; }
+  kill "$demo"
+  wait "$demo" || { echo "the demo did not stop cleanly" >&2; exit 1; }
+  echo "PASS splicedock demo"
 '
 echo "NPM SMOKE PASS"

@@ -1,6 +1,7 @@
 import { PACKAGE_VERSION } from './version.js';
 
 const USAGE = `usage: splicedock               start the gateway
+       splicedock demo          try it with made-up data, no configuration needed
        splicedock db            move an SQLite database to PostgreSQL
        splicedock --version
 

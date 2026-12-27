@@ -96,7 +96,7 @@ spec:
         fsGroup: 1000
       containers:
         - name: splicedock
-          image: ghcr.io/kamilrybacki/splicedock:v8.1.0
+          image: ghcr.io/kamilrybacki/splicedock:v8.2.0
           ports:
             - { name: mcp, containerPort: 8788 }
             - { name: admin, containerPort: 8789 }
@@ -163,7 +163,7 @@ docker start splicedock`;
 
 const SQLITE_COMPACT = `docker stop splicedock
 docker run --rm -v splicedock-data:/var/splicedock/data --user 1000:1000 --entrypoint node \\
-  ghcr.io/kamilrybacki/splicedock:v8.1.0 \\
+  ghcr.io/kamilrybacki/splicedock:v8.2.0 \\
   -e "new (require('better-sqlite3'))('/var/splicedock/data/splicedock.db').exec('VACUUM')"
 docker start splicedock`;
 
@@ -176,7 +176,7 @@ docker run --rm \\
   -v splicedock-data:/var/splicedock/data \\
   --user 1000:1000 \\
   --entrypoint node \\
-  ghcr.io/kamilrybacki/splicedock:v8.1.0 \\
+  ghcr.io/kamilrybacki/splicedock:v8.2.0 \\
   /app/dist/main.js db migrate-sqlite-to-pg --sqlite /var/splicedock/data/splicedock.db`;
 
 const c = text => `<code>${text.replace(/</g, '&lt;')}</code>`;
@@ -204,6 +204,7 @@ const ENVIRONMENT = [
   ['Admin port, logs and traces', [
     ['SPLICEDOCK_METRICS_TOKEN', 'none', `The bearer token for ${c('/metrics')}. Without it everybody who reaches the admin port can read the metrics. ${c('server.metrics_token_env')} can name another variable.`],
     ['SPLICEDOCK_AUTHELIA_SECRET', 'none', `For a proxy that signs people in itself, such as Authelia. A request to the admin pages with this value in the header ${c('x-splicedock-authelia')} counts as signed in as ${c('admin')}.`],
+    ['SPLICEDOCK_DEMO_HOST', '127.0.0.1', `Where ${c('splicedock demo')} listens. The image sets it to ${c('0.0.0.0')}, because a published port needs that inside a container.`],
     ['SPLICEDOCK_LOG_LEVEL, SPLICEDOCK_LOG_FORMAT', 'info, json', `Win over the ${link('observability.html#logging', 'settings in the YAML')}.`],
     ['OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_HEADERS', 'none', `Where ${link('observability.html#otlp', 'traces')} go.`],
   ]],

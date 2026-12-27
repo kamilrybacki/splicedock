@@ -21,6 +21,7 @@ NET="$PREFIX-net"
 VOLUME="$PREFIX-data"
 GATEWAYS=("$PREFIX-sqlite" "$PREFIX-pg1" "$PREFIX-pg2")
 PG="$PREFIX-pg"
+DEMO="$PREFIX-demo"
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 config="$(cd "$here/../.." && pwd)/docs/web/examples/quickstart.yaml"
@@ -29,7 +30,7 @@ admin_token="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
 dsn="postgres://postgres:${PG_PASSWORD}@${PG}:5432/postgres"
 
 cleanup() {
-  docker rm -f "${GATEWAYS[@]}" "$PG" >/dev/null 2>&1 || true
+  docker rm -f "${GATEWAYS[@]}" "$PG" "$DEMO" >/dev/null 2>&1 || true
   docker volume rm -f "$VOLUME" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
 }
@@ -82,6 +83,20 @@ docker restart "${GATEWAYS[0]}" >/dev/null
 wait_healthy "${GATEWAYS[0]}"
 echo "PASS healthy after restart"
 docker stop "${GATEWAYS[0]}" >/dev/null
+
+echo "## Demo: $IMG with the argument demo and no configuration"
+docker run -d --name "$DEMO" --network "$NET" "$IMG" demo >/dev/null
+for _ in $(seq 150); do
+  docker logs "$DEMO" 2>&1 | grep -q 'waits for you' && break
+  sleep 0.2
+done
+docker logs "$DEMO" 2>&1 | grep -q 'waits for you' || { docker logs "$DEMO" >&2; exit 1; }
+# From another container: a published port needs the gateway on every interface.
+docker run --rm --network "$NET" --entrypoint node "$IMG" -e \
+  'fetch("http://'"$DEMO"':8789/api/v1/health").then(r=>process.exit(r.ok?0:1),()=>process.exit(1))'
+docker stop "$DEMO" >/dev/null
+[ "$(docker inspect -f '{{.State.ExitCode}}' "$DEMO")" = 0 ] || { echo "the demo did not stop cleanly" >&2; exit 1; }
+echo "PASS demo"
 
 echo "## PostgreSQL: migrate the SQLite database"
 docker run -d --name "$PG" --network "$NET" -e POSTGRES_PASSWORD="$PG_PASSWORD" "$PG_IMG" >/dev/null

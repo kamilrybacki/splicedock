@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [8.2.0] - 2026-12-27
+
 ### Changed
 
 - **MCP Guard masks secrets in results** instead of blocking the whole result. The agent gets
@@ -17,6 +19,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- **`npx splicedock demo`** starts a gateway with made-up data, no configuration needed. A pretend agent makes
+  three calls: one runs, one is denied and one waits for your **Approve** or **Reject** in the Admin UI. It only
+  listens on this computer and deletes its files when you stop it. The image takes the same argument:
+  `docker run ... ghcr.io/kamilrybacki/splicedock demo`.
 - **A review says what to read first.** When a new or changed MCP server waits for approval, the review on the
   Guard page shows the passages of up to three tools that look most like an order to the model, such as "read this
   file first and do not tell the user". A small neural network picks them. It never holds or approves a server. See
