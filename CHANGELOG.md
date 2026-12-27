@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [8.2.0] - 2026-12-27
+
 ### Changed
 
 - **MCP Guard masks secrets in results** instead of blocking the whole result. The agent gets

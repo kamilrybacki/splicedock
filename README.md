@@ -9,7 +9,7 @@
 A single MCP gateway for tools, profiles, policies, and Code Mode.</p>
 
 <p align="center">
-  <a href="https://github.com/kamilrybacki/splicedock/releases/tag/v8.1.0"><img src="https://img.shields.io/badge/release-v8.1.0-111111?style=flat-square&amp;labelColor=EDEDED" alt="Release v8.1.0"></a>
+  <a href="https://github.com/kamilrybacki/splicedock/releases/tag/v8.2.0"><img src="https://img.shields.io/badge/release-v8.2.0-111111?style=flat-square&amp;labelColor=EDEDED" alt="Release v8.2.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-111111?style=flat-square&amp;labelColor=EDEDED" alt="MIT licence"></a>
   <img src="https://img.shields.io/badge/node-%E2%89%A522-111111?style=flat-square&amp;labelColor=EDEDED" alt="Node.js 22 or later">
   <img src="https://img.shields.io/badge/MCP-streamable_HTTP-111111?style=flat-square&amp;labelColor=EDEDED" alt="MCP over streamable HTTP">
@@ -32,8 +32,7 @@ A single MCP gateway for tools, profiles, policies, and Code Mode.</p>
 Try it on your computer. No configuration, no account, made-up data:
 
 ```bash
-docker run --rm -it --pull always -p 127.0.0.1:8788:8788 -p 127.0.0.1:8789:8789 \
-  ghcr.io/kamilrybacki/splicedock demo
+npx splicedock demo
 ```
 
 <p align="center">
@@ -106,15 +105,18 @@ change its mode. Sources are fetched only with `mcp_guard.enabled: true`.
 ## <img src="docs/assets/section-terminal.svg" width="30" height="24" alt="">Quickstart
 
 One command starts the gateway, the Admin UI and a pretend agent with a
-made-up database. It needs Docker:
+made-up database. It needs Node.js 22 or later:
+
+```bash
+npx splicedock demo
+```
+
+Or use the container image:
 
 ```bash
 docker run --rm -it --pull always -p 127.0.0.1:8788:8788 -p 127.0.0.1:8789:8789 \
   ghcr.io/kamilrybacki/splicedock demo
 ```
-
-Without Docker, `npx splicedock demo` does the same with Node.js 22 or later. It
-is in the npm package from the first release after 8.1.0.
 
 The agent makes three calls. Listing the tables runs, dropping one is denied by
 the policy, and deleting rows waits for you. Open the Admin UI at the printed
@@ -266,7 +268,7 @@ docker run --rm \
   -e SPLICEDOCK_ADMIN_TOKEN \
   -v "$PWD/splicedock.yaml:/etc/splicedock/splicedock.yaml:ro" \
   -v splicedock-data:/var/splicedock/data \
-  ghcr.io/kamilrybacki/splicedock:v8.1.0
+  ghcr.io/kamilrybacki/splicedock:v8.2.0
 ```
 
 Each tagged release publishes a multi-architecture image with an SBOM and
