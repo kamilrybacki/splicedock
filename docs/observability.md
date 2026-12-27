@@ -186,8 +186,20 @@ These warning lines help explain refused MCP requests:
 | Message | Fields |
 |---------|--------|
 | `mcp guard denied call` | `tool`, `reason`, `rule_ids`, `subject` (for `reason="not-admitted"` the audit rule is `mcp_guard.not_admitted <subject>`). For `reason="evidence-stale"` also `cause` (`revision`: since the admission a Dockwatch source moved to a new revision, or a custom source to another mode, and the server could not be checked again; `snapshot`: a source snapshot is missing or older than `indicator_max_age_ms`) and `stale_sources`, the source names involved, when known. |
+| `mcp guard blocked result` | `tool`, `reason` (`result-too-large`, `unsupported-content` or `result-secret`). The audit rule is `mcp_guard.<reason>`. |
+| `mcp guard has no hooks` | `reason`, `effect`. Once at the start: `hooks/hooks.wasm` is missing or does not run, so a result with a credential is blocked instead of masked, and reviews do not say what to read first. |
+| `mcp guard cannot read the list of secrets` | `variable`, `file`. Once at the start: the file in `SITO_ALWAYS_SECRET_FILE` cannot be read. Masking works without it. |
+| `mcp guard skipped a part of the list of secrets` | `variable`, `wrong`, the lines that make no sense. The others count. |
+| `mcp guard could not mask` | `reason` (for example `hooks_timeout`), `effect`. At most once a minute. |
 | `mcp guard discarded late result` | `tool`, `reason` (`not-admitted`), `cause` (`not-admitted`, `generation-changed`, `evidence-stale` or `guard-unavailable`), `subject` (for example `mcp_proxy:<name>`). The call may already have reached the upstream and taken effect, although no result was returned. The audit rule is `mcp_guard.not_admitted:<cause> <subject>`. |
 | `mcp request failed` | `status`, `error_type`. For a 413 (`entity.too.large`) also `declared_bytes` (the request's `Content-Length`) and `limit_bytes` (`server.max_request_bytes`). |
+
+These lines say what Guard masked. They have level `info` and never contain a secret:
+
+| Message | Fields |
+|---------|--------|
+| `mcp guard masked result` | `tool`, `masked`, the number of placeholders in the result. |
+| `mcp guard saw secrets in arguments` | `subject`, `count`. sito found secrets in the arguments of a call that no pattern knows. The call was sent. |
 
 These lines are about policy and configuration:
 

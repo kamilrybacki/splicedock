@@ -16,6 +16,8 @@ pull request against `main`. Pull requests are reviewed and merged here.
   set `SPLICEDOCK_TEST_PG_DSN` to run them. If you change the Dockerfile or the
   package contents, also run `IMG=<local tag> scripts/smoke/run-image.sh` and
   `scripts/smoke/run-npm.sh`, which CI runs too (both need Docker).
+- Only if you change something in `hooks/`, you need Rust: [`hooks/README.md`](hooks/README.md) has the
+  checks. `hooks/hooks.wasm` has to be built again and committed.
 - Keep each pull request focused on one change, and add tests for new behaviour.
 - By contributing, you agree that your work is licensed under the [MIT License](LICENSE).
 

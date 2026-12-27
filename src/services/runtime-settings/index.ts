@@ -21,6 +21,8 @@ export const DOCKWATCH_BLOCKING = 'dockwatch.blocking';
 export const MCP_GUARD = 'mcp_guard.enabled';
 /** On = enforce. Off = audit-only for admission: a new or changed manifest is flagged for review but stays available. */
 export const MCP_GUARD_BLOCKING = 'mcp_guard.blocking';
+/** ADR 0021. On = a secret in a result is masked. Off = the whole result is blocked. */
+export const MCP_GUARD_MASKING = 'mcp_guard.masking';
 
 /** ADR 0019: ranked skill descriptions in `instructions` and related-skill pointers in tool descriptions. */
 export const SKILLS_DISCOVERY_HINTS = 'skills.discoveryHints';
@@ -68,6 +70,13 @@ export const FEATURES: readonly FeatureDef[] = [
     label: 'MCP guard blocking',
     description: 'Hold or deny MCP upstreams automatically. Off = audit-only: a new or changed manifest, or a failed check, is recorded and flagged for review but the upstream stays available.',
     warning: 'Off = audit-only: upstreams that would be held or denied — including by a critical finding or a Dockwatch indicator — are admitted anyway and only warned about (pending review in Approvals). Re-enabling holds or denies upstreams with a finding again, but not clean ones that were admitted while off. An explicit operator rejection is still enforced.',
+    defaultEnabled: true,
+  },
+  {
+    key: MCP_GUARD_MASKING,
+    label: 'MCP guard masking',
+    description: 'Mask secrets in the results of MCP servers with a placeholder such as [secret-1a2b] and pass on the rest. A call that sends such a placeholder back is blocked.',
+    warning: 'Off = a result with a secret in one of six known formats is blocked as a whole, and every other secret reaches the agent.',
     defaultEnabled: true,
   },
   {

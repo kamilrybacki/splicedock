@@ -2,6 +2,7 @@
 // request opens a system approval; only an approved approval applies the review decision,
 // and `ReviewService.decide` re-checks the digests so a moved subject is still refused.
 
+import type { ReadFirst } from './read-first.js';
 import type { ReviewOutcome, ReviewService } from './review.js';
 import { logger } from '../../common/logger.js';
 
@@ -12,12 +13,17 @@ const CWD = '/mcp-review';
 const MAX_PROPOSALS_PER_SWEEP = 25;
 const MAX_CONTEXT = 560;
 
-/** The review's human-readable reasons; they come from upstream metadata, so they are bounded. */
-function reasonsOf(findingsJson: string | null): string {
-  if (findingsJson === null) return '';
+/**
+ * The reasons of a review and the passage that most looks like an order to the model, if one is marked. Both come from
+ * upstream metadata, so they are bounded. The request is shown in the admin UI and isn't part of a notification.
+ */
+function detailsOf(findingsJson: string | null): string {
   try {
-    const reasons = (JSON.parse(findingsJson) as { reasons?: unknown }).reasons;
-    return Array.isArray(reasons) ? reasons.filter((r): r is string => typeof r === 'string').join('; ') : '';
+    const { reasons, readFirst } = JSON.parse(findingsJson ?? '{}') as { reasons?: unknown; readFirst?: readonly Partial<ReadFirst>[] };
+    const codes = Array.isArray(reasons) ? reasons.filter((r): r is string => typeof r === 'string').join('; ') : '';
+    const first = Array.isArray(readFirst) ? readFirst[0] : undefined;
+    const order = first?.marked === true ? `Reads like an order, in ${first.tool}: "${first.passage}"`.replace(/[\p{Cc}\p{Cf}]/gu, ' ') : '';
+    return [codes, order].filter(part => part !== '').join('. ');
   } catch {
     return '';
   }
@@ -88,7 +94,7 @@ export function createReviewApprovals(deps: { review: ReviewService; approvals: 
       const batch = [...pending.slice(start), ...pending.slice(0, start)].slice(0, MAX_PROPOSALS_PER_SWEEP);
       cursor = pending.length === 0 ? 0 : (start + batch.length) % pending.length;
       for (const r of batch) {
-        const reasons = reasonsOf(r.findingsJson);
+        const details = detailsOf(r.findingsJson);
         const head = `mcp review: ${r.subjectKey.slice(0, 160)}`;
         try {
           await deps.approvals.requestSystemApproval({
@@ -99,7 +105,7 @@ export function createReviewApprovals(deps: { review: ReviewService; approvals: 
             profile: IDENTITY,
             tokenId: IDENTITY,
             cwd: CWD,
-            approvalContext: (reasons === '' ? head : `${head} — ${reasons}`).slice(0, MAX_CONTEXT),
+            approvalContext: (details === '' ? head : `${head} — ${details}`).slice(0, MAX_CONTEXT),
           });
           opened += 1;
         } catch (err) {

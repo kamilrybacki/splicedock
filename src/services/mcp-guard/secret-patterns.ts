@@ -15,3 +15,15 @@ export function createPatternSecretMatcher(): SecretMatcher {
     match: async text => RULES.filter(([, re]) => re.test(text)).map(([id]) => id),
   };
 }
+
+const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g;
+const TOKENS = RULES.filter(([id]) => id !== 'private-key').map(([, re]) => new RegExp(re, `g${re.flags}`));
+const MASK = '[secret]';
+
+/**
+ * Masks what the same rules match, for what the masker leaves: so masking never lets through what blocking stopped.
+ * A match without a digit stays, because `sk-learn-is-a-library` is a name. A real key has one.
+ */
+export function maskPatterns(text: string): string {
+  return TOKENS.reduce((rest, re) => rest.replace(re, match => (/\d/.test(match) ? MASK : match)), text.replace(PRIVATE_KEY, MASK));
+}

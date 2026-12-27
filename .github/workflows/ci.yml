@@ -107,8 +107,30 @@ jobs:
       - name: Smoke-test the npm package
         run: scripts/smoke/run-npm.sh
 
+  # hooks.wasm is in the repository, so nobody needs Rust to work on Splicedock. This proves that it is what its source says.
+  hooks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the Rust that build.sh asks for
+        run: |
+          version="$(sed -n 's/^RUST=//p' hooks/build.sh)"
+          rustup toolchain install "$version" --profile minimal --component rust-src,clippy,rustfmt
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
+      - run: hooks/build.sh --check
+      - name: Format, lints and tests
+        working-directory: hooks
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --all-targets --features tune -- -D warnings
+          cargo test --locked
+      - name: The weights follow from the labels, and their laws are proven
+        working-directory: hooks
+        run: cargo kintsugi check
+
   image:
-    needs: test
+    needs: [test, hooks]
     # main publishes :latest; a release tag (vX.Y.Z) publishes :vX.Y.Z. Both get :<sha>.
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/deploy-test/')
     runs-on: ubuntu-latest
@@ -165,7 +187,7 @@ jobs:
   # commit and run this workflow on the tag, which publishes it. GitHub starts no
   # workflow for a tag pushed with GITHUB_TOKEN, hence the explicit start.
   tag:
-    needs: test
+    needs: [test, hooks]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'kamilrybacki/splicedock'
     runs-on: ubuntu-latest
     permissions:
@@ -192,7 +214,7 @@ jobs:
           gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$tag"
 
   npm:
-    needs: test
+    needs: [test, hooks]
     # A release tag (vX.Y.Z) publishes the same version to the npm registry.
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest

@@ -31,7 +31,7 @@ import { renderMetricsPage } from './web/pages/metrics.js';
 import { renderConfigPage } from './web/pages/config.js';
 import { renderGuardSettingsPage } from './web/pages/guard-settings.js';
 import { renderSkillsPage } from './web/pages/skills.js';
-import { parseDockwatchTab, renderDockwatchPage, type DockwatchPageReview, type GuardSwitches, type DockwatchPageState, type DockwatchPoliciesSection } from './web/pages/dockwatch.js';
+import { parseDockwatchTab, renderDockwatchPage, type DockwatchPagePassage, type DockwatchPageReview, type GuardSwitches, type DockwatchPageState, type DockwatchPoliciesSection } from './web/pages/dockwatch.js';
 import { registerSkillsUploadRoute } from './web/skills-upload-route.js';
 import { registerSkillsContentsRoutes } from './web/skills-contents-route.js';
 import { registerFeatureToggleRoute } from './web/features-route.js';
@@ -52,13 +52,21 @@ const EVENT_LOG_LIMIT = 100;
 /** How long after a sign-in the sign-in page may still say that the browser dropped the session. */
 const SIGNED_IN_MARKER_MS = 10_000;
 
-function reviewReasons(findingsJson: string | null): readonly string[] {
-  if (findingsJson === null) return [];
+function isPassage(value: unknown): value is DockwatchPagePassage {
+  const passage = value as DockwatchPagePassage | null;
+  return typeof passage === 'object' && typeof passage?.tool === 'string' && typeof passage.passage === 'string' && typeof passage.marked === 'boolean';
+}
+
+/** What the page shows of the findings of a review. */
+function shownFindings(findingsJson: string | null): Pick<DockwatchPageReview, 'reasons' | 'readFirst'> {
   try {
-    const reasons = (JSON.parse(findingsJson) as { reasons?: unknown }).reasons;
-    return Array.isArray(reasons) ? reasons.filter((r): r is string => typeof r === 'string') : [];
+    const { reasons, readFirst } = JSON.parse(findingsJson ?? '{}') as { reasons?: unknown; readFirst?: unknown };
+    return {
+      reasons: Array.isArray(reasons) ? reasons.filter((r): r is string => typeof r === 'string') : [],
+      readFirst: Array.isArray(readFirst) ? readFirst.filter(isPassage) : [],
+    };
   } catch {
-    return [];
+    return { reasons: [] };
   }
 }
 
@@ -78,7 +86,7 @@ function guardSwitches(features: readonly FeatureToggleView[]): GuardSwitches | 
 }
 
 function toPageReview(r: { subjectKey: string; subjectDigest: string; findingsDigest: string; findingsJson: string | null; createdAt: number }): DockwatchPageReview {
-  return { subjectKey: r.subjectKey, subjectDigest: r.subjectDigest, findingsDigest: r.findingsDigest, reasons: reviewReasons(r.findingsJson), since: r.createdAt };
+  return { subjectKey: r.subjectKey, subjectDigest: r.subjectDigest, findingsDigest: r.findingsDigest, ...shownFindings(r.findingsJson), since: r.createdAt };
 }
 
 export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): void {
