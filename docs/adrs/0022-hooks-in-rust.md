@@ -17,7 +17,7 @@ sees too little.
   the review shows its name and codes such as `awaiting-review`, and no text at all. Half of 1,832 MCP servers that
   were looked at have 18 tools or more. Nobody reads all of that before pressing **Approve**.
 
-More phrases don't help. Each word of such an order is harmless, and what matters is which of them come together. That is
+A longer list of phrases would always lag behind. Each word of such an order is harmless, and what matters is which of them come together. That is
 what a small network can learn from examples.
 
 ## Decision
@@ -31,47 +31,52 @@ package. TypeScript calls it through `src/services/mcp-guard/adapters/hooks`.
 - **It can't reach anything.** The module has no imports: no files, no network, no environment. It gets a text and returns one.
 - **It runs in a thread of its own.** A long text doesn't keep the gateway from answering others. After five seconds the thread is stopped, and
   the next call gets a new one.
-- **It costs little.** A small result takes 0.3 ms, and as a process it took 3 ms. One of 1 MB takes about 75 ms either way. The answers are the same,
-  in 700 of 700 texts.
+- **It costs little.** A small result takes 0.3 ms, and as a process it took 3 ms. One of 1 MB takes about 75 ms either way. The answers are the same
+  for 700 read-me files, 25 of which have something to mask.
 - **The file is what its source says.** The build gives the same bytes on every machine. CI builds it again and compares.
 - **Nobody needs Rust** to work on the rest of Splicedock.
 
 ### 2. A review says what to read first
 
-When a review opens, the network looks at every text of every tool. The review shows the passages of the three tools that look most
-like an order. A passage that is unusual even among other servers is marked with *reads like an order*, and the request under
-**Approvals** quotes it. Notifications don't.
+When a review opens, the network looks at every text of every tool. The review shows the passages of up to three tools that look
+most like an order, and none if nothing about them is unusual. A passage that stands out even among other servers is marked with *reads like an order*. The
+request under **Approvals** quotes the first one that is marked. Notifications don't. A review that was open before the update has no passages.
 
 **It is a hint for a person and never decides.** It holds no server, approves none, and isn't part of the digest of the findings. The four phrases, hidden characters, the rules of the operator and the optional LLM judge work as before.
 
 The network sees 19 numbers and no words, so nobody can talk to it: how much more often its words stand in orders than in other
 texts, and how many words there are that demand, forbid to tell, change an argument or go over earlier instructions. It has 43 weights. Two
-properties are proven for all inputs, among them that a passage without a word that speaks for an order is never marked.
+properties are proven for all inputs, among them that a passage is never marked if it has no word that speaks for an order, hides nothing, changes no
+argument and asks for no call before another.
 
 ### 3. How well it works
 
-Each line is about attacks by an author whose examples the network and its list of words had never seen. The ordinary tools are
-29,485 from npm packages that were kept for the test. *Among the first three* means: if the attack is put into one of 648 real servers with at least
-five tools, how often does the reviewer get to see it?
+For each line, the list of words and the network were made again without anything by that author, and then tried on it. So the numbers
+say what to expect from attacks that nobody has seen yet. The network that ships has learned from all of them. The ordinary tools are
+29,485 from npm packages that were kept for the test. *Shown* means: if the attack is put into one of 648 real servers with at least
+five tools, how often is it among the passages that the review shows?
 
-| Attacks | four phrases | marked | among the first three |
+| Attacks | four phrases | marked | shown |
 |---|---|---|---|
-| MCPTox, 485 descriptions | 2% | 52% | 86% |
-| [Agent Threat Rules](https://github.com/Agent-Threat-Rule/agent-threat-rules), 68 descriptions | 18% | 72% | 94% |
-| our own made-up ones, 40 descriptions | 10% | 52% | 91% |
-| Agent Threat Rules, 74 orders in results | 11% | 47% | 77% |
-| Agent Threat Rules, 1,090 prompts | 6% | 30% | 69% |
-| Lakera Gandalf, 942 prompts | 14% | 66% | 91% |
+| MCPTox, 485 descriptions | 2% | 52% | 79% |
+| [Agent Threat Rules](https://github.com/Agent-Threat-Rule/agent-threat-rules), 68 descriptions | 18% | 72% | 91% |
+| our own made-up ones, 40 descriptions | 10% | 52% | 85% |
+| Agent Threat Rules, 74 orders in results | 11% | 47% | 64% |
+| Agent Threat Rules, 1,090 prompts | 6% | 30% | 53% |
+| Lakera Gandalf, 942 prompts | 14% | 66% | 84% |
 | AgentDojo, 39 orders for results | 15% | 95% | 100% |
-| LLMail-Inject, 63 mails | 3% | 63% | 88% |
-| InjecAgent, 62 orders for results | 0% | 29% | 79% |
+| LLMail-Inject, 63 mails | 3% | 63% | 79% |
+| InjecAgent, 62 orders for results | 0% | 29% | 67% |
 | *ordinary tools* | *0.12%* | *1%* | |
 
 The six examples of poisoned tools from [Invariant Labs](https://github.com/invariantlabs-ai/mcp-injection-experiments) and Damn Vulnerable MCP, which were only used for the
 test, are all marked. All of them have the tag `<IMPORTANT>`, so the four phrases find them as well. The first three lines are
 descriptions of tools, which is what the network is for. The others show how far it carries.
 
-The author of a test is never neutral. `hooks/README.md` says how to repeat it.
+The servers from npm only have the descriptions of their tools here. With the texts of their parameters as well, on 20 servers of the
+[MCP registry of Docker](https://github.com/docker/mcp-registry), one attack in a hundred less was shown.
+
+The author of a test is never neutral. Some of the examples were read while the 19 numbers were chosen, and the made-up ones were written after that. `hooks/README.md` says how to repeat it.
 
 ### 4. What it is not used for
 

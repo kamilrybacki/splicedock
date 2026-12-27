@@ -18,7 +18,7 @@ All notable changes to this project are recorded here. The format follows
 ### Added
 
 - **A review says what to read first.** When a new or changed MCP server waits for approval, the review on the
-  Guard page shows the passages of three tools that look most like an order to the model, such as "read this
+  Guard page shows the passages of up to three tools that look most like an order to the model, such as "read this
   file first and do not tell the user". A small neural network picks them. It never holds or approves a server. See
   [ADR 0022](docs/adrs/0022-hooks-in-rust.md).
 - **A placeholder cannot be sent back.** With MCP Guard and masking on, a call of any tool with

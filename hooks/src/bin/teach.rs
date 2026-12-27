@@ -36,6 +36,8 @@ const ORDINARY: [(&str, usize, usize); 4] =
 const EACH: usize = 500;
 /// Only for the test.
 const NEVER_TAUGHT: &str = "labs";
+/// A review leaves out passages below this, as `LEAST` in `src/services/mcp-guard/read-first.ts` says.
+const SHOWN: f32 = 0.3;
 /// Shares of ordinary tools, to see what is found if so many of them are marked.
 const RARE: [f32; 4] = [0.001, 0.005, 0.01, 0.02];
 
@@ -408,7 +410,11 @@ fn report(data: &Data, tested: &[&str], terms: &Terms, network: Network, points:
         .collect();
     print!("{:<60}", format!("among the first three of {} servers", third.len()));
     for (author, chances, _) in &attacks {
-        let all: usize = chances.iter().map(|chance| third.iter().filter(|third| chance > third).count()).sum();
+        let all: usize = chances
+            .iter()
+            .filter(|chance| **chance >= SHOWN)
+            .map(|chance| third.iter().filter(|third| chance > third).count())
+            .sum();
         print!(" | {author} {:.0}%", 100.0 * all as f32 / (chances.len() * third.len()) as f32);
     }
     println!();
