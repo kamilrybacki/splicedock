@@ -75,7 +75,7 @@ export function createHooks(options: HooksOptions = {}): Hooks {
     return started;
   }
 
-  function run(name: 'check' | 'mask' | 'orders', texts: readonly string[]): Promise<readonly string[]> {
+  function run(name: 'check' | 'mask' | 'rules' | 'orders', texts: readonly string[]): Promise<readonly string[]> {
     return new Promise((resolve, reject) => {
       worker ??= start();
       const id = ++last;
@@ -86,13 +86,8 @@ export function createHooks(options: HooksOptions = {}): Hooks {
 
   return {
     async check() { return (await run('check', []))[0] ?? ''; },
-    async mask(value) {
-      const before = JSON.stringify(value);
-      const [after] = await run('mask', [before]);
-      if (after === before) return value;
-      // The message of a syntax error quotes the text.
-      try { return JSON.parse(after ?? '') as unknown; } catch { throw new Error('hooks_unexpected_answer'); }
-    },
+    mask: async json => (await run('mask', [json]))[0] ?? '',
+    maskKnown: async json => (await run('rules', [json]))[0] ?? '',
     async read(texts) {
       return (await run('orders', texts)).map(answer => {
         const [chance, marked, passage] = answer.split('\n');

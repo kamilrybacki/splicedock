@@ -175,12 +175,21 @@ export function guardSections({ terminal, table, paragraph, demo }) {
       paragraph('<a href="https://kamilrybacki.github.io/sito/">sito</a> finds the secrets. It is by the author of Splicedock, comes with it and sends nothing anywhere. The same secret always gets the same placeholder. Short passwords all get <code>[secret]</code>, because they could be guessed from a longer one.') +
       '<ul>' +
       '<li><strong>A placeholder cannot be sent back.</strong> An agent that reads a configuration and writes it again would replace the real password. Guard refuses such a call with <code>outbound-placeholder</code>, also for HTTP and CLI tools. What the agent writes without the gateway, such as a local file, is not checked.</li>' +
-      '<li><strong>What the next call needs stays.</strong> Page tokens, cursors, ids and links that are signed and expire are not masked because of their name. A password or a key of a known form is, also in such a field.</li>' +
+      '<li><strong>What the next call needs stays.</strong> Page tokens, cursors, ids and links that are signed and expire are not masked, and neither is an id that also stands in a link or a log. A password or a key of a known form is, also in such a field.</li>' +
       '<li><strong>Not every secret is found.</strong> In a test with real projects, about one in six random keys and one in five short passwords got through. Do not give an agent access to secrets because of this.</li>' +
-      '<li><strong>Some harmless strings are masked,</strong> mostly long random ones.</li>' +
+      '<li><strong>Some harmless strings are masked,</strong> mostly long random ones, such as an id that stands only in a log. A UUID, a ULID and an id of MongoDB are recognized there too.</li>' +
       '<li><strong>In arguments, sito only reports.</strong> The log line <code>mcp guard saw secrets in arguments</code> names the server and how many there were. The call goes through, unless one of the six formats above blocks it.</li>' +
       '</ul>' +
       paragraph('The switch <strong>MCP guard masking</strong> is under <strong>Guard → Guard settings</strong> and on by default. While it is off, a result with one of the six credential formats is blocked as a whole, and other secrets are not looked for.') +
+      paragraph('<strong>If agents have to read secrets,</strong> for example from Vault, set <code>allow_secrets: true</code> on that server. Its results are then neither masked nor blocked, and all other servers stay as they are. A call to an MCP server with a key in one of the six formats is still refused.') +
+      terminal('splicedock.yaml', [
+        'tools:',
+        '  - type: mcp_proxy',
+        '    name: vault',
+        '    service_dns: vault-mcp.example.internal',
+        '    port: 8000',
+        '    allow_secrets: true',
+      ].join('\n')) +
       paragraph('sito knows what passwords and keys are usually called. For names of your own, such as <code>door_code</code>, write a <a href="https://kamilrybacki.github.io/sito/always.html">list</a> and name it in the environment variable <code>SITO_ALWAYS_SECRET_FILE</code> of the gateway.')],
     ['sensitive', 'Keep private data away from MCP servers', paragraph('Some of your own tools read data that must not reach an MCP server, for example from a customer database. List them in the gateway YAML: the namespace of an <code>http</code> or <code>cli</code> tool, or the name of a CLI.') +
       terminal('splicedock.yaml', [

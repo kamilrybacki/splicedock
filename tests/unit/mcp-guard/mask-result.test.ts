@@ -6,10 +6,13 @@ import type { SecretMasker } from '../../../src/contracts/outbound/secret-masker
 const KEY = 'sk-' + 'a1'.repeat(12);
 const PEM = ['-----BEGIN ', 'PRIVATE KEY-----\nabc\n-----END ', 'PRIVATE KEY-----'].join('');
 
-/** Works like sito on the text of a JSON value: `hunter7` is the secret, and so is the number 48151623. */
+/** Works like sito on JSON: `hunter7` is the secret, and so is the number 48151623. */
 const masker: SecretMasker = {
-  mask: async value => JSON.parse(JSON.stringify(value).replaceAll('hunter7', '[secret]').replace(/(?<=\\":\s*)48151623/g, '[secret]').replace(/(?<=[^\\]":)48151623/g, '"[secret]"')),
+  mask: async json => json.replaceAll('hunter7', '[secret]').replace(/(?<=":\s*)48151623/g, '"[secret]"'),
+  maskKnown: async json => json,
 };
+/** One that answers with something else. */
+const answers = (value: (value: unknown) => unknown): SecretMasker => ({ mask: async json => JSON.stringify(value(JSON.parse(json))), maskKnown: async json => json });
 const PLACEHOLDER = ['[secret', '-1a2b]'].join('');
 async function maskResult(...args: Parameters<typeof maskOrNull>) {
   const masked = await maskOrNull(...args);
@@ -61,7 +64,7 @@ describe('maskResult', () => {
   });
 
   it('masks what the patterns know even if the masker leaves it', async () => {
-    const idle: SecretMasker = { mask: async value => value };
+    const idle = answers(value => value);
     const { result, masked } = await maskResult({ ...text(`key ${KEY}, ${PEM}`), structuredContent: { [KEY]: 'x' } }, idle);
     expect(masked).toBe(3);
     expect(result).toEqual({ ...text('key [secret], [secret]'), structuredContent: { '[secret]': 'x' } });
@@ -69,12 +72,12 @@ describe('maskResult', () => {
 
   it('keeps names that only look like a key', async () => {
     const page = text('pip install sk-learn-is-a-library-for-machine-learning, Authorization: Bearer YOUR_ACCESS_TOKEN_GOES_HERE');
-    expect((await maskResult(page, { mask: async value => value })).result).toBe(page);
+    expect((await maskResult(page, answers(value => value))).result).toBe(page);
   });
 });
 
 describe('keys of an object that are the same after masking', () => {
-  const idle: SecretMasker = { mask: async value => value };
+  const idle = answers(value => value);
 
   it.each([
     [{ [KEY]: 1, '[secret]': 2 }],
@@ -84,12 +87,12 @@ describe('keys of an object that are the same after masking', () => {
   });
 
   it('gives up if the masker lost one', async () => {
-    const lossy: SecretMasker = { mask: async () => ({ content: [], structuredContent: { '[secret]': 2 } }) };
+    const lossy = answers(() => ({ content: [], structuredContent: { '[secret]': 2 } }));
     expect(await maskOrNull({ content: [], structuredContent: { hunter7: 1, hunter8: 2 } }, lossy)).toBeNull();
   });
 
   it('counts a change even if there are not more placeholders than before', async () => {
-    const swap: SecretMasker = { mask: async () => ({ content: [{ type: 'text', text: 'gone' }] }) };
+    const swap = answers(() => ({ content: [{ type: 'text', text: 'gone' }] }));
     expect(await maskOrNull(text('[secret]'), swap)).toEqual({ result: text('gone'), masked: 1 });
   });
 });

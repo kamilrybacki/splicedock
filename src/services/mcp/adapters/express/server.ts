@@ -423,7 +423,7 @@ export function buildMcpServer(
       const late = await withheld();
       if (late) return late;
       // Inspect BEFORE spilling: a blocked result must never reach disk or the caller.
-      const verdict = await callGuard?.checkResult(r);
+      const verdict = await callGuard?.checkResult(r, { allowSecrets: cfg?.allow_secrets === true });
       if (verdict && !verdict.ok) {
         deniedRule = `mcp_guard.${verdict.reason}`;
         logger.warn('mcp guard blocked result', { tool: safeName, reason: verdict.reason });

@@ -154,6 +154,15 @@ describe('tool authoring skill, builtin MCP tools, and proposal review safety', 
         match: /not in server\.mcp_upstream_allowlist/i,
       },
       {
+        label: 'mcp_proxy that lets secrets through',
+        args: {
+          config: {
+            type: 'mcp_proxy', name: 'context7', service_dns: 'context7.mcp.svc.cluster.local', port: 8000, transport: 'streamable_http', allow_secrets: true,
+          },
+        },
+        match: /only an operator can let secrets through/i,
+      },
+      {
         label: 'cli command outside whitelist',
         args: {
           config: {

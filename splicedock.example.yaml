@@ -157,6 +157,9 @@ tools:
     #   dir: /workspace/splicedock-results
     #   max_bytes: 26214400
     #   max_total_bytes: 104857600
+    # With mcp_guard on, the agent gets a placeholder such as [secret-1a2b] instead
+    # of a password. Uncomment this if agents have to read the secrets themselves.
+    # allow_secrets: true
 
   - type: mcp_proxy
     name: grafana

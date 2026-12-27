@@ -14,17 +14,19 @@ const repo = {
   markSensitive: vi.fn(async () => undefined),
 } as unknown as McpGuardRepository;
 
+const maskKnown = async (json: string): Promise<string> => json;
+
 function guard(over: Partial<Masking> = {}, enabled = true) {
   const events: GuardEvent[] = [];
   const masking: Masking = {
     enabled: async () => true,
-    masker: { mask: async value => JSON.parse(JSON.stringify(value).replaceAll('hunter7', '[secret]')) as unknown },
+    masker: { mask: async json => json.replaceAll('hunter7', '[secret]'), maskKnown },
     onUnavailable: vi.fn(), onOutboundSecret: vi.fn(), ...over,
   };
   const g = createCallGuard({ repo, enabled, now: () => 1, ttlMs: 1, secrets: createPatternSecretMatcher(), masking, onEvent: e => events.push(e) });
   return { g, events, masking };
 }
-const broken = { mask: async () => { throw new Error('sito_timeout'); } };
+const broken = { mask: async () => { throw new Error('sito_timeout'); }, maskKnown };
 
 describe('call guard with masking', () => {
   it('passes on a result with its secrets masked, and does not mark the session', async () => {
@@ -49,6 +51,16 @@ describe('call guard with masking', () => {
     expect(events).toEqual(['deny_result_secret']);
   });
 
+  it('leaves the secrets of a server that hands them out, and still refuses what it cannot inspect', async () => {
+    for (const over of [{}, { enabled: async () => false }, { masker: broken }]) {
+      const { g, events } = guard(over);
+      expect(await g.checkResult(text(`hunter7 and ${KEY}`), { allowSecrets: true })).toEqual({ ok: true, result: text(`hunter7 and ${KEY}`), masked: 0 });
+      expect(await g.checkResult(text(KEY), { allowSecrets: false })).not.toMatchObject({ result: text(KEY) });
+      expect(await g.checkResult({ content: [{ type: 'bogus' }] }, { allowSecrets: true })).toEqual({ ok: false, reason: 'unsupported-content' });
+      expect(events.at(-1)).toBe('deny_unsupported_content');
+    }
+  });
+
   it('masks if the switch cannot be read', async () => {
     const { g } = guard({ enabled: async () => { throw new Error('db down'); } });
     expect(await g.checkResult(text('hunter7'))).toMatchObject({ masked: 1 });
@@ -70,7 +82,7 @@ describe('call guard with masking', () => {
   });
 
   it('blocks a result that would lose a field, although no pattern knows its secrets', async () => {
-    const { g, events } = guard({ masker: { mask: async () => ({ content: [], structuredContent: { '[secret]': 2 } }) } });
+    const { g, events } = guard({ masker: { mask: async () => JSON.stringify({ content: [], structuredContent: { '[secret]': 2 } }), maskKnown } });
     expect(await g.checkResult({ content: [], structuredContent: { hunter7: 1, hunter8: 2 } })).toEqual({ ok: false, reason: 'result-secret' });
     expect(events).toEqual(['deny_result_secret']);
   });
@@ -92,7 +104,7 @@ describe('call guard with masking', () => {
 
   it('does not wait for that, and survives its failure', async () => {
     let release = (): void => undefined;
-    const slow = { mask: async (value: unknown) => { await new Promise<void>(resolve => { release = resolve; }); return value; } };
+    const slow = { mask: async (json: string) => { await new Promise<void>(resolve => { release = resolve; }); return json; }, maskKnown };
     expect(await guard({ masker: slow }).g.checkCall({ ...call, args: { a: 1 } })).toMatchObject({ allowed: true });
     release();
     const { g, masking } = guard({ masker: broken });

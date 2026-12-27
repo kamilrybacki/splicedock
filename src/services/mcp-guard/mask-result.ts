@@ -6,7 +6,6 @@ import { maskPatterns } from './secret-patterns.js';
 /** What stands in for a secret. Short ones all look the same, so nobody can guess them from their name. */
 const PLACEHOLDER = /\[secret(?:-[0-9a-f]{4})?\]/;
 const EVERY_PLACEHOLDER = new RegExp(PLACEHOLDER, 'g');
-const AT_PLACEHOLDER = new RegExp(PLACEHOLDER, 'y');
 
 /** Calls `see` for every string in a value, keys included. */
 function eachString(value: unknown, see: (text: string) => void): void {
@@ -45,45 +44,12 @@ export function hasPlaceholder(value: unknown): boolean {
   return found;
 }
 
-function isJson(text: string): boolean {
-  if (!/^\s*[{[]/.test(text)) return false;
-  try { JSON.parse(text); return true; } catch { return false; }
-}
-
-/** In JSON, a masked number has no quotes around it: `{"password": [secret]}`. This adds them. */
-function quotePlaceholders(json: string): string {
-  let out = '';
-  let inString = false;
-  for (let at = 0; at < json.length; at++) {
-    const char = json[at] ?? '';
-    if (!inString) {
-      AT_PLACEHOLDER.lastIndex = at;
-      const placeholder = AT_PLACEHOLDER.exec(json)?.[0];
-      if (placeholder !== undefined) {
-        out += JSON.stringify(placeholder);
-        at += placeholder.length - 1;
-        continue;
-      }
-    }
-    if (char === '"') inString = !inString;
-    out += char;
-    if (inString && char === '\\') out += json[++at] ?? '';
-  }
-  return out;
-}
-
-/** The masked value with the last corrections: known patterns, and JSON in a text stays JSON. */
-function finish(before: unknown, after: unknown): unknown {
-  if (typeof after === 'string') {
-    const text = maskPatterns(after);
-    return text !== before && typeof before === 'string' && isJson(before) && !isJson(text) ? quotePlaceholders(text) : text;
-  }
-  if (Array.isArray(after)) return after.map((item, i) => finish(Array.isArray(before) ? before[i] : undefined, item));
-  if (after !== null && typeof after === 'object') {
-    const old = (before ?? {}) as Record<string, unknown>;
-    return Object.fromEntries(Object.entries(after).map(([key, item]) => [maskPatterns(key), finish(old[key], item)]));
-  }
-  return after;
+/** What the six patterns know, in every text and every name of a field. */
+function maskAllPatterns(value: unknown): unknown {
+  if (typeof value === 'string') return maskPatterns(value);
+  if (Array.isArray(value)) return value.map(maskAllPatterns);
+  if (value !== null && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [maskPatterns(key), maskAllPatterns(item)]));
+  return value;
 }
 
 export interface MaskedResult {
@@ -98,7 +64,7 @@ export async function maskResult(result: ToolResult, masker: SecretMasker): Prom
     content: result.content ?? [],
     ...(result.structuredContent === undefined ? {} : { structuredContent: result.structuredContent }),
   };
-  const clean = finish(seen, await maskExceptHandles(seen, masker)) as typeof seen;
+  const clean = maskAllPatterns(await maskExceptHandles(seen, masker)) as typeof seen;
   if (JSON.stringify(clean) === JSON.stringify(seen)) return { result, masked: 0 };
   // Two keys of an object can be the same after masking. Then one of its fields is gone.
   if (countEntries(clean) !== countEntries(seen)) return null;

@@ -7,7 +7,7 @@ Functions in Rust that Splicedock calls from TypeScript, for places where a fixe
 |---|---|
 | `hooks.wasm` | The compiled module. Made by `build.sh`, checked by CI |
 | `worker.mjs` | The thread it runs in. `src/services/mcp-guard/adapters/hooks` talks to it |
-| `src/wasm.rs` | What can be called: `mask` takes secrets out of JSON with [sito](https://github.com/kamilrybacki/sito), `orders` finds the passage that looks most like an order to the model |
+| `src/wasm.rs` | What can be called: `mask` takes secrets out of JSON with [sito](https://github.com/kamilrybacki/sito), `rules` does the same without its network, `orders` finds the passage that looks most like an order to the model |
 | `src/orders.rs` | The network, its examples and its laws, with [Kintsugi](https://github.com/kamilrybacki/kintsugi) |
 | `src/passage.rs`, `src/words.rs` | How a text becomes the 19 numbers that the network sees |
 | `src/terms.tsv` | Words that orders have and descriptions don't, or the other way round. Made by `teach` |

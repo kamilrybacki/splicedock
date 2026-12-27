@@ -9,7 +9,7 @@
 A single MCP gateway for tools, profiles, policies, and Code Mode.</p>
 
 <p align="center">
-  <a href="https://github.com/kamilrybacki/splicedock/releases/tag/v8.2.0"><img src="https://img.shields.io/badge/release-v8.2.0-111111?style=flat-square&amp;labelColor=EDEDED" alt="Release v8.2.0"></a>
+  <a href="https://github.com/kamilrybacki/splicedock/releases/tag/v8.2.1"><img src="https://img.shields.io/badge/release-v8.2.1-111111?style=flat-square&amp;labelColor=EDEDED" alt="Release v8.2.1"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-111111?style=flat-square&amp;labelColor=EDEDED" alt="MIT licence"></a>
   <img src="https://img.shields.io/badge/node-%E2%89%A522-111111?style=flat-square&amp;labelColor=EDEDED" alt="Node.js 22 or later">
   <img src="https://img.shields.io/badge/MCP-streamable_HTTP-111111?style=flat-square&amp;labelColor=EDEDED" alt="MCP over streamable HTTP">
@@ -268,7 +268,7 @@ docker run --rm \
   -e SPLICEDOCK_ADMIN_TOKEN \
   -v "$PWD/splicedock.yaml:/etc/splicedock/splicedock.yaml:ro" \
   -v splicedock-data:/var/splicedock/data \
-  ghcr.io/kamilrybacki/splicedock:v8.2.0
+  ghcr.io/kamilrybacki/splicedock:v8.2.1
 ```
 
 Each tagged release publishes a multi-architecture image with an SBOM and
@@ -327,6 +327,7 @@ MCP Guard is a separate check for upstream MCP servers. It is off until you set
 the host of each server with the threat sources in Dockwatch, scans tool manifests
 for prompt-injection patterns, checks call arguments for credentials, and masks
 secrets in results: the agent sees `[secret-1a2b]` and the rest of the answer.
+For a server that is there to hand out secrets, set `allow_secrets: true`.
 A payload simulator and an optional LLM judge for tool manifests come with it. You
 can start in audit-only mode: a finding then no longer hides a server, but a call
 that contains a credential is still blocked. The switches for this and

@@ -7,7 +7,7 @@
 //    actual `env:`/`vault:` references in the Add Tool wizard.
 // 3. Driver-specific hardening:
 //    - http: https:// only, no template placeholders in host/scheme, SSRF guard on host/IP.
-//    - mcp_proxy: host must match server.mcp_upstream_allowlist; no result_files path injection.
+//    - mcp_proxy: host must match server.mcp_upstream_allowlist; no result_files path injection, no allow_secrets.
 //    - cli: command must be on server.cli_whitelist (and never a shell), no secret-like env vars.
 //    - cli_passthrough: always forbidden at runtime.
 // 4. Prompt-injection & hygiene scan: descriptions, rationale, params, and args are scanned with
@@ -354,6 +354,9 @@ export function validateToolProposal(
     if (!IDENT_RE.test(cfg.name)) errors.push('config.name: must match /^[a-z0-9][a-z0-9_-]{0,63}$/');
     if (cfg.result_files !== undefined) {
       errors.push('config.result_files: filesystem output paths cannot be set in agent proposals');
+    }
+    if (cfg.allow_secrets !== undefined) {
+      errors.push('config.allow_secrets: only an operator can let secrets through, not an agent proposal');
     }
     const allowlist = deps.mcpUpstreamAllowlist ?? [];
     if (!isUpstreamHostAllowed(cfg.service_dns, allowlist)) {
