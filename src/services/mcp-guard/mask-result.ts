@@ -1,5 +1,6 @@
 import type { SecretMasker } from '../../contracts/outbound/secret-masker.js';
 import type { ToolResult } from '../../contracts/outbound/tool-result.js';
+import { maskExceptHandles } from './handles.js';
 import { maskPatterns } from './secret-patterns.js';
 
 /** What stands in for a secret. Short ones all look the same, so nobody can guess them from their name. */
@@ -97,7 +98,7 @@ export async function maskResult(result: ToolResult, masker: SecretMasker): Prom
     content: result.content ?? [],
     ...(result.structuredContent === undefined ? {} : { structuredContent: result.structuredContent }),
   };
-  const clean = finish(seen, await masker.mask(seen)) as typeof seen;
+  const clean = finish(seen, await maskExceptHandles(seen, masker)) as typeof seen;
   if (JSON.stringify(clean) === JSON.stringify(seen)) return { result, masked: 0 };
   // Two keys of an object can be the same after masking. Then one of its fields is gone.
   if (countEntries(clean) !== countEntries(seen)) return null;
@@ -106,5 +107,5 @@ export async function maskResult(result: ToolResult, masker: SecretMasker): Prom
 
 /** How many secrets a value would lose. */
 export async function countSecrets(value: unknown, masker: SecretMasker): Promise<number> {
-  return Math.max(0, countPlaceholders(await masker.mask(value)) - countPlaceholders(value));
+  return Math.max(0, countPlaceholders(await maskExceptHandles(value, masker)) - countPlaceholders(value));
 }
