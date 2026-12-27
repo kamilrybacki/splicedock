@@ -16,7 +16,10 @@ import type { Env } from './env-config.js';
 const MCP_PORT = 8788;
 const ADMIN_PORT = 8789;
 const START_TIMEOUT_MS = 60_000;
-const STOP_TIMEOUT_MS = 10_000;
+/** The pretend agent keeps a request open while it waits for a person. Do not hold up Ctrl-C for it. */
+const DRAIN_MS = 500;
+/** Below the ten seconds that `docker stop` allows. */
+const STOP_TIMEOUT_MS = 5000;
 const TOKEN_SECONDS = 24 * 3600;
 /** The image sets this: a port published by a container only reaches a process that listens on every interface. */
 const HOST_VARIABLE = 'SPLICEDOCK_DEMO_HOST';
@@ -42,6 +45,12 @@ async function freePort(wanted: number, host: string): Promise<number> {
     return found;
   };
   return await probe(wanted).catch(async () => await probe(0));
+}
+
+/** How this process reaches a server that listens on `host`. */
+export function reachable(host: string): string {
+  if (host === '0.0.0.0' || host === '::') return '127.0.0.1';
+  return host.includes(':') ? `[${host}]` : host;
 }
 
 /** Only what a process needs to run: no Splicedock setting or credential of the visitor reaches the demo. */
@@ -99,6 +108,7 @@ export async function runDemo({ env, say, signal, gateway = [process.execPath, f
     child = spawn(command, args, {
       env: gatewayEnv(env, {
         SPLICEDOCK_CONFIG: config, SPLICEDOCK_DB_PATH: join(dir, 'splicedock.db'), SPLICEDOCK_BIN: join(dir, 'bin'), SPLICEDOCK_ADMIN_TOKEN: adminToken,
+        SPLICEDOCK_DRAIN_TIMEOUT_MS: String(DRAIN_MS),
       }),
       stdio: ['ignore', output, output],
     });
@@ -106,8 +116,8 @@ export async function runDemo({ env, say, signal, gateway = [process.execPath, f
     const failed = once(child, 'error').then(([error]) => { throw error; });
     failed.catch(() => undefined);
     say('Starting Splicedock with a made-up database, away from your own data.');
-    const admin = `http://127.0.0.1:${adminPort}`;
-    const mcpUrl = `http://127.0.0.1:${mcpPort}/mcp`;
+    const admin = `http://${reachable(host)}:${adminPort}`;
+    const mcpUrl = `http://${reachable(host)}:${mcpPort}/mcp`;
     await Promise.race([failed, untilReady([`${admin}/api/v1/health`, mcpUrl], child, signal)]);
     const agentToken = await profileToken(admin, adminToken, 'demo-agent');
     const ownToken = await profileToken(admin, adminToken, 'my-agent');

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { load } from 'js-yaml';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { splicedockConfigSchema } from '../../src/config/schema.js';
-import { runDemo } from '../../src/demo.js';
+import { reachable, runDemo } from '../../src/demo.js';
 import { demoConfig } from '../../src/demo-config.js';
 import { startDemoDatabase } from '../../src/demo-database.js';
 
@@ -70,6 +70,19 @@ describe('splicedock demo', () => {
     await demo.saw('claude mcp add');
     expect(demo.output()).not.toContain(':8788/mcp');
   }, 90_000);
+
+  it('stops at once while a call still waits for a person', async () => {
+    const demo = startDemo({ env: { SPLICEDOCK_DEMO_HOST: '0.0.0.0' } });
+    await demo.saw('waits for you');
+    const started = Date.now();
+    expect(await demo.stop()).toBe(0);
+    expect(Date.now() - started).toBeLessThan(4000);
+    expect(demo.files()).toEqual([]);
+  }, 90_000);
+
+  it('connects to the interface that the demo listens on', () => {
+    expect(['127.0.0.1', '0.0.0.0', '::', '::1', '192.168.1.5'].map(reachable)).toEqual(['127.0.0.1', '127.0.0.1', '127.0.0.1', '[::1]', '192.168.1.5']);
+  });
 
   it('reports a gateway that does not start, and removes its files', async () => {
     const demo = startDemo({ gateway: [process.execPath, '-e', 'console.log("no luck today"); process.exit(3)'] });
