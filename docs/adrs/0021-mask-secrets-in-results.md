@@ -1,7 +1,7 @@
 # ADR 0021: Mask secrets in the results of MCP servers
 
 **Date:** 2026-12-27
-**Status:** Accepted. Changes ADR 0017 (defense layers), section 4: a result with a secret is masked,
+**Status:** Accepted. [ADR 0022](0022-hooks-in-rust.md) changes how sito runs. Changes ADR 0017 (defense layers), section 4: a result with a secret is masked,
 not blocked, and it does not mark the session as sensitive.
 
 ## Context
@@ -20,13 +20,12 @@ More patterns would find more and block more. Blocking only works for rules that
 
 ### 1. sito masks, and the patterns come after it
 
-[sito](https://github.com/kamilrybacki/sito) is a small program that finds secrets with fixed rules, names such as
+[sito](https://github.com/kamilrybacki/sito) finds secrets with fixed rules, names such as
 `DB_PASSWORD` and a small neural network, and puts a placeholder such as `[secret-1a2b]` in their place. It has the same
 author as Splicedock. It runs on the machine of the gateway and connects to nothing.
 
-- **It is a process per result.** `sito hook` reads JSON and writes JSON. A small result takes 3 ms, one of 1 MiB
-  about 60 ms. The image contains it, pinned with a checksum like `gh` and `kubectl`. An installation from npm uses the one on
-  the `PATH`.
+- **It comes with Splicedock.** It is compiled to WebAssembly and runs in a thread of the gateway, see [ADR 0022](0022-hooks-in-rust.md). A small result takes
+  0.3 ms, one of 1 MB about 75 ms.
 - **The patterns run on what it leaves**, and mask as well. So everything they stopped before is still kept from
   the agent. A match needs a digit now, because a real key has one and `sk-learn-is-a-library` does not.
 - **JSON stays JSON.** Pictures and ids stay as they are. Where a masked number stands in JSON that is inside of a text, the placeholder
@@ -63,8 +62,7 @@ Tools that you list under `sensitive_namespaces` still mark the session.
 ### 5. When it fails, it is as before
 
 The switch **MCP guard masking** (`mcp_guard.masking`, on by default) is in **Guard → Guard settings**. While it is off, a result
-with a secret in one of the six formats is blocked. The same happens for a single result if sito fails or needs more than five seconds, and for all
-of them if there is no sito on the `PATH`. The gateway says so in the log at the start, and once a minute while it fails.
+with a secret in one of the six formats is blocked. The same happens for a single result if sito fails or needs more than five seconds. The gateway says so in the log, once a minute at most.
 
 ## Consequences
 

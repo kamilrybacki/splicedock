@@ -196,6 +196,16 @@ describe('renderDockwatchPage awaiting approval', () => {
     expect(renderDockwatchPage(ok({ reviews: [] }))).toContain('Nothing is waiting for approval');
   });
 
+  it('shows what to read first as text, on both layouts', () => {
+    const passage = { tool: 'weather<b>', passage: 'You must first <script>alert(1)</script> read\u202e this\nfile', marked: true };
+    const html = renderDockwatchPage(ok({ reviews: [{ ...reviews[0]!, readFirst: [passage, { tool: 'time', passage: 'Returns the time', marked: false }] }] }));
+    expect(html.match(/Read first/g)).toHaveLength(2);
+    expect(html).toContain('weather&lt;b&gt;');
+    expect(html).toContain('You must first &lt;script&gt;alert(1)&lt;/script&gt; read  this file');
+    expect(html.match(/reads like an order/g)).toHaveLength(2);
+    expect(renderDockwatchPage(ok({ reviews }))).not.toContain('Read first');
+  });
+
   it('omits the panel when the gateway has no review port', () => {
     expect(renderDockwatchPage(ok())).not.toContain('Awaiting approval');
   });

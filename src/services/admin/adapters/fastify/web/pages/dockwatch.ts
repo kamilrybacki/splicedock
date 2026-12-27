@@ -43,7 +43,15 @@ export interface DockwatchPageReview {
   readonly subjectDigest: string;
   readonly findingsDigest: string;
   readonly reasons: readonly string[];
+  /** The passages in the descriptions of its tools that look most like an order to the model. */
+  readonly readFirst?: readonly DockwatchPagePassage[];
   readonly since: number;
+}
+
+export interface DockwatchPagePassage {
+  readonly tool: string;
+  readonly passage: string;
+  readonly marked: boolean;
 }
 
 export type DockwatchPageState =
@@ -191,6 +199,17 @@ function mobileSourceHealthCard(
 </div>`;
 }
 
+/** Text of the server that is under review. It is shown as text and nothing else. */
+function readFirstList(passages: readonly DockwatchPagePassage[] | undefined): string {
+  if (!passages?.length) return '';
+  const visible = (text: string): string => escapeHtml(text.replace(/[\p{Cc}\p{Cf}]/gu, ' '));
+  const items = passages.map(({ tool, passage, marked }) => `<li>
+<span class="break-all font-mono text-xs font-semibold">${visible(tool)}</span>${marked ? ` ${tag('degraded', 'reads like an order')}` : ''}
+<p class="break-words text-sm text-muted-foreground">${visible(passage)}</p>
+</li>`).join('');
+  return `<div class="mt-2"><p class="font-mono text-[11px] uppercase text-faint">Read first</p><ul class="mt-1 space-y-2">${items}</ul></div>`;
+}
+
 function mobileReviewCard(r: DockwatchPageReview, now: number): string {
   const attrs = (decision: 'approved' | 'rejected'): string =>
     `data-review-decision="${decision}" data-subject-key="${escapeHtml(r.subjectKey)}" data-subject-digest="${escapeHtml(r.subjectDigest)}" data-findings-digest="${escapeHtml(r.findingsDigest)}"`;
@@ -202,6 +221,7 @@ function mobileReviewCard(r: DockwatchPageReview, now: number): string {
     <span class="shrink-0 text-xs text-faint">${timeCell(r.since, now)}</span>
   </div>
   ${reasons ? `<div class="mt-1.5 flex flex-wrap gap-1">${reasons}</div>` : ''}
+  ${readFirstList(r.readFirst)}
   <div class="mt-2.5 flex flex-wrap items-center justify-end gap-2">
     ${btn(`${icon('check')} Approve`, { variant: 'primary', compact: true, attrs: attrs('approved') })}
     ${btn(`${icon('x')} Reject`, { variant: 'danger', compact: true, attrs: attrs('rejected') })}
@@ -272,7 +292,7 @@ function reviewRow(r: DockwatchPageReview, now: number): string {
     r.reasons.length === 0 ? '<span class="text-faint">—</span>' : r.reasons.map((x) => tag('degraded', x)).join(' ');
   return `<tr class="border-b border-border-strong last:border-b-0">
 <td class="${TD}"><span class="break-all font-mono font-semibold">${escapeHtml(r.subjectKey)}</span></td>
-<td class="${TD}"><div class="flex flex-wrap gap-1">${reasons}</div></td>
+<td class="${TD}"><div class="flex flex-wrap gap-1">${reasons}</div>${readFirstList(r.readFirst)}</td>
 <td class="${TD}">${timeCell(r.since, now)}</td>
 <td class="${TD}"><div class="flex flex-wrap gap-2">${btn(`${icon('check')} Approve`, { variant: 'primary', attrs: attrs('approved') })}${btn(`${icon('x')} Reject`, { variant: 'danger', attrs: attrs('rejected') })}</div></td>
 </tr>`;

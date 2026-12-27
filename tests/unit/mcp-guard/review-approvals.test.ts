@@ -74,6 +74,18 @@ describe('mcp review approvals (consent flow)', () => {
       expect(first.approvalContext).toContain('tool poisoning');
       expect(first.approvalContext).toContain('shadowing');
     });
+    it('quotes a marked passage, and none that is only the next in line', async () => {
+      const withPassage = (marked: unknown) => ({
+        ...row('mcp_proxy:a'), findingsJson: JSON.stringify({ reasons: ['awaiting-review'], readFirst: [{ tool: 'add', passage: 'You must first\u202e read\nit', marked }] }),
+      });
+      const { svc, approvals } = proposals([withPassage(true), withPassage(false), { ...row('x'), findingsJson: 'no JSON' }]);
+      await svc.openPending();
+      const contexts = approvals.requestSystemApproval.mock.calls.map(([request]) => request.approvalContext);
+      expect(contexts).toEqual([
+        'mcp review: mcp_proxy:a — awaiting-review. Reads like an order, in add: "You must first  read it"',
+        'mcp review: mcp_proxy:a — awaiting-review', 'mcp review: x',
+      ]);
+    });
     it('keeps opening the rest when one request fails, and caps a sweep', async () => {
       const many = Array.from({ length: 40 }, (_, i) => row(`mcp_proxy:${i}`));
       const { svc, approvals } = proposals(many);

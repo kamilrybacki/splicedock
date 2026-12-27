@@ -12,7 +12,7 @@ import { createReplayProjectionStore } from './services/database/adapters/replay
 import { createBoundedReassess } from './services/mcp-guard/reassess.js';
 import { createCallGuard } from './services/mcp-guard/call-guard.js';
 import { createPatternSecretMatcher } from './services/mcp-guard/secret-patterns.js';
-import { createGuardMasking } from './create-guard-masking.js';
+import { createGuardHooks } from './create-guard-hooks.js';
 import { createReviewService } from './services/mcp-guard/review.js';
 import { createReviewApprovals, startProposalSweep, type ReviewApprovals } from './services/mcp-guard/review-approvals.js';
 import type { McpReviewPort } from './services/admin/adapters/fastify/routes/mcp-reviews.js';
@@ -318,12 +318,13 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     repo: runtimeSettings, planOptions,
     onError: () => logger.warn('MCP guard policy unavailable; using shipped checks and last valid custom rules'),
   });
+  const guardHooks = config.mcp_guard.enabled ? await createGuardHooks(() => flags.isEnabled(MCP_GUARD_MASKING), logger) : undefined;
   admissionSlot.bind(createAdmissionService({
     repo: guardRepo, enabled: guardEnabled,
     blocking: () => flags.isEnabled(MCP_GUARD_BLOCKING),
     onAudit: (e) => logger.warn('MCP guard audit-only: admitted despite a would-be ' + e.wouldHave, { subject: e.subjectKey, reasons: e.reasons }),
     plan: mcpPolicy.current, fallbackPlan: buildDefaultPlan(planOptions), judge: createMcpManifestJudge(judgeResolver, fetch, Date.now, createMcpJudgeCache(store.consentDatabase())),
-    now: Date.now, newId: randomUUID,
+    now: Date.now, newId: randomUUID, readFirst: guardHooks?.readFirst,
     evidence: gate?.evidence,
     extraFacts: gate?.extraFacts,
     capture: gate?.capture,
@@ -360,10 +361,9 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
   );
   const stopFeeds = () => { customFeeds.stop(); feedLoop?.(); skillListWatch.current?.stop(); };
   let lastReprobe = 0;
-  const masking = config.mcp_guard.enabled ? await createGuardMasking(() => flags.isEnabled(MCP_GUARD_MASKING), logger) : undefined;
   const callGuard = createCallGuard({
     repo: guardRepo, enabled: guardEnabled, now: Date.now,
-    ttlMs: config.mcp_guard.sensitivity_ttl_ms, secrets: createPatternSecretMatcher(), masking,
+    ttlMs: config.mcp_guard.sensitivity_ttl_ms, secrets: createPatternSecretMatcher(), masking: guardHooks?.masking,
     onEvent: event => metrics.mcpGuardEvents.inc({ event }),
     evidenceFresh: gate?.evidenceFresh,
     currentEvidence: gate?.evidence,
@@ -536,7 +536,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     judge: judgeResolver,
     exemptedPaths: () => skills?.exemptedPaths() ?? [],
   });
-  return { store, mcpReviews, dockwatch, dockwatchSources, dockwatchPresent, canMask: masking !== undefined, flags, featureSecrets, scanPolicyPort, dockwatchPolicies, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, scanPolicyProvider, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, skillHints, argsGuardSlot, codeModeGateSlot, traceReviewSlot, toolCallObserverSlot, resolveCodeModeJudge, invalidationBus, cacheSync };
+  return { store, mcpReviews, dockwatch, dockwatchSources, dockwatchPresent, canMask: guardHooks !== undefined, flags, featureSecrets, scanPolicyPort, dockwatchPolicies, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, scanPolicyProvider, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, skillHints, argsGuardSlot, codeModeGateSlot, traceReviewSlot, toolCallObserverSlot, resolveCodeModeJudge, invalidationBus, cacheSync };
 }
 
 type Persistence = Awaited<ReturnType<typeof openPersistence>>;

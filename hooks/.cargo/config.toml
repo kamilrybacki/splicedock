@@ -1,0 +1,2 @@
+[alias]
+kintsugi = "run --quiet --release --features tune --bin kintsugi --"

@@ -10,6 +10,7 @@ import { canonicalize } from './canonical.js';
 import { manifestDigest, subjectDigest } from './digest.js';
 import { assessManifest, resolveAdmissionPlan, type ManifestJudge } from './assessment.js';
 import { reduceDecision } from './decision.js';
+import type { ReadFirst } from './read-first.js';
 
 export interface AdmissionInput {
   readonly subjectKey: string;
@@ -57,6 +58,8 @@ export interface AdmissionDeps {
     readonly extraFacts: NonNullable<AdmissionDeps['extraFacts']>;
   }>;
   readonly extraFacts?: (facts: Readonly<Record<string, JsonValue>>) => Promise<Readonly<Record<string, JsonValue>>>;
+  /** Picks what a reviewer should read first. It is only asked when a review opens, and can't change the decision. */
+  readonly readFirst?: (manifest: ManifestProjection) => Promise<readonly ReadFirst[]>;
   /** Pause between two looks at the verdict of a newer assessment; a timer by default. */
   readonly pause?: (ms: number) => Promise<void>;
 }
@@ -115,9 +118,10 @@ async function applyAssessment(deps: AdmissionDeps, result: {
   readonly evidence: string | null;
   /** Audit-only: keep a pending review open (hold or deny) for a subject that was admitted anyway, so the operator is warned in Approvals. */
   readonly openReview?: boolean;
+  readonly manifest: ManifestProjection;
 }): Promise<boolean> {
   const { repo } = deps;
-  const { key, digest, gen, assessment, decision, now, wasAdmitted, evidence, openReview } = result;
+  const { key, digest, gen, assessment, decision, now, wasAdmitted, evidence, openReview, manifest } = result;
   const seq = gen.assessmentSeq;
   // Revoke first so a failed audit write cannot leave a previous admission standing.
   if (decision.action !== 'admit') await repo.revokeIfCurrent(key, digest, seq, now);
@@ -133,15 +137,18 @@ async function applyAssessment(deps: AdmissionDeps, result: {
   });
 
   // All writes bind this assessment's start sequence, including the review proposal.
+  const openIfLatest = async (): Promise<void> => {
+    // Not part of the digest: the same findings stay the same review, whatever the network of a later version picks.
+    const readFirst = await pickFirst(deps, manifest);
+    await repo.openReviewIfLatest(key, digest, assessment.findingsDigest, now, canonicalize(readFirst?.length ? { ...findings, readFirst } : findings), seq);
+  };
   if (decision.action === 'admit') {
-    if (openReview) await repo.openReviewIfLatest(key, digest, assessment.findingsDigest, now, canonicalize(findings), seq);
+    if (openReview) await openIfLatest();
     if (wasAdmitted && await repo.refreshEvidence(key, digest, seq, evidence)) return true;
     if (await repo.admitIfCurrent(key, digest, seq, deps.newId(), now, evidence)) return true;
     return verdictOfNewer(deps, key, digest);
   }
-  if (decision.action === 'hold') {
-    await repo.openReviewIfLatest(key, digest, assessment.findingsDigest, now, canonicalize(findings), seq);
-  }
+  if (decision.action === 'hold') await openIfLatest();
   return false;
 }
 
@@ -161,6 +168,11 @@ async function verdictOfNewer(deps: AdmissionDeps, key: string, digest: string):
     if (row.appliedSeq >= row.assessmentSeq || ms === undefined) return false;
     await pause(ms);
   }
+}
+
+/** Without it, the review opens all the same. */
+async function pickFirst(deps: AdmissionDeps, manifest: ManifestProjection): Promise<readonly ReadFirst[] | undefined> {
+  try { return await deps.readFirst?.(manifest); } catch { return undefined; }
 }
 
 async function isBlocking(deps: AdmissionDeps): Promise<boolean> {
@@ -205,7 +217,7 @@ export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
       const audit = enforced.action !== 'admit' && !enforced.trace.includes('review-rejected') && !(await isBlocking(deps));
       const decision = audit ? auditDecision(enforced) : enforced;
       const admitted = await applyAssessment(deps, {
-        key, digest, gen, assessment, decision, now, wasAdmitted, evidence, openReview: audit,
+        key, digest, gen, assessment, decision, now, wasAdmitted, evidence, openReview: audit, manifest: input.manifest,
       });
       const auditOverride = audit ? { wouldHave: enforced.action as 'hold' | 'deny', reasons: enforced.reasons } : undefined;
       if (auditOverride) {

@@ -17,8 +17,6 @@ ARG GH_VERSION=2.102.0
 # kubectl is pinned to the target cluster version (bump alongside cluster upgrades).
 # Digests from https://dl.k8s.io/release/v1.32.3/bin/linux/<arch>/kubectl.sha256.
 ARG KUBECTL_VERSION=v1.32.3
-# sito masks secrets in the results of MCP servers (ADR 0021). Digests from SHA256SUMS of the release, cross-checked with a second download.
-ARG SITO_VERSION=1.7.0
 # Digests from gh_2.102.0_checksums.txt, cross-checked with a second download.
 RUN set -eu; \
     apt-get update; \
@@ -49,17 +47,6 @@ RUN set -eu; \
       "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${arch}/kubectl"; \
     printf '%s  %s\n' "$k_sha" "$install_dir/kubectl" | sha256sum --check --strict; \
     install -m 0755 "$install_dir/kubectl" /usr/local/bin/kubectl; \
-    case "$arch" in \
-      amd64) s_arch=x86_64; s_sha=151214113c580b509aa3115a4bf1e34189d1eba4f66a8184979bc1522279f58c ;; \
-      arm64) s_arch=aarch64; s_sha=b6d070e037d00ccf21bfbb23b41eb2b8416b5e1f1333ba5b71bfdb0a4d887b82 ;; \
-    esac; \
-    curl --fail --silent --show-error --location --retry 3 \
-      -o "$install_dir/sito.tar.gz" \
-      "https://github.com/kamilrybacki/sito/releases/download/v${SITO_VERSION}/sito-${s_arch}-unknown-linux-musl.tar.gz"; \
-    printf '%s  %s\n' "$s_sha" "$install_dir/sito.tar.gz" | sha256sum --check --strict; \
-    tar -xzf "$install_dir/sito.tar.gz" -C "$install_dir" ./sito; \
-    install -m 0755 "$install_dir/sito" /usr/local/bin/sito; \
-    sito --version | grep -qx "sito ${SITO_VERSION}"; \
     rm -rf "$install_dir" /var/lib/apt/lists/*
 
 # ssh wrapper: pins -F to a mounted config (/home/node/.ssh/config).
@@ -81,6 +68,8 @@ WORKDIR /app
 COPY --from=build-node /app/node_modules ./node_modules
 COPY --from=build-node /app/package.json ./package.json
 COPY --from=build-node /app/dist ./dist
+# Masking and review hints of the guard, compiled from the Rust in this folder (ADR 0022). CI builds it again and compares.
+COPY hooks/hooks.wasm hooks/worker.mjs ./hooks/
 COPY docs/web/assets/splicedock-mark.svg docs/web/assets/space-grotesk-latin-*.woff2 docs/web/assets/space-mono-latin-*.woff2 docs/web/assets/OFL-SpaceGrotesk.txt docs/web/assets/OFL-SpaceMono.txt ./docs/web/assets/
 
 # Credential minting adapters used by `credential_providers` entries (type: command).

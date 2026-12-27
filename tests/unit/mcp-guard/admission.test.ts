@@ -46,6 +46,30 @@ describe('admission service', () => {
     expect(out.decision?.action).toBe('hold');
   });
 
+  it('says in a new review what to read first, which changes neither the decision nor the digest', async () => {
+    const passage = { tool: 'a', passage: 'x', marked: true };
+    const with_ = (readFirst: () => Promise<readonly (typeof passage)[]>) =>
+      createAdmissionService({ repo, enabled: true, plan: emptyPlan, now: () => 100 + n++, newId: () => `a${n++}`, readFirst });
+    const plain = await svc(true).admit(input());
+    const findings = async (): Promise<unknown> => JSON.parse((await repo.getReview('mcp:svc', plain.subjectDigest!, plain.findingsDigest!))?.findingsJson ?? '{}');
+    expect(await findings()).not.toHaveProperty('readFirst');
+
+    const other = input({ subjectKey: 'mcp:other' });
+    const first = await with_(async () => [passage]).admit(other);
+    expect(first).toMatchObject({ admitted: false, findingsDigest: plain.findingsDigest });
+    const row = await repo.getReview('mcp:other', first.subjectDigest!, first.findingsDigest!);
+    expect(JSON.parse(row?.findingsJson ?? '{}')).toMatchObject({ readFirst: [passage] });
+
+    // A review opens without it, too, and nobody is asked when there is none to open.
+    const broken = with_(async () => { throw new Error('hooks_timeout'); });
+    const third = await broken.admit(input({ subjectKey: 'mcp:third' }));
+    expect(third.decision?.action).toBe('hold');
+    await repo.decideReview('mcp:third', third.subjectDigest!, third.findingsDigest!, 'approved', 'op', 200);
+    let asked = 0;
+    expect((await with_(async () => { asked++; return []; }).admit(input({ subjectKey: 'mcp:third' }))).admitted).toBe(true);
+    expect(asked).toBe(0);
+  });
+
   it('admits once the bound review is approved, and stays admitted on same digest', async () => {
     const s = svc(true);
     const first = await s.admit(input());

@@ -78,24 +78,6 @@ jobs:
           bin_dir="$install_dir/gh_${version}_linux_${arch}/bin"
           "$bin_dir/gh" --version | grep -F "gh version ${version} "
           echo "$bin_dir" >> "$GITHUB_PATH"
-      # The same version and digest as in the Dockerfile; tests/unit/mcp-guard/sito.test.ts compares them.
-      - name: Install pinned sito for the masking tests
-        shell: bash
-        env:
-          SITO_VERSION: 1.7.0
-          SITO_SHA256: 151214113c580b509aa3115a4bf1e34189d1eba4f66a8184979bc1522279f58c
-        run: |
-          set -euo pipefail
-          install_dir="${RUNNER_TEMP}/sito-${SITO_VERSION}"
-          mkdir -p "$install_dir"
-          cd "$install_dir"
-          archive=sito-x86_64-unknown-linux-musl.tar.gz
-          curl --fail --silent --show-error --location --retry 3 -o "$archive" \
-            "https://github.com/kamilrybacki/sito/releases/download/v${SITO_VERSION}/$archive"
-          printf '%s  %s\n' "$SITO_SHA256" "$archive" | sha256sum --check --strict
-          tar -xzf "$archive" ./sito
-          ./sito --version | grep -qx "sito ${SITO_VERSION}"
-          echo "$install_dir" >> "$GITHUB_PATH"
       - run: npm ci
       - run: npx tsc --noEmit
       # Tests were outside every tsconfig, so stale fixtures typed against
@@ -125,8 +107,30 @@ jobs:
       - name: Smoke-test the npm package
         run: scripts/smoke/run-npm.sh
 
+  # hooks.wasm is in the repository, so nobody needs Rust to work on Splicedock. This proves that it is what its source says.
+  hooks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the Rust that build.sh asks for
+        run: |
+          version="$(sed -n 's/^RUST=//p' hooks/build.sh)"
+          rustup toolchain install "$version" --profile minimal --component rust-src,clippy,rustfmt
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
+      - run: hooks/build.sh --check
+      - name: Format, lints and tests
+        working-directory: hooks
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --all-targets --features tune -- -D warnings
+          cargo test --locked
+      - name: The weights follow from the labels, and their laws are proven
+        working-directory: hooks
+        run: cargo kintsugi check
+
   image:
-    needs: test
+    needs: [test, hooks]
     # main publishes :latest; a release tag (vX.Y.Z) publishes :vX.Y.Z. Both get :<sha>.
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/deploy-test/')
     runs-on: ubuntu-latest
@@ -183,7 +187,7 @@ jobs:
   # commit and run this workflow on the tag, which publishes it. GitHub starts no
   # workflow for a tag pushed with GITHUB_TOKEN, hence the explicit start.
   tag:
-    needs: test
+    needs: [test, hooks]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'kamilrybacki/splicedock'
     runs-on: ubuntu-latest
     permissions:
@@ -210,7 +214,7 @@ jobs:
           gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$tag"
 
   npm:
-    needs: test
+    needs: [test, hooks]
     # A release tag (vX.Y.Z) publishes the same version to the npm registry.
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
