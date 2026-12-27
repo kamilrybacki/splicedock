@@ -24,10 +24,16 @@ A single MCP gateway for tools, profiles, policies, and Code Mode.</p>
 </p>
 
 <p align="center">
-  <a href="https://docs.splicedock.dev/demos.html#demo-overview-tool"><img src="docs/web/assets/demos/demo-01-overview-and-add-tool.jpg" width="720" alt="The Splicedock admin UI: Overview page and adding a tool"></a>
+  <img src="docs/web/assets/demos/demo-15-approve-from-phone.gif" width="830" alt="An agent asks to delete 48,211 rows through Splicedock. The call waits until Approve is pressed on a phone, then it runs.">
 </p>
 
-<p align="center"><sub>▶ <a href="https://docs.splicedock.dev/demos.html#demo-overview-tool">Watch: Overview and adding a tool in the web UI</a></sub></p>
+<p align="center">Your agent wants to delete 48,211 rows. <strong>It waits until you say yes, also from your phone.</strong></p>
+
+Try it on your computer. No configuration, no account, made-up data:
+
+```bash
+npx splicedock demo
+```
 
 <p align="center">
   <img src="docs/assets/cable-divider.svg" width="216" height="18" alt="">
@@ -98,6 +104,38 @@ change its mode. Sources are fetched only with `mcp_guard.enabled: true`.
 
 ## <img src="docs/assets/section-terminal.svg" width="30" height="24" alt="">Quickstart
 
+One command starts the gateway, the Admin UI and a pretend agent with a
+made-up database. It needs Node.js 22 or later:
+
+```bash
+npx splicedock demo
+```
+
+Or use the container image:
+
+```bash
+docker run --rm -it -p 127.0.0.1:8788:8788 -p 127.0.0.1:8789:8789 \
+  ghcr.io/kamilrybacki/splicedock demo
+```
+
+The agent makes three calls. Listing the tables runs, dropping one is denied by
+the policy, and deleting rows waits for you. Open the Admin UI at the printed
+address, sign in with the printed token and press **Approve** or **Reject**. The
+terminal shows what happens to the call.
+
+The demo then prints a command that connects Claude Code to the same gateway.
+Ctrl-C stops everything and deletes its files. To approve from a phone, the
+Admin UI needs an [HTTPS address](https://docs.splicedock.dev/webui.html#phone).
+
+<p align="center">
+  <a href="https://docs.splicedock.dev/demos.html#demo-overview-tool"><img src="docs/web/assets/demos/demo-01-overview-and-add-tool.jpg" width="720" alt="The Splicedock admin UI: Overview page and adding a tool"></a>
+</p>
+
+<p align="center"><sub>▶ <a href="https://docs.splicedock.dev/demos.html#demo-overview-tool">Watch: Overview and adding a tool in the web UI</a></sub></p>
+
+<details>
+<summary>Run a first call from a checkout, with your own configuration file</summary>
+
 Install Git, Node.js 22, and npm. Use a local machine with ports `8788` and
 `8789` available. The demo exposes `demo__version`, a read-only tool that
 prints the gateway’s Node.js version.
@@ -136,6 +174,8 @@ The example creates a short-lived profile token, lists tools, calls
 </p>
 
 <p align="center"><sub>▶ <a href="https://docs.splicedock.dev/demos.html#demo-quickstart">Watch: the quickstart, from a built checkout to the first tool call</a></sub></p>
+
+</details>
 
 ### Let your agent install it
 

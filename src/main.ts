@@ -715,6 +715,13 @@ async function main(): Promise<void> {
 const answer = answerTo(process.argv[2]);
 if (process.argv[2] === 'db') {
   void import('./services/database/adapters/cli/migrate.js').then(m => m.runDbCli(process.argv.slice(3), process.env)).then(code => process.exit(code));
+} else if (process.argv[2] === 'demo') {
+  const stopped = new AbortController();
+  // SIGHUP too: it arrives when the terminal closes, and the gateway would take it as "reload".
+  for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(name, () => { stopped.abort(); });
+  void import('./demo.js')
+    .then(m => m.runDemo({ env: process.env, say: line => { process.stdout.write(`${line}\n`); }, signal: stopped.signal }))
+    .then(code => process.exit(code));
 } else if (answer) {
   process.stdout.write(`${answer.text}\n`);
   process.exit(answer.code);

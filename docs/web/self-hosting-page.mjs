@@ -204,6 +204,7 @@ const ENVIRONMENT = [
   ['Admin port, logs and traces', [
     ['SPLICEDOCK_METRICS_TOKEN', 'none', `The bearer token for ${c('/metrics')}. Without it everybody who reaches the admin port can read the metrics. ${c('server.metrics_token_env')} can name another variable.`],
     ['SPLICEDOCK_AUTHELIA_SECRET', 'none', `For a proxy that signs people in itself, such as Authelia. A request to the admin pages with this value in the header ${c('x-splicedock-authelia')} counts as signed in as ${c('admin')}.`],
+    ['SPLICEDOCK_DEMO_HOST', '127.0.0.1', `Where ${c('splicedock demo')} listens. The image sets it to ${c('0.0.0.0')}, because a published port needs that inside a container.`],
     ['SPLICEDOCK_LOG_LEVEL, SPLICEDOCK_LOG_FORMAT', 'info, json', `Win over the ${link('observability.html#logging', 'settings in the YAML')}.`],
     ['OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_HEADERS', 'none', `Where ${link('observability.html#otlp', 'traces')} go.`],
   ]],
