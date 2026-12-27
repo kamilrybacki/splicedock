@@ -130,6 +130,18 @@ describe('maskExceptHandles', () => {
     });
   });
 
+  it('masks a password from the environment that has an id in it', async () => {
+    const secrets = [`${key}/part`, `x9/${key}+${key}`, `"${key}"\\${key}`];
+    const own = createHooks({ variables: Object.fromEntries(secrets.map((secret, i) => [`SERVICE_${i}_PASSWORD`, secret])) });
+    try {
+      for (const secret of secrets) for (const value of forms({ id: key, log: `got ${secret} from ${key}`, items: [secret] })) {
+        const masked = JSON.stringify(await maskExceptHandles(value, own));
+        expect(masked).not.toMatch(/\/part|x9|\+/);
+        expect(masked.split('[secret-')).toHaveLength(3);
+      }
+    } finally { own.close(); }
+  });
+
   it('finds a token next to a handle as well as without one', async () => {
     for (const value of forms({ id: key, access_token: `evt_${key}`, cursor: key })) {
       const masked = JSON.stringify(await mask(value));

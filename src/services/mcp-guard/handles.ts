@@ -101,6 +101,12 @@ function findIds(json: string): Set<string> {
   return new Set([...ids].filter(id => !called.has(id)));
 }
 
+function countWords(json: string): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const word of json.match(WORD) ?? []) counts.set(word, (counts.get(word) ?? 0) + 1);
+  return counts;
+}
+
 const checksum = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 32);
 const CHECKSUMS = /[0-9a-f]{32,}/g;
 
@@ -165,7 +171,8 @@ async function maskText(json: string, mark: string, masker: SecretMasker): Promi
     return parts.join('') + words(json.slice(last));
   };
 
-  const known = await masker.maskKnown(rewrite(() => undefined));
+  const renamed = rewrite(() => undefined);
+  const known = await masker.maskKnown(renamed);
   const intact = new Set<number>();
   for (const { index, 0: found, 1: i } of known.matchAll(marks)) {
     const handle = handles[Number(i)];
@@ -176,6 +183,9 @@ async function maskText(json: string, mark: string, masker: SecretMasker): Promi
   held.forEach((id, i) => { if (intact.has(i) && IN_QUESTION.test(id)) harmless.add(id); });
   // A value can stand under several names, and one of them can say that it is a secret.
   held.forEach((id, i) => { if (!intact.has(i)) harmless.delete(id); });
+  // It can also be a part of a secret that a rule knows, such as `<id>/part`. With something else in its place, nobody would know that one again.
+  const [all, left] = [countWords(renamed), countWords(known)];
+  for (const id of harmless) if ((left.get(id) ?? 0) < (all.get(id) ?? 0)) harmless.delete(id);
 
   for (let round = 1; ; round++) {
     const sums = new Map<string, string>();
