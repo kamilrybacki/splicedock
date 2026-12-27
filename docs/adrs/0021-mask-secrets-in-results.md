@@ -30,6 +30,11 @@ author as Splicedock. It runs on the machine of the gateway and connects to noth
   the agent. A match needs a digit now, because a real key has one and `sk-learn-is-a-library` does not.
 - **JSON stays JSON.** Pictures and ids stay as they are. Where a masked number stands in JSON that is inside of a text, the placeholder
   gets quotes.
+- **What the next call has to send back stays.** `nextPageToken`, a cursor, `session_id` or the signature of a link that expires looks like
+  a secret. Masked, it is useless: the agent can't get the second page of a list, because a call with a placeholder is refused. So sito sees such a
+  field under a name that says nothing, for example `etag`. Its value still counts: a password from the environment or a key of a known form is masked
+  under every name. Without this, sito masks at least 9 of 10 page tokens, and with it about 1 in 100. In the projects below, all 1,836 secrets that were
+  found before are still found.
 - **The agent is told.** A line at the end of the result says how many secrets were masked and that a placeholder is not the
   value.
 
