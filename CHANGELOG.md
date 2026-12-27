@@ -6,6 +6,21 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [8.2.1] - 2026-12-27
+
+### Fixed
+
+- **Ids are no longer masked in links and logs.** MCP Guard took many ids for secrets when they also stood in a link, and ULIDs
+  almost everywhere. The agent could not use them in the next call. A value that a result calls an id, a cursor or a page token now stays
+  wherever it stands. A UUID, a ULID, an id of MongoDB and the address of a Google document are recognized without a name.
+- **JSON in a text stays valid.** When a server answered with JSON in a text, a commit or an id after a line break was often masked, and the
+  JSON was broken after that. A key after a line break was missed. Both are fixed.
+
+### Added
+
+- **`allow_secrets: true` on an `mcp_proxy` server** lets agents read the secrets that it returns, for example from Vault. Its results are neither
+  masked nor blocked. All other servers stay as they are.
+
 ## [8.2.0] - 2026-12-27
 
 ### Changed
