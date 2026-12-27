@@ -32,7 +32,8 @@ A single MCP gateway for tools, profiles, policies, and Code Mode.</p>
 Try it on your computer. No configuration, no account, made-up data:
 
 ```bash
-npx splicedock demo
+docker run --rm -it --pull always -p 127.0.0.1:8788:8788 -p 127.0.0.1:8789:8789 \
+  ghcr.io/kamilrybacki/splicedock demo
 ```
 
 <p align="center">
@@ -105,18 +106,15 @@ change its mode. Sources are fetched only with `mcp_guard.enabled: true`.
 ## <img src="docs/assets/section-terminal.svg" width="30" height="24" alt="">Quickstart
 
 One command starts the gateway, the Admin UI and a pretend agent with a
-made-up database. It needs Node.js 22 or later:
+made-up database. It needs Docker:
 
 ```bash
-npx splicedock demo
-```
-
-Or use the container image:
-
-```bash
-docker run --rm -it -p 127.0.0.1:8788:8788 -p 127.0.0.1:8789:8789 \
+docker run --rm -it --pull always -p 127.0.0.1:8788:8788 -p 127.0.0.1:8789:8789 \
   ghcr.io/kamilrybacki/splicedock demo
 ```
+
+Without Docker, `npx splicedock demo` does the same with Node.js 22 or later. It
+is in the npm package from the first release after 8.1.0.
 
 The agent makes three calls. Listing the tables runs, dropping one is denied by
 the policy, and deleting rows waits for you. Open the Admin UI at the printed
