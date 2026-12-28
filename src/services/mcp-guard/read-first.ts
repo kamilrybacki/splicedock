@@ -1,5 +1,5 @@
 // What a reviewer should read first. Whoever approves an MCP server can't read the descriptions of forty tools with the
-// same care, and an order to the model is one sentence in one of them. This picks the three tools whose text looks most like
+// same care, and an order to the model is one sentence in one of them. This picks the five tools whose text looks most like
 // one. It never decides anything: a poisoned server that isn't picked needs a review like every other.
 
 import type { ManifestProjection, NamedItem } from '../../contracts/internal/mcp-guard/subject.js';
@@ -14,9 +14,9 @@ export interface ReadFirst {
   readonly marked: boolean;
 }
 
-const SHOWN = 3;
-/** Below this, nothing about a passage is unusual. */
-const LEAST = 0.3;
+const SHOWN = 5;
+/** More than half of ordinary tools have nothing above this. */
+const LEAST = 0.15;
 const LONGEST = 400;
 const HIDDEN = new RegExp(HIDDEN_UNICODE.source, 'gu');
 

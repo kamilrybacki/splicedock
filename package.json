@@ -35,6 +35,8 @@
     "!dist/**/*.d.ts.map",
     "hooks/hooks.wasm",
     "hooks/worker.mjs",
+    "hooks/meaning.bin",
+    "hooks/meaning-LICENSE.txt",
     "scripts/mint",
     "docs/web/examples",
     "splicedock.example.yaml",

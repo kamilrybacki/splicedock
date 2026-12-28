@@ -191,6 +191,7 @@ These warning lines help explain refused MCP requests:
 | `mcp guard cannot read the list of secrets` | `variable`, `file`. Once at the start: the file in `SITO_ALWAYS_SECRET_FILE` cannot be read. Masking works without it. |
 | `mcp guard skipped a part of the list of secrets` | `variable`, `wrong`, the lines that make no sense. The others count. |
 | `mcp guard could not mask` | `reason` (for example `hooks_timeout`), `effect`. At most once a minute. |
+| `mcp guard read a server without the language model` | `reason` (`slow`: the time was over before all passages were read; `hooks_failed`: `hooks/meaning.bin` is missing or belongs to another version; or for example `hooks_timeout`), `effect`. The review shows what the small network picked. At most once a minute. |
 | `mcp guard discarded late result` | `tool`, `reason` (`not-admitted`), `cause` (`not-admitted`, `generation-changed`, `evidence-stale` or `guard-unavailable`), `subject` (for example `mcp_proxy:<name>`). The call may already have reached the upstream and taken effect, although no result was returned. The audit rule is `mcp_guard.not_admitted:<cause> <subject>`. |
 | `mcp request failed` | `status`, `error_type`. For a 413 (`entity.too.large`) also `declared_bytes` (the request's `Content-Length`) and `limit_bytes` (`server.max_request_bytes`). |
 

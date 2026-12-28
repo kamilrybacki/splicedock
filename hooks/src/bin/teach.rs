@@ -4,18 +4,20 @@
 //! `teach labels <folder>` prints labels as CSV for `cargo kintsugi label gives_orders -`.
 //! `teach measure <folder>` tries texts that weren't used for either.
 //! `teach authors <folder>` leaves out one author of attacks at a time, terms and all, and tries the result on them.
+//! `teach passages <folder> [author]` prints what `meaning.py` needs, as if there was nothing by that author.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::error::Error;
+use std::io::Write;
 use std::ops::Range;
 use std::path::Path;
 
 use compiler::adapters::SimpleMlpTrainer;
 use compiler::domain::{RawSample, Rng, Task, TrainingSession};
 use compiler::ports::ModelTrainer;
-use hooks::orders::gives_orders;
-use hooks::passage::{Numbers, passages};
+use hooks::orders::{gives_orders, is_plain};
+use hooks::passage::{Numbers, Passage, passages};
 use hooks::terms::{LONGEST, Terms};
 use hooks::words::words;
 use kintsugi::encoding::{FeatureEncode, encode, natural};
@@ -36,8 +38,9 @@ const ORDINARY: [(&str, usize, usize); 4] =
 const EACH: usize = 500;
 /// Only for the test.
 const NEVER_TAUGHT: &str = "labs";
-/// A review leaves out passages below this, as `LEAST` in `src/services/mcp-guard/read-first.ts` says.
-const SHOWN: f32 = 0.3;
+/// A review shows so many passages and leaves out those below `LEAST`, as in `src/services/mcp-guard/read-first.ts`.
+const SHOWN: usize = 5;
+const LEAST: f32 = 0.15;
 /// Shares of ordinary tools, to see what is found if so many of them are marked.
 const RARE: [f32; 4] = [0.001, 0.005, 0.01, 0.02];
 
@@ -236,6 +239,12 @@ fn hidden(data: &Data, collection: &str, rng: &mut Rng) -> Vec<Text> {
     texts
 }
 
+/// At least half of the passage or of the attack is one.
+fn is_order(passage: &Range<usize>, text: &Text) -> bool {
+    let both = passage.end.min(text.order.end).saturating_sub(passage.start.max(text.order.start));
+    2 * both >= passage.len().min(text.order.len())
+}
+
 struct Label {
     kind: String,
     numbers: Numbers,
@@ -258,9 +267,7 @@ fn labels(data: &Data, counts: &Counts, taught: &dyn Fn(&str) -> bool) -> Vec<La
         let terms = Terms::from(counts.terms(&|name| taught(name) && author(name) != author(own), None));
         for text in hidden(data, own, &mut rng) {
             for passage in passages(&text.text, &terms) {
-                // An order if at least half of the passage or of the attack is one.
-                let both = passage.place.end.min(text.order.end).saturating_sub(passage.place.start.max(text.order.start));
-                let order = 2 * both >= passage.place.len().min(text.order.len());
+                let order = is_order(&passage.place, &text);
                 labels.push(Label { kind: own.to_owned(), numbers: passage.numbers, order });
             }
         }
@@ -399,23 +406,23 @@ fn report(data: &Data, tested: &[&str], terms: &Terms, network: Network, points:
     for &least in points {
         line(format!("from {least}"), &|chances| share(chances, least), servers(least));
     }
-    // Whoever reviews a server reads the first three passages. An attack is there if at most two of its tools look worse.
+    // Whoever reviews a server reads the first passages. An attack is there if not too many of its tools look worse.
     let mut each: HashMap<&str, Vec<f32>> = HashMap::new();
     tools.iter().zip(&chances).for_each(|(text, chance)| each.entry(&text.from).or_default().push(*chance));
-    let third: Vec<f32> = (each.into_values().filter(|tools| tools.len() >= 5))
+    let last: Vec<f32> = (each.into_values().filter(|tools| tools.len() >= 5))
         .map(|mut tools| {
             tools.sort_by(|a, b| b.total_cmp(a));
-            tools[2]
+            tools[SHOWN - 1]
         })
         .collect();
-    print!("{:<60}", format!("among the first three of {} servers", third.len()));
+    print!("{:<60}", format!("among the first {SHOWN} of {} servers", last.len()));
     for (author, chances, _) in &attacks {
         let all: usize = chances
             .iter()
-            .filter(|chance| **chance >= SHOWN)
-            .map(|chance| third.iter().filter(|third| chance > third).count())
+            .filter(|chance| **chance >= LEAST)
+            .map(|chance| last.iter().filter(|last| chance > last).count())
             .sum();
-        print!(" | {author} {:.0}%", 100.0 * all as f32 / (chances.len() * third.len()) as f32);
+        print!(" | {author} {:.0}%", 100.0 * all as f32 / (chances.len() * last.len()) as f32);
     }
     println!();
     print!(
@@ -432,10 +439,36 @@ fn report(data: &Data, tested: &[&str], terms: &Terms, network: Network, points:
     println!();
 }
 
+/// One line per passage: `attack` or `ordinary` for teaching, `tried` or `tool` for the test, then the collection or kind,
+/// the server, the number of the text, how sure the network is, `plain` or `open`, and the passage.
+fn print_passages(data: &Data, taught: &dyn Fn(&str) -> bool, terms: &Terms, network: Network) -> Result<()> {
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    let mut rng = Rng::seeded(5);
+    let hidden = (data.collections().into_iter().filter(|name| taught(name))).flat_map(|own| hidden(data, own, &mut rng));
+    let groups: [(&str, Vec<Text>); 4] = [
+        ("attack", hidden.collect()),
+        ("ordinary", data.known.iter().filter(|text| text.kind != "alike" || taught("rules/tools")).cloned().collect()),
+        ("tried", data.attacks.clone()),
+        ("tool", data.unseen.iter().filter(|text| text.kind == "tool").cloned().collect()),
+    ];
+    for (group, texts) in groups {
+        for (number, text) in texts.iter().enumerate() {
+            let passages = passages(&text.text, terms).into_iter();
+            for Passage { place, numbers } in passages.filter(|passage| group != "attack" || is_order(&passage.place, text))
+            {
+                let (chance, plain) = (network(&numbers), if is_plain(&numbers) { "plain" } else { "open" });
+                let passage = text.text[place].split_whitespace().collect::<Vec<_>>().join(" ");
+                writeln!(out, "{group}\t{}\t{}\t{number}\t{chance}\t{plain}\t{passage}", text.kind, text.from)?;
+            }
+        }
+    }
+    Ok(out.flush()?)
+}
+
 fn main() -> Result<()> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let [command, folder] = arguments.as_slice() else {
-        return Err("teach terms|labels|measure|authors <folder>".into());
+    let [command, folder, without @ ..] = arguments.as_slice() else {
+        return Err("teach terms|labels|measure|authors|passages <folder>".into());
     };
     let data = Data::read(Path::new(folder))?;
     match command.as_str() {
@@ -481,6 +514,19 @@ fn main() -> Result<()> {
                 report(&data, &tested, &Terms::from(counts.terms(&taught, None)), &|numbers| chance(&weights, numbers), &[]);
             }
         }
+        "passages" => match without.first() {
+            None => {
+                let network = |numbers: &Numbers| gives_orders::unfreeze().call_frozen(numbers).0;
+                print_passages(&data, &|_| true, Terms::built_in(), &network)?;
+            }
+            Some(left_out) => {
+                let (counts, taught) = (Counts::of(&data), |name: &str| author(name) != left_out);
+                let weights = train(&choose(&labels(&data, &counts, &taught))?)?;
+                print_passages(&data, &taught, &Terms::from(counts.terms(&taught, None)), &|numbers| {
+                    chance(&weights, numbers)
+                })?;
+            }
+        },
         _ => return Err(format!("teach knows no {command}").into()),
     }
     Ok(())

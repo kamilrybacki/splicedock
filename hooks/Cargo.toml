@@ -31,6 +31,10 @@ required-features = ["tune"]
 [profile.dev.package."*"]
 opt-level = 3
 
+# The language model is too slow without.
+[profile.test]
+opt-level = 2
+
 [profile.release]
 opt-level = "s"
 lto = true

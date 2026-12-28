@@ -1,5 +1,5 @@
 // Hooks of the MCP guard that are written in Rust (ADR 0022): masking of secrets in results (ADR 0021) and the passages that
-// a reviewer should read first.
+// a reviewer should read first (ADR 0023).
 
 import { readFile } from 'node:fs/promises';
 import type { ManifestProjection } from './contracts/internal/mcp-guard/subject.js';
@@ -33,7 +33,16 @@ async function readNames(file: string | undefined, log: Log): Promise<string> {
 }
 
 export async function createGuardHooks(masks: () => Promise<boolean>, log: Log, options: HooksOptions = {}, now = Date.now): Promise<GuardHooks | undefined> {
-  const hooks = createHooks({ ...options, names: options.names ?? await readNames(process.env[LIST], log) });
+  const last = new Map<string, number>();
+  const warn = (message: string, fields: Record<string, unknown>): void => {
+    if (now() - (last.get(message) ?? Number.NEGATIVE_INFINITY) < QUIET_MS) return;
+    last.set(message, now());
+    log.warn(message, fields);
+  };
+  const hooks = createHooks({
+    onWithoutModel: reason => warn('mcp guard read a server without the language model', { reason, effect: 'the small network alone picked what to read first' }),
+    ...options, names: options.names ?? await readNames(process.env[LIST], log),
+  });
   try {
     const wrong = await hooks.check();
     if (wrong) log.warn('mcp guard skipped a part of the list of secrets', { variable: LIST, wrong: wrong.split('\n') });
@@ -42,12 +51,6 @@ export async function createGuardHooks(masks: () => Promise<boolean>, log: Log, 
     log.warn('mcp guard has no hooks', { reason: error instanceof Error ? error.message : 'unknown', effect: `${BLOCKED}, and reviews don't say what to read first` });
     return undefined;
   }
-  let last = Number.NEGATIVE_INFINITY;
-  const warn = (message: string, fields: Record<string, unknown>): void => {
-    if (now() - last < QUIET_MS) return;
-    last = now();
-    log.warn(message, fields);
-  };
   return {
     masking: {
       masker: hooks,

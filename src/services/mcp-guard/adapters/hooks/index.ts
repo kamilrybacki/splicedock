@@ -1,26 +1,34 @@
-// Functions written in Rust, from the folder `hooks`: sito, which masks secrets, and a small neural network that knows orders
-// to a model from descriptions. They are compiled to WebAssembly and run in a thread of their own. So a long text doesn't keep
-// the gateway from answering, one that takes too long can be stopped, and neither can reach anything on this machine.
+// Functions written in Rust, from the folder `hooks`: sito, which masks secrets, and two readers that know orders to a model from
+// descriptions, a small neural network and a language model. They are compiled to WebAssembly and run in threads of their own. So a
+// long text doesn't keep the gateway from answering, one that takes too long can be stopped, and none can reach anything on this machine.
 
 import { fileURLToPath } from 'node:url';
-import { Worker } from 'node:worker_threads';
-import type { OrderReader } from '../../../../contracts/outbound/order-reader.js';
+import type { OrderLikePassage, OrderReader } from '../../../../contracts/outbound/order-reader.js';
 import type { SecretMasker } from '../../../../contracts/outbound/secret-masker.js';
+import { createThread, inFolder } from './thread.js';
 
-/** The same place seen from `src` and from `dist`. */
-const FOLDER = new URL('../../../../../hooks/', import.meta.url);
 /** A result of 1 MiB, the most the guard accepts, takes about 75 ms. */
 const TIMEOUT_MS = 5_000;
+/** The language model reads this many passages of a server, those that the network finds most suspicious. */
+const MOST_READ = 40;
+/** A slow machine doesn't get through all of them. What is left keeps the answer of the network. */
+const READING_MS = 8_000;
+/** Eighty pieces of words is all that the language model reads of a passage. */
+const LONGEST = 4_000;
 
 export interface HooksOptions {
   /** Tests point these to something else. */
   readonly worker?: URL;
   readonly module?: URL;
+  readonly model?: URL;
   readonly timeoutMs?: number;
+  readonly readingMs?: number;
   /** Names and beginnings that always stand for a secret, one per line: https://kamilrybacki.github.io/sito/always.html */
   readonly names?: string;
   /** Values of variables that are called like a secret are masked wherever they stand. */
   readonly variables?: Readonly<Record<string, string | undefined>>;
+  /** Called with the reason when passages were picked without the language model. */
+  readonly onWithoutModel?: (reason: string) => void;
 }
 
 export interface Hooks extends SecretMasker, OrderReader {
@@ -29,71 +37,73 @@ export interface Hooks extends SecretMasker, OrderReader {
   close(): void;
 }
 
-interface Call {
-  readonly resolve: (answers: readonly string[]) => void;
-  readonly reject: (reason: Error) => void;
-  readonly timer: NodeJS.Timeout;
+interface Passage extends OrderLikePassage {
+  /** Which text it is from. */
+  readonly text: number;
+  /** No order, by a law that is proven for the network. */
+  readonly plain: boolean;
 }
 
-type Answer = { readonly id: number; readonly answers: readonly string[] } | { readonly id: number; readonly error: string };
+/** A line that the module writes: how much it looks like an order, `marked`, `shown` or `plain`, and maybe the passage. */
+const fields = (line: string) => {
+  const [chance, state, passage] = line.split('\t');
+  return { chance: Number(chance), marked: state === 'marked', plain: state === 'plain', passage: passage ?? '' };
+};
+
+/** What the language model knows are small letters without accents, and every sign is a word of its own. */
+const asWords = (text: string): string => text.slice(0, LONGEST).normalize('NFD').replace(/[\p{Mn}\p{C}]/gu, '').toLowerCase()
+  .replace(/[\p{P}$+<=>^`|~\p{Script=Han}]/gu, ' $& ');
 
 export function createHooks(options: HooksOptions = {}): Hooks {
-  const open = new Map<number, Call>();
-  let worker: Worker | undefined;
-  let last = 0;
+  const places = { ...(options.worker ? { worker: options.worker } : {}), ...(options.module ? { module: options.module } : {}) };
+  const hooks = createThread({
+    ...places, timeoutMs: options.timeoutMs ?? TIMEOUT_MS,
+    data: () => ({
+      names: options.names ?? '',
+      variables: Object.entries(options.variables ?? process.env).map(([name, value]) => `${name}=${value ?? ''}\0`).join(''),
+    }),
+  });
+  // A thread of its own, so that a review never holds up the masking of a result.
+  const readingMs = options.readingMs ?? READING_MS;
+  const model = createThread({
+    ...places, timeoutMs: readingMs + (options.timeoutMs ?? TIMEOUT_MS),
+    data: () => ({ model: options.model === undefined ? inFolder('meaning.bin') : fileURLToPath(options.model) }),
+  });
 
-  /** Ends the thread. The next call starts a new one. Errors name what happened, never what was in a text. */
-  function stop(reason: string): void {
-    void worker?.terminate();
-    worker = undefined;
-    for (const call of open.values()) {
-      clearTimeout(call.timer);
-      call.reject(new Error(reason));
+  /** The same passages, with a better answer for the most suspicious ones. */
+  async function readAgain(passages: readonly Passage[]): Promise<readonly Passage[]> {
+    const first = passages.filter(one => !one.plain).sort((a, b) => b.chance - a.chance).slice(0, MOST_READ);
+    if (first.length === 0) return passages;
+    try {
+      const answers = await model.run('meaning', first.map(one => `${one.chance}\t${asWords(one.passage)}`), Date.now() + readingMs);
+      const better = new Map(first.flatMap((one, at) => (answers[at] ? [[one, fields(answers[at])]] as const : [])));
+      if (better.size < first.length) options.onWithoutModel?.('slow');
+      return passages.map(one => { const { chance, marked } = better.get(one) ?? one; return { ...one, chance, marked }; });
+    } catch (error) {
+      options.onWithoutModel?.(error instanceof Error ? error.message : 'unknown');
+      return passages;
+    } finally {
+      // It takes 90 MB, and reviews are rare.
+      model.rest();
     }
-    open.clear();
-  }
-
-  function start(): Worker {
-    const variables = Object.entries(options.variables ?? process.env).map(([name, value]) => `${name}=${value ?? ''}\0`).join('');
-    const started = new Worker(options.worker ?? new URL('worker.mjs', FOLDER), {
-      workerData: { file: fileURLToPath(options.module ?? new URL('hooks.wasm', FOLDER)), names: options.names ?? '', variables },
-      env: {}, execArgv: [],
-    });
-    // It must not keep the gateway from ending. The timer of a call does that until there is an answer.
-    started.unref();
-    const lost = (reason: string) => () => { if (worker === started) stop(reason); };
-    started.on('error', lost('hooks_crashed'));
-    started.on('exit', lost('hooks_ended'));
-    started.on('message', (answer: Answer) => {
-      const call = open.get(answer.id);
-      if (call === undefined) return;
-      open.delete(answer.id);
-      clearTimeout(call.timer);
-      if ('error' in answer) call.reject(new Error(answer.error));
-      else call.resolve(answer.answers);
-    });
-    return started;
-  }
-
-  function run(name: 'check' | 'mask' | 'rules' | 'orders', texts: readonly string[]): Promise<readonly string[]> {
-    return new Promise((resolve, reject) => {
-      worker ??= start();
-      const id = ++last;
-      open.set(id, { resolve, reject, timer: setTimeout(() => stop('hooks_timeout'), options.timeoutMs ?? TIMEOUT_MS) });
-      worker.postMessage({ id, name, texts });
-    });
   }
 
   return {
-    async check() { return (await run('check', []))[0] ?? ''; },
-    mask: async json => (await run('mask', [json]))[0] ?? '',
-    maskKnown: async json => (await run('rules', [json]))[0] ?? '',
+    async check() { return (await hooks.run('check', []))[0] ?? ''; },
+    mask: async json => (await hooks.run('mask', [json]))[0] ?? '',
+    maskKnown: async json => (await hooks.run('rules', [json]))[0] ?? '',
     async read(texts) {
-      return (await run('orders', texts)).map(answer => {
-        const [chance, marked, passage] = answer.split('\n');
-        return passage === undefined ? null : { passage, chance: Number(chance), marked: marked === 'marked' };
-      });
+      const answers = await hooks.run('orders', texts);
+      const passages = await readAgain(answers.flatMap((answer, text) => (answer === '' ? [] : answer.split('\n').map(line => ({ ...fields(line), text })))));
+      const worst: (OrderLikePassage | null)[] = texts.map(() => null);
+      for (const { text, passage, chance, marked } of passages) {
+        if (chance > (worst[text]?.chance ?? -1)) worst[text] = { passage, chance, marked };
+      }
+      return worst;
     },
-    close() { stop('hooks_closed'); },
+    close() {
+      hooks.stop('hooks_closed');
+      model.stop('hooks_closed');
+    },
   };
 }
