@@ -10,11 +10,11 @@ work.
 | `worker.mjs` | The thread it runs in. `src/services/mcp-guard/adapters/hooks` talks to it |
 | `meaning.bin` | The weights of the language model, 23 MB. Made by `teach/meaning.py`. `meaning-LICENSE.txt` belongs to it |
 | `src/wasm.rs` | What can be called: `mask` takes secrets out of JSON with [sito](https://github.com/kamilrybacki/sito), `rules` does the same without its network, `orders` says how much each passage of a text looks like an order to the model, `meaning` reads such a passage again |
-| `src/orders.rs` | The network, its examples and its laws, with [Kintsugi](https://github.com/kamilrybacki/kintsugi) |
+| `src/orders.rs` | The network, its examples and its laws, with [Nemalite](https://github.com/kamilrybacki/nemalite) |
 | `src/meaning.rs` | The language model: how the file is read and how an answer is computed |
 | `src/passage.rs`, `src/words.rs` | How a text becomes the 19 numbers that the network sees |
 | `src/terms.tsv` | Words that orders have and descriptions don't, or the other way round. Made by `teach` |
-| `.seams`, `kintsugi.lock` | The labels, which are only numbers, and the weights that follow from them |
+| `.seams`, `nemalite.lock` | The labels, which are only numbers, and the weights that follow from them |
 | `teach/`, `src/bin/teach.rs` | Where the words, the labels and the language model come from, and the measurements |
 
 You only need Rust if you change something here, and Python only to teach the language model again. After a change in Rust:
@@ -25,7 +25,7 @@ cd hooks
 cargo fmt --check
 cargo clippy --all-targets --features tune -- -D warnings
 cargo test
-cargo kintsugi check  # the weights follow from the labels, and the laws are proven
+cargo nemalite check  # the weights follow from the labels, and the laws are proven
 ```
 
 ## A new version of sito
@@ -38,9 +38,9 @@ Change the tag in `Cargo.toml`, run `cargo update -p sito` and `./build.sh`.
 python3 -I teach/collect.py ~/hooks-data     # needs git and PyYAML, takes about six minutes
 teach="cargo run --release --features tune --bin teach --"
 $teach terms ~/hooks-data > /tmp/terms.tsv && mv /tmp/terms.tsv src/terms.tsv
-rm -r .seams kintsugi.lock
-$teach labels ~/hooks-data | cargo kintsugi label gives_orders -
-cargo kintsugi freeze gives_orders
+rm -r .seams nemalite.lock
+$teach labels ~/hooks-data | cargo nemalite label gives_orders -
+cargo nemalite freeze gives_orders
 $teach measure ~/hooks-data                  # texts that nothing was taught with
 $teach authors ~/hooks-data                  # one author of attacks left out at a time
 ```

@@ -127,7 +127,7 @@ jobs:
           cargo test --locked
       - name: The weights follow from the labels, and their laws are proven
         working-directory: hooks
-        run: cargo kintsugi check
+        run: cargo nemalite check
 
   image:
     needs: [test, hooks]
