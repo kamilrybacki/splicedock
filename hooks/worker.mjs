@@ -10,8 +10,8 @@ let hooks;
 /** What is wrong with the list of names. */
 let wrong = '';
 
-function run(name, text) {
-  const bytes = Buffer.from(text, 'utf8');
+function run(name, input) {
+  const bytes = Buffer.from(input);
   // Making room can move the memory, so it has to come first.
   const at = hooks.room(bytes.length);
   new Uint8Array(hooks.memory.buffer, at, bytes.length).set(bytes);
@@ -21,15 +21,20 @@ function run(name, text) {
 
 function start() {
   hooks = new WebAssembly.Instance(module, {}).exports;
+  if (workerData.model !== undefined) {
+    if (run('learn', readFileSync(workerData.model)) !== 'ready') throw new Error('the model is for another version');
+    return;
+  }
   // The list comes first and only once, because it makes the module forget all that it knew.
   wrong = run('list', workerData.names);
   run('know', workerData.variables);
 }
 
-parentPort.on('message', ({ id, name, texts }) => {
+/** After `until`, there is an empty answer for each text that is left. */
+parentPort.on('message', ({ id, name, texts, until = Infinity }) => {
   try {
     if (hooks === undefined || hooks.memory.buffer.byteLength > MOST_MEMORY) start();
-    parentPort.postMessage({ id, answers: name === 'check' ? [wrong] : texts.map(text => run(name, text)) });
+    parentPort.postMessage({ id, answers: name === 'check' ? [wrong] : texts.map(text => (Date.now() < until ? run(name, text) : '')) });
   } catch {
     // The memory is in no good state after this. What went wrong is in no message, because it could quote the text.
     hooks = undefined;

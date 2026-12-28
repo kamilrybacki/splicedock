@@ -23,7 +23,8 @@ cd "$place/source"
 # The standard library is compiled as well, for a small module without messages. Cargo only allows that on a stable
 # compiler if it is told that we mean it.
 export CARGO_HOME="$place/cargo" CARGO_TARGET_DIR="$place/target" RUSTC_BOOTSTRAP=1
-export RUSTFLAGS="-Zlocation-detail=none -Zfmt-debug=none"
+# Every engine since 2021 can multiply several numbers at once.
+export RUSTFLAGS="-Zlocation-detail=none -Zfmt-debug=none -Ctarget-feature=+simd128"
 cargo build --quiet --locked --release --lib --target wasm32-unknown-unknown -Zbuild-std=std,panic_abort
 built="$place/target/wasm32-unknown-unknown/release/hooks.wasm"
 

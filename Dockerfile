@@ -69,7 +69,7 @@ COPY --from=build-node /app/node_modules ./node_modules
 COPY --from=build-node /app/package.json ./package.json
 COPY --from=build-node /app/dist ./dist
 # Masking and review hints of the guard, compiled from the Rust in this folder (ADR 0022). CI builds it again and compares.
-COPY hooks/hooks.wasm hooks/worker.mjs ./hooks/
+COPY hooks/hooks.wasm hooks/worker.mjs hooks/meaning.bin hooks/meaning-LICENSE.txt ./hooks/
 COPY docs/web/assets/splicedock-mark.svg docs/web/assets/space-grotesk-latin-*.woff2 docs/web/assets/space-mono-latin-*.woff2 docs/web/assets/OFL-SpaceGrotesk.txt docs/web/assets/OFL-SpaceMono.txt ./docs/web/assets/
 
 # Credential minting adapters used by `credential_providers` entries (type: command).

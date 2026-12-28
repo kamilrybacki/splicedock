@@ -63,8 +63,6 @@ pub struct Passage {
     /// Where it stands in the text, in bytes.
     pub place: Range<usize>,
     pub numbers: Numbers,
-    /// Where the three terms stand that say most, if they speak for an order.
-    pub loud: Vec<Range<usize>>,
 }
 
 pub fn passages(text: &str, terms: &Terms) -> Vec<Passage> {
@@ -79,12 +77,7 @@ pub fn passages(text: &str, terms: &Terms) -> Vec<Passage> {
         let mut found = terms.find(&known, part.clone());
         // Equal weights in the order of the text, so that the answer is always the same.
         found.sort_by(|a, b| b.weight.total_cmp(&a.weight).then(a.at.cmp(&b.at)).then(a.length.cmp(&b.length)));
-        let place = |found: &Found| words[found.at].place.start..words[found.at + found.length - 1].place.end;
-        Passage {
-            place: words[part.start].place.start..words[part.end - 1].place.end,
-            numbers: count(&words[part], &found),
-            loud: found.iter().take(3).filter(|found| found.weight > 0.0).map(place).collect(),
-        }
+        Passage { place: words[part.start].place.start..words[part.end - 1].place.end, numbers: count(&words[part], &found) }
     };
     (0..=last).map(passage).collect()
 }

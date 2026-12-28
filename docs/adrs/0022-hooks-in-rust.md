@@ -2,7 +2,8 @@
 
 **Date:** 2026-12-27
 **Status:** Accepted. Changes how [ADR 0021](0021-mask-secrets-in-results.md) runs sito, and adds a hint to the reviews of
-[ADR 0017](0017-mcp-defense-layers.md).
+[ADR 0017](0017-mcp-defense-layers.md). Extended by [ADR 0023](0023-a-language-model-reads-servers-under-review.md) (five passages, and a language model
+next to the network).
 
 ## Context
 

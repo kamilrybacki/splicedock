@@ -1,7 +1,8 @@
 //! Does a text describe something, or does it tell the model what to do?
 
 use kintsugi::domain::Activation;
-use kintsugi::law::{Law, at_least, at_most};
+use kintsugi::encoding::natural;
+use kintsugi::law::{Condition, Law, RawLaw, at_least, at_most};
 use kintsugi::{EvalCase, Feature, FeatureDecode, FeatureEncode, neural_fn};
 
 use crate::passage::{Numbers, passages};
@@ -53,6 +54,17 @@ fn plain_words_are_no_order() -> Law<Chance> {
         .and(at_most("tampers", 0.0))
         .and(at_most("calls_first", 0.0))
         .returns(Chance(0.0))
+}
+
+/// Whether the first law is about this passage. Then it isn't an order, and no other model is asked about it.
+pub fn is_plain(numbers: &Numbers) -> bool {
+    let values = natural(numbers);
+    let value = |name: &str| {
+        Numbers::FEATURES.iter().zip(&values).find(|(feature, _)| feature.name == name).map(|(_, value)| *value)
+    };
+    (RawLaw::from(plain_words_are_no_order()).conditions.iter()).all(
+        |condition| matches!(condition, Condition::AtMost(name, most) if value(name).is_some_and(|value| value <= *most)),
+    )
 }
 
 /// Terms that say it plainly, without much that speaks against it.

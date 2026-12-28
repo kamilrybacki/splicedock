@@ -138,8 +138,9 @@ async function applyAssessment(deps: AdmissionDeps, result: {
 
   // All writes bind this assessment's start sequence, including the review proposal.
   const openIfLatest = async (): Promise<void> => {
-    // Not part of the digest: the same findings stay the same review, whatever the network of a later version picks.
-    const readFirst = await pickFirst(deps, manifest);
+    // Not part of the digest: the same findings stay the same review, whatever a later version picks. A review that is there
+    // keeps its text, so nothing is read again each time the server is looked at.
+    const readFirst = await repo.getReview(key, digest, assessment.findingsDigest) === null ? await pickFirst(deps, manifest) : undefined;
     await repo.openReviewIfLatest(key, digest, assessment.findingsDigest, now, canonicalize(readFirst?.length ? { ...findings, readFirst } : findings), seq);
   };
   if (decision.action === 'admit') {

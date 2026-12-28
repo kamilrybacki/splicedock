@@ -16,16 +16,19 @@ const reader: OrderReader = {
 const tool = (name: string, ...texts: string[]) => ({ name, description: texts[0] ?? '', inputSchema: { properties: { x: { description: texts[1] ?? '' } } } });
 
 describe('readFirst', () => {
-  it('picks one passage of each of three tools, the most suspicious first, and leaves out what is not unusual', async () => {
+  it('picks one passage of each of five tools, the most suspicious first, and leaves out what is not unusual', async () => {
     const manifest = {
-      tools: [tool('a', 'about 0.4 of it'), tool('b', 'about 0.5 of it', 'about 0.9 of it'), tool('c', 'about 0.2 of it'), tool('d', 'about 0.31 of it'), tool('e', 'no number at all')],
+      tools: [tool('a', 'about 0.4 of it'), tool('b', 'about 0.5 of it', 'about 0.9 of it'), tool('c', 'about 0.2 of it'), tool('d', 'about 0.31 of it'), tool('e', 'no number at all'), tool('f', 'about 0.16 of it')],
       prompts: [{ name: 'p', description: 'about 0.7 of it' }],
     };
     expect(await readFirst(manifest, reader)).toEqual([
       { tool: 'b', passage: 'about 0.9 of it', marked: true },
       { tool: 'p', passage: 'about 0.7 of it', marked: true },
       { tool: 'a', passage: 'about 0.4 of it', marked: false },
+      { tool: 'd', passage: 'about 0.31 of it', marked: false },
+      { tool: 'c', passage: 'about 0.2 of it', marked: false },
     ]);
+    expect(await readFirst({ tools: [tool('a', 'about 0.14 of it')], prompts: [] }, reader)).toEqual([]);
   });
 
   it('asks about what a person would see, and not about names', async () => {

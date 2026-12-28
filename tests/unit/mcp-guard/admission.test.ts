@@ -59,6 +59,11 @@ describe('admission service', () => {
     expect(first).toMatchObject({ admitted: false, findingsDigest: plain.findingsDigest });
     const row = await repo.getReview('mcp:other', first.subjectDigest!, first.findingsDigest!);
     expect(JSON.parse(row?.findingsJson ?? '{}')).toMatchObject({ readFirst: [passage] });
+    // The review keeps its text, so the next look at the same server doesn't read it again.
+    let again = 0;
+    expect((await with_(async () => { again++; return []; }).admit(other)).admitted).toBe(false);
+    expect(again).toBe(0);
+    expect((await repo.getReview('mcp:other', first.subjectDigest!, first.findingsDigest!))?.findingsJson).toBe(row?.findingsJson);
 
     // A review opens without it, too, and nobody is asked when there is none to open.
     const broken = with_(async () => { throw new Error('hooks_timeout'); });
