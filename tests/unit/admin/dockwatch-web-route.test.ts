@@ -100,6 +100,23 @@ describe('dockwatch approval queue', () => {
     expect(res.body).toContain('aria-label="1 held"');
   });
 
+  it('shows what is new since the last approval, and drops what it does not understand', async () => {
+    const changes = { since: Date.now() - 86_400_000, added: 1, changed: 1, removed: 0, withText: 1, tools: [{ tool: 'add', state: 'changed', parts: ['description'], gone: 'Adds numbers' }, { tool: 'evil', state: '<b>' }, { tool: 'odd', state: 'new', parts: [1] }, null] };
+    const of = (more: object) => ({ ...view, findingsJson: JSON.stringify({ reasons: ['awaiting-review'], readFirst: [{ tool: 'add', passage: 'Adds two numbers', marked: false }], ...more }) });
+    const page = async (more: object): Promise<string> => {
+      const res = await get(await buildWith({ listPending: async () => [of(more)], decide: async () => ({ outcome: 'requested' }) }));
+      await app?.close();
+      return res.body;
+    };
+    const html = await page({ changes });
+    expect(html).toContain('1 new · 1 changed</p>');
+    expect(html).toContain('Adds numbers');
+    expect(html).not.toMatch(/evil|odd/);
+    for (const wrong of [{ changes: null }, { changes: { ...changes, tools: 'x' } }, { changes: { ...changes, since: 'today' } }]) {
+      expect(await page(wrong)).toContain('Read first');
+    }
+  });
+
   it('survives a throwing review port and survives unparseable findings', async () => {
     const a = await buildWith({ listPending: async () => { throw new Error('db down'); }, decide: async () => ({ outcome: 'requested' }) });
     const res = await get(a);

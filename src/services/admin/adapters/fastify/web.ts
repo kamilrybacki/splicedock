@@ -31,7 +31,7 @@ import { renderMetricsPage } from './web/pages/metrics.js';
 import { renderConfigPage } from './web/pages/config.js';
 import { renderGuardSettingsPage } from './web/pages/guard-settings.js';
 import { renderSkillsPage } from './web/pages/skills.js';
-import { parseDockwatchTab, renderDockwatchPage, type DockwatchPagePassage, type DockwatchPageReview, type GuardSwitches, type DockwatchPageState, type DockwatchPoliciesSection } from './web/pages/dockwatch.js';
+import { parseDockwatchTab, renderDockwatchPage, type DockwatchPageChange, type DockwatchPageChanges, type DockwatchPagePassage, type DockwatchPageReview, type GuardSwitches, type DockwatchPageState, type DockwatchPoliciesSection } from './web/pages/dockwatch.js';
 import { registerSkillsUploadRoute } from './web/skills-upload-route.js';
 import { registerSkillsContentsRoutes } from './web/skills-contents-route.js';
 import { registerFeatureToggleRoute } from './web/features-route.js';
@@ -57,13 +57,29 @@ function isPassage(value: unknown): value is DockwatchPagePassage {
   return typeof passage === 'object' && typeof passage?.tool === 'string' && typeof passage.passage === 'string' && typeof passage.marked === 'boolean';
 }
 
+function isChange(value: unknown): value is DockwatchPageChange {
+  const change = value as DockwatchPageChange | null;
+  return typeof change === 'object' && typeof change?.tool === 'string' && ['new', 'changed', 'removed'].includes(change.state)
+    && (change.parts === undefined || (Array.isArray(change.parts) && change.parts.every((part) => typeof part === 'string')))
+    && (change.gone === undefined || typeof change.gone === 'string');
+}
+
+function toChanges(value: unknown): DockwatchPageChanges | undefined {
+  const changes = value as DockwatchPageChanges | null | undefined;
+  if (typeof changes !== 'object' || changes === null || !Array.isArray(changes.tools)) return undefined;
+  if (![changes.since, changes.added, changes.changed, changes.removed, changes.withText].every(Number.isFinite)) return undefined;
+  return { ...changes, tools: changes.tools.filter(isChange) };
+}
+
 /** What the page shows of the findings of a review. */
-function shownFindings(findingsJson: string | null): Pick<DockwatchPageReview, 'reasons' | 'readFirst'> {
+function shownFindings(findingsJson: string | null): Pick<DockwatchPageReview, 'reasons' | 'readFirst' | 'changes'> {
   try {
-    const { reasons, readFirst } = JSON.parse(findingsJson ?? '{}') as { reasons?: unknown; readFirst?: unknown };
+    const { reasons, readFirst, changes } = JSON.parse(findingsJson ?? '{}') as { reasons?: unknown; readFirst?: unknown; changes?: unknown };
+    const compared = toChanges(changes);
     return {
       reasons: Array.isArray(reasons) ? reasons.filter((r): r is string => typeof r === 'string') : [],
       readFirst: Array.isArray(readFirst) ? readFirst.filter(isPassage) : [],
+      ...(compared ? { changes: compared } : {}),
     };
   } catch {
     return { reasons: [] };

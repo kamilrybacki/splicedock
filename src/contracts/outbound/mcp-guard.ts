@@ -42,6 +42,12 @@ export interface ReviewRow {
   readonly createdAt: number;
 }
 
+export interface ApprovedVersion {
+  readonly decidedAt: number;
+  /** Null for a version from before manifests were kept, and for one that was too long. */
+  readonly manifestJson: string | null;
+}
+
 export interface SensitivityKey {
   readonly profile: string;
   readonly agent: string;
@@ -77,13 +83,16 @@ export interface McpGuardRepository {
   /**
    * `openReview` for an assessment that holds: applies only while `seq` is still the latest-started
    * sequence of this digest, so a stale hold cannot supersede the winning hold's pending review.
-   * Returns null when it did not apply.
+   * Returns null when it did not apply. `manifestJson` is kept with the review, so that the next version can be compared with it once
+   * it is approved.
    */
-  openReviewIfLatest(subjectKey: string, subjectDigest: string, findingsDigest: string, now: number, findingsJson: string | undefined, seq: number): Promise<ReviewRow | null>;
+  openReviewIfLatest(subjectKey: string, subjectDigest: string, findingsDigest: string, now: number, findingsJson: string | undefined, seq: number, manifestJson?: string): Promise<ReviewRow | null>;
   /** pending -> approved|rejected exactly once. */
   decideReview(subjectKey: string, subjectDigest: string, findingsDigest: string, status: 'approved' | 'rejected', by: string, now: number): Promise<boolean>;
   listReviews(status: ReviewStatus): Promise<readonly ReviewRow[]>;
   getReview(subjectKey: string, subjectDigest: string, findingsDigest: string): Promise<ReviewRow | null>;
+  /** The version of a subject that was approved last. Null when none was. */
+  lastApproved(subjectKey: string): Promise<ApprovedVersion | null>;
   markSensitive(key: SensitivityKey, expiresAt: number): Promise<void>;
   isSensitive(key: SensitivityKey, now: number): Promise<boolean>;
 }

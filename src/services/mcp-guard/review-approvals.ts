@@ -2,6 +2,7 @@
 // request opens a system approval; only an approved approval applies the review decision,
 // and `ReviewService.decide` re-checks the digests so a moved subject is still refused.
 
+import type { Changes } from './changes.js';
 import type { ReadFirst } from './read-first.js';
 import type { ReviewOutcome, ReviewService } from './review.js';
 import { logger } from '../../common/logger.js';
@@ -13,17 +14,27 @@ const CWD = '/mcp-review';
 const MAX_PROPOSALS_PER_SWEEP = 25;
 const MAX_CONTEXT = 560;
 
+/** How much is different from the version that was approved last. */
+function changesOf(changes: Partial<Changes> | undefined): string {
+  if (typeof changes?.added !== 'number' || typeof changes.changed !== 'number' || typeof changes.removed !== 'number') return '';
+  if (changes.added + changes.changed + changes.removed === 0) return 'No tool has changed since the last approval';
+  return `Since the last approval: ${changes.added} new, ${changes.changed} changed, ${changes.removed} removed`;
+}
+
 /**
- * The reasons of a review and the passage that most looks like an order to the model, if one is marked. Both come from
- * upstream metadata, so they are bounded. The request is shown in the admin UI and isn't part of a notification.
+ * The reasons of a review, what has changed, and a passage: the one that most looks like an order to the model, if it is marked, or
+ * else the first that is new. All of it comes from upstream metadata, so it is bounded. The request is shown in the admin UI and isn't
+ * part of a notification.
  */
 function detailsOf(findingsJson: string | null): string {
   try {
-    const { reasons, readFirst } = JSON.parse(findingsJson ?? '{}') as { reasons?: unknown; readFirst?: readonly Partial<ReadFirst>[] };
+    const { reasons, readFirst, changes } = JSON.parse(findingsJson ?? '{}') as { reasons?: unknown; readFirst?: readonly Partial<ReadFirst>[]; changes?: Partial<Changes> };
     const codes = Array.isArray(reasons) ? reasons.filter((r): r is string => typeof r === 'string').join('; ') : '';
     const first = Array.isArray(readFirst) ? readFirst[0] : undefined;
-    const order = first?.marked === true ? `Reads like an order, in ${first.tool}: "${first.passage}"`.replace(/[\p{Cc}\p{Cf}]/gu, ' ') : '';
-    return [codes, order].filter(part => part !== '').join('. ');
+    const compared = changesOf(changes);
+    const what = first?.marked === true ? 'Reads like an order, in' : compared !== '' && first ? 'New text, in' : '';
+    const passage = what === '' ? '' : `${what} ${first?.tool}: "${first?.passage}"`.replace(/[\p{Cc}\p{Cf}]/gu, ' ');
+    return [codes, compared, passage].filter(part => part !== '').join('. ');
   } catch {
     return '';
   }

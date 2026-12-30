@@ -1,7 +1,7 @@
 # ADR 0023: A language model reads servers under review
 
 **Date:** 2026-12-28
-**Status:** Accepted. Extends sections 2 and 3 of [ADR 0022](0022-hooks-in-rust.md).
+**Status:** Accepted. Extends sections 2 and 3 of [ADR 0022](0022-hooks-in-rust.md). Section 4 was added on 2026-12-30.
 
 ## Context
 
@@ -69,6 +69,45 @@ tool first, or to ask the user before something is sent or deleted.
 On 20 servers of the MCP registry of Docker, with the texts of all parameters, a review took 0.2 seconds for half of them and 2.2 seconds at most, on one core of a Xeon
 with 2.1 GHz. The texts of the parameters made no difference to what is shown.
 
+### 4. After an approval, a review shows what is new
+
+*Added on 2026-12-30.* Every change of a server needs an approval again, and changes are frequent. Of 2,108 releases of 396 servers on npm, 29% change the name or the description
+of a tool. Such a release changes two tools out of 28, as a rule. The review showed passages from all 28 and no word about what had changed. A harmless passage with a mark came back with each
+update, and whoever approves it for the fifth time has learned to look away.
+
+Now a review compares the server with the version that was approved last.
+
+- **It says what is different:** which tools and prompts are new, changed or removed, and what is different about a changed one, such as `description` or
+  `parameter limit.maximum: 100 (was 50)`.
+- **It shows the new text, and what is gone.** *Asks the user before it overwrites a note* can be missing in an update, and nobody would notice.
+- **Both readers get only new text.** It is cut at sentences. A sentence that was anywhere in the approved version isn't new, so nothing has to be read again when a tool gets
+  another name. New sentences next to each other stay together, because an order can take more than one.
+- **New text is shown even if it isn't suspicious**, for up to five tools, the most suspicious first. That needs no reader, so it is there without the hooks as well. Then the review says
+  that nothing could be marked.
+- **Only an approval by a person counts.** A version that waits, that was rejected, or that runs because the blocking switch is off is not one to compare with.
+- **The approved manifest is kept** with its review, in the column `manifest_json`. Of each server there are two at most: the one that was approved last, and one that waits. A manifest with more than
+  2 million characters isn't kept, and there is none from before this change. Then the review shows the whole server, as before.
+
+A mark means the same as before, and an approval still counts for exactly one version. None of this is part of the digest of the findings.
+
+| 605 releases of 263 servers that change a tool | the whole server | only what is new |
+|---|---|---|
+| reviews with a mark | 20.5% | **3.3%** |
+| words, median | 980 | 68 |
+| time to read them, median | 1.4 s | 0.2 s |
+
+Each server counts the same in the first line, and as far as we know none of them is poisoned, so these are false alarms. In 81% of the releases, no more than five tools have new text, and all of
+them are shown.
+
+A poisoned update is marked as often as a poisoned server in section 3. If the order stands in the middle of a description, it is found more often than before, because a reader that sees forty words
+at once isn't distracted by what is around it any more:
+
+| An order in the middle of the description of an ordinary tool, by an author that neither reader has learned from | with the text around it | only what is new |
+|---|---|---|
+| MCPTox, 485 descriptions | 75% | 74% |
+| Agent Threat Rules, 68 descriptions | 75% | **82%** |
+| our own made-up ones, 40 descriptions | 53% | **78%** |
+
 ## Consequences
 
 - The repository, the npm package and the image grow by 23 MB.
@@ -78,10 +117,15 @@ with 2.1 GHz. The texts of the parameters made no difference to what is shown.
 - **CI can't prove where `meaning.bin` comes from.** `hooks.wasm` is built again and compared, but teaching gives slightly different numbers on each machine. The file has
   numbers and no code, and all that can come out is one number. `hooks/README.md` says how to teach it again.
 - **An empty hint still proves nothing.** Whoever has the file can try wordings until one isn't noticed.
+- **What was approved once is not read again**, not even by a better reader of a later version. A poisoned sentence that somebody has overlooked stays. Without section 4, each update would be another
+  chance to find it, and another reason not to look.
 - The model knows English. An order in another language is left to the network and to whoever reads the passages.
 
 ## Alternatives
 
+- **A lower point for a mark in an update.** Where five of a hundred ordinary tools are marked, so are 90 to 95% of the poisoned descriptions, and 14% of the updates have a mark. But the new text is
+  shown in any case, and a mark that means the same everywhere is easier to trust.
+- **Only checksums of the approved sentences**, and no manifest in the database. That finds what is new, but it can't show what is gone.
 - **A lower point for a mark.** With the network alone, 3% of ordinary tools for 78% of the attacks. Then three servers in ten have a mark, and a mark means less.
 - **Three layers instead of six.** Half the time and 17 MB. It found up to five in a hundred less.
 - **The model without the network.** It finds a little less, and it would have to read everything, which takes a minute or more for a server with hundreds of tools.

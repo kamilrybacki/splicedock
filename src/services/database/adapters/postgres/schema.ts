@@ -114,10 +114,11 @@ ALTER TABLE mcp_generations ADD COLUMN IF NOT EXISTS applied_seq BIGINT NOT NULL
 CREATE INDEX IF NOT EXISTS mcp_assessments_subject ON mcp_assessments (subject_key, created_at);
 CREATE INDEX IF NOT EXISTS mcp_assessments_recent ON mcp_assessments (created_at, id);
 CREATE TABLE IF NOT EXISTS mcp_reviews (
-  subject_key TEXT NOT NULL, subject_digest TEXT NOT NULL, findings_digest TEXT NOT NULL, findings_json TEXT,
+  subject_key TEXT NOT NULL, subject_digest TEXT NOT NULL, findings_digest TEXT NOT NULL, findings_json TEXT, manifest_json TEXT,
   status TEXT NOT NULL DEFAULT 'pending', decided_by TEXT, decided_at BIGINT, created_at BIGINT NOT NULL,
   PRIMARY KEY (subject_key, subject_digest, findings_digest));
 ALTER TABLE mcp_reviews ADD COLUMN IF NOT EXISTS findings_json TEXT;
+ALTER TABLE mcp_reviews ADD COLUMN IF NOT EXISTS manifest_json TEXT;
 CREATE TABLE IF NOT EXISTS mcp_admissions (
   id BIGSERIAL PRIMARY KEY, subject_key TEXT NOT NULL, subject_digest TEXT NOT NULL,
   generation BIGINT NOT NULL, assessment_id TEXT NOT NULL, admitted_at BIGINT NOT NULL);
