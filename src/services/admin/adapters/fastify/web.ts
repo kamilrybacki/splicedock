@@ -54,7 +54,8 @@ const SIGNED_IN_MARKER_MS = 10_000;
 
 function isPassage(value: unknown): value is DockwatchPagePassage {
   const passage = value as DockwatchPagePassage | null;
-  return typeof passage === 'object' && typeof passage?.tool === 'string' && typeof passage.passage === 'string' && typeof passage.marked === 'boolean';
+  return typeof passage === 'object' && typeof passage?.tool === 'string' && typeof passage.passage === 'string' && typeof passage.marked === 'boolean'
+    && (passage.more === undefined || Number.isFinite(passage.more));
 }
 
 function isChange(value: unknown): value is DockwatchPageChange {

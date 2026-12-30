@@ -57,14 +57,14 @@ describe('readFirst', () => {
   });
 
   it('shows the most suspicious passage when the new text is long, and five tools at most', async () => {
-    const long = tool('long', `${'word '.repeat(90)}and 0.8 of it`);
+    const long = tool('long', `${'word '.repeat(400)}and 0.8 of it`);
     const others = Array.from({ length: 6 }, (_, i) => tool(`t${i}`, `about 0.${i} of it`));
     const passage: OrderReader = { read: async texts => (await reader.read(texts)).map(one => one && { ...one, passage: one.passage.slice(-13) }) };
     const added = new Map([long, ...others].map(item => [item, [item.description]]));
     const first = await readFirst({ tools: [...others, long], prompts: [] }, passage, added);
     expect(first.map(({ tool: name }) => name)).toEqual(['long', 't5', 't4', 't3', 't2']);
-    expect(first[0]).toEqual({ tool: 'long', passage: 'and 0.8 of it', marked: true });
-    expect(firstNew(added).map(({ tool: name, passage: text, marked }) => [name, text.length, marked])).toEqual([['long', 400, false], ['t0', 15, false], ['t1', 15, false], ['t2', 15, false], ['t3', 15, false]]);
+    expect(first[0]).toEqual({ tool: 'long', passage: 'and 0.8 of it', marked: true, more: 2000 });
+    expect(firstNew(added).map(({ tool: name, passage: text, marked, more }) => [name, text.length, marked, more])).toEqual([['long', 1500, false, 513], ...[0, 1, 2, 3].map(i => [`t${i}`, 15, false, undefined])]);
   });
 
   it('finds an order among the tools of a server, in the description of a parameter', async () => {

@@ -54,6 +54,8 @@ export interface DockwatchPagePassage {
   readonly tool: string;
   readonly passage: string;
   readonly marked: boolean;
+  /** How many characters of new text are not shown. */
+  readonly more?: number;
 }
 
 export interface DockwatchPageChange {
@@ -245,7 +247,7 @@ function whatIsNew({ since, added, changed, removed, withText, unread, tools }: 
     const { state, parts, gone } = change ?? { state: 'new' };
     return `<li>
 <span class="break-all font-mono text-xs font-semibold">${visible(tool)}</span> <span class="text-xs text-faint">${visible([state, parts?.join(', ')].filter(Boolean).join(': '))}</span>${text?.marked ? ` ${tag('degraded', 'reads like an order')}` : ''}
-${text ? line(`${state === 'changed' ? label('New') : ''}${visible(text.passage)}`) : ''}${gone ? line(label('Gone') + visible(gone)) : ''}
+${text ? line(`${state === 'changed' ? label('New') : ''}${visible(text.passage)}${text.more ? ` <span class="text-faint">(${text.more.toLocaleString('en')} more characters are new)</span>` : ''}`) : ''}${gone ? line(label('Gone') + visible(gone)) : ''}
 </li>`;
   };
   // Each passage gets a line of its own. A tool and a prompt can have the same name, and one must not hide the other.

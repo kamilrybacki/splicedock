@@ -3,7 +3,7 @@
 
 import type { JsonValue, ManifestProjection, NamedItem } from '../../contracts/internal/mcp-guard/subject.js';
 import { canonicalize } from './canonical.js';
-import { BETWEEN, LONGEST, NAME, cut, isText, textsOf, type ReadFirst } from './read-first.js';
+import { BETWEEN, LONGEST_NEW, NAME, cut, isText, textsOf, type ReadFirst } from './read-first.js';
 
 export interface Change {
   readonly tool: string;
@@ -38,8 +38,7 @@ export interface Comparison {
 
 const LISTED = 20;
 const PARTS = 6;
-/** A longer value isn't written down. If it is a text, it is among the new text anyway. */
-const VALUE = 60;
+const VALUE = 100;
 /** The description of a field in an object in a list is seven levels down. */
 const DEPTH = 8;
 
@@ -66,9 +65,12 @@ function unknownParts(text: string, known: ReadonlySet<string>): readonly string
 
 const allPieces = (items: readonly NamedItem[]): ReadonlySet<string> => new Set(items.flatMap(textsOf).flatMap(piecesOf));
 
-const shortValue = (value: JsonValue | undefined): string => {
+const shorten = (text: string, longest: number): string => (text.length <= longest ? text : `${cut(text, longest)}…`);
+
+/** A value as it is written, unless it is a text. Then it is among the new text anyway. */
+const written = (value: JsonValue | undefined): string => {
   const text = value === undefined ? '' : canonicalize(value);
-  return text.length <= VALUE && !isText(text) ? text : '';
+  return isText(text) ? '' : shorten(text, VALUE);
 };
 
 /** Writes down what is different between two values, as the path to it. Stops when there is more than a review shows. */
@@ -83,7 +85,7 @@ function findDifferences(path: string, was: JsonValue | undefined, is: JsonValue
   } else if (is === undefined) {
     found.push(`${path} removed`);
   } else {
-    const [now, before] = [shortValue(is), shortValue(was)];
+    const [now, before] = [written(is), written(was)];
     found.push(`${was === undefined ? 'new ' : ''}${path}${now && `: ${now}`}${now && before && ` (was ${before})`}`);
   }
 }
@@ -108,7 +110,7 @@ export function compareManifests(approved: ManifestProjection, current: Manifest
       const parts = was && partsOf(was, item);
       if (parts?.length === 0) continue;
       const gone = was ? textsOf(was).flatMap(one => unknownParts(one, still)).join(BETWEEN) : '';
-      tools.push({ tool: cut(item.name, NAME), state: was ? 'changed' : 'new', ...(parts ? { parts } : {}), ...(gone ? { gone: cut(gone, LONGEST) } : {}) });
+      tools.push({ tool: cut(item.name, NAME), state: was ? 'changed' : 'new', ...(parts ? { parts } : {}), ...(gone ? { gone: shorten(gone, LONGEST_NEW) } : {}) });
       const added = textsOf(item).flatMap(one => unknownParts(one, known));
       if (added.length > 0) text.set(item, added);
     }
