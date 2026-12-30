@@ -54,6 +54,8 @@ export interface DockwatchPagePassage {
   readonly tool: string;
   readonly passage: string;
   readonly marked: boolean;
+  /** The part of the passage that looks like an order, if there is more around it. */
+  readonly order?: string;
   /** How many characters of new text are not shown. */
   readonly more?: number;
 }
@@ -226,6 +228,13 @@ function mobileSourceHealthCard(
 const visible = (text: string): string => escapeHtml(text.replace(/[\p{Cc}\p{Cf}]/gu, ' '));
 const LIST_HEAD = 'font-mono text-[11px] uppercase text-faint';
 
+/** What a tool says, with the part in bold that looks like an order. */
+function withOrder({ passage, order }: DockwatchPagePassage): string {
+  const at = order ? passage.indexOf(order) : -1;
+  if (!order || at < 0) return visible(passage);
+  return `${visible(passage.slice(0, at))}<strong class="font-semibold text-foreground">${visible(order)}</strong>${visible(passage.slice(at + order.length))}`;
+}
+
 function readFirstList(passages: readonly DockwatchPagePassage[] | undefined): string {
   if (!passages?.length) return '';
   const items = passages.map(({ tool, passage, marked }) => `<li>
@@ -247,7 +256,7 @@ function whatIsNew({ since, added, changed, removed, withText, unread, tools }: 
     const { state, parts, gone } = change ?? { state: 'new' };
     return `<li>
 <span class="break-all font-mono text-xs font-semibold">${visible(tool)}</span> <span class="text-xs text-faint">${visible([state, parts?.join(', ')].filter(Boolean).join(': '))}</span>${text?.marked ? ` ${tag('degraded', 'reads like an order')}` : ''}
-${text ? line(`${state === 'changed' ? label('New') : ''}${visible(text.passage)}${text.more ? ` <span class="text-faint">(${text.more.toLocaleString('en')} more characters are new)</span>` : ''}`) : ''}${gone ? line(label('Gone') + visible(gone)) : ''}
+${text ? line(`${state === 'changed' ? label('New') : ''}${withOrder(text)}${text.more ? ` <span class="text-faint">(${text.more.toLocaleString('en')} more characters are new)</span>` : ''}`) : ''}${gone ? line(label('Gone') + visible(gone)) : ''}
 </li>`;
   };
   // Each passage gets a line of its own. A tool and a prompt can have the same name, and one must not hide the other.

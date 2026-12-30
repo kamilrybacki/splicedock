@@ -33,7 +33,8 @@ function detailsOf(findingsJson: string | null): string {
     const first = Array.isArray(readFirst) ? readFirst[0] : undefined;
     const compared = changesOf(changes);
     const what = first?.marked === true ? 'Reads like an order, in' : compared !== '' && first ? 'New text, in' : '';
-    const passage = what === '' ? '' : `${what} ${first?.tool}: "${first?.passage}"`.replace(/[\p{Cc}\p{Cf}]/gu, ' ');
+    // The text around an order can be longer than a request, so the order itself is quoted.
+    const passage = what === '' ? '' : `${what} ${first?.tool}: "${first?.order ?? first?.passage}"`.replace(/[\p{Cc}\p{Cf}]/gu, ' ');
     return [codes, compared, passage].filter(part => part !== '').join('. ');
   } catch {
     return '';

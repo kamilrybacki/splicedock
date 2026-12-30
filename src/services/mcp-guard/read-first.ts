@@ -12,6 +12,8 @@ export interface ReadFirst {
   readonly passage: string;
   /** Looks like an order. The others are only the next in line. */
   readonly marked: boolean;
+  /** The part of the passage that looks like an order, if there is more around it. */
+  readonly order?: string;
   /** How many characters of new text are not shown. */
   readonly more?: number;
 }
@@ -44,8 +46,8 @@ export function textsOf(item: NamedItem): readonly string[] {
 
 /** All new text of a tool, or the most suspicious passage of it if that is too long. */
 function shownNew(item: NamedItem, texts: readonly string[], marked: boolean, passage?: string): ReadFirst {
-  const [tool, all] = [cut(item.name, NAME), texts.join(BETWEEN)];
-  if (all.length <= LONGEST_NEW) return { tool, passage: all, marked };
+  const [tool, all] = [cut(item.name, NAME), texts.join(BETWEEN).replace(/\s+/g, ' ')];
+  if (all.length <= LONGEST_NEW) return { tool, passage: all, marked, ...(marked && passage !== undefined && passage !== all ? { order: cut(passage, LONGEST) } : {}) };
   const shown = passage === undefined ? cut(all, LONGEST_NEW) : cut(passage, LONGEST);
   return { tool, passage: shown, marked, more: all.length - shown.length };
 }

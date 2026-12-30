@@ -83,7 +83,7 @@ Now a review compares the server with the version that was approved last.
 - **Both readers get only new text.** It is cut at sentences. A sentence that was anywhere in the approved version isn't new, so nothing has to be read again when a tool gets
   another name. New sentences next to each other stay together, because an order can take more than one.
 - **New text is shown even if it isn't suspicious**, for up to five tools, the most suspicious first, and in full up to 1,500 characters for each. That is enough for 98 of 100 updates. Otherwise the
-  review says how much is missing. It needs no reader for this, so new text is there without the hooks as well, with a note that nothing could be marked.
+  review says how much is missing. The part that looks like an order is bold, and the request under **Approvals** quotes it. It needs no reader for this, so new text is there without the hooks as well, with a note that nothing could be marked.
 - **Only an approval by a person counts.** A version that waits, that was rejected, or that runs because the blocking switch is off is not one to compare with.
 - **The approved manifest is kept** with its review, in the column `manifest_json`. Of each server there are two at most: the one that was approved last, and one that waits. A manifest with more than
   2 million characters isn't kept, and there is none from before this change. Then the review shows the whole server, as before.

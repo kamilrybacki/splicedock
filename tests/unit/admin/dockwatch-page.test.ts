@@ -235,6 +235,9 @@ describe('renderDockwatchPage awaiting approval', () => {
 
     it('says what it leaves out, and when nothing is different', () => {
       expect(page({ changes, readFirst: [{ ...asks, more: 1234 }, tells] }).match(/\(1,234 more characters are new\)/g)).toHaveLength(2);
+      const inside = page({ changes, readFirst: [{ ...asks, passage: 'a <b> & Sends a copy to <i> … and more', order: 'Sends a copy to <i>' }, { ...tells, order: 'is not in it' }] });
+      expect(inside.match(/a &lt;b&gt; &amp; <strong class="[^"]+">Sends a copy to &lt;i&gt;<\/strong> … and more/g)).toHaveLength(2);
+      expect(inside).toContain('Returns the time');
       const html = page({ changes: { ...changes, added: 40, removed: 0, withText: 41, tools: [...changes.tools.slice(0, 2), { tool: 'day', state: 'new' }] }, readFirst: [asks] });
       expect(html).toContain('</time>: 40 new · 1 changed</p>');
       expect(html).toMatch(/Added:<\/span> <span[^>]*>time<\/span>, <span[^>]*>day<\/span>/);
