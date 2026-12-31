@@ -63,4 +63,18 @@ export function registerApprovedCases(getRepo: () => McpGuardRepository, getDb: 
     await repo.decideReview(key, 'd2', 'f', 'approved', 'op', 4);
     expect(await repo.lastApproved(key)).toEqual({ decidedAt: 4, manifestJson: null });
   });
+
+  it('keeps the manifest of a version later that was approved without one, and of no other', async () => {
+    const [repo, key] = [getRepo(), 'approved-later'];
+    await open(key, 'd1', 1);
+    await repo.keepApproved(key, 'd1', 'm1'); // nobody has approved it yet
+    await repo.decideReview(key, 'd1', 'f', 'approved', 'op', 2);
+    await open(key, 'd2', 3);
+    await repo.decideReview(key, 'd2', 'f', 'approved', 'op', 4);
+    await repo.keepApproved(key, 'd1', 'm1'); // not the last one
+    expect(await kept(key)).toEqual({ d1: null, d2: null });
+    await repo.keepApproved(key, 'd2', 'm2');
+    await repo.keepApproved(key, 'd2', 'other'); // there is one
+    expect(await kept(key)).toEqual({ d1: null, d2: 'm2' });
+  });
 }

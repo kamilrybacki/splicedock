@@ -160,6 +160,15 @@ ${MCP_JUDGE_CACHE_SCHEMA}
 CREATE TABLE IF NOT EXISTS mcp_sensitivity (
   profile TEXT NOT NULL, agent TEXT NOT NULL, token_id TEXT NOT NULL, expires_at BIGINT NOT NULL,
   PRIMARY KEY (profile, agent, token_id));
+CREATE TABLE IF NOT EXISTS mcp_server_tools (
+  subject_key TEXT PRIMARY KEY, subject_digest TEXT NOT NULL, address TEXT NOT NULL, tools_json TEXT NOT NULL, outside_text INTEGER,
+  revision BIGINT NOT NULL, updated_at BIGINT NOT NULL, updated_by TEXT);
+CREATE TABLE IF NOT EXISTS mcp_outside_text (
+  profile TEXT NOT NULL, agent TEXT NOT NULL, token_id TEXT NOT NULL, source TEXT NOT NULL, expires_at BIGINT NOT NULL,
+  PRIMARY KEY (profile, agent, token_id));
+CREATE TABLE IF NOT EXISTS mcp_change_counts (
+  day INTEGER NOT NULL, source TEXT NOT NULL, tool TEXT NOT NULL, kind TEXT NOT NULL, calls BIGINT NOT NULL,
+  PRIMARY KEY (day, source, tool, kind));
 CREATE TABLE IF NOT EXISTS mcp_replay_projections (
   profile TEXT NOT NULL, run_id TEXT NOT NULL, phase TEXT NOT NULL, seq INTEGER NOT NULL,
   tool TEXT NOT NULL, kind TEXT NOT NULL, method TEXT NOT NULL, target TEXT NOT NULL,

@@ -41,12 +41,12 @@ describe('review service', () => {
   });
 
   it('calls onDecided only after a decision actually lands (so a rejection re-assesses a live upstream)', async () => {
-    const calls: string[] = [];
-    const svc = createReviewService({ repo, now, onDecided: () => { calls.push('x'); } });
+    const calls: unknown[] = [];
+    const svc = createReviewService({ repo, now, onDecided: decision => { calls.push(decision); } });
     const input = { subjectKey: 'mcp_proxy:a', subjectDigest: 'd1', findingsDigest: 'f1', by: 'alice' } as const;
     expect(await svc.decide({ ...input, status: 'rejected' })).toBe('decided');
     expect(await svc.decide({ ...input, status: 'approved' })).toBe('already-decided');
-    expect(calls).toHaveLength(1);
+    expect(calls).toEqual([{ ...input, status: 'rejected' }]);
   });
 
   it('a throwing onDecided does not turn a landed decision into a failure', async () => {

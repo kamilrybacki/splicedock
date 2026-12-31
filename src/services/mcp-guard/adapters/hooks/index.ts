@@ -1,8 +1,10 @@
-// Functions written in Rust, from the folder `hooks`: sito, which masks secrets, and two readers that know orders to a model from
-// descriptions, a small neural network and a language model. They are compiled to WebAssembly and run in threads of their own. So a
-// long text doesn't keep the gateway from answering, one that takes too long can be stopped, and none can reach anything on this machine.
+// Functions written in Rust, from the folder `hooks`: sito, which masks secrets, two readers that know orders to a model from
+// descriptions, a small neural network and a language model, and another network that says which tools change something. They are
+// compiled to WebAssembly and run in threads of their own. So a long text doesn't keep the gateway from answering, one that takes too
+// long can be stopped, and none can reach anything on this machine.
 
 import { fileURLToPath } from 'node:url';
+import type { ChangeReader, DescribedTool } from '../../../../contracts/outbound/change-reader.js';
 import type { OrderLikePassage, OrderReader } from '../../../../contracts/outbound/order-reader.js';
 import type { SecretMasker } from '../../../../contracts/outbound/secret-masker.js';
 import { createThread, inFolder } from './thread.js';
@@ -31,7 +33,7 @@ export interface HooksOptions {
   readonly onWithoutModel?: (reason: string) => void;
 }
 
-export interface Hooks extends SecretMasker, OrderReader {
+export interface Hooks extends SecretMasker, OrderReader, ChangeReader {
   /** Returns what is wrong with the list of names, or an empty text. Rejects if the functions can't be used on this machine. */
   check(): Promise<string>;
   close(): void;
@@ -49,6 +51,10 @@ const fields = (line: string) => {
   const [chance, state, passage] = line.split('\t');
   return { chance: Number(chance), marked: state === 'marked', plain: state === 'plain', passage: passage ?? '' };
 };
+
+/** One line for each tool, with four cells. */
+const asLine = ({ name, text, parameters, admits }: DescribedTool): string =>
+  [admits ? 'yes' : '', name, parameters.map(key => key.replace(/\s+/g, '_')).join(' '), text].map(cell => cell.replace(/\s+/g, ' ')).join('\t');
 
 /** What the language model knows are small letters without accents, and every sign is a word of its own. */
 const asWords = (text: string): string => text.slice(0, LONGEST).normalize('NFD').replace(/[\p{Mn}\p{C}]/gu, '').toLowerCase()
@@ -100,6 +106,15 @@ export function createHooks(options: HooksOptions = {}): Hooks {
         if (chance > (worst[text]?.chance ?? -1)) worst[text] = { passage, chance, marked };
       }
       return worst;
+    },
+    async effects(tools) {
+      if (tools.length === 0) return [];
+      const lines = (await hooks.run('changes', [tools.map(asLine).join('\n')]))[0]?.split('\n') ?? [];
+      if (lines.length !== tools.length) throw new Error('hooks_failed');
+      return lines.map(line => {
+        const [chance, state] = line.split('\t');
+        return { chance: Number(chance), changes: state !== 'reads', surely: state === 'surely' };
+      });
     },
     close() {
       hooks.stop('hooks_closed');

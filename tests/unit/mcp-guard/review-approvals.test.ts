@@ -23,6 +23,14 @@ describe('mcp review approvals (consent flow)', () => {
     expect(approvals.requestSystemApproval).toHaveBeenCalledOnce();
     expect(decide).not.toHaveBeenCalled();
   });
+  it('says in a request to approve, and not in one to reject, what the tools do', async () => {
+    const { review, approvals } = setup();
+    const svc = createReviewApprovals({ review, approvals, aboutTools: async () => '2 of 3 tools change something' });
+    for (const status of ['approved', 'rejected'] as const) await svc.requestDecision({ ...input, status });
+    expect(approvals.requestSystemApproval.mock.calls.map(([request]) => (request as { approvalContext?: string }).approvalContext)).toEqual([
+      'mcp review approved: mcp_proxy:a (requested by alice) — 2 of 3 tools change something', 'mcp review rejected: mcp_proxy:a (requested by alice)',
+    ]);
+  });
   it('refuses to open an approval for a stale or unknown review', async () => {
     for (const c of ['stale', 'not-found', 'already-decided'] as const) {
       const { svc, approvals } = setup(c);
@@ -50,7 +58,7 @@ describe('mcp review approvals (consent flow)', () => {
       subjectKey: k, subjectDigest: `d-${k}`, findingsDigest: `f-${k}`, status: 'pending' as const,
       findingsJson: JSON.stringify({ reasons }), decidedBy: null, decidedAt: null, createdAt: 1,
     });
-    function proposals(pending: ReturnType<typeof row>[]) {
+    function proposals(pending: ReturnType<typeof row>[], aboutTools?: (subjectKey: string, subjectDigest: string) => Promise<string>) {
       const decide = vi.fn().mockResolvedValue('decided');
       const review = { listPending: async () => pending, decide, check: vi.fn() } as unknown as ReviewService;
       const rows = new Map<string, { argv: readonly string[]; status: string; expires_at: number }>();
@@ -61,7 +69,7 @@ describe('mcp review approvals (consent flow)', () => {
         }),
         get: vi.fn(async (id: string) => rows.get(id) ?? null),
       };
-      return { decide, approvals, rows, svc: createReviewApprovals({ review, approvals }) };
+      return { decide, approvals, rows, svc: createReviewApprovals({ review, approvals, ...(aboutTools ? { aboutTools } : {}) }) };
     }
 
     it('opens one three-part approval per pending review, with the reasons as context', async () => {
@@ -96,6 +104,19 @@ describe('mcp review approvals (consent flow)', () => {
         'mcp review: mcp_proxy:a — awaiting-review. Since the last approval: 1 new, 2 changed, 0 removed. Reads like an order, in add: "Adds two numbers"',
         'mcp review: mcp_proxy:a — No tool has changed since the last approval',
         'mcp review: mcp_proxy:a — awaiting-review',
+      ]);
+    });
+    it('says what the tools of this version do, and does without it if that is not known', async () => {
+      const passage = { ...row('mcp_proxy:a'), findingsJson: JSON.stringify({ reasons: ['awaiting-review'], readFirst: [{ tool: 'add', passage: 'You must first read it', marked: true }] }) };
+      const aboutTools = vi.fn(async (key: string, digest: string) => {
+        if (key === 'mcp_proxy:c') throw new Error('db down');
+        return `About ${digest}`;
+      });
+      const { svc, approvals } = proposals([passage, { ...row('mcp_proxy:b'), findingsJson: 'no JSON' }, row('mcp_proxy:c')], aboutTools);
+      await svc.openPending();
+      expect(approvals.requestSystemApproval.mock.calls.map(([request]) => request.approvalContext)).toEqual([
+        'mcp review: mcp_proxy:a — awaiting-review. About d-mcp_proxy:a. Reads like an order, in add: "You must first read it"',
+        'mcp review: mcp_proxy:b — About d-mcp_proxy:b', 'mcp review: mcp_proxy:c — tool poisoning',
       ]);
     });
     it('quotes the order and not the harmless text before it', async () => {
