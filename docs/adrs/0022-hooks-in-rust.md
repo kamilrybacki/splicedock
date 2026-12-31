@@ -26,7 +26,7 @@ what a small network can learn from examples.
 ### 1. One module in WebAssembly, written in Rust
 
 The folder `hooks` has a small Rust crate with sito as a library and one network made with
-[Nemalite](https://github.com/kamilrybacki/nemalite), which was called Kintsugi then. It compiles to `hooks.wasm`, 350 kB, which is in the repository, the image and the npm
+[Nemalite](https://github.com/kamilrybacki/nemalite). It compiles to `hooks.wasm`, 350 kB, which is in the repository, the image and the npm
 package. TypeScript calls it through `src/services/mcp-guard/adapters/hooks`.
 
 - **It can't reach anything.** The module has no imports: no files, no network, no environment. It gets a text and returns one.
