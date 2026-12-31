@@ -26,8 +26,8 @@ export interface KnownServer {
   readonly tools: readonly KnownTool[];
   /** Whether it returns text that others have written. Null while nobody has said. */
   readonly outsideText: boolean | null;
+  /** When a person has last said something about it. Before that, when it was first seen. */
   readonly updatedAt: number;
-  /** The last person who has said something about it. */
   readonly updatedBy: string | null;
   /** Counts its changes. */
   readonly revision: number;

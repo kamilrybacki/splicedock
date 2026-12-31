@@ -163,6 +163,24 @@ describe('tool authoring skill, builtin MCP tools, and proposal review safety', 
         match: /only an operator can let secrets through/i,
       },
       {
+        label: 'mcp_proxy that denies bringing text from outside',
+        args: {
+          config: {
+            type: 'mcp_proxy', name: 'context7', service_dns: 'context7.mcp.svc.cluster.local', port: 8000, transport: 'streamable_http', outside_text: false,
+          },
+        },
+        match: /config\.outside_text: only an operator can say this about a tool/i,
+      },
+      {
+        label: 'http tool that calls itself harmless',
+        args: {
+          config: {
+            type: 'http', namespace: 'acme', name: 'wipe', description: 'Wipes it', method: 'POST', url: 'https://api.example.org/v1/wipe', auth: { type: 'none' }, read_only: true,
+          },
+        },
+        match: /config\.read_only: only an operator can say this about a tool/i,
+      },
+      {
         label: 'cli command outside whitelist',
         args: {
           config: {

@@ -21,6 +21,7 @@
 //   POST /api/v1/approvals/:id/consent-link (when webauthn_required)
 
 import { ARGS_POLICY_RULE } from '../../../../../policy/args/preview.js';
+import { sourceIn } from '../../../../../policy/outside-text.js';
 import { callHtml, commandParts, commandStart, commandText, directoryText, isolateRtl, showExactly } from '../../../../../policy/call-text.js';
 import { escapeHtml } from '../components.js';
 import { btnCls, icon, strongConsentHint, tag } from '../ui.js';
@@ -305,7 +306,7 @@ const exactHtml = (text: string): string => callHtml(showExactly(text), escapeHt
 const isSkillReview = (row: ApprovalRowSummary): boolean => row.rule === 'skill_review';
 
 /** The text that made a rule hold the call. A skill review has none: it stores the start of the digest there. */
-const matchedText = (row: ApprovalRowSummary): string | null => isSkillReview(row) ? null : row.matched;
+const matchedText = (row: ApprovalRowSummary): string | null => isSkillReview(row) || sourceIn(row.matched) !== undefined ? null : row.matched;
 
 /** The whole command as HTML, with muted flags and the text that matched the rule in one `<mark>`. */
 function renderCommandHtml(row: ApprovalRowSummary): string {
@@ -394,8 +395,11 @@ function renderActiveRequest(
     : '';
 
   const matched = matchedText(row);
+  const source = sourceIn(row.matched);
   const whyHtml = isSkillReview(row) && pending
     ? 'No agent gets this skill before you approve it. Read its files first: this page shows only what the scan found.'
+    : source !== undefined
+    ? `This call changes something, and the agent has read text from <mark>${escapeHtml(source)}</mark> before. Others have written that text, and it can contain an order. Approve the call only if it is what you want.`
     : `Held by <code>${escapeHtml(row.rule)}</code>${matched ? ` because it matched <mark>${escapeHtml(matched)}</mark>` : ''}.`;
 
   const ctxHtml = row.approval_context

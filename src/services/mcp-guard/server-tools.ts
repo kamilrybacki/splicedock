@@ -107,11 +107,11 @@ export function createServerTools({ repo, reader, now = Date.now, onUnread }: Se
   }
 
   /** Writes what `change` makes of a server, again if somebody else was faster. */
-  async function write<T>(subjectKey: string, change: (server: KnownServer | null) => Promise<{ readonly next?: Omit<KnownServer, 'revision' | 'subjectKey' | 'updatedAt'>; readonly result: T }>): Promise<T> {
+  async function write<T>(subjectKey: string, change: (server: KnownServer | null) => Promise<{ readonly next?: Omit<KnownServer, 'revision' | 'subjectKey'>; readonly result: T }>): Promise<T> {
     for (let left = TRIES; ; left--) {
       const server = await repo.server(subjectKey);
       const { next, result } = await change(server);
-      if (next === undefined || await repo.saveServer({ ...next, subjectKey, updatedAt: now(), revision: server?.revision ?? 0 })) return result;
+      if (next === undefined || await repo.saveServer({ ...next, subjectKey, revision: server?.revision ?? 0 })) return result;
       if (left === 1) throw new Error('the tools of a server were changed too often at the same time');
     }
   }
@@ -124,11 +124,11 @@ export function createServerTools({ repo, reader, now = Date.now, onUnread }: Se
       if (known?.subjectDigest === subjectDigest && known.tools.every(({ approved, chance }) => approved || chance !== undefined)) return { result };
       const tools = await look(manifest, known?.tools ?? []);
       if (known?.subjectDigest === subjectDigest && canonicalize(tools) === canonicalize(known.tools)) return { result };
-      return { result, next: { subjectDigest, address, tools, outsideText: known?.outsideText ?? null, updatedBy: known?.updatedBy ?? null } };
+      return { result, next: { subjectDigest, address, tools, outsideText: known?.outsideText ?? null, updatedBy: known?.updatedBy ?? null, updatedAt: known?.updatedAt ?? now() } };
     }),
 
     approve: (subjectKey, subjectDigest, by) => write(subjectKey, async server => (server?.subjectDigest === subjectDigest
-      ? { result: undefined, next: { ...server, updatedBy: by, tools: server.tools.map(tool => ({ ...tool, approved: true })) } }
+      ? { result: undefined, next: { ...server, updatedBy: by, updatedAt: now(), tools: server.tools.map(tool => ({ ...tool, approved: true })) } }
       : { result: undefined })),
 
     answer: ({ subjectKey, subjectDigest, changing, outsideText, by }) => write<AnswerOutcome>(subjectKey, async server => {
@@ -137,7 +137,7 @@ export function createServerTools({ repo, reader, now = Date.now, onUnread }: Se
       const names = changing && new Set(changing);
       if (names && [...names].some(name => !server.tools.some(tool => tool.name === name))) return { result: 'unknown-tool' };
       const tools = names ? server.tools.map(tool => ({ ...tool, changes: names.has(tool.name), approved: true })) : server.tools;
-      return { result: 'saved', next: { ...server, tools, outsideText: outsideText === undefined ? server.outsideText : outsideText, updatedBy: by } };
+      return { result: 'saved', next: { ...server, tools, outsideText: outsideText === undefined ? server.outsideText : outsideText, updatedBy: by, updatedAt: now() } };
     }),
 
     get: subjectKey => repo.server(subjectKey),

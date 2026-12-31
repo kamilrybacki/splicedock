@@ -6,13 +6,14 @@
 //
 // All operator data is escaped via escapeHtml; inline scripts use DOM APIs only (never innerHTML).
 
-import { escapeHtml } from '../components.js';
+import { escapeHtml, visible } from '../components.js';
 import type { CodeModePolicyView, CustomSourceSummary, McpGuardPolicyView, ScanPolicyView } from '../types.js';
 import { FIELD, btn, icon, kpi, linkBtn, panel, tag, type IconName } from '../ui.js';
 import { renderCodeModePolicySection } from './dockwatch-codemode-policy.js';
 import { renderMcpPolicySection } from './dockwatch-mcp-policy.js';
 import { renderSkillScanSection } from './dockwatch-skill-scan.js';
 import { renderCustomSourcesSection, type CustomSourcesView } from './dockwatch-sources.js';
+import { aboutTools, renderOutsideTextPanel, type OutsideTextView } from './outside-text.js';
 
 export type DockwatchTab = 'feeds' | 'sources' | 'policies';
 
@@ -229,8 +230,6 @@ function mobileSourceHealthCard(
 </div>`;
 }
 
-/** Text of the server that is under review. It is shown as text and nothing else. */
-const visible = (text: string): string => escapeHtml(text.replace(/[\p{Cc}\p{Cf}]/gu, ' '));
 const LIST_HEAD = 'font-mono text-[11px] uppercase text-faint';
 
 /** What a tool says, with the part in bold that looks like an order. */
@@ -283,9 +282,12 @@ ${text ? line(`${state === 'changed' ? label('New') : ''}${withOrder(text)}${tex
   return `<div class="mt-2"><p class="${LIST_HEAD}">Since ${when}: ${counts}</p><ul class="mt-1 space-y-2">${items.join('')}</ul>${notes ? `<p class="mt-2 text-xs text-faint">${notes}</p>` : ''}</div>`;
 }
 
+/** What is known about the tools of a server under review, in the version that waits. */
+type ToolNotes = (review: DockwatchPageReview) => string;
+
 const toRead = (r: DockwatchPageReview, now: number): string => (r.changes ? whatIsNew(r.changes, r.readFirst ?? [], now) : readFirstList(r.readFirst));
 
-function mobileReviewCard(r: DockwatchPageReview, now: number): string {
+function mobileReviewCard(r: DockwatchPageReview, now: number, notes: ToolNotes): string {
   const attrs = (decision: 'approved' | 'rejected'): string =>
     `data-review-decision="${decision}" data-subject-key="${escapeHtml(r.subjectKey)}" data-subject-digest="${escapeHtml(r.subjectDigest)}" data-findings-digest="${escapeHtml(r.findingsDigest)}"`;
   const reasons =
@@ -296,7 +298,7 @@ function mobileReviewCard(r: DockwatchPageReview, now: number): string {
     <span class="shrink-0 text-xs text-faint">${timeCell(r.since, now)}</span>
   </div>
   ${reasons ? `<div class="mt-1.5 flex flex-wrap gap-1">${reasons}</div>` : ''}
-  ${toRead(r, now)}
+  ${toRead(r, now)}${notes(r)}
   <div class="mt-2.5 flex flex-wrap items-center justify-end gap-2">
     ${btn(`${icon('check')} Approve`, { variant: 'primary', compact: true, attrs: attrs('approved') })}
     ${btn(`${icon('x')} Reject`, { variant: 'danger', compact: true, attrs: attrs('rejected') })}
@@ -360,14 +362,14 @@ function eventLog(state: Extract<DockwatchPageState, { kind: 'ok' }>): string {
   });
 }
 
-function reviewRow(r: DockwatchPageReview, now: number): string {
+function reviewRow(r: DockwatchPageReview, now: number, notes: ToolNotes): string {
   const attrs = (decision: 'approved' | 'rejected'): string =>
     `data-review-decision="${decision}" data-subject-key="${escapeHtml(r.subjectKey)}" data-subject-digest="${escapeHtml(r.subjectDigest)}" data-findings-digest="${escapeHtml(r.findingsDigest)}"`;
   const reasons =
     r.reasons.length === 0 ? '<span class="text-faint">—</span>' : r.reasons.map((x) => tag('degraded', x)).join(' ');
   return `<tr class="border-b border-border-strong last:border-b-0">
 <td class="${TD}"><span class="break-all font-mono font-semibold">${escapeHtml(r.subjectKey)}</span></td>
-<td class="${TD}"><div class="flex flex-wrap gap-1">${reasons}</div>${toRead(r, now)}</td>
+<td class="${TD}"><div class="flex flex-wrap gap-1">${reasons}</div>${toRead(r, now)}${notes(r)}</td>
 <td class="${TD}">${timeCell(r.since, now)}</td>
 <td class="${TD}"><div class="flex flex-wrap gap-2">${btn(`${icon('check')} Approve`, { variant: 'primary', attrs: attrs('approved') })}${btn(`${icon('x')} Reject`, { variant: 'danger', attrs: attrs('rejected') })}</div></td>
 </tr>`;
@@ -496,7 +498,7 @@ const DOCKWATCH_CHROME_SCRIPT = `(function(){
   });
 })();`;
 
-function reviewsPanel(state: Extract<DockwatchPageState, { kind: 'ok' }>): string {
+function reviewsPanel(state: Extract<DockwatchPageState, { kind: 'ok' }>, notes: ToolNotes): string {
   if (state.reviewsError) {
     return panel({
       title: 'Awaiting approval',
@@ -513,12 +515,12 @@ function reviewsPanel(state: Extract<DockwatchPageState, { kind: 'ok' }>): strin
     });
   }
   const n = state.reviews.length;
-  const mobileReviews = `<div class="divide-y divide-border md:hidden">${state.reviews.map((r) => mobileReviewCard(r, state.now)).join('')}</div>`;
+  const mobileReviews = `<div class="divide-y divide-border md:hidden">${state.reviews.map((r) => mobileReviewCard(r, state.now, notes)).join('')}</div>`;
   return panel({
     title: `<span class="inline-flex items-center gap-2">${icon('alertTriangle', 'size-4 text-warning')} Awaiting approval</span>`,
     cls: 'mb-4 border-warning/60',
     action: tag('held', `${n} waiting`),
-    body: `<p class="mb-3 text-sm text-muted-foreground">These upstreams are new, changed or have a finding. While MCP guard and its blocking switch are on, they expose <strong>no tools</strong> until you approve. An approval does not release an upstream whose host is on a blocking threat list or that waits for feed data. Approve or Reject opens a request under <a class="text-primary hover:underline" href="/admin/approvals">Approvals</a>, where you confirm it.</p>${mobileReviews}${table(['Subject', 'Why held', 'Waiting', 'Decision'], state.reviews.map((r) => reviewRow(r, state.now)).join(''), undefined, true)}<p id="review-msg" class="mt-3 text-sm text-destructive" role="status"></p><script>${REVIEW_SCRIPT}</script>`,
+    body: `<p class="mb-3 text-sm text-muted-foreground">These upstreams are new, changed or have a finding. While MCP guard and its blocking switch are on, they expose <strong>no tools</strong> until you approve. An approval does not release an upstream whose host is on a blocking threat list or that waits for feed data. Approve or Reject opens a request under <a class="text-primary hover:underline" href="/admin/approvals">Approvals</a>, where you confirm it.</p>${mobileReviews}${table(['Subject', 'Why held', 'Waiting', 'Decision'], state.reviews.map((r) => reviewRow(r, state.now, notes)).join(''), undefined, true)}<p id="review-msg" class="mt-3 text-sm text-destructive" role="status"></p><script>${REVIEW_SCRIPT}</script>`,
   });
 }
 
@@ -657,6 +659,8 @@ export function renderDockwatchPage(
   policies?: DockwatchPoliciesSection,
   customSources?: CustomSourcesView,
   activeTab: DockwatchTab = 'feeds',
+  /** Absent without MCP Guard. `view` is absent when it could not be read. */
+  outsideText?: { readonly view?: OutsideTextView; readonly now: number },
 ): string {
   const bundledSources = state.kind === 'ok' ? state.sources.filter((s) => !s.source.startsWith('custom:')) : [];
   const customById = new Map<string, CustomSourceSummary>(
@@ -670,6 +674,9 @@ export function renderDockwatchPage(
     ? renderCodeModePolicySection(policies.codeMode.view, policies.codeMode.unavailable)
     : '';
   const policySectionsHtml = `${mcpPolicyHtml}${skillScanHtml}${codeModePolicyHtml}`;
+
+  const outsideTextHtml = outsideText ? renderOutsideTextPanel(outsideText.view, outsideText.now) : '';
+  const notes: ToolNotes = (review) => aboutTools(outsideText?.view?.servers.find((s) => s.subjectKey === review.subjectKey && s.subjectDigest === review.subjectDigest));
 
   let feedsBody: string;
   let headerAction = '';
@@ -709,8 +716,11 @@ export function renderDockwatchPage(
       body: `<p class="mb-3 text-xs text-faint">${escapeHtml(meta)}</p>${mobileSources}${table(['Source', 'Mode', 'Status', 'Revision', 'Published', 'Indicators'], state.sources.map((s) => sourceRow(s, state.now, customById, holds)).join(''), undefined, true)}`,
     });
     headerAction = `${heldCount > 0 ? tag('held', `${heldCount} awaiting approval`) : ''}${refreshLink(activeTab)}`;
-    feedsBody = `${summary(state, healthy)}${banner}${reviewsPanel(state)}${sourcesPanel}${eventLog(state)}`;
+    feedsBody = `${summary(state, healthy)}${banner}${reviewsPanel(state, notes)}${outsideTextHtml}${sourcesPanel}${eventLog(state)}`;
   }
+
+  // It has nothing to do with the threat sources, so it is there without them as well.
+  if (state.kind !== 'ok' && outsideTextHtml) feedsBody += `<div class="mt-4">${outsideTextHtml}</div>`;
 
   const hasSecondaryTabs = Boolean(customHtml || policySectionsHtml);
   if (!hasSecondaryTabs) {

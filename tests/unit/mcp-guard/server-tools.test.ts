@@ -68,6 +68,22 @@ describe('createServerTools', () => {
     expect(await repo.server(KEY)).toMatchObject({ outsideText: null, updatedBy: null, tools: [{ name: 'get_note', approved: false }] });
   });
 
+  it('remembers when a person last said something, and not when the server last changed', async () => {
+    let time = 1;
+    const tools = service({ now: () => time++ });
+    const at = async () => { const { updatedAt, updatedBy } = (await repo.server(KEY)) ?? {}; return [updatedAt, updatedBy]; };
+    await tools.observe(seen('d1', [tool('get_note')]));
+    await tools.observe(seen('d2', [tool('get_note'), tool('mark')]));
+    expect(await at()).toEqual([1, null]);
+    time = 10;
+    await tools.approve(KEY, 'd2', 'op');
+    time = 20;
+    await tools.observe(seen('d3', [tool('get_note'), tool('mark'), tool('send_note')]));
+    expect(await at()).toEqual([10, 'op']);
+    await tools.answer({ subjectKey: KEY, subjectDigest: 'd3', outsideText: true, by: 'ana' });
+    expect(await at()).toEqual([20, 'ana']);
+  });
+
   it('takes every tool for a change that nothing could look at, and asks again later', async () => {
     const onUnread = vi.fn();
     effects.mockRejectedValueOnce(new Error('hooks_timeout'));

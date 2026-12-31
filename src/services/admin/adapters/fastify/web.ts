@@ -36,6 +36,8 @@ import { registerSkillsUploadRoute } from './web/skills-upload-route.js';
 import { registerSkillsContentsRoutes } from './web/skills-contents-route.js';
 import { registerFeatureToggleRoute } from './web/features-route.js';
 import { registerDockwatchReviewRoute } from './web/dockwatch-reviews-route.js';
+import { registerOutsideTextRoute } from './web/outside-text-route.js';
+import { COUNTED_DAYS, type OutsideTextView } from './web/pages/outside-text.js';
 import { registerSecretRoutes } from './web/secrets-route.js';
 import { registerDockwatchPolicyRoutes } from './web/dockwatch-policy-route.js';
 import { registerDockwatchSourcesRoutes } from './web/dockwatch-sources-route.js';
@@ -425,12 +427,22 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
         customSources = { unavailable: true };
       }
     }
+    let outsideText: { view?: OutsideTextView; now: number } | undefined;
+    if (opts.outsideText) {
+      outsideText = { now: Date.now() };
+      try {
+        const [holds, counts, servers] = await Promise.all([opts.outsideText.holds(), opts.outsideText.counts(COUNTED_DAYS), opts.outsideText.servers()]);
+        outsideText = { ...outsideText, view: { holds, counts, servers } };
+      } catch (error) {
+        logger.warn('tools that change something unavailable', { error: error instanceof Error ? error.message : String(error) });
+      }
+    }
     const heldCount = state.kind === 'ok' && state.reviews ? state.reviews.length : await heldReviewCount();
     reply.type('text/html').send(renderPage({
       title: 'Protections · Guard',
       navKey: 'guard',
       subKey: 'protections',
-      body: renderDockwatchPage(state, scan, policies, customSources, activeTab),
+      body: renderDockwatchPage(state, scan, policies, customSources, activeTab, outsideText),
       pendingCount: await pendingCount(),
       dockwatchHeldCount: heldCount,
     }));
@@ -491,6 +503,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
   });
 
   registerDockwatchReviewRoute(app, authCtx, opts.mcpReviews);
+  if (opts.outsideText) registerOutsideTextRoute(app, authCtx, opts.outsideText);
   if (opts.featureToggles) registerFeatureToggleRoute(app, authCtx, opts.featureToggles);
   if (opts.featureSecrets) registerSecretRoutes(app, authCtx, opts.featureSecrets);
   if (opts.scanPolicy) registerScanPolicyRoutes(app, authCtx, opts.scanPolicy);
