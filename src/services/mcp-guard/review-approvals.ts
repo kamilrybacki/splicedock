@@ -22,11 +22,11 @@ function changesOf(changes: Partial<Changes> | undefined): string {
 }
 
 /**
- * The reasons of a review, what has changed, and a passage: the one that most looks like an order to the model, if it is marked, or
- * else the first that is new. All of it comes from upstream metadata, so it is bounded. The request is shown in the admin UI and isn't
- * part of a notification.
+ * The reasons of a review, what has changed, what is known about its tools, and a passage: the one that most looks like an order to
+ * the model, if it is marked, or else the first that is new. All of it comes from upstream metadata, so it is bounded. The request is
+ * shown in the admin UI and isn't part of a notification.
  */
-function detailsOf(findingsJson: string | null): string {
+function detailsOf(findingsJson: string | null, tools: string): string {
   try {
     const { reasons, readFirst, changes } = JSON.parse(findingsJson ?? '{}') as { reasons?: unknown; readFirst?: readonly Partial<ReadFirst>[]; changes?: Partial<Changes> };
     const codes = Array.isArray(reasons) ? reasons.filter((r): r is string => typeof r === 'string').join('; ') : '';
@@ -35,9 +35,9 @@ function detailsOf(findingsJson: string | null): string {
     const what = first?.marked === true ? 'Reads like an order, in' : compared !== '' && first ? 'New text, in' : '';
     // The text around an order can be longer than a request, so the order itself is quoted.
     const passage = what === '' ? '' : `${what} ${first?.tool}: "${first?.order ?? first?.passage}"`.replace(/[\p{Cc}\p{Cf}]/gu, ' ');
-    return [codes, compared, passage].filter(part => part !== '').join('. ');
+    return [codes, compared, tools, passage].filter(part => part !== '').join('. ');
   } catch {
-    return '';
+    return tools;
   }
 }
 
@@ -78,14 +78,27 @@ export interface ReviewApprovals {
   openPending(): Promise<number>;
 }
 
-export function createReviewApprovals(deps: { review: ReviewService; approvals: McpReviewApprovalsPort; now?: () => number }): ReviewApprovals {
+export interface ReviewApprovalsDeps {
+  readonly review: ReviewService;
+  readonly approvals: McpReviewApprovalsPort;
+  /** One sentence about what the tools of this version do. An approval counts for that as well (ADR 0024). */
+  readonly aboutTools?: (subjectKey: string, subjectDigest: string) => Promise<string>;
+  readonly now?: () => number;
+}
+
+export function createReviewApprovals(deps: ReviewApprovalsDeps): ReviewApprovals {
   const now = deps.now ?? Date.now;
+  /** Without it, the request is there all the same. */
+  const aboutTools = async (subjectKey: string, subjectDigest: string): Promise<string> => {
+    try { return await deps.aboutTools?.(subjectKey, subjectDigest) ?? ''; } catch { return ''; }
+  };
   // Rotates the sweep window so reviews beyond the per-sweep cap are proposed on later sweeps.
   let cursor = 0;
   return {
     async requestDecision(input) {
       const pre = await deps.review.check(input);
       if (pre !== 'ok') return { outcome: pre };
+      const tools = input.status === 'approved' ? await aboutTools(input.subjectKey, input.subjectDigest) : '';
       const created = await deps.approvals.requestSystemApproval({
         tool: MCP_REVIEW_TOOL,
         argv: [input.subjectKey, input.subjectDigest, input.findingsDigest, input.status],
@@ -94,7 +107,7 @@ export function createReviewApprovals(deps: { review: ReviewService; approvals: 
         profile: IDENTITY,
         tokenId: IDENTITY,
         cwd: CWD,
-        approvalContext: `mcp review ${input.status}: ${input.subjectKey.slice(0, 160)} (requested by ${input.by.slice(0, 80)})`,
+        approvalContext: `mcp review ${input.status}: ${input.subjectKey.slice(0, 160)} (requested by ${input.by.slice(0, 80)})${tools && ` — ${tools}`}`,
       });
       return { outcome: 'requested', approvalId: created.id };
     },
@@ -106,7 +119,7 @@ export function createReviewApprovals(deps: { review: ReviewService; approvals: 
       const batch = [...pending.slice(start), ...pending.slice(0, start)].slice(0, MAX_PROPOSALS_PER_SWEEP);
       cursor = pending.length === 0 ? 0 : (start + batch.length) % pending.length;
       for (const r of batch) {
-        const details = detailsOf(r.findingsJson);
+        const details = detailsOf(r.findingsJson, await aboutTools(r.subjectKey, r.subjectDigest));
         const head = `mcp review: ${r.subjectKey.slice(0, 160)}`;
         try {
           await deps.approvals.requestSystemApproval({

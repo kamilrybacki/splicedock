@@ -5,27 +5,31 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
-default-run = "kintsugi"
+default-run = "nemalite"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [features]
-# `cargo kintsugi`: label, train and check the networks.
-tune = ["kintsugi/online-tuning", "dep:compiler", "dep:serde_json"]
+# `cargo nemalite`: label, train and check the networks.
+tune = ["nemalite/online-tuning", "dep:compiler", "dep:serde_json"]
 
 [dependencies]
-kintsugi = { git = "https://github.com/kamilrybacki/kintsugi" }
-compiler = { git = "https://github.com/kamilrybacki/kintsugi", features = ["cli"], optional = true }
+nemalite = { git = "https://github.com/kamilrybacki/nemalite" }
+compiler = { git = "https://github.com/kamilrybacki/nemalite", features = ["cli"], optional = true }
 serde_json = { version = "1", optional = true }
 sito = { git = "https://github.com/kamilrybacki/sito", tag = "v1.7.0" }
 
 [[bin]]
-name = "kintsugi"
+name = "nemalite"
 required-features = ["tune"]
 
 [[bin]]
 name = "teach"
+required-features = ["tune"]
+
+[[bin]]
+name = "teach-tools"
 required-features = ["tune"]
 
 [profile.dev.package."*"]

@@ -36,6 +36,8 @@ import { registerSkillsUploadRoute } from './web/skills-upload-route.js';
 import { registerSkillsContentsRoutes } from './web/skills-contents-route.js';
 import { registerFeatureToggleRoute } from './web/features-route.js';
 import { registerDockwatchReviewRoute } from './web/dockwatch-reviews-route.js';
+import { registerOutsideTextRoute } from './web/outside-text-route.js';
+import { COUNTED_DAYS, type OutsideTextView } from './web/pages/outside-text.js';
 import { registerSecretRoutes } from './web/secrets-route.js';
 import { registerDockwatchPolicyRoutes } from './web/dockwatch-policy-route.js';
 import { registerDockwatchSourcesRoutes } from './web/dockwatch-sources-route.js';
@@ -52,15 +54,17 @@ const EVENT_LOG_LIMIT = 100;
 /** How long after a sign-in the sign-in page may still say that the browser dropped the session. */
 const SIGNED_IN_MARKER_MS = 10_000;
 
+const isKind = (kind: unknown): boolean => kind === undefined || kind === 'prompt';
+
 function isPassage(value: unknown): value is DockwatchPagePassage {
   const passage = value as DockwatchPagePassage | null;
-  return typeof passage === 'object' && typeof passage?.tool === 'string' && typeof passage.passage === 'string' && typeof passage.marked === 'boolean'
+  return typeof passage === 'object' && typeof passage?.tool === 'string' && isKind(passage.kind) && typeof passage.passage === 'string' && typeof passage.marked === 'boolean'
     && (passage.order === undefined || typeof passage.order === 'string') && (passage.more === undefined || Number.isFinite(passage.more));
 }
 
 function isChange(value: unknown): value is DockwatchPageChange {
   const change = value as DockwatchPageChange | null;
-  return typeof change === 'object' && typeof change?.tool === 'string' && ['new', 'changed', 'removed'].includes(change.state)
+  return typeof change === 'object' && typeof change?.tool === 'string' && isKind(change.kind) && ['new', 'changed', 'removed'].includes(change.state)
     && (change.parts === undefined || (Array.isArray(change.parts) && change.parts.every((part) => typeof part === 'string')))
     && (change.gone === undefined || typeof change.gone === 'string');
 }
@@ -423,12 +427,22 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
         customSources = { unavailable: true };
       }
     }
+    let outsideText: { view?: OutsideTextView; now: number } | undefined;
+    if (opts.outsideText) {
+      outsideText = { now: Date.now() };
+      try {
+        const [mode, counts, servers] = await Promise.all([opts.outsideText.mode(), opts.outsideText.counts(COUNTED_DAYS), opts.outsideText.servers()]);
+        outsideText = { ...outsideText, view: { mode, counts, servers } };
+      } catch (error) {
+        logger.warn('tools that change something unavailable', { error: error instanceof Error ? error.message : String(error) });
+      }
+    }
     const heldCount = state.kind === 'ok' && state.reviews ? state.reviews.length : await heldReviewCount();
     reply.type('text/html').send(renderPage({
       title: 'Protections · Guard',
       navKey: 'guard',
       subKey: 'protections',
-      body: renderDockwatchPage(state, scan, policies, customSources, activeTab),
+      body: renderDockwatchPage(state, scan, policies, customSources, activeTab, outsideText),
       pendingCount: await pendingCount(),
       dockwatchHeldCount: heldCount,
     }));
@@ -489,6 +503,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
   });
 
   registerDockwatchReviewRoute(app, authCtx, opts.mcpReviews);
+  if (opts.outsideText) registerOutsideTextRoute(app, authCtx, opts.outsideText);
   if (opts.featureToggles) registerFeatureToggleRoute(app, authCtx, opts.featureToggles);
   if (opts.featureSecrets) registerSecretRoutes(app, authCtx, opts.featureSecrets);
   if (opts.scanPolicy) registerScanPolicyRoutes(app, authCtx, opts.scanPolicy);

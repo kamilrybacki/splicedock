@@ -4,6 +4,7 @@ import type { AdminTokenSet } from '../auth.js';
 import type { AuditEntry } from '../../../../audit/base.js';
 import type { InvalidationPublisher } from '../../../../../contracts/outbound/invalidation/bus.js';
 import type { ToolProposalView } from '../../../../tools/adapters/proposals.js';
+import type { OutsideTextPort } from '../routes/outside-text.js';
 
 /** One untrusted finding from the skill scanner. Rendered escaped and truncated. */
 export interface SkillReviewFindingView {
@@ -437,6 +438,8 @@ export interface McpReviewWebPort {
 export interface WebUiOptions {
   /** Subjects held for operator review (Dockwatch → Awaiting approval). */
   mcpReviews?: McpReviewWebPort;
+  /** Which tools change something, and what came after text from outside (ADR 0024). */
+  outsideText?: OutsideTextPort;
   /** Runtime feature toggles (Config → Features). */
   featureToggles?: FeatureTogglesPort;
   /** Write-only operator secrets (Config → API keys). */

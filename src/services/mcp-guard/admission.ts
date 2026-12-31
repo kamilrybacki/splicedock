@@ -2,6 +2,7 @@
 // mcp_proxy upstream's manifest may be exposed. Guard off => always admits and
 // never touches storage, so behaviour is identical to the unguarded path.
 
+import { logger } from '../../common/logger.js';
 import { guardOn } from './guard-switch.js';
 import type { McpGuardRepository } from '../../contracts/outbound/mcp-guard.js';
 import type { Decision, Plan, ReviewInput } from '../../contracts/internal/mcp-guard/pipeline.js';
@@ -12,6 +13,7 @@ import { manifestDigest, subjectDigest } from './digest.js';
 import { assessManifest, resolveAdmissionPlan, type ManifestJudge } from './assessment.js';
 import { reduceDecision } from './decision.js';
 import { firstNew, type ReadFirst } from './read-first.js';
+import type { SeenServer } from './server-tools.js';
 
 export interface AdmissionInput {
   readonly subjectKey: string;
@@ -64,6 +66,11 @@ export interface AdmissionDeps {
    * review opens, and can't change the decision.
    */
   readonly readFirst?: (manifest: ManifestProjection, added?: NewText) => Promise<readonly ReadFirst[]>;
+  /**
+   * Gets every manifest, to find out which of its tools change something (ADR 0024). Returns whether it is the first one of this
+   * server. It can't change the decision.
+   */
+  readonly observe?: (server: SeenServer) => Promise<boolean>;
   /** Pause between two looks at the verdict of a newer assessment; a timer by default. */
   readonly pause?: (ms: number) => Promise<void>;
 }
@@ -205,11 +212,23 @@ async function hintsFor(deps: AdmissionDeps, key: string, manifest: ManifestProj
   try {
     picked = compared?.text.size === 0 ? [] : await deps.readFirst?.(manifest, compared?.text);
   } catch { /* as if there were no reader */ }
-  const readFirst = picked ?? (compared ? firstNew(compared.text) : []);
+  const readFirst = picked ?? (compared ? firstNew(manifest, compared.text) : []);
   return {
     ...(readFirst.length > 0 ? { readFirst } : {}),
     ...(compared ? { changes: shownChanges(compared.since, compared, picked ?? null) } : {}),
   };
+}
+
+/** A server that was approved before this was asked has no list of tools yet, and its manifest may not have been kept either. */
+async function observed(deps: AdmissionDeps, { subjectKey, sections, manifest }: AdmissionInput, digest: string): Promise<void> {
+  try {
+    const isFirst = await deps.observe?.({ subjectKey, subjectDigest: digest, address: canonicalize(sections.identity), manifest });
+    const kept = isFirst ? canonicalize(manifest) : '';
+    if (kept !== '' && kept.length <= LONGEST_KEPT) await deps.repo.keepApproved(subjectKey, digest, kept);
+  } catch (error) {
+    // Without a list, every tool counts as one that changes something.
+    logger.warn('mcp guard could not keep the tools of a server', { subject: subjectKey, error: error instanceof Error ? error.message : 'unknown' });
+  }
 }
 
 async function isBlocking(deps: AdmissionDeps): Promise<boolean> {
@@ -240,6 +259,7 @@ export function createAdmissionService(deps: AdmissionDeps): AdmissionService {
       const digest = subjectDigest(subject);
       const gen = await repo.advanceGeneration(key, digest, now);
       const wasAdmitted = gen.admittedGeneration !== null && (await repo.isAdmitted(key, digest));
+      await observed(deps, input, digest);
 
       // Capture the evidence revision before its facts so the admission binds evaluated evidence.
       const { evidence, extraFacts } = await evidenceScope(deps);

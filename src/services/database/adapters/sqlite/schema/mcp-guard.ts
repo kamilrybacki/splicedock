@@ -1,6 +1,6 @@
 import type { SqlDb } from '../../../base.js';
 
-/** MCP Guard tables (ADR 0017). Idempotent; additive only. */
+/** MCP Guard tables (ADR 0017 and 0024). Idempotent; additive only. */
 export async function migrateMcpGuard(db: SqlDb): Promise<void> {
   await db.exec(`CREATE TABLE IF NOT EXISTS mcp_generations (
     subject_key             TEXT PRIMARY KEY,
@@ -31,6 +31,18 @@ export async function migrateMcpGuard(db: SqlDb): Promise<void> {
   CREATE TABLE IF NOT EXISTS mcp_sensitivity (
     profile TEXT NOT NULL, agent TEXT NOT NULL, token_id TEXT NOT NULL, expires_at INTEGER NOT NULL,
     PRIMARY KEY (profile, agent, token_id)
+  );
+  CREATE TABLE IF NOT EXISTS mcp_server_tools (
+    subject_key TEXT PRIMARY KEY, subject_digest TEXT NOT NULL, address TEXT NOT NULL, tools_json TEXT NOT NULL, outside_text INTEGER,
+    revision INTEGER NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT
+  );
+  CREATE TABLE IF NOT EXISTS mcp_outside_text (
+    profile TEXT NOT NULL, agent TEXT NOT NULL, token_id TEXT NOT NULL, source TEXT NOT NULL, expires_at INTEGER NOT NULL,
+    PRIMARY KEY (profile, agent, token_id)
+  );
+  CREATE TABLE IF NOT EXISTS mcp_change_counts (
+    day INTEGER NOT NULL, source TEXT NOT NULL, tool TEXT NOT NULL, kind TEXT NOT NULL, calls INTEGER NOT NULL,
+    PRIMARY KEY (day, source, tool, kind)
   );
   CREATE TABLE IF NOT EXISTS mcp_replay_projections (
     profile TEXT NOT NULL, run_id TEXT NOT NULL, phase TEXT NOT NULL, seq INTEGER NOT NULL,

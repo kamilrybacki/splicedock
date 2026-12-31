@@ -160,6 +160,11 @@ tools:
     # With mcp_guard on, the agent gets a placeholder such as [secret-1a2b] instead
     # of a password. Uncomment this if agents have to read the secrets themselves.
     # allow_secrets: true
+    # With mcp_guard on, calls that change something are counted, or wait for a person,
+    # after a result with text that others have written, such as mails, web pages or
+    # issues. Say here whether this server returns such text, or on the Guard page.
+    # An http, cli or cli_passthrough tool also has `read_only`: true if it changes nothing.
+    # outside_text: false
 
   - type: mcp_proxy
     name: grafana

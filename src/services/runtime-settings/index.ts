@@ -23,6 +23,8 @@ export const MCP_GUARD = 'mcp_guard.enabled';
 export const MCP_GUARD_BLOCKING = 'mcp_guard.blocking';
 /** ADR 0021. On = a secret in a result is masked. Off = the whole result is blocked. */
 export const MCP_GUARD_MASKING = 'mcp_guard.masking';
+/** ADR 0024. On = a call that changes something waits for a person after text from outside. Off = it is only counted. */
+export const MCP_GUARD_HOLD_CHANGES = 'mcp_guard.hold_changes';
 
 /** ADR 0019: ranked skill descriptions in `instructions` and related-skill pointers in tool descriptions. */
 export const SKILLS_DISCOVERY_HINTS = 'skills.discoveryHints';
@@ -78,6 +80,13 @@ export const FEATURES: readonly FeatureDef[] = [
     description: 'Mask secrets in the results of MCP servers with a placeholder such as [secret-1a2b] and pass on the rest. A call that sends such a placeholder back is blocked.',
     warning: 'Off = a result with a secret in one of six known formats is blocked as a whole, and every other secret reaches the agent.',
     defaultEnabled: true,
+  },
+  {
+    key: MCP_GUARD_HOLD_CHANGES,
+    label: 'Hold changes after text from outside',
+    description: 'For an hour after an agent got text that others have written, such as a mail, a web page or an issue, each of its calls that changes something waits for a person. Confirm the lists under Protections first: a tool of an MCP server that nobody has confirmed counts as a change.',
+    warning: 'Off = such calls run at once and are only counted. The Guard page shows which ones would have waited.',
+    defaultEnabled: false,
   },
   {
     key: MCP_GUARD,

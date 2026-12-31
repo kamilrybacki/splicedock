@@ -154,10 +154,11 @@ export class ApprovalService {
    *  directory the command will be spawned in. The approval is bound to the
    *  cwd and to the caller (profile + non-secret token id): `caller` if
    *  given, else the AsyncLocalStorage identity at call time. A missing or
-   *  unauthenticated identity, or an empty cwd, is refused (fail closed). */
-  makeHook(tool: string, cwd: string, caller?: CallerIdentity, requireStrong = false, approvalContext?: string): AsyncApprovalHook {
+   *  unauthenticated identity, or an empty cwd, is refused (fail closed).
+   *  With `noGrant`, no standing grant counts, and none is learned. */
+  makeHook(tool: string, cwd: string, caller?: CallerIdentity, requireStrong = false, approvalContext?: string, noGrant = false): AsyncApprovalHook {
     return async ({ argv, rule, matched }) =>
-      await this.store.consentDatabase().transaction(async () => await this.handle(tool, cwd, caller ?? currentCaller(), argv, rule, matched, requireStrong, approvalContext))();
+      await this.store.consentDatabase().transaction(async () => await this.handle(tool, cwd, caller ?? currentCaller(), argv, rule, matched, requireStrong, approvalContext, noGrant))();
   }
 
   /** Approval hook for the argument policy. `canonical` is the canonical JSON of the
@@ -181,6 +182,7 @@ export class ApprovalService {
     matched: string,
     requireStrong = false,
     approvalContext?: string,
+    noGrant = false,
   ): Promise<ApprovalVerdict> {
     if (approvalContext !== undefined && (typeof approvalContext !== 'string' || approvalContext.length > 500)) throw new Error('approval_context must be at most 500 characters');
     const now = this.now();
@@ -221,7 +223,7 @@ export class ApprovalService {
       this.options.onConsentEvent?.((await this.consent.get(foreign))?.level??'weak','binding_refused');
     }
 
-    const toolShapes = (this.options.shapes ?? NO_SHAPES).shapesFor(tool);
+    const toolShapes = noGrant ? undefined : (this.options.shapes ?? NO_SHAPES).shapesFor(tool);
     const shape = this.grants.enabled && toolShapes && !await this.grants.exception(tool,matched,requireStrong) ? toolShapes.shape(argv,matched,caller) : null;
     const objectNames = shape ? toolShapes?.objectNames?.(argv,matched) ?? [] : [];
     const candidate = shape && approvalContext ? await this.grants.match(shape,approvalContext,objectNames) : undefined;
@@ -259,7 +261,7 @@ export class ApprovalService {
       const reserved=await this.store.reserveBoundApproval(tool,argv_hash,profile,tokenId,cwd,now,true,false);
       if(reserved!==id)throw new Error('grant reservation failed');
       this.emit(tool,'grant_used');this.options.onGrantUsed?.(tool,matched);
-      return {approved:true,id};
+      return {approved:true,id,byGrant:true};
     }
     if (requireStrong) {
       await this.consent.bind(id,this.options.linkTtlMs);

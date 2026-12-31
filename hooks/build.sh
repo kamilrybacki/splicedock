@@ -17,7 +17,7 @@ place=/tmp/splicedock-hooks
 mkdir -p "$place"
 rm -rf "$place/source"
 mkdir "$place/source"
-cp -R Cargo.toml Cargo.lock build.rs src .seams kintsugi.lock "$place/source"
+cp -R Cargo.toml Cargo.lock build.rs src .seams nemalite.lock "$place/source"
 cd "$place/source"
 
 # The standard library is compiled as well, for a small module without messages. Cargo only allows that on a stable

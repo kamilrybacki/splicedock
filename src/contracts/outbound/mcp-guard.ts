@@ -93,6 +93,8 @@ export interface McpGuardRepository {
   getReview(subjectKey: string, subjectDigest: string, findingsDigest: string): Promise<ReviewRow | null>;
   /** The version of a subject that was approved last. Null when none was. */
   lastApproved(subjectKey: string): Promise<ApprovedVersion | null>;
+  /** Keeps the manifest of the version that was approved last, if that is this one and it was approved before manifests were kept. */
+  keepApproved(subjectKey: string, subjectDigest: string, manifestJson: string): Promise<void>;
   markSensitive(key: SensitivityKey, expiresAt: number): Promise<void>;
   isSensitive(key: SensitivityKey, now: number): Promise<boolean>;
 }

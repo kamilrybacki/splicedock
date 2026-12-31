@@ -260,6 +260,16 @@ export function createMcpGuardStore(db: SqlDb): McpGuardRepository {
       return r && r.decided_at !== null ? { decidedAt: num(r.decided_at), manifestJson: r.manifest_json } : null;
     },
 
+    async keepApproved(subjectKey, subjectDigest, manifestJson) {
+      await db
+        .prepare(
+          `UPDATE mcp_reviews SET manifest_json = ?
+            WHERE subject_key = ? AND subject_digest = ? AND status = 'approved' AND manifest_json IS NULL
+              AND decided_at = (SELECT MAX(r.decided_at) FROM mcp_reviews r WHERE r.subject_key = ? AND r.status = 'approved')`,
+        )
+        .run(manifestJson, subjectKey, subjectDigest, subjectKey);
+    },
+
     async markSensitive(k: SensitivityKey, expiresAt) {
       await db
         .prepare(

@@ -27,6 +27,7 @@ import { registerAuditRoutes } from './routes/audit.js';
 import { registerUsageRoutes } from './routes/usage.js';
 import { registerMcpReviewRoutes, type McpReviewPort } from './routes/mcp-reviews.js';
 import { registerDockwatchRoutes, type DockwatchStatusPort } from './routes/dockwatch.js';
+import { registerOutsideTextRoutes, type OutsideTextPort } from './routes/outside-text.js';
 import { registerApprovalRoutes, type ApprovalSkillReviews } from './routes/approvals.js';
 import { registerPushRoutes } from './routes/push.js';
 import { registerWebUiRoutes } from './web.js';
@@ -58,6 +59,8 @@ export interface AdminExtras {
   approvalService?: ApprovalService;
   /** Operator review of held MCP subjects (ADR 0017); absent when the guard is off. */
   mcpReviews?: McpReviewPort;
+  /** Which tools change something, and what came after text from outside; absent without MCP Guard. */
+  outsideText?: OutsideTextPort;
   dockwatch?: DockwatchStatusPort;
   featureToggles?: FeatureTogglesPort;
   featureSecrets?: FeatureSecretsPort;
@@ -240,6 +243,7 @@ export async function createAdminServer(
         registerApprovalRoutes(authed, extras.approvalService, config.server.consent.enabled ? config.server.consent.origin : undefined, skillReviews);
       }
       if (extras.mcpReviews) registerMcpReviewRoutes(authed, extras.mcpReviews);
+      if (extras.outsideText) registerOutsideTextRoutes(authed, extras.outsideText);
       if (extras.dockwatch) registerDockwatchRoutes(authed, extras.dockwatch);
       if (extras.pushStore) {
         registerPushRoutes(authed, extras.pushStore, extras.pushNotifier);
@@ -302,6 +306,7 @@ export async function createAdminServer(
       skillsStatus: extras.skillsStatus,
       ...(extras.dockwatch ? { dockwatch: extras.dockwatch } : {}),
       ...(extras.mcpReviews ? { mcpReviews: extras.mcpReviews } : {}),
+      ...(extras.outsideText ? { outsideText: extras.outsideText } : {}),
       ...(extras.featureToggles ? { featureToggles: extras.featureToggles } : {}),
       ...(extras.featureSecrets ? { featureSecrets: extras.featureSecrets } : {}),
       ...(extras.scanPolicy ? { scanPolicy: extras.scanPolicy } : {}),

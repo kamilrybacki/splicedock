@@ -46,8 +46,9 @@ export interface PolicyDecisionEvent {
 }
 
 /** `ctx.cwd` is the realpath of the directory the command will be spawned in;
- *  approvals are bound to it. */
-export type ApprovalHookFactory = (toolName: string, ctx: { cwd: string; requireStrong?: boolean; approvalContext?: string }) => ApprovalHook;
+ *  approvals are bound to it. With `noGrant`, a person has to look at this very call: no standing
+ *  grant counts for it, and none is learned from it. */
+export type ApprovalHookFactory = (toolName: string, ctx: { cwd: string; requireStrong?: boolean; approvalContext?: string; noGrant?: boolean }) => ApprovalHook;
 
 /** Settles a reservation made by the approval hook: `finalize` once the child
  *  process has spawned (the approval is spent, whatever the exit code),

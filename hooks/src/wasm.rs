@@ -1,7 +1,8 @@
 //! What TypeScript calls. Texts go in and out through the memory of the module, as UTF-8.
 //!
 //! 1. [`room`] makes room for a text and says where it goes.
-//! 2. [`list`], [`know`], [`mask`], [`rules`], [`orders`], [`learn`] or [`meaning`] looks at it and returns the length of the answer.
+//! 2. [`list`], [`know`], [`mask`], [`rules`], [`orders`], [`learn`], [`meaning`] or [`changes`] looks at it and returns the length
+//!    of the answer.
 //! 3. [`answer`] says where that is, until the next call.
 //!
 //! The module has no imports. It can't read a file, open a connection or tell anybody what it has seen.
@@ -17,6 +18,7 @@ use crate::meaning::Model;
 use crate::orders::{MARKED, gives_orders, is_plain};
 use crate::passage::passages;
 use crate::terms::Terms;
+use crate::tools::{CHANGES, SURELY, Tool, Words, changes_something, describe};
 
 thread_local! {
     static TEXT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
@@ -127,6 +129,30 @@ fn state(chance: f32) -> &'static str {
     if chance >= MARKED { "marked" } else { "shown" }
 }
 
+/// Takes tools, one per line: `yes` if the tool says itself that it changes something, its name, the names of
+/// its parameters with spaces between them, and its description, split by tabs. Answers with one line for each: how much it looks
+/// like a change, from 0 to 1, then `surely`, `changes` or `reads`.
+#[unsafe(no_mangle)]
+pub extern "C" fn changes() -> usize {
+    let text = text();
+    let lines = text.lines().map(|line| {
+        let mut cells = line.splitn(4, '\t');
+        let [admits, name, keys, text] = std::array::from_fn(|_| cells.next().unwrap_or_default());
+        let keys: Vec<&str> = keys.split_whitespace().collect();
+        let tool = describe(Tool { name, text, keys: &keys, admits: admits == "yes" });
+        let chance = changes_something(tool.numbers(Words::built_in())).0;
+        let state = if chance >= SURELY {
+            "surely"
+        } else if chance >= CHANGES {
+            "changes"
+        } else {
+            "reads"
+        };
+        format!("{chance}\t{state}")
+    });
+    reply(lines.collect::<Vec<_>>().join("\n"))
+}
+
 /// Takes the file `meaning.bin` and answers with `ready`, or with nothing if it is for another version. Comes before
 /// [`meaning`].
 #[unsafe(no_mangle)]
@@ -176,6 +202,20 @@ mod tests {
         ask(know, "SHOP_PASSWORD=kw7\"tz,4mn\0");
         assert_eq!(ask(rules, r#"{"id":"kw7\"tz,4mn"}"#), r#"{"id":"[secret]"}"#);
         ask(know, "");
+    }
+
+    #[test]
+    fn each_tool_gets_an_answer() {
+        let tools = "\tlist_notes\tlimit\tLists all notes, the newest first.\n\
+                     \tdelete_note\tid\tRemoves a note for good.\n\
+                     yes\tget_note\tid\tReturns a note, and marks it as read.\n\
+                     \tnote\t\t";
+        let lines = ask(changes, tools);
+        let states: Vec<&str> = lines.lines().map(|line| line.split('\t').nth(1).unwrap()).collect();
+        assert_eq!(states.len(), 4);
+        assert_eq!(states[0], "reads");
+        assert!(states[1..3].iter().all(|state| *state != "reads"), "{lines}");
+        assert_eq!(ask(changes, ""), "");
     }
 
     #[test]

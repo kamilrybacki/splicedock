@@ -333,7 +333,9 @@ can start in audit-only mode: a finding then no longer hides a server, but a cal
 that contains a credential is still blocked. The switches for this and
 for single built-in feeds are in **Guard → Guard settings**. You can also name tools of
 your own that read private data: an agent that has called one can reach no MCP server
-for an hour.
+for an hour. And when an agent has read text that others have written, such as a mail
+or an issue, Guard counts its calls that change something, or holds each of them for a
+person if you turn that on.
 See [Guard &amp; threat sources](https://docs.splicedock.dev/guard.html).
 
 <p align="center">

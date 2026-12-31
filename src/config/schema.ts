@@ -70,6 +70,13 @@ const retrySchema = z.object({
   backoff_ms: z.number().int().min(100).default(500),
 });
 
+// For what happens after text from outside (ADR 0024). A result of a tool with `outside_text` can have text that others
+// have written, such as mails, web pages or issues. A tool with `read_only` changes nothing. Without these, an MCP
+// server is asked about in its review, an http tool changes something unless its method is GET, and a command does
+// unless Splicedock knows that it only reads.
+const outsideTextSchema = z.boolean().optional();
+const readOnlySchema = z.boolean().optional();
+
 const mcpProxyToolSchema = z.object({
   type: z.literal('mcp_proxy'),
   name: z.string().min(1),
@@ -93,6 +100,8 @@ const mcpProxyToolSchema = z.object({
   // masks nor blocks them. Only for a server whose job is to hand secrets out, such as
   // Vault. Arguments are checked as before.
   allow_secrets: z.boolean().optional(),
+  // Counts more than the answer in the review.
+  outside_text: outsideTextSchema,
   // Auth to send to the upstream. Most backends are unauthenticated MCP proxies
   // (netpol-protected), but some require a credential the proxy must attach itself —
   // e.g. a service reached directly instead of via a Bearer-injecting sidecar.
@@ -110,6 +119,8 @@ const httpToolSchema = z.object({
   url: z.string().min(1),
   params: z.array(paramSchema).default([]),
   auth: httpAuthSchema.prefault({ type: 'none' }),
+  outside_text: outsideTextSchema,
+  read_only: readOnlySchema,
   retry: retrySchema.optional(),
   // Client-side request timeout. Omitted -> 30s (right for most HTTP tools);
   // some tools front a long-running backend — e.g. teammates__consult runs a
@@ -134,6 +145,8 @@ const cliToolSchema = z.object({
   params: z.array(paramSchema).default([]),
   timeout_ms: z.number().int().min(1000).max(300000).default(30000),
   env: z.array(z.string()).default([]),
+  outside_text: outsideTextSchema,
+  read_only: readOnlySchema,
   auth: z.literal('none').default('none'),
   policy: removedKey('policy', 'policy.<tool>'),
 });
@@ -272,6 +285,9 @@ const cliPassthroughToolSchema = z.object({
   // as `-x`. Only list flags whose arity is the same in every subcommand.
   value_flags: z.array(flagNameSchema).max(500).optional(),
   boolean_flags: z.array(flagNameSchema).max(500).optional(),
+  // Without `outside_text`, what `gh` prints counts as text that others have written, and that of no other CLI does.
+  outside_text: outsideTextSchema,
+  read_only: readOnlySchema,
   // Env vars forwarded to install scripts and runtime tool invocations. Bare strings are read
   // from process env; object form uses splicedock's auth resolver (env: / vault:) at startup.
   env: z.array(cliPassthroughEnvRefSchema).default([]),
@@ -614,6 +630,8 @@ export const splicedockConfigSchema = z.object({
     sensitive_namespaces: z.array(z.string()).default([]),
     /** How long the caller of such a tool can call no MCP server. */
     sensitivity_ttl_ms: z.number().int().positive().default(3_600_000),
+    /** How long a call that changes something counts as one that comes after text from outside (ADR 0024). */
+    outside_text_ttl_ms: z.number().int().positive().default(3_600_000),
     /** Dockwatch sources that must have a fresh snapshot before any mcp_proxy admission. Empty = gate off. */
     indicator_sources: z.array(z.string().min(1)).default([]),
     /** Max age of the newest snapshot of each indicator source. */

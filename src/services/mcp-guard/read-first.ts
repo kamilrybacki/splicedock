@@ -7,7 +7,12 @@ import type { OrderLikePassage, OrderReader } from '../../contracts/outbound/ord
 import { collectManifestStrings } from './defaults.js';
 import { HIDDEN_UNICODE } from './policy/catalog.js';
 
-export interface ReadFirst {
+export interface ItemKind {
+  /** Set for a prompt. A server can have a tool and a prompt with the same name. */
+  readonly kind?: 'prompt';
+}
+
+export interface ReadFirst extends ItemKind {
   readonly tool: string;
   readonly passage: string;
   /** Looks like an order. The others are only the next in line. */
@@ -37,6 +42,11 @@ const hasWords = (text: string): boolean => /\S\s+\S+\s+\S/.test(text);
 export const isText = (text: string): boolean =>
   hasWords(text) || /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]{4}/u.test(text);
 
+function kindIn(manifest: ManifestProjection): (item: NamedItem) => ItemKind {
+  const prompts = new Set(manifest.prompts);
+  return item => (prompts.has(item) ? { kind: 'prompt' } : {});
+}
+
 /** Everything a tool says, the way a person would see it. */
 export function textsOf(item: NamedItem): readonly string[] {
   const texts: string[] = [];
@@ -45,16 +55,18 @@ export function textsOf(item: NamedItem): readonly string[] {
 }
 
 /** All new text of a tool, or the most suspicious passage of it if that is too long. */
-function shownNew(item: NamedItem, texts: readonly string[], marked: boolean, passage?: string): ReadFirst {
+function shownNew(item: NamedItem, kind: ItemKind, texts: readonly string[], marked: boolean, passage?: string): ReadFirst {
   const [tool, all] = [cut(item.name, NAME), texts.join(BETWEEN).replace(/\s+/g, ' ')];
-  if (all.length <= LONGEST_NEW) return { tool, passage: all, marked, ...(marked && passage !== undefined && passage !== all ? { order: cut(passage, LONGEST) } : {}) };
+  if (all.length <= LONGEST_NEW) return { tool, ...kind, passage: all, marked, ...(marked && passage !== undefined && passage !== all ? { order: cut(passage, LONGEST) } : {}) };
   const shown = passage === undefined ? cut(all, LONGEST_NEW) : cut(passage, LONGEST);
-  return { tool, passage: shown, marked, more: all.length - shown.length };
+  return { tool, ...kind, passage: shown, marked, more: all.length - shown.length };
 }
 
 /** New text without an answer to how suspicious it is. */
-export const firstNew = (added: ReadonlyMap<NamedItem, readonly string[]>): readonly ReadFirst[] =>
-  [...added].slice(0, SHOWN).map(([item, texts]) => shownNew(item, texts, false));
+export function firstNew(manifest: ManifestProjection, added: ReadonlyMap<NamedItem, readonly string[]>): readonly ReadFirst[] {
+  const kindOf = kindIn(manifest);
+  return [...added].slice(0, SHOWN).map(([item, texts]) => shownNew(item, kindOf(item), texts, false));
+}
 
 /**
  * With `added`, only this text is read. It is what a server says that nobody has approved before. There is little of it, so a tool is
@@ -70,6 +82,7 @@ export async function readFirst(manifest: ManifestProjection, reader: OrderReade
     if (one === null || (!added && one.chance < LEAST) || one.chance <= (worst.get(item)?.chance ?? -1)) return;
     worst.set(item, one);
   });
+  const kindOf = kindIn(manifest);
   return [...worst].sort(([, a], [, b]) => b.chance - a.chance).slice(0, SHOWN).map(([item, { passage, marked }]) =>
-    (added ? shownNew(item, textOf(item), marked, passage) : { tool: cut(item.name, NAME), passage: cut(passage, LONGEST), marked }));
+    (added ? shownNew(item, kindOf(item), textOf(item), marked, passage) : { tool: cut(item.name, NAME), ...kindOf(item), passage: cut(passage, LONGEST), marked }));
 }

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { sqliteDb } from '../../helpers/sqlite.js';
 import { migrateSqlite } from '../../../src/services/database/adapters/sqlite/schema/index.js';
@@ -140,6 +140,35 @@ describe('admission service', () => {
         expect(shown).not.toHaveProperty('changes');
         expect(asked.at(-1)).toBeUndefined();
       }
+    });
+  });
+
+  describe('the list of tools that change something', () => {
+    const observing = (observe: NonNullable<AdmissionDeps['observe']>) =>
+      createAdmissionService({ repo, enabled: true, plan: emptyPlan, now: () => 100 + n++, newId: () => `a${n++}`, observe });
+
+    it('gets every manifest before a review opens, and changes nothing about the decision', async () => {
+      const observe = vi.fn(async () => {
+        expect(await repo.listReviews('pending')).toEqual([]);
+        return true;
+      });
+      const plain = await svc(true).admit(input({ subjectKey: 'mcp:other' }));
+      await repo.decideReview('mcp:other', plain.subjectDigest!, plain.findingsDigest!, 'rejected', 'op', 1);
+      const { subjectDigest, ...rest } = await observing(observe).admit(input());
+      expect(observe).toHaveBeenCalledExactlyOnceWith({ subjectKey: 'mcp:svc', subjectDigest, address: '{"url":"https://x"}', manifest: input().manifest });
+      expect({ subjectDigest, ...rest }).toMatchObject({ admitted: false, decision: plain.decision, findingsDigest: plain.findingsDigest });
+      const failing = await observing(async () => { throw new Error('db down'); }).admit(input());
+      expect(failing).toMatchObject({ admitted: false, decision: plain.decision, subjectDigest });
+    });
+
+    it('keeps the manifest of a server that was approved before it was asked about its tools', async () => {
+      const out = await svc(true).admit(input());
+      await repo.decideReview('mcp:svc', out.subjectDigest!, out.findingsDigest!, 'approved', 'op', 1);
+      raw.exec('UPDATE mcp_reviews SET manifest_json = NULL');
+      await observing(async () => false).admit(input());
+      expect((await repo.lastApproved('mcp:svc'))?.manifestJson).toBeNull();
+      expect((await observing(async () => true).admit(input())).admitted).toBe(true);
+      expect(JSON.parse((await repo.lastApproved('mcp:svc'))?.manifestJson ?? 'null')).toEqual(input().manifest);
     });
   });
 

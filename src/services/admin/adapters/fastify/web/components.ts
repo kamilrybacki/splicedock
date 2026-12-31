@@ -13,6 +13,9 @@ export function escapeHtml(s: unknown): string {
     .replace(/'/g, '&#39;');
 }
 
+/** Text of an MCP server or another tool. It is shown as text and nothing else, without signs that nobody can see. */
+export const visible = (text: string): string => escapeHtml(text.replace(/[\p{Cc}\p{Cf}]/gu, ' '));
+
 const PILL_VARIANTS = new Set([
   'allow',
   'deny',

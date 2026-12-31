@@ -1,2 +1,2 @@
 [alias]
-kintsugi = "run --quiet --release --features tune --bin kintsugi --"
+nemalite = "run --quiet --release --features tune --bin nemalite --"
