@@ -166,14 +166,14 @@ describe('args guard', () => {
   describe('after text from outside', () => {
     const after = (holds: boolean) => ({ source: 'mail', holds, noted: vi.fn() });
 
-    it('only says so for a call that no rule is about, while nothing is held', async () => {
+    it('changes nothing while nothing is held, and leaves counting to whoever sends the call', async () => {
       const [d, a] = [deps(), after(false)];
       const guard = createArgsGuard(d.base);
-      expect(await guard({ tool: 't', configName: 't', args: { amount: 5 }, after: a })).toMatchObject({ kind: 'proceed' });
-      expect(a.noted.mock.calls).toEqual([[]]);
-      await guard({ tool: 't', configName: 't', args: { amount: 500 }, after: a });
-      await guard({ tool: 't', configName: 't', args: { body: 'my password' }, after: a });
-      expect(a.noted).toHaveBeenCalledTimes(1);
+      const out = await guard({ tool: 't', configName: 't', args: { amount: 5 }, after: a });
+      expect(out).toMatchObject({ kind: 'proceed' });
+      expect(out).not.toHaveProperty('approved');
+      expect(await guard({ tool: 't', configName: 't', args: { amount: 500 }, after: a })).toMatchObject({ message: expect.not.stringContaining('after text') });
+      expect(a.noted).not.toHaveBeenCalled();
       expect(d.approve).toHaveBeenCalledTimes(1);
     });
 

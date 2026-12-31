@@ -154,6 +154,28 @@ describe('changes after text from outside', () => {
     expect(await pending()).toEqual([]);
   });
 
+  it('counts no call that is refused or that a person has seen, because it would not have waited', async () => {
+    isHeld = false;
+    const call = await connect();
+    await call('docs__read');
+    expect(await call('pay__send', { to: '[secret]' })).toContain('outbound-placeholder');
+    expect(await call('say__run', { args: ['redo'] })).toContain('Denied by policy');
+    verdict = { allowed: false, reason: 'sensitive-session' };
+    expect(await call('docs__write')).toContain('sensitive-session');
+    verdict = { allowed: true };
+    asks = true;
+    await call('pay__send', { to: 'ana' });
+    await approvals.approve((await pending())[0]?.id ?? '', 'tester');
+    expect(await call('pay__send', { to: 'ana' })).toBe('sent');
+    asks = false;
+    await call('say__run', { args: ['undo'] });
+    await approvals.approve((await pending())[0]?.id ?? '', 'tester');
+    expect(await call('say__run', { args: ['undo'] })).toContain('undo');
+    expect(await counts()).toEqual([]);
+    await call('pay__send', { to: 'ana' });
+    await vi.waitFor(async () => expect(await counts()).toEqual(['pay__send after docs: 1 counted']));
+  });
+
   it('says of its own tools whether they bring text from outside, and marks nobody else', async () => {
     const [call, other] = [await connect(), await connect({ caller: { ...CALLER, tokenId: 't2' } })];
     await call('pay__status');

@@ -230,6 +230,8 @@ export async function callCliPassthrough(
   let runCwd: string | undefined;
   let runEnv: NodeJS.ProcessEnv | undefined;
   let reservedId: string | undefined;
+  /** Set for a change after text from outside that nobody has looked at. It counts once it runs. */
+  let unseen: AfterOutsideText | undefined;
   const caller = currentCaller();
   const envRefs = config.env;
   if (kind === 'help') {
@@ -310,7 +312,7 @@ export async function callCliPassthrough(
     if (waits?.holds) {
       decision = await ask(reasonOf(waits), 'a change after text from outside requires approval');
       if (!decision.ok && decision.pending_approval) waits.noted(decision.pending_approval.id);
-    } else waits?.noted();
+    } else unseen = waits;
     /** What the audit log and the metrics call the rule. */
     const ruleOf = (rule: string): string => (waits ? OUTSIDE_TEXT_RULE : rule);
     try {
@@ -421,6 +423,7 @@ export async function callCliPassthrough(
   let finalizing: Promise<void> = Promise.resolve();
   hooks.onSpawn = () => {
     spawned = true;
+    unseen?.noted();
     void safeHook(onSend, 'finalize');
     finalizing = safeHook(onSpawn, 'finalize');
     return finalizing;

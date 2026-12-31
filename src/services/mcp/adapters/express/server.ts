@@ -299,6 +299,7 @@ export function buildMcpServer(
     if (!argsGuard) return failure('Denied: no person can be asked about this call');
     const gate = await argsGuard({ tool: name, configName: name, args, after });
     if (gate.kind === 'blocked') return failure(gate.message);
+    if (!gate.approved) after.noted();
     await gate.settle.dispatched();
     try {
       const result = await builtin.call(args, { signal }) as ToolResult;
@@ -384,9 +385,13 @@ export function buildMcpServer(
       if (simulated) preflight.hold(gate.settle);
       else settle = gate.settle;
     } else if (after?.holds) return failure('Denied: no person can be asked about this call');
-    // An approval is spent when the call leaves the gateway. Until then a failure gives it back.
+    // An approval is spent when the call leaves the gateway. Until then a failure gives it back, and nothing is counted.
     let sending: Promise<void> | undefined;
-    const onSend: OnSend = () => (sending ??= settle?.dispatched() ?? Promise.resolve());
+    const unseen = entry.driver === 'cli_passthrough' ? undefined : after; // that driver knows who has looked at a call
+    const onSend: OnSend = () => {
+      if (!sending) unseen?.noted();
+      return (sending ??= settle?.dispatched() ?? Promise.resolve());
+    };
     /** Never throws: a call that ran must not look failed because its approval could not be updated. */
     const settleCall = async (success: boolean): Promise<void> => {
       if (!settle) return;

@@ -4,6 +4,6 @@ export interface AfterOutsideText {
   readonly source: string;
   /** Whether the call waits for a person. If not, it is only counted. */
   readonly holds: boolean;
-  /** Called if no rule is in the way of the call. With `holds`, a person was asked, and `request` is the id of that. */
+  /** With `holds`: a person was asked, and `request` is the id of that. Without: the call has left the gateway, and no person has looked at it. */
   readonly noted: (request?: string) => void;
 }

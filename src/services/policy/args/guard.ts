@@ -119,9 +119,8 @@ export function createArgsGuard(deps: ArgsGuardDeps): ArgsGuard {
     const access = await deps.accessPolicy(configName);
     const byRule: ArgsDecision = access?.args ? evaluateArgsPolicy(compileArgsPolicy(access.args), tool, args) : { decision: 'allow' };
     // Only a call that no rule is about waits because of the text that came before it.
-    const waits = byRule.decision === 'allow' && after ? after : undefined;
-    if (waits && !waits.holds) waits.noted();
-    const result = waits?.holds ? askFirst(waits, args) : byRule;
+    const waits = byRule.decision === 'allow' && after?.holds ? after : undefined;
+    const result = waits ? askFirst(waits, args) : byRule;
     if (result.decision === 'allow') return proceed();
     const argc = Object.keys(args).length;
     const rule = waits ? OUTSIDE_TEXT_RULE : ruleId(result.rule);
