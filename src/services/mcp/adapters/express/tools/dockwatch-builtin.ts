@@ -390,6 +390,8 @@ export function registerDockwatchBuiltinTools(
   const proposeTool: BuiltinTool = {
     def: PROPOSE_DEF,
     listPosition: 'tail',
+    // A new source is fetched from now on, and its address could carry something away.
+    changes: true,
     availableFor: allowedFor(DOCKWATCH_PROPOSE_TOOL),
     async call(args) {
       const actor = callerKey();

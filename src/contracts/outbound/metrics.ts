@@ -42,6 +42,8 @@ export interface MetricsPort {
   skillHints: CounterPort<'surface' | 'skill'>;
   /** MCP Guard call-time verdicts; `event` is a fixed enum, never a subject or caller. */
   mcpGuardEvents: CounterPort<'event'>;
+  /** Calls that change something after text from outside (ADR 0024). `source` is a server, namespace or command of the configuration. */
+  changesAfterOutsideText: CounterPort<'source' | 'kind'>;
   profileSelection: CounterPort<'source'>;
   auth: CounterPort<'result'>;
   tokenLifecycle: CounterPort<'event'>;

@@ -1,11 +1,13 @@
-import type { CallGuard, ReleaseDenial } from '../../../mcp-guard/call-guard.js';
+import type { CallGuard, CallVerdict, GuardCaller, ReleaseDenial } from '../../../mcp-guard/call-guard.js';
+import type { ChangeLock, GuardedCall, ScriptRun } from '../../../mcp-guard/change-lock.js';
+import { effectOf } from './effect.js';
 import type { AdmissionService } from '../../../mcp-guard/admission.js';
 import type { OperationExchange } from '../../../../contracts/outbound/operation/exchange.js';
 import { codeModeDef } from '../../../code-mode/base.js';
 import { executeCode } from '../../../code-mode/adapters/quickjs/executor.js';
 import {
   APPROVAL_WAIT_TOOL, approvalWaitTool, builtinTool, listedBuiltinTools, registerBuiltinTool,
-  unregisterBuiltinTool, type ApprovalWaitHandler,
+  unregisterBuiltinTool, type ApprovalWaitHandler, type BuiltinTool,
 } from './tools/builtin.js';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import {
@@ -66,6 +68,20 @@ const RELEASE_DENIAL_TEXT: Record<ReleaseDenial, string> = {
   'evidence-stale': 'the threat evidence behind the admission is no longer current',
   'guard-unavailable': 'MCP Guard could not read its state',
 };
+
+/** Whoever retries a write would apply it twice, so this says that the call has run. */
+const UNMARKED_TEXT = 'Result withheld by MCP Guard: it can have text that others have written, and the gateway could not write down that you got it. '
+  + 'Without that, it could not hold the changes that come after such a text. The call has already reached the tool, so check what it did before you try again.';
+
+/** Why MCP Guard refuses a call: for the audit log, and for the agent. */
+function guardDenial(verdict: Exclude<CallVerdict, { allowed: true }>, subject: string): { rule: string; text: string } {
+  const { reason, ruleIds } = verdict;
+  const rule = ruleIds?.length ? `mcp_guard.${ruleIds[0]}` : reason === 'not-admitted' ? `mcp_guard.not_admitted ${subject}` : `mcp_guard.${reason}`;
+  const rules = ruleIds?.length ? ` (${ruleIds.join(', ')})` : '';
+  return { rule, text: `Call blocked by MCP Guard: ${reason}${rules}${reason === 'not-admitted' ? NOT_ADMITTED_HINT : ''}` };
+}
+
+const failure = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: true });
 
 /** Install (or, with undefined, remove) the approvals__wait built-in. */
 export function setApprovalWaitHandler(handler: ApprovalWaitHandler | undefined): void {
@@ -186,6 +202,8 @@ export function buildMcpServer(
   rankedSkillInstructions?: string,
   /** ADR 0019: tool pointers. Absent, or toggle off, means tool descriptions are unchanged. */
   skillHints?: SkillHintsPort,
+  /** ADR 0024: what happens to changes after text from outside. Absent: nothing. */
+  changeLock?: ChangeLock,
 ): Server {
   if (!credentials) throw new Error('buildMcpServer requires a credential broker');
   const broker: CredentialBroker = credentials;
@@ -269,7 +287,25 @@ export function buildMcpServer(
     } as ListToolsResult;
   });
 
-  const dispatch = async (toolName: string, callArgs: Record<string, unknown>, signal?: AbortSignal, preflight?: PreflightCall): Promise<ToolResult> => {
+  const guardCaller = (): GuardCaller => {
+    const caller = currentCaller();
+    return { profile, agent: agent ?? null, authenticated: caller?.authenticated === true, tokenId: caller?.tokenId ?? null };
+  };
+
+  async function callBuiltin(builtin: BuiltinTool, args: Record<string, unknown>, signal: AbortSignal | undefined, script: ScriptRun | undefined): Promise<ToolResult> {
+    const { name } = builtin.def;
+    const after = builtin.changes ? await changeLock?.check({ caller: guardCaller(), tool: name, origin: name, changes: true }, { script }) : null;
+    if (!after) return await builtin.call(args, { signal }) as ToolResult;
+    if (!argsGuard) return failure('Denied: no person can be asked about this call');
+    const gate = await argsGuard({ tool: name, configName: name, args, after });
+    if (gate.kind === 'blocked') return failure(gate.message);
+    await gate.settle.dispatched();
+    const result = await builtin.call(args, { signal }) as ToolResult;
+    await gate.settle.result(!result.isError);
+    return result;
+  }
+
+  const dispatch = async (toolName: string, callArgs: Record<string, unknown>, signal?: AbortSignal, preflight?: PreflightCall, script?: ScriptRun): Promise<ToolResult> => {
     const { exchange, operation } = preflight ?? {};
     const simulated = preflight?.phase === 'preview';
     const requestId = randomUUID().slice(0, 12);
@@ -290,7 +326,7 @@ export function buildMcpServer(
       } as ToolResult;
     }
 
-    if (builtin) return builtin.call(callArgs, { signal });
+    if (builtin) return await callBuiltin(builtin, callArgs, signal, script);
 
     // In production, toolRegistry is always provided; missing it is a misconfiguration.
     if (!toolRegistry) {
@@ -313,22 +349,36 @@ export function buildMcpServer(
     const stringArgs = Object.fromEntries(
       Object.entries(rawArgs).map(([k, v]) => [k, typeof v === 'string' ? v : typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v)])
     );
-    /** What the driver would answer without sending or starting anything. */
+    // Bounded labels only: the registered tool name and its config namespace, never arguments.
+    const upstream = originOf(entry);
+    const subject = `mcp_proxy:${upstream}`;
+    const caller = guardCaller();
+    const call: GuardedCall | undefined = changeLock && { caller, tool: toolName, origin: upstream, ...effectOf(entry, toolName, rawArgs, stringArgs) };
+    /** What the driver or MCP Guard would answer without sending or starting anything. */
     const refusal = async (): Promise<CallRefusal | undefined> => {
+      if (await callGuard?.sendsPlaceholder(rawArgs)) return { rule: 'mcp_guard.outbound-placeholder', text: PLACEHOLDER_DENIAL_TEXT, harmless: true };
+      if (entry.driver === 'mcp_proxy') {
+        const verdict = await callGuard?.previewCall({ caller, subjectKey: subject, args: rawArgs });
+        return verdict && !verdict.allowed ? { ...guardDenial(verdict, subject), harmless: true } : undefined;
+      }
       if (toolName.endsWith('__run') && entry.driver === 'cli_passthrough') return commandRefusal(entry.config as CliPassthroughToolConfig, rawArgs);
       const text = entry.driver === 'http' ? httpProblem(entry.config as HttpToolConfig, stringArgs)
         : entry.driver === 'cli' ? cliProblem(entry.config as CliToolConfig, stringArgs) : undefined;
       return text === undefined ? undefined : { rule: INVALID_ARGUMENTS, text };
     };
     let settle: ArgsSettle | undefined;
+    let after = call && await changeLock?.check(call, { script, simulated });
     if (argsGuard) {
+      // The driver of a command line has rules of its own, and asks for itself. Otherwise a person would be asked twice.
+      const asksItself = entry.driver === 'cli_passthrough';
       const gate = await argsGuard({
-        tool: toolName, configName: entry.config.name, args: rawArgs, refusal, ...(simulated ? { simulated: preflight.mode } : {}),
+        tool: toolName, configName: entry.config.name, args: rawArgs, refusal, ...(simulated ? { simulated: preflight.mode } : {}), ...(asksItself ? {} : { after }),
       });
       if (gate.kind === 'blocked') return { content: [{ type: 'text', text: gate.message }], isError: true } as ToolResult;
+      if (gate.approved) after = null;
       if (simulated) preflight.hold(gate.settle);
       else settle = gate.settle;
-    }
+    } else if (after?.holds) return failure('Denied: no person can be asked about this call');
     // An approval is spent when the call leaves the gateway. Until then a failure gives it back.
     let sending: Promise<void> | undefined;
     const onSend: OnSend = () => (sending ??= settle?.dispatched() ?? Promise.resolve());
@@ -345,8 +395,6 @@ export function buildMcpServer(
     };
 
     const start = Date.now();
-    // Bounded labels only: the registered tool name and its config namespace, never arguments.
-    const upstream = originOf(entry);
     let errorKind: 'tool_error' | 'exception' | undefined;
     /** Set when the gateway refused the call, or withheld its result. */
     let deniedRule: string | undefined;
@@ -358,16 +406,23 @@ export function buildMcpServer(
         ...(simulated ? { 'splicedock.simulated': true } : {}),
       },
     });
+    /** What the tool has said, an error of its own included, is about to reach the agent. */
+    const mayArrive = async (): Promise<boolean> => {
+      if (!call || !sending || simulated || deniedRule !== undefined || await changeLock?.received(call) !== false) return true;
+      deniedRule = 'mcp_guard.outside_text_unmarked';
+      return false;
+    };
     try {
       const result = await route();
       await settleCall(!result.isError);
       if (result.isError) errorKind = 'tool_error';
-      return result;
+      return await mayArrive() ? result : failure(UNMARKED_TEXT);
     } catch (err) {
       errorKind = 'exception';
       span.recordException(err instanceof Error ? err : String(err));
       await settleCall(false);
       if (err instanceof UnansweredCallError) return { content: [{ type: 'text', text: err.message }], isError: true };
+      if (!(await mayArrive())) return failure(UNMARKED_TEXT);
       throw err;
     } finally {
       const durationMs = Date.now() - start;
@@ -453,7 +508,6 @@ export function buildMcpServer(
      * can also answer locally (a reconnect that lost its admission) without sending anything.
      */
     async function withheld(): Promise<ToolResult | null> {
-      const subject = `mcp_proxy:${upstream}`;
       const cause = (await callGuard?.releaseDenial(subject, callGeneration)) ?? null;
       if (cause === null) return null;
       deniedRule = `mcp_guard.not_admitted:${cause} ${subject}`;
@@ -466,8 +520,6 @@ export function buildMcpServer(
 
     async function route(): Promise<ToolResult> {
       if (callGuard) {
-        const caller = currentCaller();
-        const guardCaller = { profile, agent: agent ?? null, authenticated: caller?.authenticated === true, tokenId: caller?.tokenId ?? null };
         // For every driver: a value that was masked in the result of an MCP server can be written with another tool.
         // First of all, because a refused call reads nothing and must not mark the session.
         if (await callGuard.sendsPlaceholder(rawArgs)) {
@@ -476,13 +528,12 @@ export function buildMcpServer(
           return { content: [{ type: 'text', text: PLACEHOLDER_DENIAL_TEXT }], isError: true } as ToolResult;
         }
         // Mark BEFORE the sensitive read runs so no interleaving lets both through.
-        if (entry.driver !== 'mcp_proxy' && isSensitive(upstream)) await callGuard.recordSensitiveRead(guardCaller);
+        if (entry.driver !== 'mcp_proxy' && isSensitive(upstream)) await callGuard.recordSensitiveRead(caller);
         if (entry.driver === 'mcp_proxy') {
-          const verdict = await callGuard.checkCall({ caller: guardCaller, subjectKey: `mcp_proxy:${upstream}`, args: rawArgs });
+          const verdict = await callGuard.checkCall({ caller, subjectKey: subject, args: rawArgs });
           if (!verdict.allowed) {
-            const subject = `mcp_proxy:${upstream}`;
-            deniedRule = verdict.ruleIds?.length ? `mcp_guard.${verdict.ruleIds[0]}`
-              : verdict.reason === 'not-admitted' ? `mcp_guard.not_admitted ${subject}` : `mcp_guard.${verdict.reason}`;
+            const denial = guardDenial(verdict, subject);
+            deniedRule = denial.rule;
             logger.warn('mcp guard denied call', {
               tool: safeName,
               reason: verdict.reason,
@@ -491,9 +542,7 @@ export function buildMcpServer(
               ...(verdict.cause ? { cause: verdict.cause } : {}),
               ...(verdict.staleSources ? { stale_sources: verdict.staleSources } : {}),
             });
-            const rules = verdict.ruleIds?.length ? ` (${verdict.ruleIds.join(', ')})` : '';
-            const hint = verdict.reason === 'not-admitted' ? NOT_ADMITTED_HINT : '';
-            return { content: [{ type: 'text', text: `Call blocked by MCP Guard: ${verdict.reason}${rules}${hint}` }], isError: true } as ToolResult;
+            return failure(denial.text);
           }
           callGeneration = verdict.generation;
         }
@@ -580,8 +629,8 @@ export function buildMcpServer(
         if (!kind) {
           return { content: [{ type: 'text', text: `Unknown passthrough variant for '${safeName}'` }], isError: true } as ToolResult;
         }
-        if (operation && signal) return callReviewedCliPassthrough(entry.config as CliPassthroughToolConfig, kind, rawArgs, cliWhitelist, broker, operation, signal, onSend);
-        return await callCliPassthrough(entry.config as CliPassthroughToolConfig, kind, rawArgs, cliWhitelist, broker, undefined, onSend) as ToolResult;
+        if (operation && signal) return callReviewedCliPassthrough(entry.config as CliPassthroughToolConfig, kind, rawArgs, cliWhitelist, broker, operation, signal, onSend, after);
+        return await callCliPassthrough(entry.config as CliPassthroughToolConfig, kind, rawArgs, cliWhitelist, broker, undefined, onSend, after) as ToolResult;
       }
 
       return { content: [{ type: 'text', text: 'Unknown driver type' }], isError: true } as ToolResult;
@@ -619,6 +668,7 @@ export function buildMcpServer(
   }
 
   async function runCodeMode(code: string, signal: AbortSignal | undefined): Promise<ToolResult> {
+    const script = await changeLock?.begin(guardCaller());
     const mode = process.env.SPLICEDOCK_CODE_MODE_PREFLIGHT?.trim();
     const preflightProfiles = process.env.SPLICEDOCK_CODE_MODE_PREFLIGHT_PROFILES?.split(',').map(name => name.trim()) ?? [];
     if (mode && mode !== 'off' && preflightProfiles.includes(profile)) {
@@ -655,7 +705,7 @@ export function buildMcpServer(
         profile,
         catalog: () => callableTools().filter(tool => ['http', 'mcp_proxy', 'cli', 'cli_passthrough'].includes(toolRegistry?.getTool(tool.name)?.driver ?? '')),
         dispatch: (tool, input, phase, exchange, sig, operation) =>
-          dispatch(tool, input, sig, { phase, mode: mode === 'enforce' ? 'enforce' : 'observe', exchange, operation, hold }),
+          dispatch(tool, input, sig, { phase, mode: mode === 'enforce' ? 'enforce' : 'observe', exchange, operation, hold }, script),
         services: {
           ...services,
           review: async (input, sig) => {
@@ -674,7 +724,7 @@ export function buildMcpServer(
       }
       return result;
     }
-    return executeCode(code, callableTools, (tool, input, runSignal) => dispatch(tool, input, runSignal ?? signal), signal);
+    return executeCode(code, callableTools, (tool, input, runSignal) => dispatch(tool, input, runSignal ?? signal, undefined, script), signal);
   }
 
   return server;
@@ -713,6 +763,8 @@ export interface McpExpressAppOptions {
   guard?: AdmissionService;
   /** MCP Guard call-time enforcement; absent means no enforcement. */
   callGuard?: CallGuard;
+  /** What happens to changes after text from outside (ADR 0024); absent means nothing. */
+  changeLock?: ChangeLock;
   /** Upstream namespaces whose use taints the caller as having read sensitive data. */
   sensitiveNamespaces?: readonly string[];
   replayProjections?: ReplayProjectionRepository;
@@ -783,6 +835,7 @@ export function createMcpExpressApp(
       options.onToolCall,
       binding.rankedSkillInstructions,
       options.skillHints,
+      options.changeLock,
     );
   };
   const mcpHandler = createMcpHandler(factory, {

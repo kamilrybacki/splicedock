@@ -123,6 +123,7 @@ describe('POST /mcp with discovery hints', () => {
     };
     const guard: CallGuard = {
       checkCall: async () => ({ allowed: true }),
+      previewCall: async () => ({ allowed: true }),
       checkResult: async result => ({ ok: true, result, masked: 0 }),
       sendsPlaceholder: async () => false,
       isAdmitted: async (key) => key === 'mcp_proxy:gh',

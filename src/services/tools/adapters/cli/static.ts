@@ -4,7 +4,10 @@ import type { OnSend } from '../../../../contracts/outbound/on-send.js';
 import { spawn } from 'node:child_process';
 import type { CliToolConfig } from '../../../../config/types.js';
 import { given } from '../../../../common/env.js';
+import { onlyReads } from '../../../policy/classify/index.js';
+import { commandBasename } from '../../../policy/cli/profiles/index.js';
 import { paramError } from '../../params.js';
+import { cliProfileOf } from './passthrough.js';
 import { findTooLong, tooLongMessage } from './argument-size.js';
 import { collectOutput, CUT_NOTE, type CliOutput } from './output.js';
 import type { McpCallResult } from '../../../../contracts/internal/mcp/result.js';
@@ -17,6 +20,12 @@ function prepare(config: CliToolConfig, args: Record<string, string>): { argv: s
   const argv = config.args.map(arg => substituteArg(arg, args, config.params));
   const long = findTooLong(argv);
   return long < 0 ? { argv } : { error: tooLongMessage(`'${config.args[long]}'`) };
+}
+
+/** Whether the command changes something, as far as its definition and the table of commands say. */
+export function commandChanges(config: CliToolConfig, args: Record<string, string>): boolean {
+  if (config.read_only !== undefined) return !config.read_only;
+  return !onlyReads(commandBasename(config.command), config.args.map(arg => substituteArg(arg, args, config.params)), cliProfileOf(config.command));
 }
 
 /** Why no command can start with these arguments. */

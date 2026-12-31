@@ -97,6 +97,8 @@ export interface CallGuardDeps {
 
 export interface CallGuard {
   checkCall(input: { caller: GuardCaller; subjectKey: string; args: unknown }): Promise<CallVerdict>;
+  /** What `checkCall` would say now, without counting it. Nobody has to be asked about a call that is refused afterwards. */
+  previewCall(input: { caller: GuardCaller; subjectKey: string; args: unknown }): Promise<CallVerdict>;
   /**
    * Inspect an upstream result before it is returned or spilled, and mask its secrets. Unchanged when the guard is off. With
    * `allowSecrets` it only has to be small enough and of a known kind: the operator has said that this server hands out secrets.
@@ -282,6 +284,7 @@ export function createCallGuard(deps: CallGuardDeps): CallGuard {
       if (verdict.allowed) void observeArguments(input.subjectKey, input.args);
       return verdict;
     },
+    previewCall: async input => ((await guardOn(deps.enabled)) ? await decide(input) : { allowed: true }),
     async recordSensitiveRead(caller) {
       if (!(await guardOn(deps.enabled)) || !caller.authenticated || !caller.tokenId) return false;
       await repo.markSensitive(keyOf(caller), deps.now() + deps.ttlMs);

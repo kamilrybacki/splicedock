@@ -162,4 +162,68 @@ describe('args guard', () => {
     await createArgsGuard(d.base)({ tool: 't', configName: 't', args: { amount: 500 } });
     expect(d.approve).toHaveBeenCalledWith('t', strong);
   });
+
+  describe('after text from outside', () => {
+    const after = (holds: boolean) => ({ source: 'mail', holds, noted: vi.fn() });
+
+    it('only says so for a call that no rule is about, while nothing is held', async () => {
+      const [d, a] = [deps(), after(false)];
+      const guard = createArgsGuard(d.base);
+      expect(await guard({ tool: 't', configName: 't', args: { amount: 5 }, after: a })).toMatchObject({ kind: 'proceed' });
+      expect(a.noted.mock.calls).toEqual([[]]);
+      await guard({ tool: 't', configName: 't', args: { amount: 500 }, after: a });
+      await guard({ tool: 't', configName: 't', args: { body: 'my password' }, after: a });
+      expect(a.noted).toHaveBeenCalledTimes(1);
+      expect(d.approve).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks a person about it when it holds, and says why', async () => {
+      const [d, a] = [deps(), after(true)];
+      const out = await createArgsGuard(d.base)({ tool: 't', configName: 't', args: { b: 1, amount: 5 }, after: a });
+      expect(out).toMatchObject({ kind: 'blocked', message: expect.stringMatching(/^Approval required: \{"approval_id":"a1"\}\. This call changes something, and it comes after text from mail, .* Retry the SAME arguments/) });
+      expect(d.approve.mock.results[0]?.value).toHaveBeenCalledWith('{"amount":5,"b":1}', 'after text from mail');
+      expect(a.noted).toHaveBeenCalledWith('a1');
+      expect(d.audit).toHaveBeenCalledWith({ tool: 't', decision: 'approval', rule: 'outside_text', argv_len: 2 });
+    });
+
+    it('goes by the rule where there is one, also with a rule that denies', async () => {
+      const [d, a] = [deps(), after(true)];
+      const guard = createArgsGuard(d.base);
+      expect(await guard({ tool: 't', configName: 't', args: { body: 'my password' }, after: a })).toEqual({ kind: 'blocked', message: 'Denied by policy.args_policy.secret' });
+      expect(await guard({ tool: 't', configName: 't', args: { amount: 500 }, after: a })).toMatchObject({ message: expect.not.stringContaining('after text') });
+      expect(a.noted).not.toHaveBeenCalled();
+    });
+
+    it('lets a call through that a person has approved, and says that it was one', async () => {
+      const [d, a] = [deps({ approve: vi.fn(() => vi.fn(async () => ({ approved: true as const, id: 'a2' }))) }), after(true)];
+      expect(await createArgsGuard(d.base)({ tool: 't', configName: 't', args: {}, after: a })).toMatchObject({ kind: 'proceed', approved: true });
+      expect(a.noted).not.toHaveBeenCalled();
+      expect(d.audit).toHaveBeenCalledWith({ tool: 't', decision: 'allow', rule: 'outside_text', argv_len: 0 });
+    });
+
+    it('refuses what no person could see as a whole, and does not take that for an attack', async () => {
+      const breaker = { config: { mode: 'enforce' }, record: vi.fn(async () => undefined), securityDenial: vi.fn(async () => undefined) };
+      const [d, a] = [deps({ accessPolicy: async () => undefined, breaker: breaker as never }), after(true)];
+      const out = await createArgsGuard(d.base)({ tool: 't', configName: 't', args: { text: 'x'.repeat(65_536) }, after: a });
+      expect(out).toMatchObject({ kind: 'blocked', message: expect.stringContaining('Denied by policy.outside_text: This call changes something, and it comes after text from mail') });
+      expect((out as { message: string }).message).toContain('That is not possible, because');
+      expect(d.approve).not.toHaveBeenCalled();
+      expect(breaker.securityDenial).not.toHaveBeenCalled();
+    });
+
+    it('asks nobody about a call that fails anyway', async () => {
+      const breaker = { config: { mode: 'enforce' }, record: vi.fn(async () => undefined), securityDenial: vi.fn(async () => undefined) };
+      const [d, a] = [deps({ breaker: breaker as never }), after(true)];
+      const refusal = async () => ({ rule: 'mcp_guard.sensitive-session', text: 'no', harmless: true as const });
+      expect(await createArgsGuard(d.base)({ tool: 't', configName: 't', args: {}, after: a, refusal })).toEqual({ kind: 'blocked', message: 'no' });
+      expect(breaker.securityDenial).not.toHaveBeenCalled();
+      expect(a.noted).not.toHaveBeenCalled();
+    });
+
+    it('explains to a caller without a token why nobody can be asked', async () => {
+      const approve = vi.fn(() => vi.fn(async () => ({ approved: false as const, refused: 'approval_requires_profile_token' as const })));
+      const out = await createArgsGuard(deps({ approve }).base)({ tool: 't', configName: 't', args: {}, after: after(true) });
+      expect(out).toMatchObject({ message: expect.stringContaining('only a caller with a profile token can ask a person') });
+    });
+  });
 });

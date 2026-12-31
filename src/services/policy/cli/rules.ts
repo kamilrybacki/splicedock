@@ -43,7 +43,8 @@ import {
 
 export type PolicyDecision =
   | { ok: true }
-  | { ok: true; approval: { reserved_id: string } }
+  /** `by_grant`: a standing grant has let it through, and no person has seen this very call. */
+  | { ok: true; approval: { reserved_id: string; by_grant?: true } }
   | {
       ok: false;
       rule:
@@ -79,7 +80,7 @@ export type PolicyDecision =
  *      (no authenticated profile token); nothing was created or reserved.
  *  The hook is responsible for argv_hash + pending-row bookkeeping. */
 export type ApprovalVerdict =
-  | { approved: true; id: string }
+  | { approved: true; id: string; byGrant?: true }
   | { approved: false; id: string; expires_at: number; payload?:ApprovalPayload }
   | { approved: false; refused: 'approval_requires_profile_token' };
 
@@ -689,7 +690,7 @@ async function consultApproval(
     matched: approvalMatched,
   });
   if (verdict.approved) {
-    return { ok: true, approval: { reserved_id: verdict.id } };
+    return { ok: true, approval: { reserved_id: verdict.id, ...(verdict.byGrant ? { by_grant: true } : {}) } };
   }
   if ('refused' in verdict) {
     return {

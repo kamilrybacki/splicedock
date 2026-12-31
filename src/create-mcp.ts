@@ -1,5 +1,6 @@
 import type { ReplayProjectionRepository } from './contracts/outbound/replay-projection.js';
 import type { CallGuard } from './services/mcp-guard/call-guard.js';
+import type { ChangeLock } from './services/mcp-guard/change-lock.js';
 import type { AdmissionService } from './services/mcp-guard/admission.js';
 import { createServer, type Server } from 'node:http';
 import type { McpProxyToolConfig, SplicedockConfig } from './config/types.js';
@@ -82,6 +83,7 @@ export interface McpDeps {
   /** MCP Guard admission for lazily connected remote upstreams. */
   readonly guard?: AdmissionService;
   readonly callGuard?: CallGuard;
+  readonly changeLock?: ChangeLock;
   readonly sensitiveNamespaces?: readonly string[];
   readonly replayProjections?: ReplayProjectionRepository;
   readonly onToolCall?: ToolCallObserver;
@@ -282,6 +284,7 @@ export function createMcpServer(deps: McpDeps): Server {
       skillHints: deps.skillHints,
       guard: deps.guard,
       callGuard: deps.callGuard,
+      changeLock: deps.changeLock,
       sensitiveNamespaces: deps.sensitiveNamespaces,
       replayProjections: deps.replayProjections,
       onToolCall: deps.onToolCall,

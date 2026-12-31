@@ -87,6 +87,7 @@ Use \`type: "http"\` to expose one HTTPS API operation as \`<namespace>__<name>\
 - \`url\`: \`https://\` only; \`{param}\` templates allowed in path/query only (never in the hostname).
 - \`params\`: each entry has \`name\`, \`in\` (\`path\` | \`query\` | \`header\` | \`body\`), \`required\`, optional \`default\`, optional \`format\` (\`string\` | \`json\`).
 - \`auth\`: always \`{ "type": "none" }\` in agent proposals. Describe required auth via \`auth_requirement\`.
+- \`outside_text\` and \`read_only\` cannot be set by agent proposals.
 `;
 
 const MCP_PROXY_MD = `# Authoring \`mcp_proxy\` Upstreams
@@ -113,7 +114,7 @@ Use \`type: "mcp_proxy"\` to register an upstream MCP server whose tools appear 
 ## Rules
 - \`service_dns\` MUST match \`server.mcp_upstream_allowlist\` (check \`tool_authoring__list_tools\`).
 - \`transport\`: \`"streamable_http"\` (\`/mcp\`) or \`"sse"\` (\`/sse\`).
-- \`result_files\` and \`allow_secrets\` cannot be set by agent proposals.
+- \`result_files\`, \`allow_secrets\` and \`outside_text\` cannot be set by agent proposals.
 - With MCP Guard on, a remote upstream exposes its tools only after a second approval, the \`mcp_review\` request in Guard → Approvals.
 `;
 
@@ -147,6 +148,7 @@ Use \`type: "cli"\` to expose one fixed, whitelisted executable with an explicit
 - \`command\` MUST be a bare executable name present in \`server.cli_whitelist\`.
 - Shell interpreters (\`sh\`, \`bash\`, \`zsh\`, etc.) are always refused.
 - Do NOT put secret-like variable names (\`*_TOKEN\`, \`*_SECRET\`, \`*_KEY\`, etc.) in \`env\` — the operator adds sensitive env vars manually in Admin UI if needed.
+- \`outside_text\` and \`read_only\` cannot be set by agent proposals.
 `;
 
 export const TOOL_AUTHORING_SKILL_SPEC = {

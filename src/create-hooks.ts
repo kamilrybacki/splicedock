@@ -166,8 +166,8 @@ export function createToolHooks(deps: ToolHooksDeps): ToolHooks {
     metricsSink: entry => toolMetrics.record(entry),
     policyDecisionSink: e => metrics.policyDecisions.inc(e as unknown as Record<string, string>),
     circuitBreaker: deps.breaker,
-    approvalHookFactory: (tool, { cwd, requireStrong, approvalContext }) =>
-      approvalService.makeHook(tool, cwd, undefined, requireStrong, approvalContext),
+    approvalHookFactory: (tool, { cwd, requireStrong, approvalContext, noGrant }) =>
+      approvalService.makeHook(tool, cwd, undefined, requireStrong, approvalContext, noGrant),
     approvalSettler: approvalService,
     cliProfiles: builtinCliProfiles,
   };

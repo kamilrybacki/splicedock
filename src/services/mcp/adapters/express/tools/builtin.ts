@@ -30,6 +30,8 @@ export interface BuiltinTool {
   readonly def: Tool;
   /** 'head' tools are listed before the profile's tools, 'tail' ones after. */
   readonly listPosition: 'head' | 'tail';
+  /** It changes something without a person, so it waits after text from outside (ADR 0024). None of them returns such text. */
+  readonly changes?: true;
   /** Whether the profile may see and call this tool. */
   availableFor(access: BuiltinProfileAccess): boolean;
   call(args: Record<string, unknown>, ctx: BuiltinToolCallContext): Promise<CompatibilityCallToolResult>;
