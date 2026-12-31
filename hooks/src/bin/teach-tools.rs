@@ -3,6 +3,7 @@
 //! `teach-tools words <folder>` prints `src/tool-words.tsv`.
 //! `teach-tools labels <folder>` prints labels as CSV for `cargo nemalite label changes_something - --by metric`.
 //! `teach-tools servers <folder>` leaves out a fifth of the servers at a time, words and all, and tries the result on them.
+//! `teach-tools corrections <folder>` tries whether it helps with a server that a person has corrected the lists of others.
 //! `teach-tools measure <folder>` tries tools that say nothing about themselves, and two benchmarks for agents.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -32,6 +33,10 @@ const LEAST: f32 = 0.5;
 /// Tools of one server that the network learns from. Those with hundreds would only make the file with the labels larger.
 const EACH: usize = 60;
 
+/// So many times in each part, `corrections` takes eight servers. Teaching takes long, so it does that only for one of so many.
+const TRIES: usize = 40;
+const TAUGHT: usize = 10;
+
 /// What a person would write down who has no network.
 const READS: &str = "get list search find read query describe show view fetch lookup count status check info browse inspect preview compare \
                      explain validate verify analyze audit";
@@ -39,6 +44,7 @@ const WRITES: &str = "create update delete set add remove send post put patch wr
      stop restart enable disable manage approve reject cancel archive import install trigger save store generate submit assign invite reset \
      clear merge apply reply schedule close open launch kill drop grant revoke sync";
 
+#[derive(Clone)]
 struct Row {
     server: String,
     name: String,
@@ -276,6 +282,82 @@ fn try_servers(rows: &[&Row]) -> Result<()> {
     Ok(())
 }
 
+/// The same tools once more, as if so many other servers had them as well.
+fn copies(rows: &[&Row], times: usize) -> Vec<Row> {
+    let copy = |time: usize, row: &Row| Row { server: format!("{}, {time}", row.server), ..row.clone() };
+    (0..times).flat_map(|time| rows.iter().map(move |row| copy(time, row))).collect()
+}
+
+/// Takes eight servers at a time that nobody has learned from. For seven of them a person has said which tools change something. Is the list of
+/// the last one any better for that?
+fn try_corrections(rows: &[&Row]) -> Result<()> {
+    let changes = |row: &Row| row.changes == Some(true);
+    // Always the same ones. The formula is by Knuth.
+    let mut state = 7_u64;
+    let mut random = |below: usize| {
+        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (state >> 33) as usize % below
+    };
+    let mut results: BTreeMap<String, Vec<(bool, bool)>> = BTreeMap::new();
+    for fold in 0..FOLDS {
+        let (unseen, known): (Vec<&Row>, Vec<&Row>) = rows.iter().partition(|row| row.part % FOLDS == fold);
+        let (weights, words) = (teach(&labels(&numbers(&known)))?, Words::from_iter(count(&known)));
+        let mut servers: BTreeMap<&str, Vec<&Row>> = BTreeMap::new();
+        for row in &unseen {
+            servers.entry(&row.server).or_default().push(row);
+        }
+        let mut servers: Vec<Vec<&Row>> = servers.into_values().filter(|own| own.len() >= 8).collect();
+        for time in 0..TRIES {
+            for at in 0..8 {
+                let other = at + random(servers.len() - at);
+                servers.swap(at, other);
+            }
+            let (confirmed, next) = (servers[..7].concat(), &servers[7]);
+            let mut add = |way: &str, answer: &dyn Fn(&Row) -> bool| {
+                results.entry(way.to_owned()).or_default().extend(next.iter().map(|row| (changes(row), answer(row))));
+                if time % TAUGHT == 0 {
+                    let few = format!("{way} (one in {TAUGHT})");
+                    results.entry(few).or_default().extend(next.iter().map(|row| (changes(row), answer(row))));
+                }
+            };
+            let ask = |weights: &WeightArtifact, words: &Words, row: &Row| chance(weights, &row.described.numbers(words));
+            add("as it comes", &|row| ask(&weights, &words, row) >= CHANGES);
+
+            for times in [1, 5] {
+                let copies = copies(&confirmed, times);
+                let all: Vec<&Row> = known.iter().copied().chain(&copies).collect();
+                let words = Words::from_iter(count(&all));
+                add(&format!("with their words, counted {times} times"), &|row| ask(&weights, &words, row) >= CHANGES);
+                if times == 1 && time % TAUGHT == 0 {
+                    let weights = teach(&labels(&numbers(&all)))?;
+                    add("taught again with them", &|row| ask(&weights, &words, row) >= CHANGES);
+                }
+            }
+
+            let same: HashMap<&str, bool> = confirmed.iter().map(|row| (row.name.as_str(), changes(row))).collect();
+            let same = |row: &Row| same.get(row.name.as_str()).copied();
+            add("the same name, the same answer", &|row| same(row).unwrap_or_else(|| ask(&weights, &words, row) >= CHANGES));
+
+            // The line where it would have been best for the seven. One that is missed counts like five that wait for nothing.
+            let odds = |chance: f32| (chance.max(1e-6) / (1.0 - chance).max(1e-6)).ln();
+            let seen: Vec<_> = confirmed.iter().map(|row| (odds(ask(&weights, &words, row)), changes(row))).collect();
+            let cost = |line: f32| {
+                let missed = seen.iter().filter(|(odds, changes)| *changes && *odds < line).count();
+                let held = seen.iter().filter(|(odds, changes)| !changes && *odds >= line).count();
+                (5 * missed + held) as f32 + 2.0 * line.abs()
+            };
+            let lines = (-30_i16..=30).map(|line| f32::from(line) / 10.0);
+            let line = lines.min_by(|a, b| cost(*a).total_cmp(&cost(*b))).unwrap_or_default();
+            add("with a line of its own", &|row| odds(ask(&weights, &words, row)) >= line);
+        }
+        eprintln!("{fold}: {} servers", servers.len());
+    }
+    for (way, answers) in &results {
+        print_wrong(way, std::slice::from_ref(answers));
+    }
+    Ok(())
+}
+
 /// Tries the finished function on what nobody has learned from.
 fn measure(folder: &Path, all: &[Row]) -> Result<()> {
     let answer = |row: &Row| {
@@ -326,7 +408,7 @@ fn measure(folder: &Path, all: &[Row]) -> Result<()> {
 fn main() -> Result<()> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let [command, folder] = arguments.as_slice() else {
-        return Err("teach-tools words|labels|servers|measure <folder>".into());
+        return Err("teach-tools words|labels|servers|corrections|measure <folder>".into());
     };
     let folder = Path::new(folder);
     let all = rows(&lines(folder, "tools.jsonl")?);
@@ -346,6 +428,7 @@ fn main() -> Result<()> {
             }
         }
         "servers" => try_servers(&hinted)?,
+        "corrections" => try_corrections(&hinted)?,
         "measure" => measure(folder, &all)?,
         _ => return Err(format!("teach-tools knows no {command}").into()),
     }
