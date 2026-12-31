@@ -139,7 +139,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     if (opts.autheliaBypassSecret) {
       const bypass = req.headers[AUTHELIA_HEADER];
       if (typeof bypass === 'string' && verifyBypassSecret(bypass, opts.autheliaBypassSecret)) {
-        setSessionCookie(reply, opts.expectedToken);
+        setSessionCookie(reply, opts.expectedToken, authCtx.sessionHours);
         reply.redirect('/admin/');
         return;
       }
@@ -166,7 +166,7 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
       reply.type('text/html').code(401).send(renderLoginPage({ tokenEnv: opts.tokenEnv, error: true }));
       return;
     }
-    setSessionCookie(reply, submitted);
+    setSessionCookie(reply, submitted, authCtx.sessionHours);
     // Not straight to /admin/: a browser that dropped the cookie would land on an empty form without a reason.
     reply.redirect(`/admin/login?signed_in=${Date.now()}`);
   });

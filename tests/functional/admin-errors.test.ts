@@ -31,7 +31,7 @@ describe('errors of the admin API', () => {
   beforeEach(async () => {
     vi.stubEnv(TOKEN_ENV, TOKEN);
     const config = splicedockConfigSchema.parse({
-      server: { admin_token_env: TOKEN_ENV },
+      server: { admin_token_env: TOKEN_ENV, admin_session_hours: 24 },
       tools: [{ ...httpTool, name: 'from_file' }, { type: 'mcp_proxy', name: 'up', service_dns: 'up.svc', port: 8000 }],
     });
     store = await SplicedockStore.open(':memory:');
@@ -152,5 +152,10 @@ describe('errors of the admin API', () => {
     const page = (await admin.inject({ url: '/admin/login' })).body;
     expect(page).toContain(`>${TOKEN_ENV}</code>`);
     expect(page).not.toContain('SPLICEDOCK_ADMIN_TOKEN');
+  });
+
+  it('keeps a browser signed in for the configured time', async () => {
+    const signIn = await admin.inject({ method: 'POST', url: '/admin/login', payload: { token: TOKEN } });
+    expect(String(signIn.headers['set-cookie'])).toContain('; Max-Age=86400;');
   });
 });

@@ -23,6 +23,10 @@ server:
   #     token_env: SPLICEDOCK_ADMIN_TOKEN_ALICE
   #   - name: bob
   #     token_file: /path/to/bob-token-file
+  # Hours that a browser stays signed in to the admin UI, up to 720. Its cookie
+  # holds the admin token, so use a long time only where nobody else uses the
+  # browser, such as your own phone.
+  # admin_session_hours: 8
   # Commands that cli and cli_passthrough tools may run. A tool whose command is
   # not listed here is refused. Entries match the tool's `command` exactly.
   cli_whitelist:
