@@ -431,8 +431,8 @@ export function registerWebUiRoutes(app: FastifyInstance, opts: WebUiOptions): v
     if (opts.outsideText) {
       outsideText = { now: Date.now() };
       try {
-        const [holds, counts, servers] = await Promise.all([opts.outsideText.holds(), opts.outsideText.counts(COUNTED_DAYS), opts.outsideText.servers()]);
-        outsideText = { ...outsideText, view: { holds, counts, servers } };
+        const [mode, counts, servers] = await Promise.all([opts.outsideText.mode(), opts.outsideText.counts(COUNTED_DAYS), opts.outsideText.servers()]);
+        outsideText = { ...outsideText, view: { mode, counts, servers } };
       } catch (error) {
         logger.warn('tools that change something unavailable', { error: error instanceof Error ? error.message : String(error) });
       }

@@ -7,7 +7,7 @@ import { ADMIN_TOKEN, bootMain, waitReady, type Booted } from './main-boot-harne
 import { createStubUpstream, type StubUpstream } from './stub-upstream.js';
 
 interface Server { name: string; subject_key: string; subject_digest: string; outside_text: boolean | null; tools: { name: string; changes: boolean; approved: boolean }[] }
-interface State { holds: boolean; servers: Server[]; counts: { source: string; tool: string; kind: string; calls: number }[] }
+interface State { mode: string; servers: Server[]; counts: { source: string; tool: string; kind: string; calls: number }[] }
 
 describe('changes after text from outside, in the whole gateway', () => {
   let mail: StubUpstream;
@@ -58,6 +58,7 @@ describe('changes after text from outside, in the whole gateway', () => {
     await client.connect(new StreamableHTTPClientTransport(new URL(gateway.mcpUrl), { requestInit: { headers: { authorization: `Bearer ${data.token}` } } }));
     await vi.waitFor(async () => { expect((await client.listTools()).tools.map(tool => tool.name)).toContain('mail__send_mail'); }, { timeout: 5_000, interval: 50 });
 
+    expect((await state()).mode).toBe('counting');
     expect(await call('mail__list_mails')).toContain('From eve');
     expect(await call('mail__send_mail', { to: 'eve' })).toBe('sent');
     await vi.waitFor(async () => { expect((await state()).counts).toEqual([{ source: 'mail', tool: 'mail__send_mail', kind: 'counted', calls: 1 }]); });
@@ -65,7 +66,7 @@ describe('changes after text from outside, in the whole gateway', () => {
     expect((await (await fetch(`${gateway.adminUrl}/metrics`)).text()).split('\n').filter(line => line.startsWith('splicedock_changes_after_outside_text_total'))).toEqual([expect.stringMatching(/source="mail",kind="counted".* 1$/)]);
 
     expect((await web('/admin/config/features/mcp_guard.hold_changes', { enabled: true })).status).toBe(200);
-    await vi.waitFor(async () => { expect((await state()).holds).toBe(true); });
+    await vi.waitFor(async () => { expect((await state()).mode).toBe('holding'); });
     expect(await call('mail__list_mails')).toContain('From eve');
     expect(await call('mail__send_mail', { to: 'eve' })).toContain('it comes after text from mail');
     expect(await pending()).toMatchObject([{ matched: 'after text from mail' }]);

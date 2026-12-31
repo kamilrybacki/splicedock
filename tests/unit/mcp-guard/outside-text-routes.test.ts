@@ -10,7 +10,7 @@ function build(port: Partial<OutsideTextPort> = {}, identity: string | undefined
   app.decorateRequest('adminIdentity', undefined);
   app.addHook('onRequest', async req => { (req as { adminIdentity?: string }).adminIdentity = identity; });
   registerOutsideTextRoutes(app, {
-    holds: async () => true,
+    mode: async () => 'holding',
     servers: async () => [{ name: 'mail', subjectKey: 'mcp_proxy:mail', subjectDigest: 'd', tools: [tool], outsideText: null, configured: false, updatedAt: 5, updatedBy: null }],
     counts: async () => [{ source: 'mail', tool: 'files__write', kind: 'counted', calls: 3 }],
     answer: async () => 'saved', ...port,
@@ -23,7 +23,7 @@ describe('routes for text from outside', () => {
   it('lists the servers with their tools, and what came after their text', async () => {
     const counts = vi.fn(async () => []);
     expect((await build().inject(URL)).json()).toEqual({ data: {
-      holds: true,
+      mode: 'holding',
       servers: [{ name: 'mail', subject_key: 'mcp_proxy:mail', subject_digest: 'd', outside_text: null, configured: false, tools: [tool], updated_at: 5, updated_by: null }],
       counts: [{ source: 'mail', tool: 'files__write', kind: 'counted', calls: 3 }],
     } });
@@ -45,7 +45,7 @@ describe('routes for text from outside', () => {
     for (const more of [{}, { outside_text: true, by: 'eve' }, { changing: 'send' }]) expect((await post(app, { subject_key: 'k', subject_digest: 'd', ...more })).statusCode).toBe(400);
     const nobody = Fastify();
     nobody.decorateRequest('adminIdentity', undefined);
-    registerOutsideTextRoutes(nobody, { holds: async () => true, servers: async () => [], counts: async () => [], answer });
+    registerOutsideTextRoutes(nobody, { mode: async () => 'counting', servers: async () => [], counts: async () => [], answer });
     expect((await post(nobody, { subject_key: 'k', subject_digest: 'd', outside_text: true })).statusCode).toBe(401);
     expect(answer).toHaveBeenCalledTimes(2);
   });

@@ -15,17 +15,19 @@ const server = (name: string, more: Partial<OutsideTextServer> = {}): OutsideTex
   tools: [tool('read'), tool('write', { changes: true })], ...more,
 });
 const text = (html: string): string => html.replace(/<script>.*<\/script>/su, '').replace(/<[^>]+>/gu, ' ').replace(/\s+/gu, ' ');
-const render = (more: Partial<Parameters<typeof renderOutsideTextPanel>[0]> = {}): string => renderOutsideTextPanel({ holds: false, counts: [], servers: [], ...more }, NOW);
+const render = (more: Partial<Parameters<typeof renderOutsideTextPanel>[0]> = {}): string => renderOutsideTextPanel({ mode: 'counting', counts: [], servers: [], ...more }, NOW);
 
 describe('the panel for changes after text from outside', () => {
   it('says what happens now, and what came after such a text', () => {
     expect(text(render())).toContain('is counted here and runs');
+    expect(text(render({ mode: 'off' }))).toContain('guard is off');
+    expect(text(render({ mode: 'off' }))).toContain('would be counted here. MCP guard is switched off');
     expect(text(render())).toContain('There was no such call in the last 30 days. MCP servers No server has been seen yet.');
     const counts = [
       { source: 'mail', tool: 'files__write', kind: 'counted' as const, calls: 1200 }, { source: 'gh', tool: 'gh__run', kind: 'held' as const, calls: 1 }, { source: 'mail', tool: 'files__write', kind: 'script' as const, calls: 1 },
       ...Array.from({ length: 7 }, (_, i) => ({ source: 'web', tool: `t${i}`, kind: 'held' as const, calls: 1 })),
     ];
-    const page = text(render({ holds: true, counts }));
+    const page = text(render({ mode: 'holding', counts }));
     expect(page).toContain('waiting is on');
     expect(page).toContain('waits under Approvals');
     expect(page).toContain('files__write after text from mail 1,200 calls would have waited gh__run after text from gh 1 call waited for a person files__write after text from mail 1 call ran in a script that had read the text itself');
@@ -59,7 +61,7 @@ describe('the panel for changes after text from outside', () => {
   });
 
   it('says that a guess is not enough while changes are held', () => {
-    const page = (approved: boolean[]): string => text(render({ holds: true, servers: [server('a', { updatedBy: approved.includes(true) ? 'ana' : null, tools: approved.map((is, i) => tool(`t${i}`, { approved: is })) })] }));
+    const page = (approved: boolean[]): string => text(render({ mode: 'holding', servers: [server('a', { updatedBy: approved.includes(true) ? 'ana' : null, tools: approved.map((is, i) => tool(`t${i}`, { approved: is })) })] }));
     expect(page([false, false])).toContain('Nobody has confirmed this list. Until then each of its tools counts as a change.');
     expect(page([true, false])).toContain('1 tool is new since the last answer of ana 3 d ago and counts as a change until you save.');
     expect(page([true, false, false])).toContain('2 tools are new since the last answer of ana 3 d ago and count as a change until you save.');
@@ -96,7 +98,7 @@ describe('the panel for changes after text from outside', () => {
 describe('the Guard page with text from outside', () => {
   let app: ReturnType<typeof Fastify> | undefined;
   afterEach(async () => { await app?.close(); app = undefined; });
-  const port = (more: Partial<OutsideTextPort> = {}): OutsideTextPort => ({ holds: async () => false, servers: async () => [server('mail')], counts: async () => [], answer: async () => 'saved', ...more });
+  const port = (more: Partial<OutsideTextPort> = {}): OutsideTextPort => ({ mode: async () => 'counting', servers: async () => [server('mail')], counts: async () => [], answer: async () => 'saved', ...more });
 
   async function build(outsideText: OutsideTextPort | undefined, more: Partial<WebUiOptions> = {}) {
     app = Fastify({ logger: false });

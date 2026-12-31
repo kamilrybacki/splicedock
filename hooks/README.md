@@ -82,6 +82,7 @@ $teach labels ~/tools-data | cargo nemalite label changes_something - --by metri
 cargo nemalite freeze changes_something      # about two minutes
 $teach servers ~/tools-data                  # a fifth of the servers left out at a time, takes about nine minutes
 $teach measure ~/tools-data                  # tools without a hint, and which tools two benchmarks for agents need
+$teach corrections ~/tools-data              # do corrections on some servers help with the next one? Takes about an hour
 ```
 
 A label says which server it is from, as a number. So the limit in `src/tools.rs`, at most 5% of the changes overlooked, holds for servers that

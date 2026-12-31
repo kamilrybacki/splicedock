@@ -9,6 +9,7 @@ import type { OutsideTextCount, OutsideTextPort } from './services/admin/adapter
 import { createOutsideTextStore } from './services/database/adapters/outside-text-store.js';
 import type { SqlDb } from './services/database/base.js';
 import { createChangeLock, dayOf, type ChangeLock } from './services/mcp-guard/change-lock.js';
+import { guardOn } from './services/mcp-guard/guard-switch.js';
 import type { ReviewDecisionInput } from './services/mcp-guard/review.js';
 import { createServerTools, isContradiction, summaryOf, type ServerTools } from './services/mcp-guard/server-tools.js';
 
@@ -59,7 +60,7 @@ export function createOutsideText({ db, servers, enabled, holds, ttlMs, reader, 
   const configured = (): ReadonlyMap<string, McpProxyToolConfig> => new Map(servers().map(server => [PREFIX + server.name, server]));
 
   const port: OutsideTextPort = {
-    holds,
+    mode: async () => (!(await guardOn(enabled)) ? 'off' : (await holds()) ? 'holding' : 'counting'),
     async servers() {
       const known = configured();
       return (await tools.list()).flatMap(server => {

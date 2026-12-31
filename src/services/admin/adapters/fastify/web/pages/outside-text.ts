@@ -1,7 +1,7 @@
 // Guard → changes after text from outside (ADR 0024): what the switch does now, the calls that waited or would have, and for each
 // MCP server its tools and the question that only a person can answer.
 
-import type { OutsideTextCount, OutsideTextServer, OutsideTextTool } from '../../routes/outside-text.js';
+import type { OutsideTextCount, OutsideTextMode, OutsideTextServer, OutsideTextTool } from '../../routes/outside-text.js';
 import { visible, escapeHtml } from '../components.js';
 import { formatNumber, formatRelativeTime } from '../format.js';
 import { btn, icon, panel, tag } from '../ui.js';
@@ -10,8 +10,7 @@ import { btn, icon, panel, tag } from '../ui.js';
 export const COUNTED_DAYS = 30;
 
 export interface OutsideTextView {
-  /** Whether a change waits for a person. If not, it is only counted. */
-  readonly holds: boolean;
+  readonly mode: OutsideTextMode;
   readonly counts: readonly OutsideTextCount[];
   readonly servers: readonly OutsideTextServer[];
 }
@@ -120,15 +119,19 @@ const SCRIPT = `(function(){
 export function renderOutsideTextPanel(view: OutsideTextView | undefined, now: number): string {
   const title = 'Changes after text from outside';
   if (view === undefined) return panel({ title, cls: 'mb-4', body: `<p class="font-semibold text-destructive">Unavailable</p><p class="mt-1 ${NOTE}">Could not read which tools change something.</p>` });
-  const { holds, counts, servers } = view;
+  const { mode, counts, servers } = view;
+  const holds = mode === 'holding';
   const settings = `<a class="${LINK}" href="/admin/guard/settings">Guard settings</a>`;
-  const rule = holds
-    ? `waits under <a class="${LINK}" href="/admin/approvals">Approvals</a>. You can switch that off in the ${settings}.`
-    : `is counted here and runs. When you know these numbers and have confirmed the lists below, you can let such calls wait for you in the ${settings}.`;
+  const rule = {
+    off: `would be counted here. MCP guard is switched off in the ${settings}, so nothing is.`,
+    counting: `is counted here and runs. When you know these numbers and have confirmed the lists below, you can let such calls wait for you in the ${settings}.`,
+    holding: `waits under <a class="${LINK}" href="/admin/approvals">Approvals</a>. You can switch that off in the ${settings}.`,
+  }[mode];
+  const state = { off: tag('off', 'guard is off'), counting: tag('audit', 'only counted'), holding: tag('held', 'waiting is on') }[mode];
   const weight = (server: OutsideTextServer): number => (server.outsideText === null ? 0 : 1);
   const sorted = [...servers].sort((a, b) => weight(a) - weight(b) || a.name.localeCompare(b.name));
   return panel({
-    title, cls: 'mb-4', action: holds ? tag('held', 'waiting is on') : tag('audit', 'only counted'),
+    title, cls: 'mb-4', action: state,
     body: `<p class="${NOTE}">A mail, a web page or an issue can contain an order, and the agent that reads it has other tools at hand to carry it out. So for a while after such a text, by default an hour, each call that changes something ${rule}</p>
 <h3 class="${HEAD}">Last ${COUNTED_DAYS} days</h3>${countsOf(counts)}
 <h3 class="${HEAD}">MCP servers</h3>${sorted.length === 0 ? `<p class="${NOTE}">No server has been seen yet.</p>` : sorted.map((server) => serverBox(server, holds, now)).join('')}

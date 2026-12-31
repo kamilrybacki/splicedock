@@ -55,6 +55,12 @@ describe('createOutsideText', () => {
     expect(await port.answer(answers)).toBe('not-found');
   });
 
+  it('says what happens to a change now', async () => {
+    expect(await create().port.mode()).toBe('counting');
+    expect(await create({ holds: async () => true }).port.mode()).toBe('holding');
+    expect(await create({ holds: async () => true, enabled: async () => false }).port.mode()).toBe('off');
+  });
+
   it('lets the configuration say whether a server brings text from outside', async () => {
     const { observe, aboutTools, port } = create();
     await observe(seen);

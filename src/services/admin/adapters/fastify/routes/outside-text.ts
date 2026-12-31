@@ -47,10 +47,12 @@ export interface OutsideTextAnswers {
   readonly by: string;
 }
 
+/** What happens to a change after text from outside: nothing without MCP Guard, or it is only counted, or it waits for a person. */
+export type OutsideTextMode = 'off' | 'counting' | 'holding';
+
 /** Port supplied by the composition root so the admin layer never imports mcp-guard. */
 export interface OutsideTextPort {
-  /** Whether a change waits for a person after text from outside. */
-  holds(): Promise<boolean>;
+  mode(): Promise<OutsideTextMode>;
   servers(): Promise<readonly OutsideTextServer[]>;
   /** What came after such a text in the last days, the most frequent first. */
   counts(days: number): Promise<readonly OutsideTextCount[]>;
@@ -88,10 +90,10 @@ export function registerOutsideTextRoutes(app: FastifyInstance, port: OutsideTex
     if (!query.success) {
       return reply.code(400).send({ error: { code: 'invalid_query', message: `days must be a whole number from 1 to ${MOST_DAYS}` } });
     }
-    const [holds, servers, counts] = await Promise.all([port.holds(), port.servers(), port.counts(query.data.days)]);
+    const [mode, servers, counts] = await Promise.all([port.mode(), port.servers(), port.counts(query.data.days)]);
     return reply.send({
       data: {
-        holds,
+        mode,
         servers: servers.map(s => ({
           name: s.name, subject_key: s.subjectKey, subject_digest: s.subjectDigest, outside_text: s.outsideText, configured: s.configured,
           tools: s.tools, updated_at: s.updatedAt, updated_by: s.updatedBy,

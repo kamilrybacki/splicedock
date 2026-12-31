@@ -80,7 +80,7 @@ const KEYS = [
 const GUARD = [
   ['GET /api/v1/mcp-reviews', 'MCP servers that wait for a decision, with their findings and with what is different from the version that was approved last.'],
   ['POST /api/v1/mcp-reviews/decide', `Decide on one: ${c('subject_key')}, ${c('subject_digest')} and ${c('findings_digest')} from the list, and a ${c('decision')} of ${c('approved')} or ${c('rejected')}. The answer ${c('202')} names a request in ${c('approval_id')}. The decision counts when somebody approves that request.`],
-  ['GET /api/v1/outside-text', `Which tools of each MCP server change something, whether it returns ${link('guard.html#outside-text', 'text that others have written')}, and which calls came after such a text. ${c('days')} is 30 and at most 90.`],
+  ['GET /api/v1/outside-text', `Which tools of each MCP server change something, whether it returns ${link('guard.html#outside-text', 'text that others have written')}, and which calls came after such a text. ${c('mode')} says what happens to them: ${c('counting')}, ${c('holding')}, or ${c('off')} while the guard is off. ${c('days')} is 30 and at most 90.`],
   ['POST /api/v1/outside-text', `Say it for one server: ${c('subject_key')} and ${c('subject_digest')} from the list, ${c('changing')} with the names of all its tools that change something, and ${c('outside_text')} with ${c('true')}, ${c('false')} or ${c('null')} (nobody has said). Leave out what should stay. It counts at once.`],
   ['GET /api/v1/dockwatch', 'The age and the number of entries of each threat list that the guard needs.'],
 ];
