@@ -205,7 +205,7 @@ async function hintsFor(deps: AdmissionDeps, key: string, manifest: ManifestProj
   try {
     picked = compared?.text.size === 0 ? [] : await deps.readFirst?.(manifest, compared?.text);
   } catch { /* as if there were no reader */ }
-  const readFirst = picked ?? (compared ? firstNew(compared.text) : []);
+  const readFirst = picked ?? (compared ? firstNew(manifest, compared.text) : []);
   return {
     ...(readFirst.length > 0 ? { readFirst } : {}),
     ...(compared ? { changes: shownChanges(compared.since, compared, picked ?? null) } : {}),

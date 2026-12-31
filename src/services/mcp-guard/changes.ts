@@ -3,9 +3,9 @@
 
 import type { JsonValue, ManifestProjection, NamedItem } from '../../contracts/internal/mcp-guard/subject.js';
 import { canonicalize } from './canonical.js';
-import { BETWEEN, LONGEST_NEW, NAME, cut, isText, textsOf, type ReadFirst } from './read-first.js';
+import { BETWEEN, LONGEST_NEW, NAME, cut, isText, textsOf, type ItemKind, type ReadFirst } from './read-first.js';
 
-export interface Change {
+export interface Change extends ItemKind {
   readonly tool: string;
   readonly state: 'new' | 'changed' | 'removed';
   /** What is different about a changed one, such as `description`, `new parameter path` or `parameter limit.maximum: 100 (was 50)`. */
@@ -102,7 +102,7 @@ export function compareManifests(approved: ManifestProjection, current: Manifest
   const [known, still] = [allPieces(before), allPieces(after)];
   const tools: Change[] = [];
   const text = new Map<NamedItem, readonly string[]>();
-  const compare = (old: readonly NamedItem[], now: readonly NamedItem[]): void => {
+  const compare = (old: readonly NamedItem[], now: readonly NamedItem[], kind: ItemKind): void => {
     const byName = new Map(old.map(item => [item.name, item]));
     for (const item of now) {
       const was = byName.get(item.name);
@@ -110,23 +110,25 @@ export function compareManifests(approved: ManifestProjection, current: Manifest
       const parts = was && partsOf(was, item);
       if (parts?.length === 0) continue;
       const gone = was ? textsOf(was).flatMap(one => unknownParts(one, still)).join(BETWEEN) : '';
-      tools.push({ tool: cut(item.name, NAME), state: was ? 'changed' : 'new', ...(parts ? { parts } : {}), ...(gone ? { gone: shorten(gone, LONGEST_NEW) } : {}) });
+      tools.push({ tool: cut(item.name, NAME), ...kind, state: was ? 'changed' : 'new', ...(parts ? { parts } : {}), ...(gone ? { gone: shorten(gone, LONGEST_NEW) } : {}) });
       const added = textsOf(item).flatMap(one => unknownParts(one, known));
       if (added.length > 0) text.set(item, added);
     }
-    for (const name of byName.keys()) tools.push({ tool: cut(name, NAME), state: 'removed' });
+    for (const name of byName.keys()) tools.push({ tool: cut(name, NAME), ...kind, state: 'removed' });
   };
-  compare(approved.tools, current.tools);
-  compare(approved.prompts, current.prompts);
+  compare(approved.tools, current.tools, {});
+  compare(approved.prompts, current.prompts, { kind: 'prompt' });
   return { tools, text };
 }
 
 /** What a review keeps of it. A server can have thousands of tools. `first` is null if there was no reader. */
 export function shownChanges(since: number, { tools, text }: Comparison, first: readonly ReadFirst[] | null): Changes {
   const count = (state: Change['state']): number => tools.filter(one => one.state === state).length;
-  const read = new Set(first?.map(({ tool }) => tool));
+  // A tool and a prompt can have the same name.
+  const keyOf = ({ tool, kind }: Change | ReadFirst): string => `${kind ?? 'tool'} ${tool}`;
+  const read = new Set(first?.map(keyOf));
   return {
     since, added: count('new'), changed: count('changed'), removed: count('removed'), withText: text.size, ...(first === null && text.size > 0 ? { unread: true } : {}),
-    tools: [...tools.filter(({ tool }) => read.has(tool)), ...tools.filter(({ tool }) => !read.has(tool))].slice(0, LISTED),
+    tools: [...tools.filter(one => read.has(keyOf(one))), ...tools.filter(one => !read.has(keyOf(one)))].slice(0, LISTED),
   };
 }

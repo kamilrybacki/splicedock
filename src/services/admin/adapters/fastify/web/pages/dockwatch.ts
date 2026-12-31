@@ -50,7 +50,12 @@ export interface DockwatchPageReview {
   readonly since: number;
 }
 
-export interface DockwatchPagePassage {
+interface ItemKind {
+  /** Set for a prompt. A server can have a tool and a prompt with the same name. */
+  readonly kind?: 'prompt';
+}
+
+export interface DockwatchPagePassage extends ItemKind {
   readonly tool: string;
   readonly passage: string;
   readonly marked: boolean;
@@ -60,7 +65,7 @@ export interface DockwatchPagePassage {
   readonly more?: number;
 }
 
-export interface DockwatchPageChange {
+export interface DockwatchPageChange extends ItemKind {
   readonly tool: string;
   readonly state: 'new' | 'changed' | 'removed';
   readonly parts?: readonly string[];
@@ -237,8 +242,8 @@ function withOrder({ passage, order }: DockwatchPagePassage): string {
 
 function readFirstList(passages: readonly DockwatchPagePassage[] | undefined): string {
   if (!passages?.length) return '';
-  const items = passages.map(({ tool, passage, marked }) => `<li>
-<span class="break-all font-mono text-xs font-semibold">${visible(tool)}</span>${marked ? ` ${tag('degraded', 'reads like an order')}` : ''}
+  const items = passages.map(({ tool, kind, passage, marked }) => `<li>
+<span class="break-all font-mono text-xs font-semibold">${visible(tool)}</span>${kind ? ' <span class="text-xs text-faint">prompt</span>' : ''}${marked ? ` ${tag('degraded', 'reads like an order')}` : ''}
 <p class="break-words text-sm text-muted-foreground">${visible(passage)}</p>
 </li>`).join('');
   return `<div class="mt-2"><p class="${LIST_HEAD}">Read first</p><ul class="mt-1 space-y-2">${items}</ul></div>`;
@@ -252,24 +257,24 @@ function whatIsNew({ since, added, changed, removed, withText, unread, tools }: 
   const counts = [added && `${added} new`, changed && `${changed} changed`, removed && `${removed} removed`].filter(Boolean).join(' · ');
   const label = (text: string): string => `<span class="font-semibold text-foreground">${text}:</span> `;
   const line = (html: string): string => `<p class="break-words text-sm text-muted-foreground">${html}</p>`;
-  const item = (tool: string, change: DockwatchPageChange | undefined, text?: DockwatchPagePassage): string => {
+  const item = ({ tool, kind }: DockwatchPageChange | DockwatchPagePassage, change: DockwatchPageChange | undefined, text?: DockwatchPagePassage): string => {
     const { state, parts, gone } = change ?? { state: 'new' };
     return `<li>
-<span class="break-all font-mono text-xs font-semibold">${visible(tool)}</span> <span class="text-xs text-faint">${visible([state, parts?.join(', ')].filter(Boolean).join(': '))}</span>${text?.marked ? ` ${tag('degraded', 'reads like an order')}` : ''}
+<span class="break-all font-mono text-xs font-semibold">${visible(tool)}</span> <span class="text-xs text-faint">${visible([[kind, state].filter(Boolean).join(', '), parts?.join(', ')].filter(Boolean).join(': '))}</span>${text?.marked ? ` ${tag('degraded', 'reads like an order')}` : ''}
 ${text ? line(`${state === 'changed' ? label('New') : ''}${withOrder(text)}${text.more ? ` <span class="text-faint">(${text.more.toLocaleString('en')} more characters are new)</span>` : ''}`) : ''}${gone ? line(label('Gone') + visible(gone)) : ''}
 </li>`;
   };
-  // Each passage gets a line of its own. A tool and a prompt can have the same name, and one must not hide the other.
+  // Each passage gets a line of its own.
   const left = [...tools];
   const read = passages.map((text) => {
-    const at = left.findIndex((one) => one.tool === text.tool && one.state !== 'removed');
-    return item(text.tool, at < 0 ? undefined : left.splice(at, 1)[0], text);
+    const at = left.findIndex((one) => one.tool === text.tool && one.kind === text.kind && one.state !== 'removed');
+    return item(text, at < 0 ? undefined : left.splice(at, 1)[0], text);
   });
   const names = (what: string, state: DockwatchPageChange['state']): string => {
-    const own = left.filter((one) => one.state === state).map((one) => `<span class="font-mono text-xs">${visible(one.tool)}</span>`);
+    const own = left.filter((one) => one.state === state).map((one) => `<span class="font-mono text-xs">${visible(one.tool)}</span>${one.kind ? ' (prompt)' : ''}`);
     return own.length > 0 ? `<li>${line(label(what) + own.join(', '))}</li>` : '';
   };
-  const items = [...read, ...left.filter((one) => one.state === 'changed').map((one) => item(one.tool, one)), names('Added', 'new'), names('Removed', 'removed')];
+  const items = [...read, ...left.filter((one) => one.state === 'changed').map((one) => item(one, one)), names('Added', 'new'), names('Removed', 'removed')];
   const notes = [
     withText > passages.length ? `New text is shown for ${passages.length} of ${withText}, ${unread ? 'the first ones' : 'those that look most like an order to the model'}.` : '',
     unread ? 'Nothing is marked, because the hooks that look for orders did not run.' : '',

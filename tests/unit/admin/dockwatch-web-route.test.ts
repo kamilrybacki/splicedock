@@ -101,7 +101,7 @@ describe('dockwatch approval queue', () => {
   });
 
   it('shows what is new since the last approval, and drops what it does not understand', async () => {
-    const changes = { since: Date.now() - 86_400_000, added: 1, changed: 1, removed: 0, withText: 1, tools: [{ tool: 'add', state: 'changed', parts: ['description'], gone: 'Adds numbers' }, { tool: 'evil', state: '<b>' }, { tool: 'odd', state: 'new', parts: [1] }, null] };
+    const changes = { since: Date.now() - 86_400_000, added: 1, changed: 1, removed: 0, withText: 1, tools: [{ tool: 'add', state: 'changed', parts: ['description'], gone: 'Adds numbers' }, { tool: 'evil', state: '<b>' }, { tool: 'odd', state: 'new', parts: [1] }, { tool: 'odd', kind: '<b>', state: 'new' }, { tool: 'greet', kind: 'prompt', state: 'new' }, null] };
     const of = (more: object) => ({ ...view, findingsJson: JSON.stringify({ reasons: ['awaiting-review'], readFirst: [{ tool: 'add', passage: 'Adds two numbers', marked: false }], ...more }) });
     const page = async (more: object): Promise<string> => {
       const res = await get(await buildWith({ listPending: async () => [of(more)], decide: async () => ({ outcome: 'requested' }) }));
@@ -112,6 +112,7 @@ describe('dockwatch approval queue', () => {
     expect(html).toContain('1 new · 1 changed</p>');
     expect(html).toContain('Adds numbers');
     expect(html).not.toMatch(/evil|odd/);
+    expect(html).toContain('greet</span> (prompt)');
     for (const wrong of [{ changes: null }, { changes: { ...changes, tools: 'x' } }, { changes: { ...changes, since: 'today' } }]) {
       expect(await page(wrong)).toContain('Read first');
     }

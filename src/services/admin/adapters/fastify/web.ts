@@ -52,15 +52,17 @@ const EVENT_LOG_LIMIT = 100;
 /** How long after a sign-in the sign-in page may still say that the browser dropped the session. */
 const SIGNED_IN_MARKER_MS = 10_000;
 
+const isKind = (kind: unknown): boolean => kind === undefined || kind === 'prompt';
+
 function isPassage(value: unknown): value is DockwatchPagePassage {
   const passage = value as DockwatchPagePassage | null;
-  return typeof passage === 'object' && typeof passage?.tool === 'string' && typeof passage.passage === 'string' && typeof passage.marked === 'boolean'
+  return typeof passage === 'object' && typeof passage?.tool === 'string' && isKind(passage.kind) && typeof passage.passage === 'string' && typeof passage.marked === 'boolean'
     && (passage.order === undefined || typeof passage.order === 'string') && (passage.more === undefined || Number.isFinite(passage.more));
 }
 
 function isChange(value: unknown): value is DockwatchPageChange {
   const change = value as DockwatchPageChange | null;
-  return typeof change === 'object' && typeof change?.tool === 'string' && ['new', 'changed', 'removed'].includes(change.state)
+  return typeof change === 'object' && typeof change?.tool === 'string' && isKind(change.kind) && ['new', 'changed', 'removed'].includes(change.state)
     && (change.parts === undefined || (Array.isArray(change.parts) && change.parts.every((part) => typeof part === 'string')))
     && (change.gone === undefined || typeof change.gone === 'string');
 }

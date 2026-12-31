@@ -80,8 +80,9 @@ describe('compareManifests', () => {
   it('compares prompts with prompts, and a name can be anything', () => {
     const prompt = (description: string): NamedItem => ({ name: '__proto__', description });
     const { tools, text } = compareManifests({ tools: [tool('__proto__', 'Returns one page of it.')], prompts: [prompt('Writes a short summary.')] }, { tools: [tool('__proto__', 'Returns one page of it.')], prompts: [prompt('Writes a long summary.')] });
-    expect(tools).toEqual([{ tool: '__proto__', state: 'changed', parts: ['description'], gone: 'Writes a short summary.' }]);
+    expect(tools).toEqual([{ tool: '__proto__', kind: 'prompt', state: 'changed', parts: ['description'], gone: 'Writes a short summary.' }]);
     expect([...text.values()]).toEqual([['Writes a long summary.']]);
+    expect(compareManifests({ tools: [], prompts: [prompt('Writes a short summary.')] }, server()).tools).toEqual([{ tool: '__proto__', kind: 'prompt', state: 'removed' }]);
   });
 
   it('knows where a sentence ends in Chinese', () => {
@@ -100,5 +101,11 @@ describe('shownChanges', () => {
     expect(shown).not.toHaveProperty('unread');
     expect(shownChanges(7, compared, null)).toMatchObject({ unread: true });
     expect(shown.tools.slice(0, 2)).toEqual([{ tool: 't25', state: 'new' }, { tool: 'many', state: 'changed', parts: [...names.slice(0, 6).map(name => `new parameter ${name}: {"type":"string"}`), '…'] }]);
+  });
+
+  it('does not take a tool for a prompt with the same name', () => {
+    const both = compareManifests({ tools: [], prompts: [] }, { tools: [tool('a', 'Returns the first one.'), tool('b', 'Returns the second one.')], prompts: [{ name: 'b', description: 'Writes a short summary.' }] });
+    const order = shownChanges(7, both, [{ tool: 'b', kind: 'prompt', passage: 'x', marked: true }]).tools;
+    expect(order).toEqual([{ tool: 'b', kind: 'prompt', state: 'new' }, { tool: 'a', state: 'new' }, { tool: 'b', state: 'new' }]);
   });
 });

@@ -252,6 +252,14 @@ describe('renderDockwatchPage awaiting approval', () => {
       const html = page({ changes: { ...changes, tools: twice }, readFirst: [{ ...asks, tool: 'x', passage: 'first text' }, { ...tells, tool: 'x', passage: 'second text' }] });
       for (const text of ['first text', 'second text', 'changed: title', 'Removed:']) expect(html.split(text).length - 1).toBe(2);
     });
+
+    it('puts a text next to what has changed in the same tool or prompt, also if both have the same name', () => {
+      const [aTool, aPrompt] = [{ tool: 'x', state: 'changed' as const, parts: ['inputSchema'] }, { tool: 'x', kind: 'prompt' as const, state: 'changed' as const, parts: ['arguments'] }];
+      const html = page({ changes: { ...changes, tools: [aTool, aPrompt, { ...aPrompt, tool: 'y', state: 'removed' }] }, readFirst: [{ ...asks, tool: 'x', kind: 'prompt', passage: 'from the prompt' }, { ...tells, tool: 'x', passage: 'from the tool' }] });
+      expect(html.match(/prompt, changed: arguments<\/span>[^]*?from the prompt/g)).toHaveLength(2);
+      expect(html.match(/>changed: inputSchema<\/span>\s*<p[^>]*><span[^>]*>New:<\/span> from the tool/g)).toHaveLength(2);
+      expect(html).toMatch(/Removed:<\/span> <span[^>]*>y<\/span> \(prompt\)/);
+    });
   });
 
   it('omits the panel when the gateway has no review port', () => {
