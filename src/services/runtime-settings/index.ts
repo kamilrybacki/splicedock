@@ -84,7 +84,7 @@ export const FEATURES: readonly FeatureDef[] = [
   {
     key: MCP_GUARD_HOLD_CHANGES,
     label: 'Hold changes after text from outside',
-    description: 'For an hour after an agent got text that others have written, such as a mail, a web page or an issue, each of its calls that changes something waits for a person.',
+    description: 'For an hour after an agent got text that others have written, such as a mail, a web page or an issue, each of its calls that changes something waits for a person. Confirm the lists under Protections first: a tool of an MCP server that nobody has confirmed counts as a change.',
     warning: 'Off = such calls run at once and are only counted. The Guard page shows which ones would have waited.',
     defaultEnabled: false,
   },

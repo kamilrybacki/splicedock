@@ -314,7 +314,8 @@ export async function callCliPassthrough(
     /** What the audit log and the metrics call the rule. */
     const ruleOf = (rule: string): string => (waits ? OUTSIDE_TEXT_RULE : rule);
     try {
-      if(!decision.ok && !decision.pending_approval)await injected.circuitBreaker?.securityDenial(currentCaller());
+      // Whoever cannot ask a person about a change after text from outside has done nothing wrong.
+      if(!decision.ok && !decision.pending_approval && !waits)await injected.circuitBreaker?.securityDenial(currentCaller());
       else await injected.circuitBreaker?.record(currentCaller(),false);
     } catch {if(injected.circuitBreaker?.config.mode!=='observe'){if(decision.ok && 'approval' in decision)await safeHook(()=>injected.approvalSettler?.release(decision.approval.reserved_id),'release');return errorResult('breaker_unavailable');}}
     const policyEvent:PolicyDecisionEvent={

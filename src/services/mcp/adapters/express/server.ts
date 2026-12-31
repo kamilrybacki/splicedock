@@ -300,9 +300,14 @@ export function buildMcpServer(
     const gate = await argsGuard({ tool: name, configName: name, args, after });
     if (gate.kind === 'blocked') return failure(gate.message);
     await gate.settle.dispatched();
-    const result = await builtin.call(args, { signal }) as ToolResult;
-    await gate.settle.result(!result.isError);
-    return result;
+    try {
+      const result = await builtin.call(args, { signal }) as ToolResult;
+      await gate.settle.result(!result.isError);
+      return result;
+    } catch (error) {
+      await gate.settle.result(false);
+      throw error;
+    }
   }
 
   const dispatch = async (toolName: string, callArgs: Record<string, unknown>, signal?: AbortSignal, preflight?: PreflightCall, script?: ScriptRun): Promise<ToolResult> => {

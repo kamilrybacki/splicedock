@@ -46,6 +46,7 @@ describe('changes after text from outside', () => {
   let verdict: CallVerdict;
   let asks: boolean;
   let resolvable: boolean;
+  const securityDenial = vi.fn(async () => undefined);
   const closing: (() => Promise<void>)[] = [];
 
   beforeEach(async () => {
@@ -64,7 +65,9 @@ describe('changes after text from outside', () => {
       effectivePolicyResolver: () => ({ cli: cliPolicy({ approval_subcommands: ['undo'], deny_subcommands: ['redo'] }) }),
       approvalHookFactory: (tool, { cwd, noGrant }) => approvals.makeHook(tool, cwd, undefined, false, undefined, noGrant),
       approvalSettler: approvals,
+      circuitBreaker: { config: { mode: 'enforce' }, force: async () => false, record: async () => undefined, securityDenial } as never,
     });
+    securityDenial.mockClear();
     expect(await repo.saveServer({
       subjectKey: 'mcp_proxy:docs', subjectDigest: 'd', address: 'a', outsideText: null, updatedAt: 1, updatedBy: null, revision: 0,
       tools: [{ name: 'read', digest: '', changes: false, approved: true }, { name: 'write', digest: '', changes: true, approved: true }],
@@ -179,6 +182,7 @@ describe('changes after text from outside', () => {
     asks = false;
     expect(await call('say__run', { args: ['undo'] })).toContain('Approval required');
     expect(await call('say__run', { args: ['redo'] })).toContain('Denied by policy.deny_subcommands');
+    expect(securityDenial).toHaveBeenCalledTimes(1);
     expect(await call('pay__send', { to: '[secret]' })).toContain('outbound-placeholder');
     verdict = { allowed: false, reason: 'sensitive-session' };
     expect(await call('docs__write')).toBe('Call blocked by MCP Guard: sensitive-session');
@@ -191,6 +195,7 @@ describe('changes after text from outside', () => {
     await anonymous('docs__read');
     expect(await anonymous('pay__send')).toBe('Denied by policy.outside_text: This call changes something, and it comes after text from docs, so a person has to look at it first. That is not possible, because only a caller with a profile token can ask a person.');
     expect(await anonymous('say__run', { args: ['hello'] })).toContain('only a caller with a profile token can ask a person');
+    expect(securityDenial).not.toHaveBeenCalled(); // it has done nothing wrong
     await without('docs__read');
     expect(await without('pay__send')).toBe('Denied: no person can be asked about this call');
     expect(sent).toEqual([]);
@@ -225,6 +230,20 @@ describe('changes after text from outside', () => {
     } finally {
       unregisterBuiltinTool('own__save');
       unregisterBuiltinTool('own__list');
+    }
+  });
+
+  it('gives an error of such a tool to the agent as before, and to whoever counts the results', async () => {
+    registerBuiltinTool({ def: { name: 'own__save', inputSchema }, listPosition: 'tail', changes: true, availableFor: () => true, call: async () => { throw new Error('disk full'); } });
+    try {
+      const call = await connect();
+      await call('docs__read');
+      expect(await call('own__save')).toContain(asked('docs'));
+      await approvals.approve((await pending())[0]?.id ?? '', 'tester');
+      await expect(call('own__save')).rejects.toThrow('disk full');
+      expect((await approvals.list({}))[0]).toMatchObject({ status: 'consumed' });
+    } finally {
+      unregisterBuiltinTool('own__save');
     }
   });
 
