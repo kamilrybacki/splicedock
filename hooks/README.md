@@ -16,7 +16,7 @@ work, and [ADR 0024](../docs/adrs/0024-changes-wait-after-text-from-outside.md) 
 | `src/terms.tsv` | Words that orders have and descriptions don't, or the other way round. Made by `teach` |
 | `src/tools.rs` | The network that says whether a tool changes something, its examples and its laws, and how a tool becomes the 16 numbers that it sees |
 | `src/tool-words.tsv` | How much a word speaks for a change, in the name (`n`), as the first word of the description (`f`), in the description (`t`) or as a parameter (`k`). Made by `teach-tools` |
-| `.seams`, `nemalite.lock` | The labels, which are only numbers, and the weights that follow from them |
+| `.nemalite`, `nemalite.lock` | The labels, which are only numbers, and the weights that follow from them |
 | `teach/`, `src/bin/teach.rs`, `src/bin/teach-tools.rs` | Where the words, the labels and the language model come from, and the measurements |
 
 You only need Rust if you change something here, and Python only to teach the language model again. After a change in Rust:
@@ -40,7 +40,7 @@ Change the tag in `Cargo.toml`, run `cargo update -p sito` and `./build.sh`.
 python3 -I teach/collect.py ~/hooks-data     # needs git and PyYAML, takes about six minutes
 teach="cargo run --release --features tune --bin teach --"
 $teach terms ~/hooks-data > /tmp/terms.tsv && mv /tmp/terms.tsv src/terms.tsv
-rm -r .seams nemalite.lock
+rm -r .nemalite nemalite.lock
 $teach labels ~/hooks-data | cargo nemalite label gives_orders -
 cargo nemalite freeze gives_orders
 $teach measure ~/hooks-data                  # texts that nothing was taught with
@@ -77,7 +77,7 @@ The network for tools is taught by what 13,000 tools on npm say about themselves
 python3 -I teach/tools.py ~/tools-data       # needs git, takes about five minutes
 teach="cargo run --release --features tune --bin teach-tools --"
 $teach words ~/tools-data > /tmp/words.tsv && mv /tmp/words.tsv src/tool-words.tsv
-rm .seams/*/f14b91a90a1704d5.*               # its labels and weights, see nemalite.lock
+rm .nemalite/*/f14b91a90a1704d5.*            # its labels and weights, see nemalite.lock
 $teach labels ~/tools-data | cargo nemalite label changes_something - --by metric
 cargo nemalite freeze changes_something      # about two minutes
 $teach servers ~/tools-data                  # a fifth of the servers left out at a time, takes about nine minutes

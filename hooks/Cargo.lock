@@ -26,7 +26,7 @@ dependencies = [
 [[package]]
 name = "compiler"
 version = "0.1.0"
-source = "git+https://github.com/kamilrybacki/nemalite#8e10cc66ec055e68961618fbca25b662ee42aed1"
+source = "git+https://github.com/kamilrybacki/nemalite#a3d12f45aadbe6f46e005974f3e5471be2a14950"
 dependencies = [
  "nemalite",
  "pollster",
@@ -100,7 +100,7 @@ dependencies = [
 [[package]]
 name = "macros"
 version = "0.1.0"
-source = "git+https://github.com/kamilrybacki/nemalite#8e10cc66ec055e68961618fbca25b662ee42aed1"
+source = "git+https://github.com/kamilrybacki/nemalite#a3d12f45aadbe6f46e005974f3e5471be2a14950"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -116,7 +116,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 [[package]]
 name = "nemalite"
 version = "0.1.0"
-source = "git+https://github.com/kamilrybacki/nemalite#8e10cc66ec055e68961618fbca25b662ee42aed1"
+source = "git+https://github.com/kamilrybacki/nemalite#a3d12f45aadbe6f46e005974f3e5471be2a14950"
 dependencies = [
  "arc-swap",
  "macros 0.1.0 (git+https://github.com/kamilrybacki/nemalite)",
