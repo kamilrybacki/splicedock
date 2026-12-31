@@ -6,13 +6,14 @@
 //
 // All operator data is escaped via escapeHtml; inline scripts use DOM APIs only (never innerHTML).
 
-import { escapeHtml } from '../components.js';
+import { escapeHtml, visible } from '../components.js';
 import type { CodeModePolicyView, CustomSourceSummary, McpGuardPolicyView, ScanPolicyView } from '../types.js';
 import { FIELD, btn, icon, kpi, linkBtn, panel, tag, type IconName } from '../ui.js';
 import { renderCodeModePolicySection } from './dockwatch-codemode-policy.js';
 import { renderMcpPolicySection } from './dockwatch-mcp-policy.js';
 import { renderSkillScanSection } from './dockwatch-skill-scan.js';
 import { renderCustomSourcesSection, type CustomSourcesView } from './dockwatch-sources.js';
+import { aboutTools, renderOutsideTextPanel, type OutsideTextView } from './outside-text.js';
 
 export type DockwatchTab = 'feeds' | 'sources' | 'policies';
 
@@ -43,15 +44,45 @@ export interface DockwatchPageReview {
   readonly subjectDigest: string;
   readonly findingsDigest: string;
   readonly reasons: readonly string[];
-  /** The passages in the descriptions of its tools that look most like an order to the model. */
+  /** The passages in the descriptions of its tools that look most like an order to the model. With `changes`, only new text. */
   readonly readFirst?: readonly DockwatchPagePassage[];
+  /** What is different from the version that was approved last. Absent when there is none to compare it with. */
+  readonly changes?: DockwatchPageChanges;
   readonly since: number;
 }
 
-export interface DockwatchPagePassage {
+interface ItemKind {
+  /** Set for a prompt. A server can have a tool and a prompt with the same name. */
+  readonly kind?: 'prompt';
+}
+
+export interface DockwatchPagePassage extends ItemKind {
   readonly tool: string;
   readonly passage: string;
   readonly marked: boolean;
+  /** The part of the passage that looks like an order, if there is more around it. */
+  readonly order?: string;
+  /** How many characters of new text are not shown. */
+  readonly more?: number;
+}
+
+export interface DockwatchPageChange extends ItemKind {
+  readonly tool: string;
+  readonly state: 'new' | 'changed' | 'removed';
+  readonly parts?: readonly string[];
+  readonly gone?: string;
+}
+
+export interface DockwatchPageChanges {
+  readonly since: number;
+  readonly added: number;
+  readonly changed: number;
+  readonly removed: number;
+  /** How many have text that nobody has approved. */
+  readonly withText: number;
+  /** Nothing could say how suspicious the new text is. */
+  readonly unread?: boolean;
+  readonly tools: readonly DockwatchPageChange[];
 }
 
 export type DockwatchPageState =
@@ -199,18 +230,64 @@ function mobileSourceHealthCard(
 </div>`;
 }
 
-/** Text of the server that is under review. It is shown as text and nothing else. */
-function readFirstList(passages: readonly DockwatchPagePassage[] | undefined): string {
-  if (!passages?.length) return '';
-  const visible = (text: string): string => escapeHtml(text.replace(/[\p{Cc}\p{Cf}]/gu, ' '));
-  const items = passages.map(({ tool, passage, marked }) => `<li>
-<span class="break-all font-mono text-xs font-semibold">${visible(tool)}</span>${marked ? ` ${tag('degraded', 'reads like an order')}` : ''}
-<p class="break-words text-sm text-muted-foreground">${visible(passage)}</p>
-</li>`).join('');
-  return `<div class="mt-2"><p class="font-mono text-[11px] uppercase text-faint">Read first</p><ul class="mt-1 space-y-2">${items}</ul></div>`;
+const LIST_HEAD = 'font-mono text-[11px] uppercase text-faint';
+
+/** What a tool says, with the part in bold that looks like an order. */
+function withOrder({ passage, order }: DockwatchPagePassage): string {
+  const at = order ? passage.indexOf(order) : -1;
+  if (!order || at < 0) return visible(passage);
+  return `${visible(passage.slice(0, at))}<strong class="font-semibold text-foreground">${visible(order)}</strong>${visible(passage.slice(at + order.length))}`;
 }
 
-function mobileReviewCard(r: DockwatchPageReview, now: number): string {
+function readFirstList(passages: readonly DockwatchPagePassage[] | undefined): string {
+  if (!passages?.length) return '';
+  const items = passages.map(({ tool, kind, passage, marked }) => `<li>
+<span class="break-all font-mono text-xs font-semibold">${visible(tool)}</span>${kind ? ' <span class="text-xs text-faint">prompt</span>' : ''}${marked ? ` ${tag('degraded', 'reads like an order')}` : ''}
+<p class="break-words text-sm text-muted-foreground">${visible(passage)}</p>
+</li>`).join('');
+  return `<div class="mt-2"><p class="${LIST_HEAD}">Read first</p><ul class="mt-1 space-y-2">${items}</ul></div>`;
+}
+
+/** Everything that is different from the version that was approved last, and nothing else. */
+function whatIsNew({ since, added, changed, removed, withText, unread, tools }: DockwatchPageChanges, passages: readonly DockwatchPagePassage[], now: number): string {
+  const all = added + changed + removed;
+  const when = `the last approval ${timeCell(since, now)}`;
+  if (all === 0) return `<p class="mt-2 text-sm text-muted-foreground">No tool has changed since ${when}. It waits because of its address, its settings or a finding.</p>`;
+  const counts = [added && `${added} new`, changed && `${changed} changed`, removed && `${removed} removed`].filter(Boolean).join(' · ');
+  const label = (text: string): string => `<span class="font-semibold text-foreground">${text}:</span> `;
+  const line = (html: string): string => `<p class="break-words text-sm text-muted-foreground">${html}</p>`;
+  const item = ({ tool, kind }: DockwatchPageChange | DockwatchPagePassage, change: DockwatchPageChange | undefined, text?: DockwatchPagePassage): string => {
+    const { state, parts, gone } = change ?? { state: 'new' };
+    return `<li>
+<span class="break-all font-mono text-xs font-semibold">${visible(tool)}</span> <span class="text-xs text-faint">${visible([[kind, state].filter(Boolean).join(', '), parts?.join(', ')].filter(Boolean).join(': '))}</span>${text?.marked ? ` ${tag('degraded', 'reads like an order')}` : ''}
+${text ? line(`${state === 'changed' ? label('New') : ''}${withOrder(text)}${text.more ? ` <span class="text-faint">(${text.more.toLocaleString('en')} more characters are new)</span>` : ''}`) : ''}${gone ? line(label('Gone') + visible(gone)) : ''}
+</li>`;
+  };
+  // Each passage gets a line of its own.
+  const left = [...tools];
+  const read = passages.map((text) => {
+    const at = left.findIndex((one) => one.tool === text.tool && one.kind === text.kind && one.state !== 'removed');
+    return item(text, at < 0 ? undefined : left.splice(at, 1)[0], text);
+  });
+  const names = (what: string, state: DockwatchPageChange['state']): string => {
+    const own = left.filter((one) => one.state === state).map((one) => `<span class="font-mono text-xs">${visible(one.tool)}</span>${one.kind ? ' (prompt)' : ''}`);
+    return own.length > 0 ? `<li>${line(label(what) + own.join(', '))}</li>` : '';
+  };
+  const items = [...read, ...left.filter((one) => one.state === 'changed').map((one) => item(one, one)), names('Added', 'new'), names('Removed', 'removed')];
+  const notes = [
+    withText > passages.length ? `New text is shown for ${passages.length} of ${withText}, ${unread ? 'the first ones' : 'those that look most like an order to the model'}.` : '',
+    unread ? 'Nothing is marked, because the hooks that look for orders did not run.' : '',
+    all > tools.length ? `${all - tools.length} more are not listed.` : '',
+  ].filter((note) => note !== '').join(' ');
+  return `<div class="mt-2"><p class="${LIST_HEAD}">Since ${when}: ${counts}</p><ul class="mt-1 space-y-2">${items.join('')}</ul>${notes ? `<p class="mt-2 text-xs text-faint">${notes}</p>` : ''}</div>`;
+}
+
+/** What is known about the tools of a server under review, in the version that waits. */
+type ToolNotes = (review: DockwatchPageReview) => string;
+
+const toRead = (r: DockwatchPageReview, now: number): string => (r.changes ? whatIsNew(r.changes, r.readFirst ?? [], now) : readFirstList(r.readFirst));
+
+function mobileReviewCard(r: DockwatchPageReview, now: number, notes: ToolNotes): string {
   const attrs = (decision: 'approved' | 'rejected'): string =>
     `data-review-decision="${decision}" data-subject-key="${escapeHtml(r.subjectKey)}" data-subject-digest="${escapeHtml(r.subjectDigest)}" data-findings-digest="${escapeHtml(r.findingsDigest)}"`;
   const reasons =
@@ -221,7 +298,7 @@ function mobileReviewCard(r: DockwatchPageReview, now: number): string {
     <span class="shrink-0 text-xs text-faint">${timeCell(r.since, now)}</span>
   </div>
   ${reasons ? `<div class="mt-1.5 flex flex-wrap gap-1">${reasons}</div>` : ''}
-  ${readFirstList(r.readFirst)}
+  ${toRead(r, now)}${notes(r)}
   <div class="mt-2.5 flex flex-wrap items-center justify-end gap-2">
     ${btn(`${icon('check')} Approve`, { variant: 'primary', compact: true, attrs: attrs('approved') })}
     ${btn(`${icon('x')} Reject`, { variant: 'danger', compact: true, attrs: attrs('rejected') })}
@@ -285,14 +362,14 @@ function eventLog(state: Extract<DockwatchPageState, { kind: 'ok' }>): string {
   });
 }
 
-function reviewRow(r: DockwatchPageReview, now: number): string {
+function reviewRow(r: DockwatchPageReview, now: number, notes: ToolNotes): string {
   const attrs = (decision: 'approved' | 'rejected'): string =>
     `data-review-decision="${decision}" data-subject-key="${escapeHtml(r.subjectKey)}" data-subject-digest="${escapeHtml(r.subjectDigest)}" data-findings-digest="${escapeHtml(r.findingsDigest)}"`;
   const reasons =
     r.reasons.length === 0 ? '<span class="text-faint">—</span>' : r.reasons.map((x) => tag('degraded', x)).join(' ');
   return `<tr class="border-b border-border-strong last:border-b-0">
 <td class="${TD}"><span class="break-all font-mono font-semibold">${escapeHtml(r.subjectKey)}</span></td>
-<td class="${TD}"><div class="flex flex-wrap gap-1">${reasons}</div>${readFirstList(r.readFirst)}</td>
+<td class="${TD}"><div class="flex flex-wrap gap-1">${reasons}</div>${toRead(r, now)}${notes(r)}</td>
 <td class="${TD}">${timeCell(r.since, now)}</td>
 <td class="${TD}"><div class="flex flex-wrap gap-2">${btn(`${icon('check')} Approve`, { variant: 'primary', attrs: attrs('approved') })}${btn(`${icon('x')} Reject`, { variant: 'danger', attrs: attrs('rejected') })}</div></td>
 </tr>`;
@@ -421,7 +498,7 @@ const DOCKWATCH_CHROME_SCRIPT = `(function(){
   });
 })();`;
 
-function reviewsPanel(state: Extract<DockwatchPageState, { kind: 'ok' }>): string {
+function reviewsPanel(state: Extract<DockwatchPageState, { kind: 'ok' }>, notes: ToolNotes): string {
   if (state.reviewsError) {
     return panel({
       title: 'Awaiting approval',
@@ -438,12 +515,12 @@ function reviewsPanel(state: Extract<DockwatchPageState, { kind: 'ok' }>): strin
     });
   }
   const n = state.reviews.length;
-  const mobileReviews = `<div class="divide-y divide-border md:hidden">${state.reviews.map((r) => mobileReviewCard(r, state.now)).join('')}</div>`;
+  const mobileReviews = `<div class="divide-y divide-border md:hidden">${state.reviews.map((r) => mobileReviewCard(r, state.now, notes)).join('')}</div>`;
   return panel({
     title: `<span class="inline-flex items-center gap-2">${icon('alertTriangle', 'size-4 text-warning')} Awaiting approval</span>`,
     cls: 'mb-4 border-warning/60',
     action: tag('held', `${n} waiting`),
-    body: `<p class="mb-3 text-sm text-muted-foreground">These upstreams are new, changed or have a finding. While MCP guard and its blocking switch are on, they expose <strong>no tools</strong> until you approve. An approval does not release an upstream whose host is on a blocking threat list or that waits for feed data. Approve or Reject opens a request under <a class="text-primary hover:underline" href="/admin/approvals">Approvals</a>, where you confirm it.</p>${mobileReviews}${table(['Subject', 'Why held', 'Waiting', 'Decision'], state.reviews.map((r) => reviewRow(r, state.now)).join(''), undefined, true)}<p id="review-msg" class="mt-3 text-sm text-destructive" role="status"></p><script>${REVIEW_SCRIPT}</script>`,
+    body: `<p class="mb-3 text-sm text-muted-foreground">These upstreams are new, changed or have a finding. While MCP guard and its blocking switch are on, they expose <strong>no tools</strong> until you approve. An approval does not release an upstream whose host is on a blocking threat list or that waits for feed data. Approve or Reject opens a request under <a class="text-primary hover:underline" href="/admin/approvals">Approvals</a>, where you confirm it.</p>${mobileReviews}${table(['Subject', 'Why held', 'Waiting', 'Decision'], state.reviews.map((r) => reviewRow(r, state.now, notes)).join(''), undefined, true)}<p id="review-msg" class="mt-3 text-sm text-destructive" role="status"></p><script>${REVIEW_SCRIPT}</script>`,
   });
 }
 
@@ -582,6 +659,8 @@ export function renderDockwatchPage(
   policies?: DockwatchPoliciesSection,
   customSources?: CustomSourcesView,
   activeTab: DockwatchTab = 'feeds',
+  /** Absent without MCP Guard. `view` is absent when it could not be read. */
+  outsideText?: { readonly view?: OutsideTextView; readonly now: number },
 ): string {
   const bundledSources = state.kind === 'ok' ? state.sources.filter((s) => !s.source.startsWith('custom:')) : [];
   const customById = new Map<string, CustomSourceSummary>(
@@ -595,6 +674,9 @@ export function renderDockwatchPage(
     ? renderCodeModePolicySection(policies.codeMode.view, policies.codeMode.unavailable)
     : '';
   const policySectionsHtml = `${mcpPolicyHtml}${skillScanHtml}${codeModePolicyHtml}`;
+
+  const outsideTextHtml = outsideText ? renderOutsideTextPanel(outsideText.view, outsideText.now) : '';
+  const notes: ToolNotes = (review) => aboutTools(outsideText?.view?.servers.find((s) => s.subjectKey === review.subjectKey && s.subjectDigest === review.subjectDigest));
 
   let feedsBody: string;
   let headerAction = '';
@@ -634,8 +716,11 @@ export function renderDockwatchPage(
       body: `<p class="mb-3 text-xs text-faint">${escapeHtml(meta)}</p>${mobileSources}${table(['Source', 'Mode', 'Status', 'Revision', 'Published', 'Indicators'], state.sources.map((s) => sourceRow(s, state.now, customById, holds)).join(''), undefined, true)}`,
     });
     headerAction = `${heldCount > 0 ? tag('held', `${heldCount} awaiting approval`) : ''}${refreshLink(activeTab)}`;
-    feedsBody = `${summary(state, healthy)}${banner}${reviewsPanel(state)}${sourcesPanel}${eventLog(state)}`;
+    feedsBody = `${summary(state, healthy)}${banner}${reviewsPanel(state, notes)}${outsideTextHtml}${sourcesPanel}${eventLog(state)}`;
   }
+
+  // It has nothing to do with the threat sources, so it is there without them as well.
+  if (state.kind !== 'ok' && outsideTextHtml) feedsBody += `<div class="mt-4">${outsideTextHtml}</div>`;
 
   const hasSecondaryTabs = Boolean(customHtml || policySectionsHtml);
   if (!hasSecondaryTabs) {

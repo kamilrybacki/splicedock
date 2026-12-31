@@ -51,6 +51,7 @@ export function policyGuideSections({ terminal, table, paragraph }) {
         [c(DENIED + '<rule>'), 'A policy rule denied the call. The name after the dot is the rule.', 'For a ' + c('cli') + ' rule, run the same argv in the dry-run to read the full message. ' + c('args_policy.<rule>') + ' is a rule in the ' + c('args') + ' part.'],
         [c('Approval required: ...'), 'A person must approve, then the agent retries.', 'Approve on ' + c('/admin/approvals') + '. Retry the SAME argv.'],
         [c(DENIED + 'approval_requires_profile_token'), 'The call needs approval but has no profile token.', 'Connect with a profile token.'],
+        [c(DENIED + 'outside_text: ...'), 'The call changes something after <a href="guard.html#outside-text">text from outside</a>, and it cannot wait for a person: it has no profile token, or its arguments are too long to show.', 'Connect with a profile token, or send less at once.'],
         [c('broker_required'), 'A ' + c('gh api') + ' call. It is never run through a gh tool.', 'Use a normal gh command instead.'],
         [c('credential_print_denied:<id>'), 'The call would print a credential.', 'Do not print the token. Use the tool as it is.'],
         [c(DENIED + 'unknown_subcommand'), 'The first word is not a known command.', 'Check the spelling with the help tool.'],

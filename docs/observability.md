@@ -111,6 +111,7 @@ Label values are bounded. `upstream` is the tool's namespace from the configurat
 | `splicedock_skill_reads_total` | counter | `skill`, `profile`, `outcome`, `via` |
 | `splicedock_skill_hints_total` | counter | `surface`, `skill` |
 | `splicedock_mcp_guard_events_total` | counter | `event` |
+| `splicedock_changes_after_outside_text_total` | counter | `source`, `kind` |
 | `splicedock_approval_grant_used_total` | counter | `tool`, `verb` |
 | `splicedock_consent_total` | counter | `level`, `event` |
 | `splicedock_consent_latency_seconds` | histogram | `level` |
@@ -144,6 +145,13 @@ supporting file, listing a skill directory, or calling `skills/get` does not cou
 through a tool, is counted under `skill="unknown"`, so a client cannot create new series by guessing paths. `outcome` is one of `ok`, `not_found`,
 `integrity`, `not_ready`. The counter is per pod, so sum it across replicas in the query, for example
 `sum by (skill) (increase(splicedock_skill_reads_total{outcome="ok"}[24h]))`.
+
+`splicedock_changes_after_outside_text_total` counts calls that change something after an agent got text that others have written
+([Changes after text from outside](https://docs.splicedock.dev/guard.html#outside-text)). `source` is the MCP server, the namespace or the
+CLI of the configuration that the text came from. `kind` is `counted` (the call ran, and would have waited), `held` (it waits for a person)
+or `script` (it ran in a Code Mode script that had read the text itself). A held call counts once, however often the agent asks for it, but
+each replica counts for itself. The Guard page shows the same numbers per tool from a database table, `mcp_change_counts`, which keeps
+them for 90 days.
 
 The admin **Overview** and **Skills** pages show the same reads (`outcome="ok"` only) from a database table,
 `skill_usage`, so the figures survive restarts and add up across replicas. Each pod batches its counts in memory and
@@ -187,11 +195,15 @@ These warning lines help explain refused MCP requests:
 |---------|--------|
 | `mcp guard denied call` | `tool`, `reason`, `rule_ids`, `subject` (for `reason="not-admitted"` the audit rule is `mcp_guard.not_admitted <subject>`). For `reason="evidence-stale"` also `cause` (`revision`: since the admission a Dockwatch source moved to a new revision, or a custom source to another mode, and the server could not be checked again; `snapshot`: a source snapshot is missing or older than `indicator_max_age_ms`) and `stale_sources`, the source names involved, when known. |
 | `mcp guard blocked result` | `tool`, `reason` (`result-too-large`, `unsupported-content` or `result-secret`). The audit rule is `mcp_guard.<reason>`. |
-| `mcp guard has no hooks` | `reason`, `effect`. Once at the start: `hooks/hooks.wasm` is missing or does not run, so a result with a credential is blocked instead of masked, and reviews do not say what to read first. |
+| `mcp guard has no hooks` | `reason`, `effect`. Once at the start: `hooks/hooks.wasm` is missing or does not run, so a result with a credential is blocked instead of masked, reviews do not say what to read first, and each new tool counts as one that changes something. What is new in a server that was approved before is still shown. |
 | `mcp guard cannot read the list of secrets` | `variable`, `file`. Once at the start: the file in `SITO_ALWAYS_SECRET_FILE` cannot be read. Masking works without it. |
 | `mcp guard skipped a part of the list of secrets` | `variable`, `wrong`, the lines that make no sense. The others count. |
 | `mcp guard could not mask` | `reason` (for example `hooks_timeout`), `effect`. At most once a minute. |
 | `mcp guard read a server without the language model` | `reason` (`slow`: the time was over before all passages were read; `hooks_failed`: `hooks/meaning.bin` is missing or belongs to another version; or for example `hooks_timeout`), `effect`. The review shows what the small network picked. At most once a minute. |
+| `mcp guard could not look at tools` | `reason`, `effect`. The hooks failed or took too long, so each new tool of an MCP server counts as one that changes something. They are looked at again at the next refresh. At most once a minute. |
+| `mcp guard could not keep the tools of a server` | `subject`, `error`. The database refused it. While changes are held, a tool that is not in the list counts as a change. |
+| `mcp guard could not keep what was approved about the tools of a server` | `subject`, `error`. The server is approved, but its list still has to be confirmed on the Guard page. |
+| `mcp guard could not tell what comes after text from outside` | `reason`, `effect`. The database could not be read or written. While changes are held, each of them waits, and a result with text from outside is withheld (audit rule `mcp_guard.outside_text_unmarked`). Otherwise nothing is counted. At most once a minute. |
 | `mcp guard discarded late result` | `tool`, `reason` (`not-admitted`), `cause` (`not-admitted`, `generation-changed`, `evidence-stale` or `guard-unavailable`), `subject` (for example `mcp_proxy:<name>`). The call may already have reached the upstream and taken effect, although no result was returned. The audit rule is `mcp_guard.not_admitted:<cause> <subject>`. |
 | `mcp request failed` | `status`, `error_type`. For a 413 (`entity.too.large`) also `declared_bytes` (the request's `Content-Length`) and `limit_bytes` (`server.max_request_bytes`). |
 
@@ -203,12 +215,19 @@ These lines are about secrets in results and calls. They have level `info` and n
 | `mcp guard lets secrets through` | `upstreams`. Once at the start: the servers with `allow_secrets: true`. Their results are not masked. |
 | `mcp guard saw secrets in arguments` | `subject`, `count`. sito found secrets in the arguments of a call that no pattern knows. The call was sent. |
 
+These lines are about changes after text from outside. They have level `info`:
+
+| Message | Fields |
+|---------|--------|
+| `mcp guard saw a change after text from outside` | `tool`, `source`, `kind`, `profile`, as in the metric `splicedock_changes_after_outside_text_total`. |
+| `MCP server tools confirmed` | `actor`, `subject`, `changing` (how many tools change something), `outside_text`. A person has saved the list of a server on the Guard page. |
+
 These lines are about policy and configuration:
 
 | Message | Fields |
 |---------|--------|
 | `cli_passthrough policy deny` | `tool`, `rule`, `argv_len`. A `cli` rule denied the call or held it for approval. |
-| `args policy deny` | `tool`, `rule`, `argv_len`. An `args` rule denied the call. |
+| `args policy deny` | `tool`, `rule`, `argv_len`. An `args` rule denied the call. With the rule `outside_text`, the call changes something after text from outside and cannot wait for a person. |
 | `approval pending` | `id`, `tool`, `profile`, `rule`, `expires_at`. A new approval waits for a person. |
 | `config keys ignored` | `keys`, for example `tools.gh.require_strong`. The configuration has keys that the gateway does not know, so they have no effect. Look for a typing error or a key in the wrong place. |
 | `traces do not reach the collector` | `error`. The OTLP collector refuses the traces or does not answer. `traces reach the collector again` follows when that is over. |

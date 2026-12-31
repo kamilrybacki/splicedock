@@ -4,7 +4,7 @@
 // (read committed, row re-check) evaluate atomically; the assessment that started last wins.
 
 import type {
-  AssessmentInsert, GenerationRow, McpGuardRepository, ReviewRow, ReviewStatus, SensitivityKey,
+  ApprovedVersion, AssessmentInsert, GenerationRow, McpGuardRepository, ReviewRow, ReviewStatus, SensitivityKey,
 } from '../../../contracts/outbound/mcp-guard.js';
 import type { SqlDb } from '../base.js';
 
@@ -17,6 +17,9 @@ interface ReviewRaw {
   subject_key: string; subject_digest: string; findings_digest: string; findings_json: string | null; status: string;
   decided_by: string | null; decided_at: number | string | null; created_at: number | string;
 }
+
+/** Without the manifest, which can be long and is only read to compare it with another. */
+const REVIEW_COLUMNS = 'subject_key, subject_digest, findings_digest, findings_json, status, decided_by, decided_at, created_at';
 
 const num = (v: number | string): number => Number(v);
 
@@ -58,7 +61,7 @@ export function createMcpGuardStore(db: SqlDb): McpGuardRepository {
   };
   const getReview = async (k: string, d: string, f: string): Promise<ReviewRow | null> => {
     const r = (await db
-      .prepare('SELECT * FROM mcp_reviews WHERE subject_key = ? AND subject_digest = ? AND findings_digest = ?')
+      .prepare(`SELECT ${REVIEW_COLUMNS} FROM mcp_reviews WHERE subject_key = ? AND subject_digest = ? AND findings_digest = ?`)
       .get(k, d, f)) as ReviewRaw | undefined;
     return r ? toReview(r) : null;
   };
@@ -71,7 +74,7 @@ export function createMcpGuardStore(db: SqlDb): McpGuardRepository {
    */
   const writeReview = (
     subjectKey: string, subjectDigest: string, findingsDigest: string, now: number,
-    findingsJson: string | undefined, seq: number | undefined,
+    findingsJson: string | undefined, seq: number | undefined, manifestJson?: string,
   ): Promise<ReviewRow | null> =>
     db.transaction(async () => {
       const latest = seq === undefined
@@ -88,22 +91,23 @@ export function createMcpGuardStore(db: SqlDb): McpGuardRepository {
       }
       await db
         .prepare(
-          `INSERT INTO mcp_reviews (subject_key, subject_digest, findings_digest, findings_json, status, created_at)
-           SELECT ?, ?, ?, ?, 'pending', ? WHERE 1 = 1${latest} ON CONFLICT DO NOTHING`,
+          `INSERT INTO mcp_reviews (subject_key, subject_digest, findings_digest, findings_json, manifest_json, status, created_at)
+           SELECT ?, ?, ?, ?, ?, 'pending', ? WHERE 1 = 1${latest} ON CONFLICT DO NOTHING`,
         )
-        .run(subjectKey, subjectDigest, findingsDigest, findingsJson ?? null, now, ...gate);
-      // Findings that flip back to an earlier set revive that review instead of leaving it stuck.
+        .run(subjectKey, subjectDigest, findingsDigest, findingsJson ?? null, manifestJson ?? null, now, ...gate);
+      // Findings that flip back to an earlier set revive that review instead of leaving it stuck. What it says is written
+      // again, because another version may have been approved since.
       await db
         .prepare(
-          `UPDATE mcp_reviews SET status = 'pending'
+          `UPDATE mcp_reviews SET status = 'pending', findings_json = COALESCE(?, findings_json), manifest_json = ?
             WHERE subject_key = ? AND subject_digest = ? AND findings_digest = ? AND status = 'superseded'${latest}`,
         )
-        .run(subjectKey, subjectDigest, findingsDigest, ...gate);
+        .run(findingsJson ?? null, manifestJson ?? null, subjectKey, subjectDigest, findingsDigest, ...gate);
       // A review for different findings (or a moved subject) makes any other pending review for
       // this subject stale; the conditional decide update then refuses it.
       await db
         .prepare(
-          `UPDATE mcp_reviews SET status = 'superseded'
+          `UPDATE mcp_reviews SET status = 'superseded', manifest_json = NULL
             WHERE subject_key = ? AND status = 'pending' AND NOT (subject_digest = ? AND findings_digest = ?)${latest}`,
         )
         .run(subjectKey, subjectDigest, findingsDigest, ...gate);
@@ -120,7 +124,7 @@ export function createMcpGuardStore(db: SqlDb): McpGuardRepository {
 
     async listReviews(status) {
       const rows = (await db
-        .prepare('SELECT * FROM mcp_reviews WHERE status = ? ORDER BY created_at ASC, subject_key ASC LIMIT 500')
+        .prepare(`SELECT ${REVIEW_COLUMNS} FROM mcp_reviews WHERE status = ? ORDER BY created_at ASC, subject_key ASC LIMIT 500`)
         .all(status)) as ReviewRaw[];
       return rows.map(toReview);
     },
@@ -228,18 +232,42 @@ export function createMcpGuardStore(db: SqlDb): McpGuardRepository {
       return row;
     },
 
-    openReviewIfLatest: (subjectKey, subjectDigest, findingsDigest, now, findingsJson, seq) =>
-      writeReview(subjectKey, subjectDigest, findingsDigest, now, findingsJson, seq),
+    openReviewIfLatest: (subjectKey, subjectDigest, findingsDigest, now, findingsJson, seq, manifestJson) =>
+      writeReview(subjectKey, subjectDigest, findingsDigest, now, findingsJson, seq, manifestJson),
 
-    async decideReview(subjectKey, subjectDigest, findingsDigest, status, by, now) {
-      const res = await db
+    decideReview: (subjectKey, subjectDigest, findingsDigest, status, by, now) =>
+      db.transaction(async () => {
+        const res = await db
+          .prepare(
+            `UPDATE mcp_reviews SET status = ?, decided_by = ?, decided_at = ?
+              WHERE subject_key = ? AND subject_digest = ? AND findings_digest = ? AND status = 'pending'
+                AND EXISTS (SELECT 1 FROM mcp_generations g WHERE g.subject_key = ? AND g.subject_digest = ?)`,
+          )
+          .run(status, by, now, subjectKey, subjectDigest, findingsDigest, subjectKey, subjectDigest);
+        if (res.changes !== 1) return false;
+        // Two manifests of a subject are worth keeping: the one that was approved last, and one that waits for a decision.
+        const needless = status === 'approved' ? "status <> 'pending' AND NOT (subject_digest = ? AND findings_digest = ?)" : 'subject_digest = ? AND findings_digest = ?';
+        await db
+          .prepare(`UPDATE mcp_reviews SET manifest_json = NULL WHERE subject_key = ? AND manifest_json IS NOT NULL AND ${needless}`)
+          .run(subjectKey, subjectDigest, findingsDigest);
+        return true;
+      })(),
+
+    async lastApproved(subjectKey): Promise<ApprovedVersion | null> {
+      const r = (await db
+        .prepare("SELECT decided_at, manifest_json FROM mcp_reviews WHERE subject_key = ? AND status = 'approved' ORDER BY decided_at DESC LIMIT 1")
+        .get(subjectKey)) as { decided_at: number | string | null; manifest_json: string | null } | undefined;
+      return r && r.decided_at !== null ? { decidedAt: num(r.decided_at), manifestJson: r.manifest_json } : null;
+    },
+
+    async keepApproved(subjectKey, subjectDigest, manifestJson) {
+      await db
         .prepare(
-          `UPDATE mcp_reviews SET status = ?, decided_by = ?, decided_at = ?
-            WHERE subject_key = ? AND subject_digest = ? AND findings_digest = ? AND status = 'pending'
-              AND EXISTS (SELECT 1 FROM mcp_generations g WHERE g.subject_key = ? AND g.subject_digest = ?)`,
+          `UPDATE mcp_reviews SET manifest_json = ?
+            WHERE subject_key = ? AND subject_digest = ? AND status = 'approved' AND manifest_json IS NULL
+              AND decided_at = (SELECT MAX(r.decided_at) FROM mcp_reviews r WHERE r.subject_key = ? AND r.status = 'approved')`,
         )
-        .run(status, by, now, subjectKey, subjectDigest, findingsDigest, subjectKey, subjectDigest);
-      return res.changes === 1;
+        .run(manifestJson, subjectKey, subjectDigest, subjectKey);
     },
 
     async markSensitive(k: SensitivityKey, expiresAt) {

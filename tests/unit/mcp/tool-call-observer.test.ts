@@ -85,6 +85,7 @@ describe('onToolCall observer in MCP dispatch', () => {
       isAdmitted: async () => true,
       releaseDenial: async () => null,
       checkCall: async () => ({ allowed: false, reason: 'outbound-secret', ruleIds: ['secret-exfil'] }),
+      previewCall: async () => ({ allowed: true }),
       checkResult: async result => ({ ok: true, result, masked: 0 }),
       sendsPlaceholder: async () => false,
       recordSensitiveRead: async () => true,

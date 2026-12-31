@@ -41,6 +41,9 @@ describe('the card of a held call', () => {
     expect(card({ ...review, status: 'approved' })).toContain('Held by <code>skill_review</code>.');
     expect(card(review) + card({ ...review, status: 'approved' })).not.toMatch(/<mark>|because it matched/);
     expect(card({ matched: 'pr' })).toContain('because it matched <mark>pr</mark>.');
+    const afterText = card({ matched: 'after text from mail', argv: ['send', 'after text from mail'] });
+    expect(afterText).toContain('the agent has read text from <mark>mail</mark> before');
+    expect(afterText).not.toMatch(/because it matched|<mark>after/);
   });
 
   it('says that a security key is needed, and explains it only then', () => {

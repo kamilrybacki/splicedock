@@ -6,7 +6,7 @@ function unknown(key: string, reason: string): Classification {
 }
 
 /** Longest verb entry matching the leading positionals, so `rollout restart` beats `rollout`. */
-function matchVerb(table: ToolTable, positional: readonly string[]): { entry: VerbEntry; used: number } | null {
+export function matchVerb(table: ToolTable, positional: readonly string[]): { entry: VerbEntry; used: number } | null {
   let best: { entry: VerbEntry; used: number } | null = null;
   for (const entry of table.verbs) {
     const words = entry.verb.split(' ');

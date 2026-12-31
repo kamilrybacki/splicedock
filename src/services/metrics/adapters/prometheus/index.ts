@@ -79,6 +79,13 @@ export function createPrometheusMetrics() {
     registers: [registry],
   });
 
+  const changesAfterOutsideText = new Counter({
+    name: 'splicedock_changes_after_outside_text_total',
+    help: 'Calls that change something after text from outside, by where the text came from and what became of the call (counted, held or script)',
+    labelNames: ['source', 'kind'] as const,
+    registers: [registry],
+  });
+
   const skillReads = new Counter({
     name: 'splicedock_skill_reads_total',
     help: 'SKILL.md reads by skill registry path, profile, outcome and via (resource or tool)',
@@ -125,7 +132,7 @@ export function createPrometheusMetrics() {
     exposition: () => registry.metrics(),
     contentType: registry.contentType,
     policyDecisions,
-    approvals, approvalGrantUsed, skillEvents, skillReads, skillHints, mcpGuardEvents,
+    approvals, approvalGrantUsed, skillEvents, skillReads, skillHints, mcpGuardEvents, changesAfterOutsideText,
     profileSelection,
     upstreamConnectFailures,
     upstreamConnectDuration,

@@ -4,5 +4,6 @@ pub mod meaning;
 pub mod orders;
 pub mod passage;
 pub mod terms;
+pub mod tools;
 pub mod wasm;
 pub mod words;

@@ -39,6 +39,8 @@ export interface CliProfile {
   readonly name: string;
   /** Flags whose arity is the same in every subcommand. */
   readonly flags: FlagTable;
+  /** What it prints can have text that others have written, such as issues (ADR 0024). A tool can say otherwise with `outside_text`. */
+  readonly outsideText?: boolean;
   /** Commands the binary implements itself, with their built-in aliases. */
   readonly knownCommands: KnownCommandTable;
   /** Short → long option spellings used to match policy arg rules. */

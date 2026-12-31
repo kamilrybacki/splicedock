@@ -187,6 +187,7 @@ export const GH_CREDENTIAL_DENIES: readonly CredentialPrintDeny[] = [
 
 export const ghProfile: CliProfile = {
   name: 'gh',
+  outsideText: true,
   flags: FLAGS,
   knownCommands: KNOWN_COMMANDS,
   optionAliases: { '-R': '--repo', '-L': '--limit', '-X': '--method', '-H': '--header', '-B': '--base', '-A': '--author', '-S': '--search', '-y': '--yes' },

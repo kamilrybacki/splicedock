@@ -13,11 +13,12 @@ import { createBoundedReassess } from './services/mcp-guard/reassess.js';
 import { createCallGuard } from './services/mcp-guard/call-guard.js';
 import { createPatternSecretMatcher } from './services/mcp-guard/secret-patterns.js';
 import { createGuardHooks } from './create-guard-hooks.js';
+import { createOutsideText } from './create-outside-text.js';
 import { createReviewService } from './services/mcp-guard/review.js';
 import { createReviewApprovals, startProposalSweep, type ReviewApprovals } from './services/mcp-guard/review-approvals.js';
 import type { McpReviewPort } from './services/admin/adapters/fastify/routes/mcp-reviews.js';
 import { gateIndicatorHooks } from './dockwatch-gate.js';
-import { createRuntimeFlags, DOCKWATCH_BLOCKING, DOCKWATCH_ENFORCEMENT, DOCKWATCH_FEEDS, MCP_GUARD, MCP_GUARD_BLOCKING, MCP_GUARD_MASKING, SKILLS_DISCOVERY_HINTS, feedFeatureKey, feedFeatures, isFeedFeatureKey, type RuntimeFlags } from './services/runtime-settings/index.js';
+import { createRuntimeFlags, DOCKWATCH_BLOCKING, DOCKWATCH_ENFORCEMENT, DOCKWATCH_FEEDS, MCP_GUARD, MCP_GUARD_BLOCKING, MCP_GUARD_HOLD_CHANGES, MCP_GUARD_MASKING, SKILLS_DISCOVERY_HINTS, feedFeatureKey, feedFeatures, isFeedFeatureKey, type RuntimeFlags } from './services/runtime-settings/index.js';
 import { createRuntimeSettingsStore } from './services/database/adapters/runtime-settings-store.js';
 import { createSourceRequirements } from './dockwatch-sources.js';
 import { createFeatureSecretsPort } from './dockwatch-secrets-port.js';
@@ -319,12 +320,16 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     onError: () => logger.warn('MCP guard policy unavailable; using shipped checks and last valid custom rules'),
   });
   const guardHooks = config.mcp_guard.enabled ? await createGuardHooks(() => flags.isEnabled(MCP_GUARD_MASKING), logger) : undefined;
+  const outsideText = config.mcp_guard.enabled ? createOutsideText({
+    db: store.consentDatabase(), servers: () => proxyConfigs, enabled: guardEnabled, holds: () => flags.isEnabled(MCP_GUARD_HOLD_CHANGES),
+    ttlMs: config.mcp_guard.outside_text_ttl_ms, reader: guardHooks?.changeReader, metrics, log: logger,
+  }) : undefined;
   admissionSlot.bind(createAdmissionService({
     repo: guardRepo, enabled: guardEnabled,
     blocking: () => flags.isEnabled(MCP_GUARD_BLOCKING),
     onAudit: (e) => logger.warn('MCP guard audit-only: admitted despite a would-be ' + e.wouldHave, { subject: e.subjectKey, reasons: e.reasons }),
     plan: mcpPolicy.current, fallbackPlan: buildDefaultPlan(planOptions), judge: createMcpManifestJudge(judgeResolver, fetch, Date.now, createMcpJudgeCache(store.consentDatabase())),
-    now: Date.now, newId: randomUUID, readFirst: guardHooks?.readFirst,
+    now: Date.now, newId: randomUUID, readFirst: guardHooks?.readFirst, observe: outsideText?.observe,
     evidence: gate?.evidence,
     extraFacts: gate?.extraFacts,
     capture: gate?.capture,
@@ -379,7 +384,9 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     },
   });
   // Guard off: no review API and no replay capture (behaviour identical to before).
-  const mcpReviewService = config.mcp_guard.enabled ? createReviewService({ repo: guardRepo, onDecided: reassessAll }) : undefined;
+  const mcpReviewService = config.mcp_guard.enabled ? createReviewService({
+    repo: guardRepo, onDecided: async decision => { await outsideText?.decided(decision); await reassessAll(); },
+  }) : undefined;
   // Decisions go through the operator consent flow; the approval service is built later.
   const mcpApprovalsSlot: { current?: ReviewApprovals; stopSweep?: () => void } = {};
   const mcpReviews: McpReviewPort | undefined = mcpReviewService && {
@@ -460,6 +467,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     skillHints: skillHints?.port,
     guard: admissionSlot.service,
     callGuard,
+    changeLock: outsideText?.lock,
     sensitiveNamespaces: config.mcp_guard.sensitive_namespaces,
     replayProjections: config.mcp_guard.enabled ? createReplayProjectionStore(store.consentDatabase()) : undefined,
     argsGuard: argsGuardSlot.guard,
@@ -538,7 +546,7 @@ async function openPersistence(config: Config, env: NodeJS.ProcessEnv, reg: Regi
     judge: judgeResolver,
     exemptedPaths: () => skills?.exemptedPaths() ?? [],
   });
-  return { store, mcpReviews, dockwatch, dockwatchSources, dockwatchPresent, canMask: guardHooks !== undefined, flags, featureSecrets, scanPolicyPort, dockwatchPolicies, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, scanPolicyProvider, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, skillHints, argsGuardSlot, codeModeGateSlot, traceReviewSlot, toolCallObserverSlot, resolveCodeModeJudge, invalidationBus, cacheSync };
+  return { store, mcpReviews, outsideText, dockwatch, dockwatchSources, dockwatchPresent, canMask: guardHooks !== undefined, flags, featureSecrets, scanPolicyPort, dockwatchPolicies, mcpReviewService, mcpApprovalsSlot, upstreams, skills, skillUsage, skillReviews, scanPolicyProvider, skillDrivers: skillUpstreams.drivers, stopTokenSweep, stopFeeds, mcpServer, skillHints, argsGuardSlot, codeModeGateSlot, traceReviewSlot, toolCallObserverSlot, resolveCodeModeJudge, invalidationBus, cacheSync };
 }
 
 type Persistence = Awaited<ReturnType<typeof openPersistence>>;
@@ -571,7 +579,7 @@ async function buildPolicyServices(config: Config, env: NodeJS.ProcessEnv, reg: 
     },
   });
   if (db.mcpReviewService) {
-    db.mcpApprovalsSlot.current = createReviewApprovals({ review: db.mcpReviewService, approvals: approvalService });
+    db.mcpApprovalsSlot.current = createReviewApprovals({ review: db.mcpReviewService, approvals: approvalService, aboutTools: db.outsideText?.aboutTools });
     // Held MCP subjects show up in the central Approvals queue without a click in Dockwatch.
     db.mcpApprovalsSlot.stopSweep = startProposalSweep(db.mcpApprovalsSlot.current, MCP_PROPOSAL_SWEEP_MS);
   }
@@ -608,7 +616,7 @@ type PolicyServices = Awaited<ReturnType<typeof buildPolicyServices>>;
 /** Adapts RuntimeFlags to the admin's structural port; Dockwatch toggles only act when feeds/sources exist. */
 function createFeatureTogglesPort(flags: RuntimeFlags, dockwatchPresent: () => boolean, guardConfigured: boolean, canMask: boolean, skillsEnabled: boolean): FeatureTogglesPort {
   const dockwatchKey = (key: string): boolean => key === DOCKWATCH_ENFORCEMENT || key === DOCKWATCH_FEEDS || key === DOCKWATCH_BLOCKING || isFeedFeatureKey(key);
-  const available = (key: string): boolean => key === SKILLS_DISCOVERY_HINTS ? skillsEnabled : key === MCP_GUARD || key === MCP_GUARD_BLOCKING ? guardConfigured : key === MCP_GUARD_MASKING ? canMask : dockwatchPresent() || !dockwatchKey(key);
+  const available = (key: string): boolean => key === SKILLS_DISCOVERY_HINTS ? skillsEnabled : key === MCP_GUARD || key === MCP_GUARD_BLOCKING || key === MCP_GUARD_HOLD_CHANGES ? guardConfigured : key === MCP_GUARD_MASKING ? canMask : dockwatchPresent() || !dockwatchKey(key);
   return {
     list: async () => (await flags.list()).map((f) => ({
       key: f.key, label: f.label, description: f.description, warning: f.warning,
@@ -631,7 +639,7 @@ async function startAdminServer(config: Config, reg: Registries, db: Persistence
     reg.toolRegistry, reg.profileRegistry, reg.toolService, reg.profileService, new Map(), config, reg.metrics,
     {
       auditBuffer: svc.auditBuffer, toolMetrics: svc.toolMetrics, policyStore: svc.policyStore, cliProfiles: builtinCliProfiles, approvalService: svc.approvalService,
-      mcpReviews: db.mcpReviews, dockwatch: db.dockwatch,
+      mcpReviews: db.mcpReviews, outsideText: db.outsideText?.port, dockwatch: db.dockwatch,
       ...dockwatchSourceOptions,
       featureToggles: createFeatureTogglesPort(db.flags, db.dockwatchPresent, config.mcp_guard.enabled, db.canMask, config.skills.enabled),
       featureSecrets: db.featureSecrets, scanPolicy: db.scanPolicyPort, dockwatchPolicies: db.dockwatchPolicies,

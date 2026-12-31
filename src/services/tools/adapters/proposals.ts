@@ -10,6 +10,7 @@
 //    - mcp_proxy: host must match server.mcp_upstream_allowlist; no result_files path injection, no allow_secrets.
 //    - cli: command must be on server.cli_whitelist (and never a shell), no secret-like env vars.
 //    - cli_passthrough: always forbidden at runtime.
+//    - none may say what it does to the lock for changes after text from outside (`outside_text`, `read_only`).
 // 4. Prompt-injection & hygiene scan: descriptions, rationale, params, and args are scanned with
 //    the Skill Scan rules; high/critical findings reject the proposal.
 // 5. Blast-radius visibility: matchingProfiles reports every profile whose `tools:` globs would
@@ -339,6 +340,10 @@ export function validateToolProposal(
       errors: ['type: cli_passthrough tools cannot be proposed at runtime'],
       warnings,
     };
+  }
+
+  for (const key of ['outside_text', 'read_only'] as const) {
+    if (key in cfg) errors.push(`config.${key}: only an operator can say this about a tool, not an agent proposal`);
   }
 
   // Driver-specific security checks.

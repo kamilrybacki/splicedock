@@ -1,6 +1,7 @@
 import type { ToolResult } from '../../../../contracts/outbound/tool-result.js';
 import type { OperationExchange } from '../../../../contracts/outbound/operation/exchange.js';
 import type { OnSend } from '../../../../contracts/outbound/on-send.js';
+import type { AfterOutsideText } from '../../../../contracts/outbound/after-outside-text.js';
 import type { PolicyDecisionEvent, ToolHooks } from '../../hooks.js';
 import { NO_CLI_PROFILES, type CliProfile } from '../../../policy/cli/profiles/index.js';
 import { requireSecret } from '../../../secrets/adapters/vault/guard.js';
@@ -28,6 +29,9 @@ import type { McpCallResult } from '../../../../contracts/internal/mcp/result.js
 import { ArgvCanonicalizationError, canonicalizeArgv, type CanonicalArgv } from '../../../policy/operation.js';
 import { findTooLong, tooLongMessage } from './argument-size.js';
 import { previewCli } from '../../../policy/preview.js';
+import { explain, NOBODY_TO_ASK, OUTSIDE_TEXT_RULE, reasonOf } from '../../../policy/outside-text.js';
+import { onlyReads } from '../../../policy/classify/index.js';
+import { commandBasename } from '../../../policy/cli/profiles/index.js';
 import { INVALID_ARGUMENTS, type CallRefusal } from '../../../policy/args/guard.js';
 export type { McpCallResult } from '../../../../contracts/internal/mcp/result.js';
 
@@ -49,7 +53,7 @@ let injected: ToolHooks = {};
  *  their defaults, and drops compiled policies since the resolver may differ. */
 /** The CLI profile for a command, from the injected registry. Without one,
  *  no CLI gets profile-specific rules (the composition root always injects). */
-function cliProfileOf(command: string): CliProfile | undefined {
+export function cliProfileOf(command: string): CliProfile | undefined {
   return (injected.cliProfiles ?? NO_CLI_PROFILES).profileFor(command);
 }
 
@@ -66,6 +70,21 @@ export function invalidatePolicyForTool(toolName: string): void {
   policyCache = new WeakMap();
   logger.debug('policy cache invalidated', { tool: toolName });
 }
+
+/** Whether `__run` with these arguments changes something, as far as its definition and the table of commands say. */
+export function runChanges(config: CliPassthroughToolConfig, args: unknown): boolean {
+  if (config.read_only !== undefined) return !config.read_only;
+  try {
+    return !onlyReads(commandBasename(config.command), canonicalizeArgv(args), cliProfileOf(config.command), { value_flags: config.value_flags, boolean_flags: config.boolean_flags });
+  } catch (err) {
+    if (!(err instanceof ArgvCanonicalizationError)) throw err;
+    return true; // It is refused anyway.
+  }
+}
+
+/** Whether what a CLI prints can have text that others have written. */
+export const printsOutsideText = (config: Pick<CliPassthroughToolConfig, 'command' | 'outside_text'>): boolean =>
+  config.outside_text ?? cliProfileOf(config.command)?.outsideText === true;
 
 /** Extract the concrete env var name from either form (bare string or { name, from }). */
 function envRefName(ref: CliPassthroughToolConfig['env'][number]): string {
@@ -164,6 +183,7 @@ export async function callReviewedCliPassthrough(
   exchange: OperationExchange,
   signal: AbortSignal,
   onSend?: OnSend,
+  after?: AfterOutsideText | null,
 ): Promise<ToolResult> {
   if (!whitelist.includes(config.command)) return refuse(config, 'cli_whitelist', 0, 'Command is not in cli_whitelist') as ToolResult;
   const approvalContext = args.approval_context;
@@ -185,7 +205,7 @@ export async function callReviewedCliPassthrough(
   }
   const cwd = kind === 'run' ? resolveRunCwd(args.cwd) : process.cwd();
   return exchange({ driver: 'cli_passthrough', command: config.command, argv, cwd, approvalContext }, async () =>
-    await callCliPassthrough(config, kind, args, whitelist, broker, { argv, cwd, signal }, onSend) as ToolResult);
+    await callCliPassthrough(config, kind, args, whitelist, broker, { argv, cwd, signal }, onSend, after) as ToolResult);
 }
 
 export async function callCliPassthrough(
@@ -197,6 +217,8 @@ export async function callCliPassthrough(
   reviewed?: { argv: readonly string[]; cwd: string; signal: AbortSignal },
   /** For an approval that an `args` rule asked for; `cli` rules settle their own below. */
   onSend?: OnSend,
+  /** Set for a `__run` that changes something after text from outside. */
+  after?: AfterOutsideText | null,
 ): Promise<McpCallResult> {
   reviewed?.signal.throwIfAborted();
   if (args.approval_context !== undefined && (typeof args.approval_context !== 'string' || args.approval_context.length > 500)) return errorResult('approval_context must be at most 500 characters');
@@ -208,6 +230,8 @@ export async function callCliPassthrough(
   let runCwd: string | undefined;
   let runEnv: NodeJS.ProcessEnv | undefined;
   let reservedId: string | undefined;
+  /** Set for a change after text from outside that nobody has looked at. It counts once it runs. */
+  let unseen: AfterOutsideText | undefined;
   const caller = currentCaller();
   const envRefs = config.env;
   if (kind === 'help') {
@@ -267,20 +291,33 @@ export async function callCliPassthrough(
     let forced:boolean;
     try {forced=await injected.circuitBreaker?.force(currentCaller(),config.name,cmdArgs)??false;} catch {if(injected.circuitBreaker?.config.mode!=='observe')return errorResult('breaker_unavailable');forced=false;}
     const approvalHook = injected.approvalHookFactory
-      ? { tool: config.name, fn: injected.approvalHookFactory(config.name, { cwd: runCwd, requireStrong:forced||needsStrong||policyStrong, approvalContext:args.approval_context as string | undefined }) }
+      ? { tool: config.name, fn: injected.approvalHookFactory(config.name, { cwd: runCwd, requireStrong:forced||needsStrong||policyStrong, approvalContext:args.approval_context as string | undefined, noGrant: after?.holds === true }) }
       : undefined;
     let decision = await evaluatePolicy(cmdArgs, compiled, approvalHook);
     // A strong-approval path runs only when this tool's policy routed it to approval.
     if(needsStrong && decision.ok && !('approval' in decision)) {
       decision={ok:false,rule:'hard_deny',message:'this operation requires a tool whose policy routes it to approval'};
     }
+    /** Asks a person although no rule does. */
+    const ask = async (matched: string, message: string): Promise<typeof decision> => {
+      const verdict = await approvalHook?.fn({ tool: config.name, argv: cmdArgs, rule: 'approval_subcommands', matched });
+      return verdict?.approved
+        ? { ok: true, approval: { reserved_id: verdict.id } }
+        : { ok: false, rule: 'approval_subcommands', message, ...(verdict && 'id' in verdict ? { pending_approval: { id: verdict.id, expires_at: verdict.expires_at, payload: verdict.payload } } : {}) };
+    };
     // Evaluate normal policy first; no approval can override its hard denials.
-    if(forced && decision.ok && !('approval' in decision)) {
-      const verdict=await approvalHook?.fn({tool:config.name,argv:cmdArgs,rule:'approval_subcommands',matched:'breaker'});
-      decision=verdict?.approved ? {ok:true,approval:{reserved_id:verdict.id}} : {ok:false,rule:'approval_subcommands',message:'breaker requires strong approval',... (verdict && 'id' in verdict ? {pending_approval:{id:verdict.id,expires_at:verdict.expires_at,payload:verdict.payload}} : {})};
-    }
+    if(forced && decision.ok && !('approval' in decision)) decision = await ask('breaker', 'breaker requires strong approval');
+    // The same for a change after text from outside. A standing grant doesn't count then.
+    const waits = after && decision.ok && (!('approval' in decision) || decision.approval.by_grant) ? after : undefined;
+    if (waits?.holds) {
+      decision = await ask(reasonOf(waits), 'a change after text from outside requires approval');
+      if (!decision.ok && decision.pending_approval) waits.noted(decision.pending_approval.id);
+    } else unseen = waits;
+    /** What the audit log and the metrics call the rule. */
+    const ruleOf = (rule: string): string => (waits ? OUTSIDE_TEXT_RULE : rule);
     try {
-      if(!decision.ok && !decision.pending_approval)await injected.circuitBreaker?.securityDenial(currentCaller());
+      // Whoever cannot ask a person about a change after text from outside has done nothing wrong.
+      if(!decision.ok && !decision.pending_approval && !waits)await injected.circuitBreaker?.securityDenial(currentCaller());
       else await injected.circuitBreaker?.record(currentCaller(),false);
     } catch {if(injected.circuitBreaker?.config.mode!=='observe'){if(decision.ok && 'approval' in decision)await safeHook(()=>injected.approvalSettler?.release(decision.approval.reserved_id),'release');return errorResult('breaker_unavailable');}}
     const policyEvent:PolicyDecisionEvent={
@@ -289,30 +326,31 @@ export async function callCliPassthrough(
       decision: decision.ok
         ? 'approval' in decision ? 'approved' : 'allow'
         : decision.pending_approval ? 'approval_required' : 'deny',
-      rule: decision.ok ? ('approval' in decision ? 'approval' : 'none') : decision.rule,
+      rule: decision.ok ? ('approval' in decision ? 'approval' : 'none') : ruleOf(decision.rule),
     };
     injected.policyDecisionSink?.(policyEvent);
     if (!decision.ok) {
+      const rule = ruleOf(decision.rule);
       logger.warn('cli_passthrough policy deny', {
         tool: config.name,
-        rule: decision.rule,
+        rule,
         argv_len: cmdArgs.length,
       });
       injected.auditSink?.({
         tool: config.name,
         decision: decision.pending_approval ? 'approval' : 'deny',
-        rule: decision.rule,
+        rule,
         argv_len: cmdArgs.length,
       });
-      injected.metricsSink?.({ tool: config.name, decision: 'deny', rule: decision.rule });
+      injected.metricsSink?.({ tool: config.name, decision: 'deny', rule });
       if (decision.pending_approval) {
         const ttlSec = Math.max(0, Math.round((decision.pending_approval.expires_at - Date.now()) / 1000));
         return errorResult(
-          `Approval required: ${JSON.stringify(decision.pending_approval.payload ?? {approval_id:decision.pending_approval.id})}. ` +
+          `Approval required: ${JSON.stringify(decision.pending_approval.payload ?? {approval_id:decision.pending_approval.id})}. ${waits ? explain(waits) : ''}` +
             `Retry the SAME argv within ${ttlSec}s after approval (approval id: ${decision.pending_approval.id}).`,
         );
       }
-      return errorResult(`Denied by policy.${decision.rule}`);
+      return errorResult(`Denied by policy.${rule}${waits ? `: ${explain(waits)}${NOBODY_TO_ASK}` : ''}`);
     }
     if ('approval' in decision) {
       reservedId = decision.approval.reserved_id;
@@ -385,6 +423,7 @@ export async function callCliPassthrough(
   let finalizing: Promise<void> = Promise.resolve();
   hooks.onSpawn = () => {
     spawned = true;
+    unseen?.noted();
     void safeHook(onSend, 'finalize');
     finalizing = safeHook(onSpawn, 'finalize');
     return finalizing;
