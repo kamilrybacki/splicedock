@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import Fastify from 'fastify';
-import { ADMIN_SESSION_COOKIE } from '../../../src/services/admin/adapters/fastify/auth.js';
+import { ADMIN_SESSION_COOKIE, AUTHELIA_HEADER } from '../../../src/services/admin/adapters/fastify/auth.js';
 import { registerWebUiRoutes } from '../../../src/services/admin/adapters/fastify/web.js';
 import type { WebUiOptions } from '../../../src/services/admin/adapters/fastify/web/types.js';
 
@@ -8,9 +8,9 @@ const TOKEN = 'sign-in-test-placeholder';
 const NOT_KEPT = 'your browser did not keep the session';
 let app: ReturnType<typeof Fastify> | undefined;
 
-async function build() {
+async function build(more: Partial<WebUiOptions> = {}) {
   app = Fastify({ logger: false });
-  registerWebUiRoutes(app, { expectedToken: TOKEN, tokenEnv: 'SPLICEDOCK_ADMIN_TOKEN' } as unknown as WebUiOptions);
+  registerWebUiRoutes(app, { expectedToken: TOKEN, tokenEnv: 'SPLICEDOCK_ADMIN_TOKEN', ...more } as unknown as WebUiOptions);
   await app.ready();
   return app;
 }
@@ -28,6 +28,16 @@ describe('admin sign-in', () => {
     const next = await a.inject({ url: String(signIn.headers.location), headers: { cookie } });
     expect(next.statusCode).toBe(302);
     expect(next.headers.location).toBe('/admin/');
+  });
+
+  it.each([[undefined, 8 * 3600], [720, 720 * 3600]])('keeps the browser signed in for as long as the setting says (%s)', async (sessionHours, seconds) => {
+    const a = await build({ sessionHours, autheliaBypassSecret: 'proxy-placeholder' });
+    const signIn = await a.inject({ method: 'POST', url: '/admin/login', payload: { token: TOKEN } });
+    expect(String(signIn.headers['set-cookie'])).toContain(`; Max-Age=${seconds};`);
+    for (const url of ['/admin/login', '/admin']) {
+      const byProxy = await a.inject({ url, headers: { [AUTHELIA_HEADER]: 'proxy-placeholder' } });
+      expect(String(byProxy.headers['set-cookie'])).toContain(`; Max-Age=${seconds};`);
+    }
   });
 
   it('gives the reason when the browser dropped the session cookie', async () => {

@@ -705,6 +705,9 @@ export const splicedockConfigSchema = z.object({
         .array(adminTokenSchema)
         .default([])
         .refine(a => new Set(a.map(t => t.name)).size === a.length, { message: 'admin_tokens names must be unique' }),
+      // How long a browser stays signed in to the admin UI. The cookie holds the
+      // admin token, so a long time is for browsers that nobody else uses.
+      admin_session_hours: z.number().int().min(1).max(720).default(8),
       shadow: removedKey('server.shadow', 'nothing: System 1 shadow mode was removed; delete the key', 'removed', '7.2.0'),
       breaker: z.object({
         enabled:z.boolean().default(true), mode:z.enum(['observe','enforce']).default('observe'),

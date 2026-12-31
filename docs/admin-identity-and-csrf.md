@@ -28,6 +28,15 @@ startup fails (without printing token values) if a source
 is missing or empty. Named tokens also work for WebUI login. Token comparison
 is constant-time. `admin_tokens` is omitted from YAML exports.
 
+### How long a sign-in lasts
+
+A browser stays signed in for 8 hours. For the app on your own phone that is short: set
+`server.admin_session_hours` to up to 720 (30 days). The time counts from the sign-in, and a restart of the
+gateway does not end it. The cookie holds the admin token, so whoever has the unlocked phone is an
+administrator. To sign everybody out, change the token.
+
+A sign-in service in front of the admin UI has a time of its own. The shorter of the two counts.
+
 ### Sign-in by a proxy
 
 A proxy that signs people in itself, such as Caddy with Authelia, can open the admin UI for them, so that

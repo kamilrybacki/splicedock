@@ -458,6 +458,8 @@ export interface WebUiOptions {
   tokens?: AdminTokenSet;
   /** Shared secret injected by Caddy after Authelia validates. Enables SSO auto-login. */
   autheliaBypassSecret?: string;
+  /** How long a browser stays signed in (`server.admin_session_hours`). Defaults to 8. */
+  sessionHours?: number;
   /** Called when a request needs current snapshot data — supplied by server.ts. */
   snapshot: () => Promise<{
     policies: Array<{

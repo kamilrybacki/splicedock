@@ -260,6 +260,7 @@ export async function createAdminServer(
       tokenEnv: config.server.admin_token_env,
       tokens: adminTokens,
       autheliaBypassSecret: given(process.env['SPLICEDOCK_AUTHELIA_SECRET']),
+      sessionHours: config.server.admin_session_hours,
       snapshot: async () => {
         const policies = await Promise.all(
           [...toolRegistry.byConfigName().values()].map(async (e) => ({

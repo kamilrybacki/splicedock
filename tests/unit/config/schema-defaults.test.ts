@@ -10,6 +10,13 @@ describe('splicedockConfigSchema nested defaults', () => {
     expect(cfg.server.port).toBe(8788);
     expect(cfg.server.require_profile_token).toBe(true);
     expect(cfg.server.admin_tokens).toEqual([]);
+    expect(cfg.server.admin_session_hours).toBe(8);
+  });
+
+  it('lets a browser stay signed in for a month at most', () => {
+    const hours = (n: number) => splicedockConfigSchema.safeParse({ server: { admin_session_hours: n } }).success;
+    expect([1, 720].map(hours)).toEqual([true, true]);
+    expect([0, 1.5, 721].map(hours)).toEqual([false, false, false]);
   });
 
   it('keeps binding to all interfaces unless a host is configured', () => {

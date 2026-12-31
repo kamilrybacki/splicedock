@@ -5,13 +5,10 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { ADMIN_SESSION_COOKIE, AUTHELIA_HEADER, buildAdminTokenSet, type AdminTokenSet } from '../auth.js';
 
-export const SESSION_TTL_SEC = 8 * 3600;
-
 // Per-process random key used to HMAC admin tokens before comparing.
 // This prevents timing attacks against the raw token string.
-// Intentionally regenerated on every process start: existing sessions are
-// invalidated after a restart, which is acceptable for an admin surface and
-// avoids persisting an extra long-lived secret.
+// Intentionally regenerated on every process start, which avoids persisting an
+// extra long-lived secret. Sessions outlive a restart: the cookie holds the token.
 export const HMAC_FOR_CHECK = randomBytes(32);
 
 export function readCookie(req: FastifyRequest, name: string): string | null {
@@ -23,12 +20,12 @@ export function readCookie(req: FastifyRequest, name: string): string | null {
   return null;
 }
 
-export function setSessionCookie(reply: FastifyReply, token: string): void {
+export function setSessionCookie(reply: FastifyReply, token: string, hours: number): void {
   const value = encodeURIComponent(token);
   reply.header('Set-Cookie', [
     `${ADMIN_SESSION_COOKIE}=${value}`,
     'Path=/',
-    `Max-Age=${SESSION_TTL_SEC}`,
+    `Max-Age=${hours * 3600}`,
     'HttpOnly',
     'SameSite=Strict',
     'Secure',
@@ -47,18 +44,21 @@ export interface SessionCtx {
   tokens: AdminTokenSet;
   expectedToken: string;
   autheliaSecret: string | undefined;
+  sessionHours: number;
 }
 
 export function buildSessionCtx(opts: {
   expectedToken: string;
   tokens?: AdminTokenSet;
   autheliaBypassSecret?: string;
+  sessionHours?: number;
 }): SessionCtx {
   return {
     tokens: opts.tokens ?? buildAdminTokenSet(opts.expectedToken),
     expectedDigest: createHmac('sha256', HMAC_FOR_CHECK).update(opts.expectedToken).digest(),
     expectedToken: opts.expectedToken,
     autheliaSecret: opts.autheliaBypassSecret,
+    sessionHours: opts.sessionHours ?? 8,
   };
 }
 
@@ -80,7 +80,7 @@ export function requireSession(req: FastifyRequest, reply: FastifyReply, ctx: Se
   if (ctx.autheliaSecret) {
     const bypass = req.headers[AUTHELIA_HEADER];
     if (typeof bypass === 'string' && verifyBypassSecret(bypass, ctx.autheliaSecret)) {
-      setSessionCookie(reply, ctx.expectedToken);
+      setSessionCookie(reply, ctx.expectedToken, ctx.sessionHours);
       return true;
     }
   }
