@@ -28,6 +28,10 @@ required-features = ["tune"]
 name = "teach"
 required-features = ["tune"]
 
+[[bin]]
+name = "teach-tools"
+required-features = ["tune"]
+
 [profile.dev.package."*"]
 opt-level = 3
 
