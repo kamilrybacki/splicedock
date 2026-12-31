@@ -1,4 +1,4 @@
-# Records which weights each neural function is frozen to.
+# Records which weights each nematic function is frozen to.
 # Generated; commit it together with `.seams/`.
 
 version = 2

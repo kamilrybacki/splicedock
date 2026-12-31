@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use kintsugi::{Feature, FeatureEncode};
+use nemalite::{Feature, FeatureEncode};
 
 use crate::terms::{Found, Terms};
 use crate::words::{self, Word, words};

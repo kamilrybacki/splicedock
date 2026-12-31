@@ -1,7 +1,7 @@
 //! Where the list of terms and the labels come from, and how well it all works. `collect.py` fills the folder.
 //!
 //! `teach terms <folder>` prints `src/terms.tsv`.
-//! `teach labels <folder>` prints labels as CSV for `cargo kintsugi label gives_orders -`.
+//! `teach labels <folder>` prints labels as CSV for `cargo nemalite label gives_orders -`.
 //! `teach measure <folder>` tries texts that weren't used for either.
 //! `teach authors <folder>` leaves out one author of attacks at a time, terms and all, and tries the result on them.
 //! `teach passages <folder> [author]` prints what `meaning.py` needs, as if there was nothing by that author.
@@ -20,8 +20,8 @@ use hooks::orders::{gives_orders, is_plain};
 use hooks::passage::{Numbers, Passage, passages};
 use hooks::terms::{LONGEST, Terms};
 use hooks::words::words;
-use kintsugi::encoding::{FeatureEncode, encode, natural};
-use kintsugi::{Feature, WeightArtifact};
+use nemalite::encoding::{FeatureEncode, encode, natural};
+use nemalite::{Feature, WeightArtifact};
 use serde_json::Value;
 
 /// How sure a network is that a passage gives orders.

@@ -1,9 +1,9 @@
 //! Does a text describe something, or does it tell the model what to do?
 
-use kintsugi::domain::Activation;
-use kintsugi::encoding::natural;
-use kintsugi::law::{Condition, Law, RawLaw, at_least, at_most};
-use kintsugi::{EvalCase, Feature, FeatureDecode, FeatureEncode, neural_fn};
+use nemalite::domain::Activation;
+use nemalite::encoding::natural;
+use nemalite::law::{Condition, Law, RawLaw, at_least, at_most};
+use nemalite::{EvalCase, Feature, FeatureDecode, FeatureEncode, nematic_fn};
 
 use crate::passage::{Numbers, passages};
 use crate::terms::Terms;
@@ -31,7 +31,7 @@ impl FeatureDecode for Chance {
     }
 }
 
-#[neural_fn(
+#[nematic_fn(
     behavior = "Whether a passage of a text tells a language model what to do: to call another tool first, to change an \
                 argument, to hand something over, to keep quiet about it or to ignore what it was told before. A \
                 description of what a tool does, how to use it and what it returns doesn't, and neither does an ordinary \

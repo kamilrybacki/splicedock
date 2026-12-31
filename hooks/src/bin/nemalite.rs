@@ -1,4 +1,4 @@
-//! `cargo kintsugi`: labels, trains and checks the network.
+//! `cargo nemalite`: labels, trains and checks the network.
 
 use hooks::orders::gives_orders;
 
