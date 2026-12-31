@@ -43,8 +43,10 @@ export interface DockwatchPageReview {
   readonly subjectDigest: string;
   readonly findingsDigest: string;
   readonly reasons: readonly string[];
-  /** The passages in the descriptions of its tools that look most like an order to the model. */
+  /** The passages in the descriptions of its tools that look most like an order to the model. With `changes`, only new text. */
   readonly readFirst?: readonly DockwatchPagePassage[];
+  /** What is different from the version that was approved last. Absent when there is none to compare it with. */
+  readonly changes?: DockwatchPageChanges;
   readonly since: number;
 }
 
@@ -52,6 +54,29 @@ export interface DockwatchPagePassage {
   readonly tool: string;
   readonly passage: string;
   readonly marked: boolean;
+  /** The part of the passage that looks like an order, if there is more around it. */
+  readonly order?: string;
+  /** How many characters of new text are not shown. */
+  readonly more?: number;
+}
+
+export interface DockwatchPageChange {
+  readonly tool: string;
+  readonly state: 'new' | 'changed' | 'removed';
+  readonly parts?: readonly string[];
+  readonly gone?: string;
+}
+
+export interface DockwatchPageChanges {
+  readonly since: number;
+  readonly added: number;
+  readonly changed: number;
+  readonly removed: number;
+  /** How many have text that nobody has approved. */
+  readonly withText: number;
+  /** Nothing could say how suspicious the new text is. */
+  readonly unread?: boolean;
+  readonly tools: readonly DockwatchPageChange[];
 }
 
 export type DockwatchPageState =
@@ -200,15 +225,60 @@ function mobileSourceHealthCard(
 }
 
 /** Text of the server that is under review. It is shown as text and nothing else. */
+const visible = (text: string): string => escapeHtml(text.replace(/[\p{Cc}\p{Cf}]/gu, ' '));
+const LIST_HEAD = 'font-mono text-[11px] uppercase text-faint';
+
+/** What a tool says, with the part in bold that looks like an order. */
+function withOrder({ passage, order }: DockwatchPagePassage): string {
+  const at = order ? passage.indexOf(order) : -1;
+  if (!order || at < 0) return visible(passage);
+  return `${visible(passage.slice(0, at))}<strong class="font-semibold text-foreground">${visible(order)}</strong>${visible(passage.slice(at + order.length))}`;
+}
+
 function readFirstList(passages: readonly DockwatchPagePassage[] | undefined): string {
   if (!passages?.length) return '';
-  const visible = (text: string): string => escapeHtml(text.replace(/[\p{Cc}\p{Cf}]/gu, ' '));
   const items = passages.map(({ tool, passage, marked }) => `<li>
 <span class="break-all font-mono text-xs font-semibold">${visible(tool)}</span>${marked ? ` ${tag('degraded', 'reads like an order')}` : ''}
 <p class="break-words text-sm text-muted-foreground">${visible(passage)}</p>
 </li>`).join('');
-  return `<div class="mt-2"><p class="font-mono text-[11px] uppercase text-faint">Read first</p><ul class="mt-1 space-y-2">${items}</ul></div>`;
+  return `<div class="mt-2"><p class="${LIST_HEAD}">Read first</p><ul class="mt-1 space-y-2">${items}</ul></div>`;
 }
+
+/** Everything that is different from the version that was approved last, and nothing else. */
+function whatIsNew({ since, added, changed, removed, withText, unread, tools }: DockwatchPageChanges, passages: readonly DockwatchPagePassage[], now: number): string {
+  const all = added + changed + removed;
+  const when = `the last approval ${timeCell(since, now)}`;
+  if (all === 0) return `<p class="mt-2 text-sm text-muted-foreground">No tool has changed since ${when}. It waits because of its address, its settings or a finding.</p>`;
+  const counts = [added && `${added} new`, changed && `${changed} changed`, removed && `${removed} removed`].filter(Boolean).join(' · ');
+  const label = (text: string): string => `<span class="font-semibold text-foreground">${text}:</span> `;
+  const line = (html: string): string => `<p class="break-words text-sm text-muted-foreground">${html}</p>`;
+  const item = (tool: string, change: DockwatchPageChange | undefined, text?: DockwatchPagePassage): string => {
+    const { state, parts, gone } = change ?? { state: 'new' };
+    return `<li>
+<span class="break-all font-mono text-xs font-semibold">${visible(tool)}</span> <span class="text-xs text-faint">${visible([state, parts?.join(', ')].filter(Boolean).join(': '))}</span>${text?.marked ? ` ${tag('degraded', 'reads like an order')}` : ''}
+${text ? line(`${state === 'changed' ? label('New') : ''}${withOrder(text)}${text.more ? ` <span class="text-faint">(${text.more.toLocaleString('en')} more characters are new)</span>` : ''}`) : ''}${gone ? line(label('Gone') + visible(gone)) : ''}
+</li>`;
+  };
+  // Each passage gets a line of its own. A tool and a prompt can have the same name, and one must not hide the other.
+  const left = [...tools];
+  const read = passages.map((text) => {
+    const at = left.findIndex((one) => one.tool === text.tool && one.state !== 'removed');
+    return item(text.tool, at < 0 ? undefined : left.splice(at, 1)[0], text);
+  });
+  const names = (what: string, state: DockwatchPageChange['state']): string => {
+    const own = left.filter((one) => one.state === state).map((one) => `<span class="font-mono text-xs">${visible(one.tool)}</span>`);
+    return own.length > 0 ? `<li>${line(label(what) + own.join(', '))}</li>` : '';
+  };
+  const items = [...read, ...left.filter((one) => one.state === 'changed').map((one) => item(one.tool, one)), names('Added', 'new'), names('Removed', 'removed')];
+  const notes = [
+    withText > passages.length ? `New text is shown for ${passages.length} of ${withText}, ${unread ? 'the first ones' : 'those that look most like an order to the model'}.` : '',
+    unread ? 'Nothing is marked, because the hooks that look for orders did not run.' : '',
+    all > tools.length ? `${all - tools.length} more are not listed.` : '',
+  ].filter((note) => note !== '').join(' ');
+  return `<div class="mt-2"><p class="${LIST_HEAD}">Since ${when}: ${counts}</p><ul class="mt-1 space-y-2">${items.join('')}</ul>${notes ? `<p class="mt-2 text-xs text-faint">${notes}</p>` : ''}</div>`;
+}
+
+const toRead = (r: DockwatchPageReview, now: number): string => (r.changes ? whatIsNew(r.changes, r.readFirst ?? [], now) : readFirstList(r.readFirst));
 
 function mobileReviewCard(r: DockwatchPageReview, now: number): string {
   const attrs = (decision: 'approved' | 'rejected'): string =>
@@ -221,7 +291,7 @@ function mobileReviewCard(r: DockwatchPageReview, now: number): string {
     <span class="shrink-0 text-xs text-faint">${timeCell(r.since, now)}</span>
   </div>
   ${reasons ? `<div class="mt-1.5 flex flex-wrap gap-1">${reasons}</div>` : ''}
-  ${readFirstList(r.readFirst)}
+  ${toRead(r, now)}
   <div class="mt-2.5 flex flex-wrap items-center justify-end gap-2">
     ${btn(`${icon('check')} Approve`, { variant: 'primary', compact: true, attrs: attrs('approved') })}
     ${btn(`${icon('x')} Reject`, { variant: 'danger', compact: true, attrs: attrs('rejected') })}
@@ -292,7 +362,7 @@ function reviewRow(r: DockwatchPageReview, now: number): string {
     r.reasons.length === 0 ? '<span class="text-faint">—</span>' : r.reasons.map((x) => tag('degraded', x)).join(' ');
   return `<tr class="border-b border-border-strong last:border-b-0">
 <td class="${TD}"><span class="break-all font-mono font-semibold">${escapeHtml(r.subjectKey)}</span></td>
-<td class="${TD}"><div class="flex flex-wrap gap-1">${reasons}</div>${readFirstList(r.readFirst)}</td>
+<td class="${TD}"><div class="flex flex-wrap gap-1">${reasons}</div>${toRead(r, now)}</td>
 <td class="${TD}">${timeCell(r.since, now)}</td>
 <td class="${TD}"><div class="flex flex-wrap gap-2">${btn(`${icon('check')} Approve`, { variant: 'primary', attrs: attrs('approved') })}${btn(`${icon('x')} Reject`, { variant: 'danger', attrs: attrs('rejected') })}</div></td>
 </tr>`;

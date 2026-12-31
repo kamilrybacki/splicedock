@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import type { ManifestProjection } from './contracts/internal/mcp-guard/subject.js';
 import { createHooks, type HooksOptions } from './services/mcp-guard/adapters/hooks/index.js';
 import type { Masking } from './services/mcp-guard/call-guard.js';
+import type { NewText } from './services/mcp-guard/changes.js';
 import { readFirst, type ReadFirst } from './services/mcp-guard/read-first.js';
 
 interface Log {
@@ -14,7 +15,7 @@ interface Log {
 
 export interface GuardHooks {
   readonly masking: Masking;
-  readonly readFirst: (manifest: ManifestProjection) => Promise<readonly ReadFirst[]>;
+  readonly readFirst: (manifest: ManifestProjection, added?: NewText) => Promise<readonly ReadFirst[]>;
   close(): void;
 }
 
@@ -58,7 +59,7 @@ export async function createGuardHooks(masks: () => Promise<boolean>, log: Log, 
       onUnavailable: reason => warn('mcp guard could not mask', { reason, effect: BLOCKED }),
       onOutboundSecret: ({ subjectKey, count }) => log.info('mcp guard saw secrets in arguments', { subject: subjectKey, count }),
     },
-    readFirst: manifest => readFirst(manifest, hooks),
+    readFirst: (manifest, added) => readFirst(manifest, hooks, added),
     close: () => hooks.close(),
   };
 }

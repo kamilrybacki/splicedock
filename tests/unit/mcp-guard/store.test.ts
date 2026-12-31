@@ -3,15 +3,17 @@ import Database from 'better-sqlite3';
 import { sqliteDb } from '../../helpers/sqlite.js';
 import { migrateSqlite } from '../../../src/services/database/adapters/sqlite/schema/index.js';
 import { createMcpGuardStore } from '../../../src/services/database/adapters/mcp-guard-store.js';
+import { registerApprovedCases } from './store-approved-cases.js';
 import { registerSeqCases } from './store-seq-cases.js';
 import type { McpGuardRepository } from '../../../src/contracts/outbound/mcp-guard.js';
 
 describe('mcp guard store (sqlite)', () => {
   let raw: Database.Database;
+  let db: ReturnType<typeof sqliteDb>;
   let repo: McpGuardRepository;
   beforeEach(async () => {
     raw = new Database(':memory:');
-    const db = sqliteDb(raw);
+    db = sqliteDb(raw);
     await migrateSqlite(db);
     repo = createMcpGuardStore(db);
   });
@@ -97,6 +99,19 @@ describe('mcp guard store (sqlite)', () => {
   });
 
   describe('assessment sequence', () => { registerSeqCases(() => repo); });
+  describe('approved version', () => { registerApprovedCases(() => repo, () => db); });
+
+  it('migrates an older mcp_reviews table, whose reviews have no manifest', async () => {
+    const old = new Database(':memory:');
+    old.exec(`CREATE TABLE mcp_reviews (subject_key TEXT NOT NULL, subject_digest TEXT NOT NULL, findings_digest TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending', decided_by TEXT, decided_at INTEGER, created_at INTEGER NOT NULL, PRIMARY KEY (subject_key, subject_digest, findings_digest));
+      INSERT INTO mcp_reviews VALUES ('legacy','d','f','approved','op',3,1);`);
+    const migrated = sqliteDb(old);
+    await migrateSqlite(migrated);
+    await migrateSqlite(migrated);
+    expect(await createMcpGuardStore(migrated).lastApproved('legacy')).toEqual({ decidedAt: 3, manifestJson: null });
+    old.close();
+  });
 
   it('migrates an older mcp_generations table without the sequence columns (defaults to 0)', async () => {
     const old = new Database(':memory:');

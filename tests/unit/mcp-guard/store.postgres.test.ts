@@ -3,6 +3,7 @@ import { PgDb } from '../../../src/services/database/adapters/postgres/db.js';
 import { migratePostgres } from '../../../src/services/database/adapters/postgres/schema.js';
 import { createMcpGuardStore } from '../../../src/services/database/adapters/mcp-guard-store.js';
 import type { McpGuardRepository } from '../../../src/contracts/outbound/mcp-guard.js';
+import { registerApprovedCases } from './store-approved-cases.js';
 import { registerSeqCases } from './store-seq-cases.js';
 import { createIsolatedSchema, holdRowLocks, untilLockWaiters, PG_SKIP_REASON, TEST_PG_DSN, type IsolatedSchema } from '../../helpers/pg-test.js';
 
@@ -22,6 +23,7 @@ describe.skipIf(!TEST_PG_DSN)(TEST_PG_DSN ? 'mcp guard store (Postgres)' : `mcp 
   });
 
   registerSeqCases(() => repo);
+  registerApprovedCases(() => repo, () => db);
 
   it('serializes review writers per subject on the generation row, so a stale pending review cannot commit after a newer one superseded it', async () => {
     const older = await repo.advanceGeneration('pg-lock', 'd', 1);

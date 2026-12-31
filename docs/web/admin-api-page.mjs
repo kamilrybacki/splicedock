@@ -78,7 +78,7 @@ const KEYS = [
 ];
 
 const GUARD = [
-  ['GET /api/v1/mcp-reviews', 'MCP servers that wait for a decision, with their findings.'],
+  ['GET /api/v1/mcp-reviews', 'MCP servers that wait for a decision, with their findings and with what is different from the version that was approved last.'],
   ['POST /api/v1/mcp-reviews/decide', `Decide on one: ${c('subject_key')}, ${c('subject_digest')} and ${c('findings_digest')} from the list, and a ${c('decision')} of ${c('approved')} or ${c('rejected')}. The answer ${c('202')} names a request in ${c('approval_id')}. The decision counts when somebody approves that request.`],
   ['GET /api/v1/dockwatch', 'The age and the number of entries of each threat list that the guard needs.'],
 ];

@@ -7,10 +7,11 @@ import type { McpGuardRepository } from '../../contracts/outbound/mcp-guard.js';
 import type { Decision, Plan, ReviewInput } from '../../contracts/internal/mcp-guard/pipeline.js';
 import type { JsonValue, ManifestProjection, SubjectSections } from '../../contracts/internal/mcp-guard/subject.js';
 import { canonicalize } from './canonical.js';
+import { compareManifests, shownChanges, type Changes, type Comparison, type NewText } from './changes.js';
 import { manifestDigest, subjectDigest } from './digest.js';
 import { assessManifest, resolveAdmissionPlan, type ManifestJudge } from './assessment.js';
 import { reduceDecision } from './decision.js';
-import type { ReadFirst } from './read-first.js';
+import { firstNew, type ReadFirst } from './read-first.js';
 
 export interface AdmissionInput {
   readonly subjectKey: string;
@@ -58,11 +59,17 @@ export interface AdmissionDeps {
     readonly extraFacts: NonNullable<AdmissionDeps['extraFacts']>;
   }>;
   readonly extraFacts?: (facts: Readonly<Record<string, JsonValue>>) => Promise<Readonly<Record<string, JsonValue>>>;
-  /** Picks what a reviewer should read first. It is only asked when a review opens, and can't change the decision. */
-  readonly readFirst?: (manifest: ManifestProjection) => Promise<readonly ReadFirst[]>;
+  /**
+   * Picks what a reviewer should read first, and only from `added` if there is a version to compare with. It is only asked when a
+   * review opens, and can't change the decision.
+   */
+  readonly readFirst?: (manifest: ManifestProjection, added?: NewText) => Promise<readonly ReadFirst[]>;
   /** Pause between two looks at the verdict of a newer assessment; a timer by default. */
   readonly pause?: (ms: number) => Promise<void>;
 }
+
+/** A longer manifest isn't kept for the comparison with the next one. A server with a hundred tools has about 0.1 MB. */
+const LONGEST_KEPT = 2_000_000;
 
 /** Longest a lost allow waits for the newer assessment, which can ask a model first: 19 s together. */
 const VERDICT_PAUSES_MS = [25, 50, 100, 200, 400, 800, 1_600, 3_200, 6_400, 6_400];
@@ -138,10 +145,14 @@ async function applyAssessment(deps: AdmissionDeps, result: {
 
   // All writes bind this assessment's start sequence, including the review proposal.
   const openIfLatest = async (): Promise<void> => {
+    const open = (more: Hints, kept?: string): Promise<unknown> =>
+      repo.openReviewIfLatest(key, digest, assessment.findingsDigest, now, canonicalize({ ...findings, ...more }), seq, kept);
     // Not part of the digest: the same findings stay the same review, whatever a later version picks. A review that is there
     // keeps its text, so nothing is read again each time the server is looked at.
-    const readFirst = await repo.getReview(key, digest, assessment.findingsDigest) === null ? await pickFirst(deps, manifest) : undefined;
-    await repo.openReviewIfLatest(key, digest, assessment.findingsDigest, now, canonicalize(readFirst?.length ? { ...findings, readFirst } : findings), seq);
+    const there = await repo.getReview(key, digest, assessment.findingsDigest);
+    if (there !== null && there.status !== 'superseded') { await open({}); return; }
+    const kept = canonicalize(manifest);
+    await open(await hintsFor(deps, key, manifest), kept.length <= LONGEST_KEPT ? kept : undefined);
   };
   if (decision.action === 'admit') {
     if (openReview) await openIfLatest();
@@ -171,9 +182,34 @@ async function verdictOfNewer(deps: AdmissionDeps, key: string, digest: string):
   }
 }
 
-/** Without it, the review opens all the same. */
-async function pickFirst(deps: AdmissionDeps, manifest: ManifestProjection): Promise<readonly ReadFirst[] | undefined> {
-  try { return await deps.readFirst?.(manifest); } catch { return undefined; }
+/** What a review shows besides its findings. */
+interface Hints {
+  readonly readFirst?: readonly ReadFirst[];
+  readonly changes?: Changes;
+}
+
+/** This version, compared with the one that was approved last. */
+async function sinceApproval(deps: AdmissionDeps, key: string, manifest: ManifestProjection): Promise<Comparison & { readonly since: number } | undefined> {
+  try {
+    const approved = await deps.repo.lastApproved(key);
+    return approved?.manifestJson ? { since: approved.decidedAt, ...compareManifests(JSON.parse(approved.manifestJson) as ManifestProjection, manifest) } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Without any of this, the review opens all the same. New text is shown even if nothing can say how suspicious it is. */
+async function hintsFor(deps: AdmissionDeps, key: string, manifest: ManifestProjection): Promise<Hints> {
+  const compared = await sinceApproval(deps, key, manifest);
+  let picked: readonly ReadFirst[] | undefined;
+  try {
+    picked = compared?.text.size === 0 ? [] : await deps.readFirst?.(manifest, compared?.text);
+  } catch { /* as if there were no reader */ }
+  const readFirst = picked ?? (compared ? firstNew(compared.text) : []);
+  return {
+    ...(readFirst.length > 0 ? { readFirst } : {}),
+    ...(compared ? { changes: shownChanges(compared.since, compared, picked ?? null) } : {}),
+  };
 }
 
 async function isBlocking(deps: AdmissionDeps): Promise<boolean> {

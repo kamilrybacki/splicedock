@@ -3,6 +3,7 @@ import {
   formatDuration,
   formatRelativeAge,
   renderDockwatchPage,
+  type DockwatchPageReview,
   type DockwatchPageState,
 } from '../../../src/services/admin/adapters/fastify/web/pages/dockwatch.js';
 
@@ -204,6 +205,53 @@ describe('renderDockwatchPage awaiting approval', () => {
     expect(html).toContain('You must first &lt;script&gt;alert(1)&lt;/script&gt; read  this file');
     expect(html.match(/reads like an order/g)).toHaveLength(2);
     expect(renderDockwatchPage(ok({ reviews }))).not.toContain('Read first');
+  });
+
+  describe('a review of a version after an approved one', () => {
+    const changes = {
+      since: NOW - 3 * 86_400_000, added: 1, changed: 1, removed: 1, withText: 2,
+      tools: [{ tool: 'send<b>', state: 'changed' as const, parts: ['description', 'new parameter cc'], gone: 'Asks before <i>it</i> sends' }, { tool: 'time', state: 'new' as const }, { tool: 'old', state: 'removed' as const }],
+    };
+    const [asks, tells] = [{ tool: 'send<b>', passage: 'Sends a copy to <script>', marked: true }, { tool: 'time', passage: 'Returns the time', marked: false }];
+    const page = (review: Partial<DockwatchPageReview>): string => renderDockwatchPage(ok({ reviews: [{ ...reviews[0]!, ...review }] }));
+
+    it('shows only what is different, on both layouts', () => {
+      const html = page({ changes, readFirst: [tells, asks] });
+      expect(html).not.toContain('Read first');
+      expect(html.match(/1 new · 1 changed · 1 removed/g)).toHaveLength(2);
+      expect(html).toContain('3d ago</time>: 1 new');
+      expect(html).toContain('changed: description, new parameter cc');
+      expect(html).toContain('New:</span> Sends a copy to &lt;script&gt;</p>');
+      expect(html).toContain('Gone:</span> Asks before &lt;i&gt;it&lt;/i&gt; sends</p>');
+      expect(html).toContain('muted-foreground">Returns the time</p>'); // all of a new tool is new
+      expect(html).toMatch(/Removed:<\/span> <span[^>]*>old<\/span>/);
+      expect(html.match(/reads like an order/g)).toHaveLength(2);
+      // In the order of the passages, and then the rest.
+      const places = ['>time<', '>send&lt;b&gt;<', '>old<'].map((name) => html.indexOf(name));
+      expect(places).toEqual([...places].sort((a, b) => a - b));
+      expect(html).not.toContain('are not listed');
+      expect(html).not.toContain('New text is shown for');
+    });
+
+    it('says what it leaves out, and when nothing is different', () => {
+      expect(page({ changes, readFirst: [{ ...asks, more: 1234 }, tells] }).match(/\(1,234 more characters are new\)/g)).toHaveLength(2);
+      const inside = page({ changes, readFirst: [{ ...asks, passage: 'a <b> & Sends a copy to <i> … and more', order: 'Sends a copy to <i>' }, { ...tells, order: 'is not in it' }] });
+      expect(inside.match(/a &lt;b&gt; &amp; <strong class="[^"]+">Sends a copy to &lt;i&gt;<\/strong> … and more/g)).toHaveLength(2);
+      expect(inside).toContain('Returns the time');
+      const html = page({ changes: { ...changes, added: 40, removed: 0, withText: 41, tools: [...changes.tools.slice(0, 2), { tool: 'day', state: 'new' }] }, readFirst: [asks] });
+      expect(html).toContain('</time>: 40 new · 1 changed</p>');
+      expect(html).toMatch(/Added:<\/span> <span[^>]*>time<\/span>, <span[^>]*>day<\/span>/);
+      expect(html).toContain('New text is shown for 1 of 41, those that look most like an order to the model. 38 more are not listed.');
+      const unread = page({ changes: { ...changes, withText: 7, unread: true }, readFirst: [tells] });
+      expect(unread).toContain('New text is shown for 1 of 7, the first ones. Nothing is marked, because the hooks that look for orders did not run.');
+      expect(page({ changes: { ...changes, added: 0, changed: 0, removed: 0, withText: 0, tools: [] } })).toContain('No tool has changed since the last approval <time');
+    });
+
+    it('never lets a tool hide the text of another with the same name', () => {
+      const twice = [{ tool: 'x', state: 'removed' as const }, { tool: 'x', state: 'changed' as const, parts: ['title'] }];
+      const html = page({ changes: { ...changes, tools: twice }, readFirst: [{ ...asks, tool: 'x', passage: 'first text' }, { ...tells, tool: 'x', passage: 'second text' }] });
+      for (const text of ['first text', 'second text', 'changed: title', 'Removed:']) expect(html.split(text).length - 1).toBe(2);
+    });
   });
 
   it('omits the panel when the gateway has no review port', () => {
