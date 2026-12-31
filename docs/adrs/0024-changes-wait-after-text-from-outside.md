@@ -118,10 +118,10 @@ files count as the user's own, it is 41. How it is with real work, only section 
 1. **How long?** An hour, and a setting for whoever knows better. The gateway doesn't see when a conversation ends. Less than an hour asks less often and protects less.
 2. **Does the question in section 2 need an answer?** No. Without one it counts as a yes.
 3. **Code Mode.** Section 5. If the counts show that scripts do this often, we decide again.
-4. **Learning from corrections.** It doesn't help with the next server, so a correction only counts for the server that it is about. We took eight servers at a time that nobody had learned from, 200 times, and looked at the list of the
-   eighth after the lists of seven had been corrected. As it comes, the network was right for 91.6% of those tools. With the words of the seven counted as well it was 91.7%, and if they counted for more, 91.1% and 89.8%. With the
-   same answer for a tool of the same name it was 91.6%, and with a point of their own from which a tool counts as a change 91.0%. What one server calls its tools says too little about another one. `teach-tools corrections` tries it again,
-   with other servers.
+4. **Learning from corrections.** They don't help with the next server, so a correction only counts for the server that it is about. We took eight servers at a time that nobody had learned from, 200 times, and looked at the list of
+   the eighth after the lists of the other seven had been corrected. As it comes, the network was right for 92.4% of those 7,507 tools. With the words of the seven counted as well it was 92.4%, with the same answer for a tool of the same
+   name 92.4%, and with a point of their own from which a tool counts as a change 90.8%. For 20 of the 200, the network was also taught again with the corrections: 91.5% instead of 91.2%, which is one tool of 386.
+   `teach-tools corrections` does all of this.
 
 ## Alternatives
 
